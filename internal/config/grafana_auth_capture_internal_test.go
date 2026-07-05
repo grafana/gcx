@@ -28,6 +28,7 @@ func TestGrafanaAuthMethodLabel(t *testing.T) {
 		grafanaAuthToken: "token",
 		grafanaAuthBasic: "basic",
 		grafanaAuthMTLS:  "mtls",
+		grafanaAuthExec:  "exec",
 	} {
 		assert.Equal(t, want, grafanaAuthMethodLabel(grafana, grafanaAuthSelection{mode: mode}, nil))
 	}
@@ -54,6 +55,8 @@ func TestGrafanaAuthMethodLabelsAreInTheTelemetryVocabulary(t *testing.T) {
 		grafanaAuthMethodLabel(grafana, grafanaAuthSelection{mode: grafanaAuthToken}, nil),
 		grafanaAuthMethodLabel(grafana, grafanaAuthSelection{mode: grafanaAuthBasic}, nil),
 		grafanaAuthMethodLabel(grafana, grafanaAuthSelection{mode: grafanaAuthMTLS}, nil),
+		// grafanaAuthExec is intentionally absent: "exec" is clamped to "unknown"
+		// on the wire until the telemetry receiver allowlist is extended.
 	}
 	for _, label := range labels {
 		assert.True(t, allowed[label],

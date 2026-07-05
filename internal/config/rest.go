@@ -12,13 +12,48 @@ import (
 	"time"
 
 	"github.com/gofrs/flock"
+	"github.com/grafana/gcx/internal/agent"
 	"github.com/grafana/gcx/internal/auth"
 	"github.com/grafana/gcx/internal/credentials"
 	"github.com/grafana/gcx/internal/httputils"
 	"github.com/grafana/gcx/internal/retry"
 	"github.com/grafana/gcx/internal/version"
 	"k8s.io/client-go/rest"
+	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 )
+
+// execCredentialAPIVersion is the client-go exec credential plugin API version.
+const execCredentialAPIVersion = "client.authentication.k8s.io/v1"
+
+// execProviderConfig maps the gcx exec config to a client-go exec provider.
+func execProviderConfig(e *ExecConfig) *clientcmdapi.ExecConfig {
+	e = e.clone()
+	if e == nil {
+		return nil
+	}
+	mode := clientcmdapi.IfAvailableExecInteractiveMode
+	if e.InteractiveMode != "" {
+		mode = clientcmdapi.ExecInteractiveMode(e.InteractiveMode)
+	}
+	env := make([]clientcmdapi.ExecEnvVar, 0, len(e.Env))
+	for _, v := range e.Env {
+		env = append(env, clientcmdapi.ExecEnvVar{Name: v.Name, Value: v.Value})
+	}
+	if len(env) == 0 {
+		env = nil
+	}
+	return &clientcmdapi.ExecConfig{
+		APIVersion:              execCredentialAPIVersion,
+		Command:                 e.Command,
+		Args:                    e.Args,
+		Env:                     env,
+		InstallHint:             e.InstallHint,
+		InteractiveMode:         mode,
+		ProvideClusterInfo:      false,
+		StdinUnavailable:        agent.IsAgentMode(),
+		StdinUnavailableMessage: "exec credential helper requires interactive stdin, which is disabled in agent mode; configure interactive-mode: Never or run interactively first",
+	}
+}
 
 // NamespacedRESTConfig is a REST config with a namespace.
 // TODO: move to app SDK?
@@ -499,6 +534,8 @@ func NewNamespacedRESTConfig(ctx context.Context, cfg Context) (NamespacedRESTCo
 	case grafanaAuthBasic:
 		rcfg.Username = cfg.Grafana.User
 		rcfg.Password = cfg.Grafana.Password
+	case grafanaAuthExec:
+		rcfg.ExecProvider = execProviderConfig(cfg.Grafana.Exec)
 	}
 
 	// Wrap transport with debug logging so `-vvv` shows every HTTP request.

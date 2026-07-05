@@ -789,11 +789,16 @@ type GrafanaConfig struct {
 	// OAuthRefreshExpiresAt is the OAuthRefreshToken expiration time in RFC3339 format.
 	OAuthRefreshExpiresAt string `json:"oauth-refresh-expires-at,omitempty" yaml:"oauth-refresh-expires-at,omitempty"`
 
-	// AuthMethod selects "oauth", "token", "basic", or "mtls" when no complete
+	// AuthMethod selects "oauth", "token", "basic", "mtls", or "exec" when no complete
 	// runtime credential override supersedes it. Empty is valid for legacy configs
 	// and uses compatibility inference; consumers should use
 	// Context.EffectiveGrafanaAuthMethod instead of inspecting fields.
 	AuthMethod string `json:"auth-method,omitempty" yaml:"auth-method,omitempty"`
+
+	// Exec configures an external command that prints a short-lived Grafana
+	// bearer token. It is used only when auth-method is "exec"; gcx never
+	// selects it automatically. Optional.
+	Exec *ExecConfig `json:"exec,omitempty" yaml:"exec,omitempty"`
 
 	// OrgID specifies the organization targeted by this config.
 	// Note: required when targeting an on-prem Grafana instance.
@@ -814,6 +819,54 @@ type GrafanaConfig struct {
 	// the plugin is not uninstalled, so the flag is sticky and never cleared
 	// automatically. Set automatically by `gcx login`.
 	PathfinderInstalled bool `json:"pathfinder-installed,omitempty" yaml:"pathfinder-installed,omitempty"`
+}
+
+// ExecConfig describes an external command that gcx runs to obtain a Grafana
+// bearer token. The command must follow the Kubernetes client-go exec
+// credential plugin protocol (client.authentication.k8s.io/v1).
+//
+// The token returned by the command is kept in memory only and is never
+// written to the config file. Values in Env are stored in plaintext in the
+// config file and are hidden only in the output of `gcx config view`, so do
+// not put long-lived secrets there if the file is shared.
+type ExecConfig struct {
+	// Command is the executable to run. Required.
+	Command string `json:"command" yaml:"command"`
+
+	// Args are the arguments passed to Command. Optional.
+	Args []string `json:"args,omitempty" yaml:"args,omitempty"`
+
+	// Env lists extra environment variables set for the command, in addition to
+	// the environment of gcx. Optional.
+	Env []ExecEnvVar `json:"env,omitempty" yaml:"env,omitempty"`
+
+	// InstallHint is shown to the user when Command cannot be found. Optional.
+	InstallHint string `json:"install-hint,omitempty" yaml:"install-hint,omitempty"`
+
+	// InteractiveMode controls whether the command may read from the terminal.
+	// One of "Never", "IfAvailable" (the default), or "Always". Optional.
+	InteractiveMode string `json:"interactive-mode,omitempty" yaml:"interactive-mode,omitempty"`
+}
+
+// ExecEnvVar is a single environment variable passed to an exec command.
+type ExecEnvVar struct {
+	// Name is the variable name. It must not be empty or contain "=".
+	Name string `json:"name" yaml:"name"`
+
+	// Value is the variable value. It is stored in plaintext in the config file
+	// and hidden in the output of `gcx config view`.
+	Value string `datapolicy:"secret" json:"value" yaml:"value"`
+}
+
+// clone returns a deep copy of e.
+func (e *ExecConfig) clone() *ExecConfig {
+	if e == nil {
+		return nil
+	}
+	cloned := *e
+	cloned.Args = slices.Clone(e.Args)
+	cloned.Env = slices.Clone(e.Env)
+	return &cloned
 }
 
 func (grafana GrafanaConfig) validateNamespace(ctx context.Context, contextName string, mode grafanaAuthMode) error {
