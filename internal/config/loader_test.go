@@ -929,6 +929,16 @@ func TestLoadDiagnostics_LayersLocalOverUser(t *testing.T) {
 	assert.Equal(t, "/local/logs", d.LogDir, "local layer overrides log-dir")
 }
 
+func TestLoadContextNames_CollectsNamesFromCurrentAndLegacyLayers(t *testing.T) {
+	userDir, workDir := isolatedLoaderEnv(t)
+	writeLoaderConfig(t, filepath.Join(userDir, "gcx", "config.yaml"),
+		"version: 1\nstacks:\n  Prod-Stack:\n    slug: prodslug\ncloud:\n  my-cloud: {}\ncurrent-context: work\ncontexts:\n  work:\n    stack: Prod-Stack\n    cloud: my-cloud\n")
+	writeLoaderConfig(t, filepath.Join(workDir, ".gcx.yaml"),
+		"current-context: old\ncontexts:\n  old:\n    cloud:\n      stack: legacyslug\n")
+
+	assert.ElementsMatch(t, []string{"work", "prod-stack", "prodslug", "my-cloud", "old", "legacyslug"}, config.LoadContextNames(t.Context()))
+}
+
 func TestLoadForWrite_multipleSources_errors(t *testing.T) {
 	userDir, workDir := isolatedLoaderEnv(t)
 	writeLoaderConfig(t, filepath.Join(userDir, "gcx", "config.yaml"),
