@@ -34,7 +34,15 @@ func TestServerRejectsCrossOriginCredentialedProxy(t *testing.T) {
 	listener.Close()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	srv := server.New(server.Config{ListenAddr: "127.0.0.1", Port: port, NoColor: true}, &config.Context{Name: "test", Grafana: &config.GrafanaConfig{Server: upstream.URL, AuthMethod: "token", APIToken: "dummy-stack-token", StackID: 12345}}, resources.NewResources())
+	gctx := &config.Context{Name: "test", Grafana: &config.GrafanaConfig{Server: upstream.URL, AuthMethod: "token", APIToken: "dummy-stack-token", StackID: 12345}}
+	restCfg, err := gctx.ToRESTConfig(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := server.New(server.Config{ListenAddr: "127.0.0.1", Port: port, NoColor: true}, gctx, resources.NewResources(), restCfg)
+	if err != nil {
+		t.Fatal(err)
+	}
 	done := make(chan error, 1)
 	go func() { done <- srv.Start(ctx) }()
 	defer func() {
