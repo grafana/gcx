@@ -115,6 +115,12 @@ const (
 	// slugs become <slug>.grafana.net subdomains and accept lowercase
 	// characters only).
 	CloudAPI = "https://grafana.com/docs/grafana-cloud/developer-resources/api-reference/cloud-api.md"
+
+	// PrivateDataSourceConnect documents Private Data source Connect (PDC), the
+	// Grafana Cloud path for querying data sources that are not publicly
+	// reachable. Suggested during Azure onboarding when a discovered resource
+	// has public network access disabled.
+	PrivateDataSourceConnect = "https://grafana.com/docs/grafana-cloud/connect-externally-hosted/private-data-source-connect.md"
 )
 
 // NamedLink pairs a registry constant's name with its documentation URL.
@@ -158,6 +164,7 @@ func AllNamed() []NamedLink {
 		{Name: "ConfigMigration", URL: ConfigMigration},
 		{Name: "AnonymousUsageStats", URL: AnonymousUsageStats},
 		{Name: "CloudAPI", URL: CloudAPI},
+		{Name: "PrivateDataSourceConnect", URL: PrivateDataSourceConnect},
 	}
 }
 
