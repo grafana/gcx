@@ -41,7 +41,7 @@ func (o *getOpts) setup(flags *pflag.FlagSet) {
 
 func (o *getOpts) Validate() error {
 	if strings.TrimSpace(o.url) == "" {
-		return &gcxerrors.UsageError{Message: "url is required"}
+		return &gcxerrors.UsageError{Message: "url or query is required"}
 	}
 	if o.offset < 0 {
 		return &gcxerrors.UsageError{Message: fmt.Sprintf("--offset must be non-negative, got %d", o.offset)}
