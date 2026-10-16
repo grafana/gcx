@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"reflect"
 	"strconv"
-	"strings"
 	"sync"
 	"unicode"
 	"unicode/utf8"
@@ -285,7 +284,6 @@ func prepareString(s string, quote bool) string {
 	switch {
 	case quote && needsQuoting(s):
 		s = strconv.Quote(s)
-		s = strings.ReplaceAll(s, `\x1b`, string(ansiEsc))
 		return s
 	default:
 		return s
