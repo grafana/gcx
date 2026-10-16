@@ -7,6 +7,7 @@ import (
 	"html/template"
 	"io/fs"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -89,6 +90,45 @@ func makeOriginChecker(listenAddr string) func(r *http.Request) bool {
 	}
 }
 
+func checkRequestOrigin(listenAddr string) func(http.Handler) http.Handler {
+	listenAddr = strings.Trim(listenAddr, "[]")
+	listenIP := net.ParseIP(listenAddr)
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			host, _, err := net.SplitHostPort(r.Host)
+			if err != nil {
+				host = strings.Trim(r.Host, "[]")
+			}
+			ip := net.ParseIP(host)
+			allowed := strings.EqualFold(host, "localhost") || (ip != nil && ip.IsLoopback())
+			switch {
+			case listenAddr == "" || (listenIP != nil && listenIP.IsUnspecified()):
+				allowed = allowed || ip != nil
+			case listenIP != nil:
+				allowed = allowed || (ip != nil && listenIP.Equal(ip))
+			default:
+				allowed = allowed || strings.EqualFold(host, listenAddr)
+			}
+			if !allowed {
+				http.Error(w, "untrusted request host", http.StatusForbidden)
+				return
+			}
+			if origin := r.Header.Get("Origin"); origin != "" {
+				scheme := "http"
+				if r.TLS != nil {
+					scheme = "https"
+				}
+				u, err := url.Parse(origin)
+				if err != nil || u.User != nil || u.Scheme != scheme || !strings.EqualFold(u.Host, r.Host) || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+					http.Error(w, "cross-origin request blocked", http.StatusForbidden)
+					return
+				}
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
 func (s *Server) Start(ctx context.Context) error {
 	assetsFS, err := fs.Sub(embedFS, "embed/assets")
 	if err != nil {
@@ -146,6 +186,7 @@ func (s *Server) Start(ctx context.Context) error {
 	}
 
 	r := chi.NewRouter()
+	r.Use(checkRequestOrigin(s.config.ListenAddr))
 
 	// Log HTTP requests/responses at debug level
 	r.Use(middleware.RequestLogger(&middleware.DefaultLogFormatter{
@@ -155,8 +196,7 @@ func (s *Server) Start(ctx context.Context) error {
 	// Inject the logger in HTTP requests context
 	r.Use(func(h http.Handler) http.Handler {
 		fn := func(w http.ResponseWriter, r *http.Request) {
-			//nolint:contextcheck
-			r = r.WithContext(logging.Context(r.Context(), logging.FromContext(ctx)))
+			r = r.WithContext(logging.Context(r.Context(), logging.FromContext(ctx))) //nolint:contextcheck // Keep request cancellation while using the server logger.
 			h.ServeHTTP(w, r)
 		}
 
