@@ -2322,7 +2322,7 @@ metadata:
   annotations:
     k6.io/test-name: %q
 data:
-  test.js: |
+  test.js: |2
 %s---
 apiVersion: k6.io/v1alpha1
 kind: TestRun
