@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -112,6 +113,13 @@ func (t *RefreshTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 	// Provider requests may carry their own BasicAuth credentials.
 	if req.Header.Get("Authorization") != "" {
 		return t.base().RoundTrip(req)
+	}
+
+	if t.ProxyEndpoint != "" {
+		endpoint, err := url.Parse(t.ProxyEndpoint)
+		if err != nil || !strings.EqualFold(req.URL.Scheme, endpoint.Scheme) || !strings.EqualFold(req.URL.Host, endpoint.Host) {
+			return nil, errors.New("oauth request destination differs from configured proxy endpoint")
+		}
 	}
 
 	if err := t.maybeRefresh(req); err != nil {
