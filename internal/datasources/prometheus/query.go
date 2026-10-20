@@ -38,8 +38,7 @@ CSV preserves original cell values. Spreadsheet apps may interpret values as
 formulas; import untrusted CSV columns as text.
 
 For range queries, --step must be at least 1ms and is sent in whole milliseconds.
-An explicit step sets the point budget to ceil(range / step), up to 100000.
-Larger budgets are rejected; increase --step or shorten the time range.
+An explicit step sets the point budget to ceil(range / step).
 The datasource may still impose a coarser interval. JSON output reports observed
 timestamp spacing in resolution; gaps in data can also increase that spacing.
 
