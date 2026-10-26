@@ -336,3 +336,8 @@ func (f *FakeWriteLoader) SaveDatasourceUID(_ context.Context, kind, uid string)
 }
 
 func NewKPICommand(loader KPILoader) *cobra.Command { return newKPICommand(loader) }
+
+// NewDashboardsCommand exposes the dashboards command group for tests.
+func NewDashboardsCommand(loader RESTConfigLoader) *cobra.Command {
+	return newDashboardsCommand(loader)
+}
