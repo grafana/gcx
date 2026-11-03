@@ -56,6 +56,7 @@ The same failure uses this machine envelope (optional diagnostic fields are omit
 | `exitCode` | integer | yes | Agrees with the process status. |
 | `details` | string | no | Context, including the parent error when no explicit details exist. |
 | `suggestions` | string array | no | Actionable recovery steps. |
+| `corrections` | object array | no | Ranked safe invocations for command or flag typos. Each has `command` and an optional `hint`. |
 | `docsLink` | string | no | Relevant documentation. |
 
 The point of failure determines which flags the process reporter can use:
@@ -66,6 +67,18 @@ The point of failure determines which flags the process reporter can use:
 - **Single-document guarantee**: serialize a finite document before writing stdout; if writing stdout fails, fall back to stderr. A command that already emitted its complete result (including errors) returns `gcxerrors.EmittedError` so the reporter never appends a second document.
 
 Before a stream opens or file production begins, a command fails through ordinary error routing. Once a stream opens, report its outcome in the terminal event; once an artifact command reports produced files, include partial failures in its receipt. See [output protocols](output.md#declare-the-output-protocol), the [routing predicate](../../internal/output/errors.go), the [error serializers](../../internal/gcxerrors/json.go), and the [process reporter](../../cmd/gcx/main.go).
+
+### Offer safe correction invocations
+
+Corrections preserve the original context, flags, and arguments. Credential
+flag values use `<redacted>`. The caller must replace those values before
+running a correction. Quoting follows the current platform; quoted Windows
+corrections use PowerShell.
+
+Omit complete corrections for config commands because positional values can
+contain credentials. Root flag failures also omit them because the target
+command can be unresolved. Human diagnostics carry the equivalent recovery
+text in `suggestions`.
 
 ## Represent partial results and mutation summaries
 
