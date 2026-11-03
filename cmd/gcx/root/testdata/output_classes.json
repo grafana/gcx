@@ -409,6 +409,7 @@
  "gcx ext list": "finite",
  "gcx ext uninstall": "finite",
  "gcx ext update": "finite",
+ "gcx feedback send": "finite",
  "gcx fleet collectors create": "finite",
  "gcx fleet collectors delete": "finite",
  "gcx fleet collectors get": "finite",
