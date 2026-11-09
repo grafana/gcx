@@ -82,15 +82,17 @@ Credentials belong to a specific destination — never reuse a Grafana credentia
 
 | Destination | Credential and route | Lifecycle |
 | --- | --- | --- |
-| Grafana resource/query APIs | Selected OAuth, service-account token, Basic, or mTLS | OAuth refreshes; others rotate externally |
+| Grafana resource/query APIs | Selected OAuth, OIDC ID token, service-account token, Basic, or mTLS | OAuth and OIDC refresh; others rotate externally |
 | Assistant proxy (Grafana OAuth) | Grafana OAuth bearer via `/api/cli/v1/proxy` | Refresh and persistence are coupled |
 | Cloud API and supported product clients | Named Cloud CAP or direct Cloud OAuth | CAP rotates manually; Cloud OAuth re-logs in on expiry |
 | Direct product API | Provider-selected credential for its bound endpoint | Use `LoadDirectProviderSnapshot` |
 
 [`Context.EffectiveGrafanaAuthMethod`](../../internal/config/grafana_auth.go) and `EffectiveGrafanaTLS` are the single authoritative selectors. Reuse `ToRESTConfig` where possible; bespoke clients must call both selectors instead of inspecting config fields directly.
 
-- Explicit `auth-method` selects one of `oauth`, `token`, `basic`, or `mtls` (with nonblank runtime `GRAFANA_TOKEN` overriding to token mode for that invocation). Legacy entries infer OAuth → token → Basic → mTLS/anonymous, honoring credential rejection evidence.
+- Explicit `auth-method` selects one of `oauth`, `oidc`, `token`, `basic`, or `mtls` (with nonblank runtime `GRAFANA_TOKEN` overriding to token mode for that invocation). Legacy entries infer OAuth → token → Basic → mTLS/anonymous, honoring credential rejection evidence.
 - OAuth wraps transport with [`RefreshTransport`](../../internal/auth/transport.go) (leaving `rest.Config.BearerToken` empty) and respects an already-set `Authorization` header. Login orchestration (`internal/login/`), PKCE/callback handling (`internal/auth/`), and guarded persistence (`internal/config/login_mutation.go`) keep prompts in the CLI and never echo redirect URLs or codes in errors. See the [login reference](../sources/login.md) for user troubleshooting.
+
+- OIDC (self-managed Grafana with `[auth.jwt]`) reuses `RefreshTransport` with a `Refresh` hook calling the identity provider's token endpoint ([`auth.OIDCRefresh`](../../internal/auth/oidc.go)); the ID token goes directly to Grafana, so `IsOAuthProxy` is false. It needs its issuer, client ID, and an ID or refresh token.
 
 ## Request transport on host and WebAssembly
 

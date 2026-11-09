@@ -32,7 +32,7 @@ Find what you want to do in the table, then follow the link to the matching sect
 | Log in to Grafana Cloud without a stack URL | [Log in without a stack URL](#log-in-without-a-stack-url) |
 | Set up Grafana Cloud interactively | [Grafana Cloud (interactive OAuth)](#grafana-cloud-interactive-oauth) |
 | Run `gcx` over SSH, with the browser on another computer | [Remote host or SSH session](#remote-host-or-ssh-session) |
-| Set up self-managed Grafana | [Service account token](#service-account-token) or [Basic authentication](#basic-authentication) |
+| Set up self-managed Grafana | [Service account token](#service-account-token), [Basic authentication](#basic-authentication), or [OIDC identity provider](#oidc-identity-provider) |
 | Set up CI, an agent, or any non-interactive environment | [Environment variables for CI and agents](#environment-variables-for-ci-and-agents) |
 | Add Grafana Cloud product API access to an existing context | [Grafana Cloud product APIs](#grafana-cloud-product-apis) |
 | Re-authenticate or switch between contexts | [Re-authenticate and switch contexts](#re-authenticate-and-switch-contexts) |
@@ -404,6 +404,68 @@ Use `--org-id N` to select another organization. This doesn't grant membership
 or server administrator permissions. The separate
 [org-selection issue](https://github.com/grafana/gcx/issues/1340) tracks clients
 that don't consistently honor the configured organization.
+
+## OIDC identity provider
+
+For a self-managed Grafana whose users sign in with an OIDC identity provider
+(Entra ID, Keycloak, Okta, …), `gcx` can log in with the same provider in the
+browser and authenticate to Grafana with the provider's ID token:
+
+```bash
+gcx login onprem --server https://grafana.example.com --web
+```
+
+`--web` picks the browser login that fits the server: Grafana Cloud stacks use
+the [Grafana Cloud OAuth login](#grafana-cloud-interactive-oauth), every other
+Grafana uses its SSO provider as described here.
+
+Interactive `gcx login` offers this as "Web login (browser)" when Grafana
+offers an SSO login `gcx` can use (`azuread`, `okta`, or `generic_oauth` for
+providers such as Keycloak), read from Grafana's unauthenticated `/bootdata`
+endpoint. When Grafana offers several, each entry carries the name of
+Grafana's login button.
+
+### Find the issuer and client ID
+
+Finding the provider's issuer and client ID is best effort. Grafana doesn't
+publish them, so `gcx` reads the unauthenticated redirect of the chosen SSO
+login (`/login/<provider>`). The redirect names the provider's authorize
+endpoint, the client ID, and the scopes. `gcx` accepts as issuer only a URL
+whose OIDC discovery document names that same authorize endpoint. When this
+fails, or to skip it, pass the provider explicitly:
+
+```bash
+gcx login onprem --server https://grafana.example.com \
+  --oidc-issuer https://login.microsoftonline.com/<tenant-id>/v2.0 \
+  --oidc-client-id <client-id>
+```
+
+### How the OIDC login works
+
+`gcx` runs the authorization code flow with PKCE. It requests the scopes of
+Grafana's own login (or `openid profile email` with explicit values), always
+adding `openid` and `offline_access`. It stores the ID token and refresh token
+like OAuth credentials with `auth-method: oidc`, sends the ID token as
+`Authorization: Bearer` directly to the Grafana server, and refreshes it at the
+provider's token endpoint with the same scopes. `gcx login onprem` repeats the
+login with the stored issuer, client ID, and scopes. `--oauth-callback-port`
+and `--oauth-manual` work as for Grafana Cloud OAuth.
+
+### Configure the identity provider and Grafana
+
+- **Identity provider:** the client must allow public-client logins with the
+  redirect URI `http://localhost/callback`; `gcx` adds the port, which Entra ID
+  ignores for localhost. For Entra ID, this can be the app registration
+  Grafana already uses for SSO.
+- **Grafana:** enable `[auth.jwt]` with the provider's JWKS URL, and pin
+  `expect_claims` to the issuer and the client ID as audience. Map users and
+  roles from the token as the browser SSO login does, for example
+  `username_claim`/`email_claim` and `role_attribute_path`.
+
+When Grafana answers the ID token with 401, `gcx login` stops with
+"Authentication failed" and saves nothing; the fix is the `[auth.jwt]` setup.
+Errors from the identity provider, such as an unregistered redirect URI, are
+shown with the provider's description.
 
 ## Grafana Cloud product APIs
 
