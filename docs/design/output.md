@@ -87,6 +87,8 @@ output.Error(cmd.ErrOrStderr(), "Failed %d resources", count)
 output.Info(cmd.ErrOrStderr(), "Using context %q", ctx)
 ```
 
+The helpers prefix with `✔ ⚠ ✘ ℹ`, or `[ok] [!] [x] [i]` when the locale charset is not UTF-8 (the first non-empty of `LC_ALL`, `LC_CTYPE` and `LANG` decides; none set means UTF-8). Code that prints a status symbol outside these helpers uses `output.SuccessSymbol()` and its siblings instead of a hardcoded glyph.
+
 Use `EmitHint` for advisory hints (human `hint: ...`, agent JSONL `{"class":"hint","summary":...,"command":...}`). Hints may appear on success and are independent of verbosity. See [`format.go`](../../internal/output/format.go) and [`messages.go`](../../internal/output/messages.go).
 
 Agent field-selection hints apply only to JSON-like output without `--json`,
