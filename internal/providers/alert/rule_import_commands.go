@@ -7,12 +7,12 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/grafana/gcx/internal/datasources/query"
 	"github.com/grafana/gcx/internal/gcxerrors"
 	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/grafana/gcx/internal/providers"
+	"github.com/prometheus/common/model"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 )
@@ -52,6 +52,7 @@ type ruleImportsUpsertOpts struct {
 	PauseAlertRules      bool
 	PauseRecordingRules  bool
 	ExtraLabels          []string
+	Notifications        ruleImportNotifications
 	NotificationSettings string
 	ExecErrState         string
 	VersionMessage       string
@@ -71,13 +72,29 @@ func (o *ruleImportsUpsertOpts) setup(flags *pflag.FlagSet) {
 	flags.BoolVar(&o.PauseAlertRules, "pause-alert-rules", false, "Create imported alert rules paused")
 	flags.BoolVar(&o.PauseRecordingRules, "pause-recording-rules", false, "Create imported recording rules paused")
 	flags.StringArrayVar(&o.ExtraLabels, "extra-label", nil, "Extra label in k=v form (repeatable)")
-	flags.StringVar(&o.NotificationSettings, "notification-settings", "", "JSON notification settings for imported alert rules")
+	o.Notifications.setup(flags)
 	flags.StringVar(&o.ExecErrState, "exec-err-state", "", "Execution error state: OK, Alerting, Error, or KeepLast")
-	flags.StringVar(&o.VersionMessage, "version-message", "", "Rule version message (at most 500 characters)")
+	flags.StringVar(&o.VersionMessage, "version-message", "", "Rule version message (at most 500 bytes after trimming)")
 	flags.BoolVar(&o.DryRun, "dry-run", false, "Parse and validate on the client without sending rules to Grafana")
 }
 
-func (o *ruleImportsUpsertOpts) Validate(cmd *cobra.Command, namespace string) error {
+func (o *ruleImportsUpsertOpts) Validate(cmd *cobra.Command, args []string) error {
+	if err := validateRuleImportSelectors(cmd, args, o.FolderUID); err != nil {
+		return err
+	}
+	for _, flag := range []struct{ name, value string }{
+		{"from-datasource", o.FromDatasource}, {"datasource", o.Datasource},
+		{"target-datasource", o.TargetDatasource}, {"group", o.Group},
+	} {
+		if cmd.Flags().Changed(flag.name) {
+			if err := validateRuleImportName("--"+flag.name, flag.value); err != nil {
+				return gcxerrors.NewCommandUsageError(cmd, err.Error(), nil)
+			}
+			if flag.name != "group" && !validRuleImportHeader(flag.value) {
+				return gcxerrors.NewCommandUsageError(cmd, "--"+flag.name+" contains an invalid header character", nil)
+			}
+		}
+	}
 	fileSet := cmd.Flags().Changed("filename")
 	fromDatasourceSet := cmd.Flags().Changed("from-datasource")
 	switch {
@@ -87,42 +104,91 @@ func (o *ruleImportsUpsertOpts) Validate(cmd *cobra.Command, namespace string) e
 		return gcxerrors.NewCommandUsageError(cmd, "--filename / -f or --from-datasource is required", nil)
 	case fileSet && o.File == "":
 		return gcxerrors.NewCommandUsageError(cmd, "--filename / -f must not be empty", nil)
-	case fromDatasourceSet && o.FromDatasource == "":
-		return gcxerrors.NewCommandUsageError(cmd, "--from-datasource UID must not be empty", nil)
 	case o.Group != "" && !fromDatasourceSet:
 		return gcxerrors.NewCommandUsageError(cmd, "--group requires --from-datasource", nil)
-	case o.Group != "" && namespace == "":
+	case o.Group != "" && len(args) == 0:
 		return gcxerrors.NewCommandUsageError(cmd, "--group requires NAMESPACE", nil)
 	}
 	if err := validateExtraLabels(o.ExtraLabels); err != nil {
 		return gcxerrors.NewCommandUsageError(cmd, err.Error(), err)
 	}
-	if o.NotificationSettings != "" && !json.Valid([]byte(o.NotificationSettings)) {
-		return gcxerrors.NewCommandUsageError(cmd, "--notification-settings must be valid JSON", nil)
-	}
+	o.ExecErrState = strings.TrimSpace(o.ExecErrState)
+	o.VersionMessage = strings.TrimSpace(o.VersionMessage)
 	if o.ExecErrState != "" {
 		valid := map[string]bool{"OK": true, "Alerting": true, "Error": true, "KeepLast": true}
 		if !valid[o.ExecErrState] {
 			return gcxerrors.NewCommandUsageError(cmd, "--exec-err-state must be one of: OK, Alerting, Error, KeepLast", nil)
 		}
 	}
-	if utf8.RuneCountInString(o.VersionMessage) > 500 {
-		return gcxerrors.NewCommandUsageError(cmd, "--version-message must be at most 500 characters", nil)
+	if len(o.VersionMessage) > 500 {
+		return gcxerrors.NewCommandUsageError(cmd, "--version-message must be at most 500 bytes after trimming", nil)
+	}
+	if !validRuleImportHeader(o.VersionMessage) {
+		return gcxerrors.NewCommandUsageError(cmd, "--version-message contains an invalid header character", nil)
+	}
+	if err := o.Notifications.validate(cmd.Flags()); err != nil {
+		return gcxerrors.NewCommandUsageError(cmd, err.Error(), nil)
+	}
+	if o.Notifications.configured() {
+		data, err := json.Marshal(o.Notifications.settings)
+		if err != nil {
+			return err
+		}
+		o.NotificationSettings = string(data)
 	}
 	return o.IO.Validate()
 }
 
+func validateRuleImportSelectors(cmd *cobra.Command, args []string, folderUID string) error {
+	for i, arg := range args {
+		if err := validateRuleImportName([2]string{"NAMESPACE", "GROUP"}[i], arg); err != nil {
+			return gcxerrors.NewCommandUsageError(cmd, err.Error(), nil)
+		}
+	}
+	if cmd.Flags().Changed("folder-uid") {
+		if err := validateRuleImportName("--folder-uid", folderUID); err != nil {
+			return gcxerrors.NewCommandUsageError(cmd, err.Error(), nil)
+		}
+		if !validRuleImportHeader(folderUID) {
+			return gcxerrors.NewCommandUsageError(cmd, "--folder-uid contains an invalid header character", nil)
+		}
+	}
+	return nil
+}
+
+func validateRuleImportName(field, value string) error {
+	switch {
+	case value == "":
+		return fmt.Errorf("%s must not be empty", field)
+	case strings.TrimSpace(value) != value:
+		return fmt.Errorf("%s must not have leading or trailing whitespace", field)
+	}
+	return nil
+}
+
+func validRuleImportHeader(value string) bool {
+	return strings.IndexFunc(value, func(r rune) bool {
+		return r < ' ' && r != '\t' || r == '\x7f'
+	}) < 0
+}
+
 func validateExtraLabels(labels []string) error {
-	for _, label := range labels {
-		if strings.Count(label, "=") != 1 {
-			return fmt.Errorf("--extra-label %q must have the form k=v and cannot contain another '='", label)
+	// Match Grafana's parseKeyValuePairs, except each flag carries one pair.
+	for i, label := range labels {
+		if strings.Contains(label, ",") {
+			return errors.New("--extra-label cannot contain ','")
 		}
-		key, value, _ := strings.Cut(label, "=")
-		if key == "" {
-			return fmt.Errorf("--extra-label %q has an empty key", label)
+		key, value, ok := strings.Cut(strings.TrimSpace(label), "=")
+		if !ok {
+			return errors.New("--extra-label must have the form k=v")
 		}
-		if strings.ContainsAny(key, ",") || strings.ContainsAny(value, ",") {
-			return fmt.Errorf("--extra-label %q cannot contain ','", label)
+		key, value = strings.TrimSpace(key), strings.TrimSpace(value)
+		if key == "" || value == "" {
+			return errors.New("--extra-label must not have an empty key or value")
+		}
+		labels[i] = key + "=" + value
+		if !validRuleImportHeader(labels[i]) {
+			return errors.New("--extra-label contains an invalid header character")
 		}
 	}
 	return nil
@@ -143,7 +209,7 @@ func (o *ruleImportsUpsertOpts) requestOptions() RuleImportOptions {
 }
 
 func (o *ruleImportsUpsertOpts) fileNamespaces(cmd *cobra.Command, namespace string) (map[string][]RulerRuleGroup, error) {
-	var input RulerUpsertInput
+	var input ruleImportInput
 	if err := providers.ReadFileOrStdin(o.File, cmd.InOrStdin(), &input); err != nil {
 		return nil, err
 	}
@@ -161,11 +227,7 @@ func (o *ruleImportsUpsertOpts) fileNamespaces(cmd *cobra.Command, namespace str
 		return nil, gcxerrors.NewCommandUsageError(cmd,
 			"NAMESPACE is required for a groups file or bare rule group", nil)
 	}
-	groups, err := input.RuleGroups()
-	if err != nil {
-		return nil, err
-	}
-	return map[string][]RulerRuleGroup{namespace: groups}, nil
+	return map[string][]RulerRuleGroup{namespace: input.Groups}, nil
 }
 
 func (o *ruleImportsUpsertOpts) datasourceNamespaces(
@@ -193,34 +255,19 @@ func (o *ruleImportsUpsertOpts) datasourceNamespaces(
 	return namespaces, dsType, err
 }
 
-func (o *ruleImportsUpsertOpts) fileValidation(
-	cmd *cobra.Command,
-	loader GrafanaConfigLoader,
-) (bool, *RuleImportClient, error) {
-	if o.Datasource == "" {
-		return false, nil, nil
-	}
-	cfg, err := loader.LoadGrafanaConfig(cmd.Context())
-	if err != nil {
-		return false, nil, err
-	}
-	dsType, err := query.GetDatasourceType(cmd.Context(), cfg, o.Datasource)
-	if err != nil {
-		return false, nil, err
-	}
-	promQL := query.NormalizeKind(dsType) == "prometheus"
-	if o.DryRun {
-		return promQL, nil, nil
-	}
-	client, err := NewRuleImportClient(cfg)
-	return promQL, client, err
-}
-
 func validateRuleImportGroups(namespaces map[string][]RulerRuleGroup, promQL bool) error {
 	groupCount := 0
 	for namespace, groups := range namespaces {
+		if namespace == "" {
+			return errors.New("rule import namespace must not be empty")
+		}
 		for _, group := range groups {
 			groupCount++
+			if group.QueryOffset != "" {
+				if _, err := model.ParseDuration(group.QueryOffset); err != nil {
+					return fmt.Errorf("namespace %q, rule group %q: invalid query_offset %q: %w", namespace, group.Name, group.QueryOffset, err)
+				}
+			}
 			if err := group.Validate(promQL); err != nil {
 				return fmt.Errorf("namespace %q: %w", namespace, err)
 			}
@@ -248,6 +295,11 @@ NAMESPACE. A namespace map can import all namespaces or only NAMESPACE.
 --from-datasource reads datasource-managed rules through "gcx alert ruler".
 NAMESPACE limits the selection, and --group selects one group in that
 namespace. By default, --datasource uses the --from-datasource UID.
+gcx forwards query_offset, limit and group labels when present.
+
+Use --contact-point to send notifications directly to a contact point, or
+--routing-tree to select a named routing tree. Grouping and time overrides
+require --contact-point. gcx checks these references even during a dry run.
 
 Each namespace is one atomic server request. Different namespaces are
 attempted independently. --dry-run is client-side only and sends no import
@@ -264,6 +316,12 @@ request.`,
   # Import below a parent folder and pause new rules
   gcx alert rule-imports upsert production -f rules.yaml --folder-uid imports --pause-alert-rules --pause-recording-rules
 
+  # Send notifications to a contact point with an override
+  gcx alert rule-imports upsert production -f rules.yaml --contact-point 'On call' --group-wait 30s
+
+  # Send notifications through a named routing tree
+  gcx alert rule-imports upsert production -f rules.yaml --routing-tree platform
+
   # Validate locally without conversion or writes
   gcx alert rule-imports upsert production -f rules.yaml --datasource prometheus --dry-run`,
 		Args:        cobra.MaximumNArgs(1),
@@ -273,7 +331,7 @@ request.`,
 			if len(args) == 1 {
 				namespace = args[0]
 			}
-			if err := opts.Validate(cmd, namespace); err != nil {
+			if err := opts.Validate(cmd, args); err != nil {
 				return err
 			}
 
@@ -292,15 +350,25 @@ request.`,
 				return err
 			}
 
-			promQL := query.NormalizeKind(dsType) == "prometheus"
-			var ruleImportClient *RuleImportClient
-			if opts.FromDatasource == "" {
-				promQL, ruleImportClient, err = opts.fileValidation(cmd, loader)
+			if err := validateRuleImportGroups(namespaces, false); err != nil {
+				return err
+			}
+			if opts.Datasource != "" && opts.Datasource != opts.FromDatasource {
+				cfg, err := loader.LoadGrafanaConfig(cmd.Context())
+				if err != nil {
+					return err
+				}
+				dsType, err = query.GetDatasourceType(cmd.Context(), cfg, opts.Datasource)
 				if err != nil {
 					return err
 				}
 			}
-			if err := validateRuleImportGroups(namespaces, promQL); err != nil {
+			if query.NormalizeKind(dsType) == "prometheus" {
+				if err := validateRuleImportGroups(namespaces, true); err != nil {
+					return err
+				}
+			}
+			if err := opts.Notifications.checkReferences(cmd.Context(), loader); err != nil {
 				return err
 			}
 
@@ -322,20 +390,20 @@ request.`,
 				return opts.IO.Encode(cmd.OutOrStdout(), result)
 			}
 
-			client := ruleImportClient
-			if client == nil {
-				cfg, err := loader.LoadGrafanaConfig(cmd.Context())
-				if err != nil {
-					return err
-				}
-				client, err = NewRuleImportClient(cfg)
-				if err != nil {
-					return err
-				}
+			cfg, err := loader.LoadGrafanaConfig(cmd.Context())
+			if err != nil {
+				return err
 			}
+			client, err := NewClient(cfg)
+			if err != nil {
+				return err
+			}
+			var failures []error
+			requestOpts := opts.requestOptions()
 			for _, name := range names {
 				groups := namespaces[name]
-				if err := client.UpsertNamespace(cmd.Context(), name, groups, opts.requestOptions()); err != nil {
+				if err := client.ImportRuleNamespace(cmd.Context(), name, groups, requestOpts); err != nil {
+					failures = append(failures, err)
 					result.Summary.Failed++
 					result.Failures = append(result.Failures, cmdio.MutationFailure{
 						Target: cmdio.MutationTarget{Kind: ruleImportKind, Name: name},
@@ -350,7 +418,10 @@ request.`,
 			if result.Summary.Failed > 0 {
 				failErr := fmt.Errorf("%d of %d namespace(s) failed to import", result.Summary.Failed, len(names))
 				if result.Summary.Succeeded == 0 {
-					return failErr
+					if len(failures) == 1 {
+						return failures[0]
+					}
+					return errors.Join(failures...)
 				}
 				if err := opts.IO.Encode(cmd.OutOrStdout(), result); err != nil {
 					return err
@@ -422,6 +493,9 @@ upsert accepts. A request for one group outputs that group directly.`,
 		Args:        cobra.MaximumNArgs(2),
 		Annotations: experimentalAnnotations(),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := validateRuleImportSelectors(cmd, args, opts.FolderUID); err != nil {
+				return err
+			}
 			if err := opts.IO.Validate(); err != nil {
 				return err
 			}
@@ -436,11 +510,11 @@ upsert accepts. A request for one group outputs that group directly.`,
 			if err != nil {
 				return err
 			}
-			client, err := NewRuleImportClient(cfg)
+			client, err := NewClient(cfg)
 			if err != nil {
 				return err
 			}
-			value, err := client.Get(cmd.Context(), namespace, group, opts.FolderUID)
+			value, err := client.GetImportedRules(cmd.Context(), namespace, group, opts.FolderUID)
 			if err != nil {
 				return err
 			}
@@ -524,6 +598,9 @@ confirmation. Use --force to skip the prompt; agent mode requires it.`,
 		Args:        cobra.RangeArgs(1, 2),
 		Annotations: experimentalAnnotations(),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := validateRuleImportSelectors(cmd, args, opts.FolderUID); err != nil {
+				return err
+			}
 			if err := opts.IO.Validate(); err != nil {
 				return err
 			}
@@ -550,11 +627,11 @@ confirmation. Use --force to skip the prompt; agent mode requires it.`,
 			if err != nil {
 				return err
 			}
-			client, err := NewRuleImportClient(cfg)
+			client, err := NewClient(cfg)
 			if err != nil {
 				return err
 			}
-			if err := client.Delete(cmd.Context(), namespace, group, opts.FolderUID); err != nil {
+			if err := client.DeleteImportedRules(cmd.Context(), namespace, group, opts.FolderUID); err != nil {
 				return err
 			}
 			result := cmdio.NewSingleMutation("deleted", cmdio.MutationTarget{

@@ -8,9 +8,7 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/grafana/gcx/internal/config"
 	"github.com/grafana/gcx/internal/gcxerrors"
-	"k8s.io/client-go/rest"
 )
 
 const ruleImportPath = "/api/convert/prometheus/config/v1/rules"
@@ -67,22 +65,6 @@ func (o RuleImportOptions) headers() http.Header {
 	return headers
 }
 
-// RuleImportClient manages Prometheus-compatible rule groups that Grafana has
-// converted into Grafana-managed alert rules.
-type RuleImportClient struct {
-	httpClient *http.Client
-	host       string
-}
-
-// NewRuleImportClient creates a client for Grafana's rule conversion API.
-func NewRuleImportClient(cfg config.NamespacedRESTConfig) (*RuleImportClient, error) {
-	httpClient, err := rest.HTTPClientFor(&cfg.Config)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create HTTP client: %w", err)
-	}
-	return &RuleImportClient{httpClient: httpClient, host: cfg.Host}, nil
-}
-
 func ruleImportRequestPath(segments ...string) string {
 	var path strings.Builder
 	path.WriteString(ruleImportPath)
@@ -93,18 +75,17 @@ func ruleImportRequestPath(segments ...string) string {
 	return path.String()
 }
 
-// UpsertNamespace converts all groups in one namespace atomically.
-func (c *RuleImportClient) UpsertNamespace(ctx context.Context, namespace string, groups []RulerRuleGroup, opts RuleImportOptions) error {
+// ImportRuleNamespace converts all groups in one namespace atomically.
+func (c *Client) ImportRuleNamespace(ctx context.Context, namespace string, groups []RulerRuleGroup, opts RuleImportOptions) error {
 	body := map[string][]RulerRuleGroup{namespace: groups}
-	path := ruleImportRequestPath()
-	err := doBody(ctx, c.httpClient, http.MethodPost, c.host+path, path,
+	err := doBody(ctx, c.httpClient, http.MethodPost, c.host+ruleImportPath, ruleImportPath,
 		jsonBodyCodec(), ErrRuleImportNotFound, body, nil, opts.headers())
-	return ruleImportError(err, opts.FolderUID)
+	return ruleImportError(err)
 }
 
-// Get returns imported rule groups. With namespace and group empty it returns
-// all namespaces; with group set it returns a single group.
-func (c *RuleImportClient) Get(ctx context.Context, namespace, group, folderUID string) (any, error) {
+// GetImportedRules returns imported rule groups. With namespace and group empty
+// it returns all namespaces; with group set it returns a single group.
+func (c *Client) GetImportedRules(ctx context.Context, namespace, group, folderUID string) (any, error) {
 	segments := make([]string, 0, 2)
 	if namespace != "" {
 		segments = append(segments, namespace)
@@ -113,7 +94,7 @@ func (c *RuleImportClient) Get(ctx context.Context, namespace, group, folderUID 
 		segments = append(segments, group)
 	}
 	path := ruleImportRequestPath(segments...)
-	headers := http.Header{"Accept": {"application/json"}}
+	headers := make(http.Header)
 	if folderUID != "" {
 		headers.Set(ruleImportFolderUIDHeader, folderUID)
 	}
@@ -121,20 +102,20 @@ func (c *RuleImportClient) Get(ctx context.Context, namespace, group, folderUID 
 		var out RulerRuleGroup
 		if err := doBody(ctx, c.httpClient, http.MethodGet, c.host+path, path,
 			jsonBodyCodec(), ErrRuleImportNotFound, nil, &out, headers); err != nil {
-			return nil, ruleImportError(err, folderUID)
+			return nil, ruleImportError(err)
 		}
 		return &out, nil
 	}
 	out := map[string][]RulerRuleGroup{}
 	if err := doBody(ctx, c.httpClient, http.MethodGet, c.host+path, path,
 		jsonBodyCodec(), ErrRuleImportNotFound, nil, &out, headers); err != nil {
-		return nil, ruleImportError(err, folderUID)
+		return nil, ruleImportError(err)
 	}
 	return out, nil
 }
 
-// Delete removes one imported namespace or one imported rule group.
-func (c *RuleImportClient) Delete(ctx context.Context, namespace, group, folderUID string) error {
+// DeleteImportedRules removes one imported namespace or one imported rule group.
+func (c *Client) DeleteImportedRules(ctx context.Context, namespace, group, folderUID string) error {
 	segments := []string{namespace}
 	if group != "" {
 		segments = append(segments, group)
@@ -146,10 +127,10 @@ func (c *RuleImportClient) Delete(ctx context.Context, namespace, group, folderU
 	}
 	err := doBody(ctx, c.httpClient, http.MethodDelete, c.host+path, path,
 		jsonBodyCodec(), ErrRuleImportNotFound, nil, nil, headers)
-	return ruleImportError(err, folderUID)
+	return ruleImportError(err)
 }
 
-func ruleImportError(err error, folderUID string) error {
+func ruleImportError(err error) error {
 	if errors.Is(err, ErrRuleImportNotFound) {
 		return fmt.Errorf("namespace or group not found: %w", err)
 	}
@@ -158,13 +139,9 @@ func ruleImportError(err error, folderUID string) error {
 		!strings.Contains(strings.ToLower(statusErr.ServerMessage), "external ruler sync is configured") {
 		return err
 	}
-	details := "External ruler sync manages this folder. Use another --folder-uid or disable ruler sync."
-	if folderUID != "" {
-		details = fmt.Sprintf("External ruler sync manages folder %q. Use another --folder-uid or disable ruler sync.", folderUID)
-	}
 	return &gcxerrors.DetailedError{
 		Summary: gcxerrors.SummaryResourceConflict,
-		Details: details,
+		Details: statusErr.ServerMessage + ". Use another --folder-uid or disable ruler sync.",
 		Parent:  err,
 	}
 }

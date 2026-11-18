@@ -96,6 +96,9 @@ func NewAlertmanagerImportsCommandsForTest(loader GrafanaConfigLoader) *cobra.Co
 	return alertmanagerImportsCommands(loader)
 }
 
+// RuleImportInput exposes the import-only decoder to tests.
+type RuleImportInput = ruleImportInput
+
 // NewRuleImportsCommandsForTest wraps ruleImportsCommands.
 func NewRuleImportsCommandsForTest(loader GrafanaConfigLoader) *cobra.Command {
 	return ruleImportsCommands(loader)

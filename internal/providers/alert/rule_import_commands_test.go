@@ -4,18 +4,16 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 
-	"github.com/grafana/gcx/internal/config"
+	"github.com/grafana/gcx/cmd/gcx/fail"
 	"github.com/grafana/gcx/internal/gcxerrors"
 	"github.com/grafana/gcx/internal/providers"
 	"github.com/grafana/gcx/internal/providers/alert"
 	"github.com/grafana/gcx/internal/testutils"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"k8s.io/client-go/rest"
 	"sigs.k8s.io/yaml"
 )
 
@@ -43,12 +41,21 @@ func TestRuleImportInput_DecodesAcceptedShapes(t *testing.T) {
 		{name: "groups file", input: "groups:\n  - " + strings.ReplaceAll(validRuleGroup, "\n", "\n    "), wantGroups: 1},
 		{name: "bare group", input: validRuleGroup, wantGroups: 1},
 		{name: "namespace map", input: "production:\n  - " + strings.ReplaceAll(validRuleGroup, "\n", "\n    "), wantNamespaces: 1},
-		{name: "mixed groups and namespace", input: "groups: []\nproduction: []\n", wantErr: "mixes"},
-		{name: "mixed group and namespace", input: "name: api\nrules: []\nproduction: []\n", wantErr: "mixes"},
+		{name: "namespace key collisions", input: `{"name":[{"name":"g","rules":[]}],"rules":[{"name":"g","rules":[]}],"interval":[{"name":"g","rules":[]}]}`, wantNamespaces: 3},
+		{name: "empty wrapper", input: "groups: []"},
+		{name: "empty rules", input: "name: api\nrules: []", wantGroups: 1},
+		{name: "known extra fields", input: "name: api\nrules: []\nsource_tenants: []\nevaluation_delay: 1m\nalign_evaluation_time_on_interval: true", wantGroups: 1},
+		{name: "groups used as namespace", input: `{"groups":[{"name":"g","rules":[]}],"production":[{"name":"g","rules":[]}]}`, wantNamespaces: 2},
+		{name: "empty namespaces", input: "groups: []\nproduction: []\n", wantErr: `namespace "groups" has no rule groups`},
+		{name: "empty namespace name", input: `{"": [{"name":"g","rules":[]}]}`, wantErr: "namespace must not be empty"},
+		{name: "unknown scalar on group", input: "name: api\nrules: []\nextra: 1", wantErr: `unexpected field "extra"`},
+		{name: "wrapper with limit", input: "groups: []\nlimit: 4", wantErr: `"limit" must contain a list`},
+		{name: "mixed group and namespace", input: "name: api\nrules: []\nproduction: []\n", wantErr: `unexpected field "production"`},
+		{name: "invalid rule shape", input: "groups: [{name: api, rules: [{alert: Down}]}]", wantErr: "groups wrapper"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var input alert.RulerUpsertInput
+			var input alert.RuleImportInput
 			err := yaml.Unmarshal([]byte(tt.input), &input)
 			if tt.wantErr != "" {
 				require.Error(t, err)
@@ -60,9 +67,7 @@ func TestRuleImportInput_DecodesAcceptedShapes(t *testing.T) {
 				assert.Len(t, input.Namespaces, tt.wantNamespaces)
 				return
 			}
-			groups, err := input.RuleGroups()
-			require.NoError(t, err)
-			assert.Len(t, groups, tt.wantGroups)
+			assert.Len(t, input.Groups, tt.wantGroups)
 		})
 	}
 }
@@ -76,7 +81,7 @@ func TestRuleImportsUpsert_FileSelectionErrorsAreUsageErrors(t *testing.T) {
 		wantErr string
 	}{
 		{name: "groups file needs namespace", args: []string{"rule-imports", "upsert", "-f", "-"}, input: validRuleGroup, wantErr: "NAMESPACE is required"},
-		{name: "namespace missing from map", args: []string{"rule-imports", "upsert", "missing", "-f", "-"}, input: "production: []\n", wantErr: `namespace "missing" is not present`},
+		{name: "namespace missing from map", args: []string{"rule-imports", "upsert", "missing", "-f", "-"}, input: "production:\n  - " + strings.ReplaceAll(validRuleGroup, "\n", "\n    "), wantErr: `namespace "missing" is not present`},
 		{name: "missing source", args: []string{"rule-imports", "upsert"}, wantErr: "is required"},
 		{name: "two sources", args: []string{"rule-imports", "upsert", "-f", "-", "--from-datasource", "ds"}, wantErr: "mutually exclusive"},
 		{name: "group without datasource", args: []string{"rule-imports", "upsert", "ns", "-f", "-", "--group", "g"}, wantErr: "--group requires --from-datasource"},
@@ -94,45 +99,57 @@ func TestRuleImportsUpsert_FileSelectionErrorsAreUsageErrors(t *testing.T) {
 	}
 }
 
-func TestRuleImportClient_UpsertHeadersAndGroupFields(t *testing.T) {
-	var got recordedRequest
-	server := httptest.NewServer(recordRequests(t, &got, http.StatusAccepted, `{}`))
-	t.Cleanup(server.Close)
-	client, err := alert.NewRuleImportClient(config.NamespacedRESTConfig{Config: rest.Config{Host: server.URL}})
-	require.NoError(t, err)
-
-	group := alert.RulerRuleGroup{
-		Name: "api", Interval: "1m", QueryOffset: "30s", Limit: 4,
-		Labels: map[string]string{"team": "platform"},
-		Rules:  []alert.RulerRule{{Alert: "Down", Expr: "up == 0"}},
+func TestRuleImportsUpsert_HeadersAndGroupFields(t *testing.T) {
+	setAgentMode(t, false)
+	tests := []struct {
+		header, value string
+		flags         []string
+	}{
+		{header: "Datasource-Uid", value: "prom", flags: []string{"--datasource=prom"}},
+		{header: "Target-Datasource-Uid", value: "mimir", flags: []string{"--target-datasource=mimir"}},
+		{header: "Folder-Uid", value: "parent", flags: []string{"--folder-uid=parent"}},
+		{header: "Alert-Rules-Paused", value: "true", flags: []string{"--pause-alert-rules"}},
+		{header: "Recording-Rules-Paused", value: "true", flags: []string{"--pause-recording-rules"}},
+		{header: "Extra-Labels", value: "env=prod=1,team=alerting", flags: []string{"--extra-label= env = prod=1 ", "--extra-label=team=alerting"}},
+		{header: "Exec-Err-State", value: "KeepLast", flags: []string{"--exec-err-state= KeepLast "}},
+		{header: "Version-Message", value: strings.Repeat("é", 250), flags: []string{"--version-message= " + strings.Repeat("é", 250) + " "}},
+		{header: "Notification-Settings", value: `{"receiver":"On call"}`, flags: []string{"--contact-point=On call"}},
+		{flags: []string{"--exec-err-state= ", "--version-message=", "--pause-alert-rules=false", "--pause-recording-rules=false"}},
 	}
-	opts := alert.RuleImportOptions{
-		Datasource: "prom", TargetDatasource: "mimir", FolderUID: "parent",
-		PauseAlertRules: true, PauseRecordingRules: true,
-		ExtraLabels: "env=prod,team=alerting", NotificationSettings: `{"receiver":"default"}`,
-		ExecErrState: "KeepLast", VersionMessage: "import v1",
+	for _, tt := range tests {
+		t.Run(strings.Join(tt.flags, " "), func(t *testing.T) {
+			var got recordedRequest
+			loader := newAlertFixture(t, func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/datasources/uid/prom":
+					_, _ = io.WriteString(w, `{"uid":"prom","type":"prometheus"}`)
+				case "/api/v1/provisioning/contact-points":
+					_, _ = io.WriteString(w, `[{"name":"On call"}]`)
+				default:
+					recordRequests(t, &got, http.StatusAccepted, `{}`)(w, r)
+				}
+			})
+			args := append([]string{"rule-imports", "upsert", "production", "-f", "-"}, tt.flags...)
+			_, _, err := runCmdSplit(t, alert.NewRuleImportsCommandsForTest(loader), args, validRuleGroup)
+			require.NoError(t, err)
+			assert.Equal(t, http.MethodPost, got.method)
+			assert.Equal(t, "/api/convert/prometheus/config/v1/rules", got.path)
+			for name, values := range got.header {
+				if strings.HasPrefix(name, "X-Grafana-Alerting-") {
+					assert.Equal(t, "X-Grafana-Alerting-"+tt.header, name)
+					assert.Equal(t, []string{tt.value}, values)
+				}
+			}
+			assert.Equal(t, tt.value, got.header.Get("X-Grafana-Alerting-"+tt.header))
+			var body map[string][]alert.RulerRuleGroup
+			require.NoError(t, json.Unmarshal(got.body, &body))
+			require.Len(t, body["production"], 1)
+			group := body["production"][0]
+			assert.Equal(t, "30s", group.QueryOffset)
+			assert.Equal(t, 4, group.Limit)
+			assert.Equal(t, map[string]string{"team": "platform"}, group.Labels)
+		})
 	}
-	require.NoError(t, client.UpsertNamespace(t.Context(), "production", []alert.RulerRuleGroup{group}, opts))
-
-	assert.Equal(t, http.MethodPost, got.method)
-	assert.Equal(t, "/api/convert/prometheus/config/v1/rules", got.path)
-	wantHeaders := map[string]string{
-		"X-Grafana-Alerting-Datasource-Uid":         "prom",
-		"X-Grafana-Alerting-Target-Datasource-Uid":  "mimir",
-		"X-Grafana-Alerting-Folder-Uid":             "parent",
-		"X-Grafana-Alerting-Alert-Rules-Paused":     "true",
-		"X-Grafana-Alerting-Recording-Rules-Paused": "true",
-		"X-Grafana-Alerting-Extra-Labels":           "env=prod,team=alerting",
-		"X-Grafana-Alerting-Notification-Settings":  `{"receiver":"default"}`,
-		"X-Grafana-Alerting-Exec-Err-State":         "KeepLast",
-		"X-Grafana-Alerting-Version-Message":        "import v1",
-	}
-	for name, want := range wantHeaders {
-		assert.Equal(t, want, got.header.Get(name), name)
-	}
-	var body map[string][]alert.RulerRuleGroup
-	require.NoError(t, json.Unmarshal(got.body, &body))
-	assert.Equal(t, group, body["production"][0])
 }
 
 func TestRuleImportsUpsert_ValidatesHeaderFlagsBeforeRequest(t *testing.T) {
@@ -144,10 +161,10 @@ func TestRuleImportsUpsert_ValidatesHeaderFlagsBeforeRequest(t *testing.T) {
 	}{
 		{name: "empty extra label key", flag: []string{"--extra-label", "=v"}, err: "empty key"},
 		{name: "extra label comma", flag: []string{"--extra-label", "k=v,x"}, err: "cannot contain ','"},
-		{name: "extra label equals", flag: []string{"--extra-label", "k=v=x"}, err: "cannot contain another '='"},
-		{name: "invalid notification JSON", flag: []string{"--notification-settings", "{"}, err: "valid JSON"},
+		{name: "empty extra label value", flag: []string{"--extra-label", "k= "}, err: "empty key or value"},
+		{name: "padded empty extra label key", flag: []string{"--extra-label", " = v"}, err: "empty key or value"},
 		{name: "invalid exec state", flag: []string{"--exec-err-state", "ok"}, err: "must be one of"},
-		{name: "long version message", flag: []string{"--version-message", strings.Repeat("x", 501)}, err: "at most 500"},
+		{name: "long version message", flag: []string{"--version-message", strings.Repeat("é", 251)}, err: "at most 500"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -210,22 +227,62 @@ beta:
 	doc, ok := decodeSingleJSONDocument(t, stdout).(map[string]any)
 	require.True(t, ok)
 	assert.Equal(t, "gcx.mutation_batch", doc["type"])
+	failures, ok := doc["failures"].([]any)
+	require.True(t, ok)
+	require.Len(t, failures, 1)
+	failure, ok := failures[0].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, map[string]any{"kind": "rule-import-namespace", "name": "beta"}, failure["target"])
+	assert.Contains(t, failure["error"], "bad beta")
 	assert.Contains(t, stderr, `Imported 1 group(s) (2 rule(s)) into namespace "zeta"`)
 }
 
 func TestRuleImportsUpsert_AllFailuresReturnRawError(t *testing.T) {
 	setAgentMode(t, true)
-	loader := newAlertFixture(t, func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusBadRequest)
-		_, _ = io.WriteString(w, `{"message":"rejected"}`)
-	})
-	stdout, _, err := runCmdSplit(t, alert.NewRuleImportsCommandsForTest(loader),
-		[]string{"rule-imports", "upsert", "ns", "-f", "-"}, validRuleGroup)
-
-	require.EqualError(t, err, "1 of 1 namespace(s) failed to import")
-	assert.Empty(t, stdout)
-	var emitted *gcxerrors.EmittedError
-	assert.NotErrorAs(t, err, &emitted)
+	tests := []struct {
+		name                string
+		status, count, code int
+		message             string
+	}{
+		{"recording rules disabled", 400, 1, 1, "Cannot import recording rules: Feature not enabled."},
+		{"unauthorized", 401, 1, 3, "authentication failed"},
+		{"forbidden", 403, 1, 3, "forbidden"},
+		{"all forbidden", 403, 2, 3, "forbidden"},
+		{"sync-managed folder", 409, 1, 1, `rule changes are disabled for folder "server-uid" while external ruler sync is configured for it`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			calls := 0
+			loader := newAlertFixture(t, func(w http.ResponseWriter, r *http.Request) {
+				calls++
+				assert.Equal(t, "parent-uid", r.Header.Get("X-Grafana-Alerting-Folder-Uid"))
+				w.WriteHeader(tt.status)
+				writeJSON(w, map[string]string{"message": tt.message})
+			})
+			args := []string{"rule-imports", "upsert", "-f", "-", "--folder-uid=parent-uid"}
+			input := "alpha:\n  - " + strings.ReplaceAll(validRuleGroup, "\n", "\n    ")
+			if tt.count == 2 {
+				input += "\nbeta:\n  - " + strings.ReplaceAll(validRuleGroup, "\n", "\n    ")
+			}
+			stdout, _, err := runCmdSplit(t, alert.NewRuleImportsCommandsForTest(loader), args, input)
+			require.Error(t, err)
+			assert.Empty(t, stdout)
+			assert.Equal(t, tt.count, calls)
+			assert.Equal(t, tt.code, exitCodeOf(err))
+			var status *gcxerrors.HTTPStatusError
+			require.ErrorAs(t, err, &status)
+			assert.Equal(t, tt.status, status.Status)
+			details := fail.ErrorToDetailedError(err).Details
+			assert.Contains(t, details, tt.message)
+			if tt.status == http.StatusConflict {
+				assert.Contains(t, details, "Use another --folder-uid or disable ruler sync.")
+				assert.NotContains(t, details, "parent-uid")
+			}
+			if tt.count == 1 && tt.status != http.StatusConflict {
+				assert.Same(t, status, err)
+			}
+		})
+	}
 }
 
 func TestRuleImportsUpsert_DryRunIsClientOnlyAndValidatesPromQL(t *testing.T) {
@@ -322,7 +379,7 @@ func TestRuleImportsGetAndDelete(t *testing.T) {
 	stdout, _, err = runCmdSplit(t, alert.NewRuleImportsCommandsForTest(loader),
 		[]string{"rule-imports", "get", "-o", "yaml"}, "")
 	require.NoError(t, err)
-	var roundTrip alert.RulerUpsertInput
+	var roundTrip alert.RuleImportInput
 	require.NoError(t, yaml.Unmarshal([]byte(stdout), &roundTrip))
 	assert.Equal(t, groups, roundTrip.Namespaces)
 
@@ -342,28 +399,56 @@ func TestRuleImportsDelete_AgentModeRequiresForce(t *testing.T) {
 	assert.Empty(t, stdout)
 }
 
-func TestRuleImportClient_MapsNotFoundAndManagedFolderConflict(t *testing.T) {
-	tests := []struct {
-		name    string
-		status  int
-		body    string
-		wantErr string
+func TestRuleImportsGetAndDelete_AgentOutput(t *testing.T) {
+	setAgentMode(t, true)
+	const nsPath = "/api/convert/prometheus/config/v1/rules/name%2Fspace"
+	const groupPath = nsPath + "/group%20%2F%20one"
+	for _, tt := range []struct {
+		name, method, path, response, output string
+		args                                 []string
 	}{
-		{name: "not found", status: http.StatusNotFound, wantErr: "namespace or group not found"},
-		{name: "managed folder", status: http.StatusConflict, body: `{"message":"rule changes are disabled for folder \"sync\" while external ruler sync is configured for it"}`, wantErr: "External ruler sync manages folder \"sync\""},
-	}
-	for _, tt := range tests {
+		{"get group", http.MethodGet, groupPath, `{"name":"group / one","rules":[]}`, `{"name":"group / one","rules":[]}`, []string{"get", "name/space", "group / one"}},
+		{"get missing", http.MethodGet, groupPath, "", "", []string{"get", "name/space", "group / one"}},
+		{"delete namespace", http.MethodDelete, nsPath, "", `{"kind":"rule-import-namespace","namespace":"name/space"}`, []string{"delete", "name/space", "--force"}},
+		{"delete group", http.MethodDelete, groupPath, "", `{"kind":"rule-import-namespace","namespace":"name/space","name":"group / one"}`, []string{"delete", "name/space", "group / one", "--force"}},
+	} {
 		t.Run(tt.name, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				w.WriteHeader(tt.status)
-				_, _ = io.WriteString(w, tt.body)
-			}))
-			t.Cleanup(server.Close)
-			client, err := alert.NewRuleImportClient(config.NamespacedRESTConfig{Config: rest.Config{Host: server.URL}})
+			calls := 0
+			loader := newAlertFixture(t, func(w http.ResponseWriter, r *http.Request) {
+				calls++
+				assert.Equal(t, tt.method, r.Method)
+				assert.Equal(t, tt.path, r.URL.EscapedPath())
+				assert.Equal(t, "parent", r.Header.Get("X-Grafana-Alerting-Folder-Uid"))
+				if r.Method == http.MethodGet {
+					assert.Equal(t, []string{"application/json"}, r.Header.Values("Accept"))
+					if tt.response == "" {
+						http.NotFound(w, r)
+						return
+					}
+					_, _ = io.WriteString(w, tt.response)
+					return
+				}
+				w.WriteHeader(http.StatusAccepted)
+			})
+			args := append(append([]string{"rule-imports"}, tt.args...), "--folder-uid=parent")
+			stdout, _, err := runCmdSplit(t, alert.NewRuleImportsCommandsForTest(loader), args, "")
+			assert.Equal(t, 1, calls)
+			if tt.output == "" {
+				require.ErrorContains(t, err, "namespace or group not found")
+				assert.Empty(t, stdout)
+				return
+			}
 			require.NoError(t, err)
-			err = client.Delete(t.Context(), "ns", "", "sync")
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), tt.wantErr)
+			doc := decodeSingleJSONDocument(t, stdout)
+			if tt.method == http.MethodDelete {
+				mutation, ok := doc.(map[string]any)
+				require.True(t, ok)
+				assert.Equal(t, "gcx.mutation", mutation["type"])
+				doc = mutation["target"]
+			}
+			out, err := json.Marshal(doc)
+			require.NoError(t, err)
+			assert.JSONEq(t, tt.output, string(out))
 		})
 	}
 }

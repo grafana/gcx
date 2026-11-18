@@ -1,7 +1,6 @@
 package alert
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -22,7 +21,7 @@ type RulerRule struct {
 }
 
 // RulerRuleGroup is a ruler config rule group as accepted and returned by the
-// Mimir/Loki ruler API.
+// Mimir/Loki ruler API. gcx forwards query_offset, limit and labels when set.
 type RulerRuleGroup struct {
 	Name        string            `json:"name"`
 	Interval    string            `json:"interval,omitempty"`
@@ -36,59 +35,13 @@ type RulerRuleGroup struct {
 // standard Prometheus rules file (`groups:` list, as used by mimirtool) and a
 // bare single rule group (`name`/`interval`/`rules` at the top level).
 type RulerUpsertInput struct {
-	Groups      []RulerRuleGroup            `json:"groups,omitempty"`
-	Name        string                      `json:"name,omitempty"`
-	Interval    string                      `json:"interval,omitempty"`
-	QueryOffset string                      `json:"query_offset,omitempty"`
-	Limit       int                         `json:"limit,omitempty"`
-	Rules       []RulerRule                 `json:"rules,omitempty"`
-	Labels      map[string]string           `json:"labels,omitempty"`
-	Namespaces  map[string][]RulerRuleGroup `json:"-"`
-}
-
-// UnmarshalJSON detects the three accepted input shapes and rejects documents
-// that mix a Prometheus rules file or bare group with a namespace map.
-func (in *RulerUpsertInput) UnmarshalJSON(data []byte) error {
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(data, &fields); err != nil {
-		return err
-	}
-	if fields == nil {
-		return errors.New("input is not an object")
-	}
-
-	groupKeys := map[string]bool{
-		"groups": true, "name": true, "interval": true, "query_offset": true,
-		"limit": true, "rules": true, "labels": true,
-	}
-	hasGroupKey := false
-	hasNamespaceKey := false
-	for key := range fields {
-		if groupKeys[key] {
-			hasGroupKey = true
-		} else {
-			hasNamespaceKey = true
-		}
-	}
-	if hasGroupKey && hasNamespaceKey {
-		return errors.New("input mixes a rule group shape with a namespace map")
-	}
-	if !hasGroupKey {
-		var namespaces map[string][]RulerRuleGroup
-		if err := json.Unmarshal(data, &namespaces); err != nil {
-			return fmt.Errorf("namespace map must map namespace names to rule group lists: %w", err)
-		}
-		in.Namespaces = namespaces
-		return nil
-	}
-
-	type plain RulerUpsertInput
-	var decoded plain
-	if err := json.Unmarshal(data, &decoded); err != nil {
-		return err
-	}
-	*in = RulerUpsertInput(decoded)
-	return nil
+	Groups      []RulerRuleGroup  `json:"groups,omitempty"`
+	Name        string            `json:"name,omitempty"`
+	Interval    string            `json:"interval,omitempty"`
+	QueryOffset string            `json:"query_offset,omitempty"`
+	Limit       int               `json:"limit,omitempty"`
+	Rules       []RulerRule       `json:"rules,omitempty"`
+	Labels      map[string]string `json:"labels,omitempty"`
 }
 
 // RuleGroups returns the rule groups described by the input.
@@ -125,15 +78,6 @@ func (g RulerRuleGroup) Validate(promQL bool) error {
 	if g.Interval != "" {
 		if _, err := model.ParseDuration(g.Interval); err != nil {
 			return fmt.Errorf("rule group %q: invalid interval %q: %w", g.Name, g.Interval, err)
-		}
-	}
-	if g.QueryOffset != "" {
-		offset, err := model.ParseDuration(g.QueryOffset)
-		if err != nil {
-			return fmt.Errorf("rule group %q: invalid query_offset %q: %w", g.Name, g.QueryOffset, err)
-		}
-		if offset < 0 {
-			return fmt.Errorf("rule group %q: query_offset must be non-negative", g.Name)
 		}
 	}
 	for i, rule := range g.Rules {
