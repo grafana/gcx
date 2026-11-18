@@ -7,11 +7,16 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/grafana/gcx/internal/config"
 	"github.com/grafana/gcx/internal/providers/native"
+	"github.com/grafana/gcx/internal/resources/discovery"
 	"github.com/prometheus/common/model"
 	"github.com/spf13/pflag"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/fields"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
 type ruleImportNotificationSettings struct {
@@ -107,6 +112,13 @@ func (n *ruleImportNotifications) validate(flags *pflag.FlagSet) error {
 		}
 		seen[label] = true
 	}
+	seenIntervals := make(map[string]bool)
+	for _, name := range slices.Concat(n.settings.MuteTimeIntervals, n.settings.ActiveTimeIntervals) {
+		if seenIntervals[name] {
+			return fmt.Errorf("duplicate time interval %q in --mute-time-interval or --active-time-interval", name)
+		}
+		seenIntervals[name] = true
+	}
 	return nil
 }
 
@@ -116,6 +128,9 @@ func (n *ruleImportNotifications) checkReferences(ctx context.Context, loader Gr
 		if err != nil {
 			return err
 		}
+		// The native GET exposes staged imports only with alertingImportAlertmanagerAPI,
+		// but validation also accepts a stored import identifier with the toggle off.
+		// See Grafana's notifier/routes/service.go:120-129 vs notifier/validation.go:101-103.
 		_, err = access.Client.Get(ctx, access.Descriptor, n.settings.Policy, metav1.GetOptions{})
 		if apierrors.IsNotFound(err) {
 			return fmt.Errorf("routing tree %q not found", n.settings.Policy)
@@ -125,32 +140,63 @@ func (n *ruleImportNotifications) checkReferences(ctx context.Context, loader Gr
 	if n.settings.Receiver == "" {
 		return nil
 	}
-	cfg, err := loader.LoadGrafanaConfig(ctx)
-	if err != nil {
+	if err := n.checkReceiver(ctx, loader); err != nil {
 		return err
 	}
-	client, err := NewClient(cfg)
-	if err != nil {
-		return err
-	}
-	points, err := client.ListContactPoints(ctx)
-	if err != nil {
-		return err
-	}
-	if !slices.ContainsFunc(points, func(point ContactPoint) bool { return point.Name == n.settings.Receiver }) {
-		return fmt.Errorf("contact point %q not found", n.settings.Receiver)
-	}
-	if len(n.settings.MuteTimeIntervals)+len(n.settings.ActiveTimeIntervals) == 0 {
+	intervals := slices.Concat(n.settings.MuteTimeIntervals, n.settings.ActiveTimeIntervals)
+	if len(intervals) == 0 {
 		return nil
 	}
-	timings, err := client.ListMuteTimings(ctx)
+	access, err := timeIntervalsBinding(loader).Load(ctx, native.LoadOptions{})
 	if err != nil {
 		return err
 	}
-	for _, name := range slices.Concat(n.settings.MuteTimeIntervals, n.settings.ActiveTimeIntervals) {
-		if !slices.ContainsFunc(timings, func(timing MuteTiming) bool { return timing.Name == name }) {
-			return fmt.Errorf("time interval %q not found", name)
+	list, err := access.Client.List(ctx, access.Descriptor, metav1.ListOptions{})
+	if err != nil {
+		return err
+	}
+	for _, name := range intervals {
+		if err := checkUsableNotificationName(list.Items, "name", "time interval", name); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+func (n *ruleImportNotifications) checkReceiver(ctx context.Context, loader GrafanaConfigLoader) error {
+	resource := schema.GroupResource{Group: routingTreesGroup, Resource: "receivers"}
+	binding := native.Bind(loader, native.Config{Group: resource.Group, Resource: resource.Resource},
+		native.WithRegistry(func(ctx context.Context, cfg config.NamespacedRESTConfig) (*discovery.Registry, error) {
+			return discovery.NewRegistryWithPrivateResource(ctx, cfg, resource)
+		}))
+	access, err := binding.Load(ctx, native.LoadOptions{})
+	if err != nil {
+		return err
+	}
+	selector := fields.OneTermEqualSelector("spec.title", n.settings.Receiver)
+	list, err := access.Client.List(ctx, access.Descriptor, metav1.ListOptions{FieldSelector: selector.String()})
+	if err != nil {
+		return err
+	}
+	return checkUsableNotificationName(list.Items, "title", "contact point", n.settings.Receiver)
+}
+
+func checkUsableNotificationName(items []unstructured.Unstructured, field, kind, name string) error {
+	staged := false
+	for _, item := range items {
+		title, _, _ := unstructured.NestedString(item.Object, "spec", field)
+		if title != name {
+			continue
+		}
+		switch item.GetAnnotations()["grafana.com/canUse"] {
+		case "true":
+			return nil
+		case "false":
+			staged = true
+		}
+	}
+	if staged {
+		return fmt.Errorf("%s %q belongs to a staged Alertmanager import and cannot be used by rules; promote the import first", kind, name)
+	}
+	return fmt.Errorf("%s %q not found", kind, name)
 }

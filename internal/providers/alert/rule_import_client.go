@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 	"strings"
 
 	"github.com/grafana/gcx/internal/gcxerrors"
@@ -66,13 +65,7 @@ func (o RuleImportOptions) headers() http.Header {
 }
 
 func ruleImportRequestPath(segments ...string) string {
-	var path strings.Builder
-	path.WriteString(ruleImportPath)
-	for _, segment := range segments {
-		path.WriteString("/")
-		path.WriteString(url.PathEscape(segment))
-	}
-	return path.String()
+	return appendEscapedPath(ruleImportPath, segments...)
 }
 
 // ImportRuleNamespace converts all groups in one namespace atomically.

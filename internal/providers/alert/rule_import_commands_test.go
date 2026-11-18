@@ -49,7 +49,7 @@ func TestRuleImportInput_DecodesAcceptedShapes(t *testing.T) {
 		{name: "empty namespaces", input: "groups: []\nproduction: []\n", wantErr: `namespace "groups" has no rule groups`},
 		{name: "empty namespace name", input: `{"": [{"name":"g","rules":[]}]}`, wantErr: "namespace must not be empty"},
 		{name: "unknown scalar on group", input: "name: api\nrules: []\nextra: 1", wantErr: `unexpected field "extra"`},
-		{name: "wrapper with limit", input: "groups: []\nlimit: 4", wantErr: `"limit" must contain a list`},
+		{name: "wrapper with limit", input: "groups: []\nlimit: 4", wantErr: `namespace "limit" at $["limit"] must contain a list`},
 		{name: "mixed group and namespace", input: "name: api\nrules: []\nproduction: []\n", wantErr: `unexpected field "production"`},
 		{name: "invalid rule shape", input: "groups: [{name: api, rules: [{alert: Down}]}]", wantErr: "groups wrapper"},
 	}
@@ -123,12 +123,15 @@ func TestRuleImportsUpsert_HeadersAndGroupFields(t *testing.T) {
 				switch r.URL.Path {
 				case "/api/datasources/uid/prom":
 					_, _ = io.WriteString(w, `{"uid":"prom","type":"prometheus"}`)
-				case "/api/v1/provisioning/contact-points":
-					_, _ = io.WriteString(w, `[{"name":"On call"}]`)
+				case "/api", "/apis", "/apis/" + ruleImportNativeVersion:
+					serveRuleImportDiscovery(w, r)
+				case ruleImportNativePath + "receivers":
+					writeNativeJSON(w, http.StatusOK, notificationReferenceList(ruleImportNativeVersion, "Receiver", "title", map[string]bool{"On call": true}))
 				default:
 					recordRequests(t, &got, http.StatusAccepted, `{}`)(w, r)
 				}
 			})
+			loader.cfg.Namespace = "default"
 			args := append([]string{"rule-imports", "upsert", "production", "-f", "-"}, tt.flags...)
 			_, _, err := runCmdSplit(t, alert.NewRuleImportsCommandsForTest(loader), args, validRuleGroup)
 			require.NoError(t, err)
@@ -161,6 +164,7 @@ func TestRuleImportsUpsert_ValidatesHeaderFlagsBeforeRequest(t *testing.T) {
 	}{
 		{name: "empty extra label key", flag: []string{"--extra-label", "=v"}, err: "empty key"},
 		{name: "extra label comma", flag: []string{"--extra-label", "k=v,x"}, err: "cannot contain ','"},
+		{name: "duplicate extra label key after trimming", flag: []string{"--extra-label", "team=one", "--extra-label", " team =two"}, err: `duplicate --extra-label key "team"`},
 		{name: "empty extra label value", flag: []string{"--extra-label", "k= "}, err: "empty key or value"},
 		{name: "padded empty extra label key", flag: []string{"--extra-label", " = v"}, err: "empty key or value"},
 		{name: "invalid exec state", flag: []string{"--exec-err-state", "ok"}, err: "must be one of"},
@@ -396,6 +400,15 @@ func TestRuleImportsDelete_AgentModeRequiresForce(t *testing.T) {
 	stdout, _, err := runCmdSplit(t, alert.NewRuleImportsCommandsForTest(rejectAPICalls(t)),
 		[]string{"rule-imports", "delete", "production"}, "")
 	require.ErrorIs(t, err, providers.ErrAgentModeRequiresForce)
+	assert.Empty(t, stdout)
+}
+
+func TestRuleImportsDelete_Declined(t *testing.T) {
+	setAgentMode(t, false)
+	stdout, _, err := runCmdSplit(t, alert.NewRuleImportsCommandsForTest(rejectAPICalls(t)),
+		[]string{"rule-imports", "delete", "production"}, "n\n")
+	require.Error(t, err)
+	assert.Equal(t, gcxerrors.ExitCancelled, exitCodeOf(err))
 	assert.Empty(t, stdout)
 }
 

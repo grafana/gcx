@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -15,6 +17,7 @@ import (
 	"github.com/prometheus/common/model"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+	"golang.org/x/net/http/httpguts"
 )
 
 const ruleImportKind = "rule-import-namespace"
@@ -90,7 +93,7 @@ func (o *ruleImportsUpsertOpts) Validate(cmd *cobra.Command, args []string) erro
 			if err := validateRuleImportName("--"+flag.name, flag.value); err != nil {
 				return gcxerrors.NewCommandUsageError(cmd, err.Error(), nil)
 			}
-			if flag.name != "group" && !validRuleImportHeader(flag.value) {
+			if flag.name != "group" && !httpguts.ValidHeaderFieldValue(flag.value) {
 				return gcxerrors.NewCommandUsageError(cmd, "--"+flag.name+" contains an invalid header character", nil)
 			}
 		}
@@ -123,7 +126,7 @@ func (o *ruleImportsUpsertOpts) Validate(cmd *cobra.Command, args []string) erro
 	if len(o.VersionMessage) > 500 {
 		return gcxerrors.NewCommandUsageError(cmd, "--version-message must be at most 500 bytes after trimming", nil)
 	}
-	if !validRuleImportHeader(o.VersionMessage) {
+	if !httpguts.ValidHeaderFieldValue(o.VersionMessage) {
 		return gcxerrors.NewCommandUsageError(cmd, "--version-message contains an invalid header character", nil)
 	}
 	if err := o.Notifications.validate(cmd.Flags()); err != nil {
@@ -149,7 +152,7 @@ func validateRuleImportSelectors(cmd *cobra.Command, args []string, folderUID st
 		if err := validateRuleImportName("--folder-uid", folderUID); err != nil {
 			return gcxerrors.NewCommandUsageError(cmd, err.Error(), nil)
 		}
-		if !validRuleImportHeader(folderUID) {
+		if !httpguts.ValidHeaderFieldValue(folderUID) {
 			return gcxerrors.NewCommandUsageError(cmd, "--folder-uid contains an invalid header character", nil)
 		}
 	}
@@ -166,14 +169,9 @@ func validateRuleImportName(field, value string) error {
 	return nil
 }
 
-func validRuleImportHeader(value string) bool {
-	return strings.IndexFunc(value, func(r rune) bool {
-		return r < ' ' && r != '\t' || r == '\x7f'
-	}) < 0
-}
-
 func validateExtraLabels(labels []string) error {
 	// Match Grafana's parseKeyValuePairs, except each flag carries one pair.
+	seen := make(map[string]bool, len(labels))
 	for i, label := range labels {
 		if strings.Contains(label, ",") {
 			return errors.New("--extra-label cannot contain ','")
@@ -186,8 +184,12 @@ func validateExtraLabels(labels []string) error {
 		if key == "" || value == "" {
 			return errors.New("--extra-label must not have an empty key or value")
 		}
+		if seen[key] {
+			return fmt.Errorf("duplicate --extra-label key %q", key)
+		}
+		seen[key] = true
 		labels[i] = key + "=" + value
-		if !validRuleImportHeader(labels[i]) {
+		if !httpguts.ValidHeaderFieldValue(labels[i]) {
 			return errors.New("--extra-label contains an invalid header character")
 		}
 	}
@@ -208,26 +210,27 @@ func (o *ruleImportsUpsertOpts) requestOptions() RuleImportOptions {
 	}
 }
 
-func (o *ruleImportsUpsertOpts) fileNamespaces(cmd *cobra.Command, namespace string) (map[string][]RulerRuleGroup, error) {
-	var input ruleImportInput
-	if err := providers.ReadFileOrStdin(o.File, cmd.InOrStdin(), &input); err != nil {
-		return nil, err
+func (o *ruleImportsUpsertOpts) fileNamespaces(cmd *cobra.Command, namespace string) (ruleImportSelection, error) {
+	data, err := providers.ReadFileOrStdinBytes(o.File, cmd.InOrStdin())
+	if err != nil {
+		return ruleImportSelection{}, err
 	}
-	if input.Namespaces != nil {
-		if namespace == "" {
-			return input.Namespaces, nil
-		}
-		groups, ok := input.Namespaces[namespace]
-		if !ok {
-			return nil, fmt.Errorf("namespace %q is not present in the input", namespace)
-		}
-		return map[string][]RulerRuleGroup{namespace: groups}, nil
+	documents, err := decodeRuleImportDocuments(data)
+	if err != nil {
+		return ruleImportSelection{}, err
 	}
-	if namespace == "" {
-		return nil, gcxerrors.NewCommandUsageError(cmd,
+	selection, err := mergeRuleImportDocuments(documents, namespace)
+	if err != nil {
+		return ruleImportSelection{}, err
+	}
+	if documents[0].Namespaces == nil && namespace == "" {
+		return ruleImportSelection{}, gcxerrors.NewCommandUsageError(cmd,
 			"NAMESPACE is required for a groups file or bare rule group", nil)
 	}
-	return map[string][]RulerRuleGroup{namespace: input.Groups}, nil
+	if namespace != "" && len(selection.namespaces) == 0 {
+		return ruleImportSelection{}, fmt.Errorf("namespace %q is not present in the input", namespace)
+	}
+	return selection, nil
 }
 
 func (o *ruleImportsUpsertOpts) datasourceNamespaces(
@@ -255,28 +258,37 @@ func (o *ruleImportsUpsertOpts) datasourceNamespaces(
 	return namespaces, dsType, err
 }
 
-func validateRuleImportGroups(namespaces map[string][]RulerRuleGroup, promQL bool) error {
-	groupCount := 0
-	for namespace, groups := range namespaces {
+func (s ruleImportSelection) validate(promQL bool) error {
+	if len(s.namespaces) == 0 {
+		return errors.New("rule import selection is empty")
+	}
+	for _, namespace := range slices.Sorted(maps.Keys(s.namespaces)) {
+		groups := s.namespaces[namespace]
 		if namespace == "" {
 			return errors.New("rule import namespace must not be empty")
 		}
-		for _, group := range groups {
-			groupCount++
-			if group.QueryOffset != "" {
-				if _, err := model.ParseDuration(group.QueryOffset); err != nil {
-					return fmt.Errorf("namespace %q, rule group %q: invalid query_offset %q: %w", namespace, group.Name, group.QueryOffset, err)
+		if len(groups) == 0 {
+			return fmt.Errorf("namespace %q has no rule groups", namespace)
+		}
+		for i, group := range groups {
+			if err := validateRuleImportGroup(group, promQL); err != nil {
+				if origins := s.origins[namespace]; len(origins) > 0 {
+					return fmt.Errorf("document %d: namespace %q: %w", origins[i], namespace, err)
 				}
-			}
-			if err := group.Validate(promQL); err != nil {
 				return fmt.Errorf("namespace %q: %w", namespace, err)
 			}
 		}
 	}
-	if groupCount == 0 {
-		return errors.New("rule import selection is empty")
-	}
 	return nil
+}
+
+func validateRuleImportGroup(group RulerRuleGroup, promQL bool) error {
+	if group.QueryOffset != "" {
+		if _, err := model.ParseDuration(group.QueryOffset); err != nil {
+			return fmt.Errorf("rule group %q: invalid query_offset %q: %w", group.Name, group.QueryOffset, err)
+		}
+	}
+	return group.Validate(promQL)
 }
 
 func newRuleImportsUpsertCommand(loader GrafanaConfigLoader) *cobra.Command {
@@ -291,6 +303,8 @@ Convert Prometheus, Mimir or Loki rule groups into Grafana-managed alert rules.
 File input can be a Prometheus rules file with a top-level groups list, one
 bare group, or a namespace map. A groups file or bare group requires
 NAMESPACE. A namespace map can import all namespaces or only NAMESPACE.
+YAML files can contain multiple documents. Use namespace maps throughout or
+use only groups lists and bare groups. gcx merges groups in document order.
 
 --from-datasource reads datasource-managed rules through "gcx alert ruler".
 NAMESPACE limits the selection, and --group selects one group in that
@@ -300,6 +314,8 @@ gcx forwards query_offset, limit and group labels when present.
 Use --contact-point to send notifications directly to a contact point, or
 --routing-tree to select a named routing tree. Grouping and time overrides
 require --contact-point. gcx checks these references even during a dry run.
+A staged import identifier counts as a routing tree only if Grafana exposes it
+through its native API with the alertingImportAlertmanagerAPI feature toggle.
 
 Each namespace is one atomic server request. Different namespaces are
 attempted independently. --dry-run is client-side only and sends no import
@@ -335,22 +351,22 @@ request.`,
 				return err
 			}
 
-			var namespaces map[string][]RulerRuleGroup
+			var selection ruleImportSelection
 			var dsType string
 			var err error
 			if opts.FromDatasource != "" {
-				namespaces, dsType, err = opts.datasourceNamespaces(cmd, loader, namespace)
+				selection.namespaces, dsType, err = opts.datasourceNamespaces(cmd, loader, namespace)
 				if opts.Datasource == "" {
 					opts.Datasource = opts.FromDatasource
 				}
 			} else {
-				namespaces, err = opts.fileNamespaces(cmd, namespace)
+				selection, err = opts.fileNamespaces(cmd, namespace)
 			}
 			if err != nil {
 				return err
 			}
 
-			if err := validateRuleImportGroups(namespaces, false); err != nil {
+			if err := selection.validate(false); err != nil {
 				return err
 			}
 			if opts.Datasource != "" && opts.Datasource != opts.FromDatasource {
@@ -364,7 +380,7 @@ request.`,
 				}
 			}
 			if query.NormalizeKind(dsType) == "prometheus" {
-				if err := validateRuleImportGroups(namespaces, true); err != nil {
+				if err := selection.validate(true); err != nil {
 					return err
 				}
 			}
@@ -372,11 +388,8 @@ request.`,
 				return err
 			}
 
-			names := make([]string, 0, len(namespaces))
-			for name := range namespaces {
-				names = append(names, name)
-			}
-			sort.Strings(names)
+			namespaces := selection.namespaces
+			names := slices.Sorted(maps.Keys(namespaces))
 			result := cmdio.NewBatchMutation("upserted")
 			stderr := cmd.ErrOrStderr()
 			if opts.DryRun {

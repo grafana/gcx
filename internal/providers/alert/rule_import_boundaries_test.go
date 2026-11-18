@@ -65,14 +65,15 @@ func TestRuleImportsUpsert_EffectiveDatasource(t *testing.T) {
 	setAgentMode(t, false)
 	for _, tt := range []struct {
 		name, sourceType, selection, override, wantErr string
-		dryRun                                         bool
+		dryRun, contactPoint                           bool
 		wantRequests                                   []string
 	}{
-		{"empty selection", "loki", "{}", "", "selection is empty", false, []string{"GET /api/datasources/uid/source", "GET /api/ruler/source/api/v1/rules"}},
-		{"wrong type", "mysql", "", "", "has no ruler API", false, []string{"GET /api/datasources/uid/source"}},
-		{"override dry run", "loki", `{"ns":[{"name":"g","rules":[{"alert":"Down","expr":"{app=\"x\"} |= \"error\""}]}]}`, "prom", "invalid PromQL", true, []string{"GET /api/datasources/uid/source", "GET /api/ruler/source/api/v1/rules", "GET /api/datasources/uid/prom"}},
-		{"override real import", "loki", `{"ns":[{"name":"g","rules":[{"alert":"Down","expr":"{app=\"x\"} |= \"error\""}]}]}`, "prom", "invalid PromQL", false, []string{"GET /api/datasources/uid/source", "GET /api/ruler/source/api/v1/rules", "GET /api/datasources/uid/prom"}},
-		{"same UID", "prometheus", `{" ns ":[{"name":" g ","rules":[{"alert":"Down","expr":"up"}]}]}`, "source", "", false, []string{"GET /api/datasources/uid/source", "GET /api/ruler/source/api/v1/rules", "POST /api/convert/prometheus/config/v1/rules"}},
+		{"empty selection", "loki", "{}", "", "selection is empty", false, false, []string{"GET /api/datasources/uid/source", "GET /api/ruler/source/api/v1/rules"}},
+		{"empty namespace in mixed selection", "loki", `{"empty":[],"ns":[{"name":"g","rules":[{"alert":"Down","expr":"up"}]}]}`, "", `namespace "empty" has no rule groups`, false, true, []string{"GET /api/datasources/uid/source", "GET /api/ruler/source/api/v1/rules"}},
+		{"wrong type", "mysql", "", "", "has no ruler API", false, false, []string{"GET /api/datasources/uid/source"}},
+		{"override dry run", "loki", `{"ns":[{"name":"g","rules":[{"alert":"Down","expr":"{app=\"x\"} |= \"error\""}]}]}`, "prom", "invalid PromQL", true, false, []string{"GET /api/datasources/uid/source", "GET /api/ruler/source/api/v1/rules", "GET /api/datasources/uid/prom"}},
+		{"override real import", "loki", `{"ns":[{"name":"g","rules":[{"alert":"Down","expr":"{app=\"x\"} |= \"error\""}]}]}`, "prom", "invalid PromQL", false, false, []string{"GET /api/datasources/uid/source", "GET /api/ruler/source/api/v1/rules", "GET /api/datasources/uid/prom"}},
+		{"same UID", "prometheus", `{" ns ":[{"name":" g ","rules":[{"alert":"Down","expr":"up"}]}]}`, "source", "", false, false, []string{"GET /api/datasources/uid/source", "GET /api/ruler/source/api/v1/rules", "POST /api/convert/prometheus/config/v1/rules"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var requests []string
@@ -99,6 +100,9 @@ func TestRuleImportsUpsert_EffectiveDatasource(t *testing.T) {
 			args := []string{"rule-imports", "upsert", "--from-datasource=source"}
 			if tt.override != "" {
 				args = append(args, "--datasource="+tt.override)
+			}
+			if tt.contactPoint {
+				args = append(args, "--contact-point=cp")
 			}
 			if tt.dryRun {
 				args = append(args, "--dry-run")
