@@ -96,6 +96,11 @@ func NewAlertmanagerImportsCommandsForTest(loader GrafanaConfigLoader) *cobra.Co
 	return alertmanagerImportsCommands(loader)
 }
 
+// NewRuleImportsCommandsForTest wraps ruleImportsCommands.
+func NewRuleImportsCommandsForTest(loader GrafanaConfigLoader) *cobra.Command {
+	return ruleImportsCommands(loader)
+}
+
 // ReadAlertmanagerUserConfig exposes the import input parser to tests.
 func ReadAlertmanagerUserConfig(file string, stdin io.Reader, templatePaths []string) (AlertmanagerUserConfig, error) {
 	return readAlertmanagerUserConfig(file, stdin, templatePaths)
