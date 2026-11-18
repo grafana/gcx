@@ -97,6 +97,8 @@ func TestRuleImportsUpsert_RejectsInvalidFileDocuments(t *testing.T) {
 		{"all empty", "---\n# no rules\n---\n\n", []string{"no non-empty documents"}},
 		{"explicit null", "---\nnull\n", []string{"document 1", "must be an object"}},
 		{"padded duration in second document", "name: one\nrules: " + importTestRules + "\n---\nname: two\nquery_offset: ' 30s '\nrules: " + importTestRules, []string{"document 2", `invalid query_offset " 30s "`}},
+		{"invalid duration in excluded namespace", "ns: [{name: g, rules: " + importTestRules + "}]\nother: [{name: g, interval: 0.0, rules: " + importTestRules + "}]", []string{"document 1", `namespace "other"`, `invalid interval "0.0"`}},
+		{"duplicate group in excluded namespace", "ns: [{name: g, rules: " + importTestRules + "}]\nother: [{name: g, rules: " + importTestRules + "}, {name: g, rules: " + importTestRules + "}]", []string{"document 1", `namespace "other"`, `duplicate rule group "g"`}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -135,6 +137,60 @@ func TestRuleImportsUpsert_FileBudget(t *testing.T) {
 	}
 }
 
+func TestRuleImportsUpsert_TimestampKeyAlias(t *testing.T) {
+	setAgentMode(t, false)
+	const input = "labels: {&date 2001-12-14: x}\nname: *date\nrules: " + importTestRules + "\n"
+	// The key and its alias each cost 13 bytes: the date, quotes, and a separator.
+	const limit = 96
+	require.Less(t, len(input), limit-1)
+	args := []string{"rule-imports", "upsert", "ns", "-f", "-"}
+
+	_, _, err := runCmdSplit(t, alert.NewRuleImportsCommandsWithFileLimitForTest(rejectAPICalls(t), limit-1), args, input)
+	require.ErrorContains(t, err, "expanded rule import input exceeds the 95-byte limit")
+
+	var got recordedRequest
+	loader := newAlertFixture(t, recordRequests(t, &got, http.StatusAccepted, ""))
+	_, _, err = runCmdSplit(t, alert.NewRuleImportsCommandsWithFileLimitForTest(loader, limit), args, input)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"ns":[{"name":"2001-12-14","labels":{"2001-12-14":"x"},"rules":[{"alert":"Down","expr":"up"}]}]}`, string(got.body))
+}
+
+func TestRuleImportsUpsert_BareGroupTimestampKeyAliasDurations(t *testing.T) {
+	setAgentMode(t, false)
+	const prefix = "labels: {&date 2001-12-14: x}\nname: *date\ninterval: "
+	const suffix = "\nrules: [{alert: Down, expr: up, for: 0}]\n"
+	args := []string{"rule-imports", "upsert", "ns", "-f", "-"}
+
+	_, _, err := runCmdSplit(t, alert.NewRuleImportsCommandsForTest(rejectAPICalls(t)),
+		append(args, "--datasource=ds", "--contact-point=cp"), prefix+"0.0"+suffix)
+	require.ErrorContains(t, err, `invalid interval "0.0" at $["interval"]`)
+
+	var got recordedRequest
+	loader := newAlertFixture(t, recordRequests(t, &got, http.StatusAccepted, ""))
+	_, _, err = runCmdSplit(t, alert.NewRuleImportsCommandsForTest(loader), args, prefix+"0"+suffix)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"ns":[{"name":"2001-12-14","interval":"0","labels":{"2001-12-14":"x"},"rules":[{"alert":"Down","expr":"up","for":"0"}]}]}`, string(got.body))
+}
+
+func TestRuleImportsUpsert_JSONFileBudget(t *testing.T) {
+	setAgentMode(t, false)
+	const limit = 128
+	const prefix = `{"name":"g","rules":[{"alert":"Down","expr":"up","annotations":{"text":"<>&`
+	const suffix = `"}}]}`
+	input := prefix + strings.Repeat("&", limit-len(prefix)-len(suffix)) + suffix
+	args := []string{"rule-imports", "upsert", "ns", "-f", "-"}
+
+	_, _, err := runCmdSplit(t, alert.NewRuleImportsCommandsWithFileLimitForTest(rejectAPICalls(t), limit), args, input+"\n")
+	require.ErrorContains(t, err, "input exceeds the 128-byte limit")
+
+	var got recordedRequest
+	loader := newAlertFixture(t, recordRequests(t, &got, http.StatusAccepted, ""))
+	_, _, err = runCmdSplit(t, alert.NewRuleImportsCommandsWithFileLimitForTest(loader, limit), args, input)
+	require.NoError(t, err)
+	want := strings.NewReplacer("<", `\u003c`, ">", `\u003e`, "&", `\u0026`).Replace(input)
+	assert.Equal(t, `{"ns":[`+want+`]}`, string(got.body))
+}
+
 func TestRuleImportsUpsert_FileDurationPresence(t *testing.T) {
 	setAgentMode(t, false)
 	for _, tt := range []struct{ name, scalar, want, invalidField string }{
@@ -144,6 +200,7 @@ func TestRuleImportsUpsert_FileDurationPresence(t *testing.T) {
 		{name: "quoted zero", scalar: `"0"`, want: "0"},
 		{name: "empty interval", scalar: `""`, invalidField: "interval"},
 		{name: "empty for", scalar: `""`, invalidField: "for"},
+		{name: "object interval", scalar: `{}`, invalidField: "interval"},
 		{name: "padded query offset", scalar: `" 1m "`, invalidField: "query_offset"},
 		{name: "padded keep firing for", scalar: `" 1m "`, invalidField: "keep_firing_for"},
 	} {

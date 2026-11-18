@@ -39,6 +39,11 @@ func (b *ruleImportYAMLBudget) check(node *yaml.Node) error {
 	// and value already carries one separator, covering colons and commas.
 	size := int64(3)
 	if node.Kind == yaml.ScalarNode {
+		// Retag original nodes before mapping keys are copied. Aliases must
+		// decode timestamps as text, matching the source node's charge.
+		if node.ShortTag() == "!!timestamp" {
+			node.Tag = "!!str"
+		}
 		quoted, err := json.Marshal(node.Value)
 		if err != nil {
 			return err

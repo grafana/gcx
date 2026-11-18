@@ -110,11 +110,6 @@ func (in *ruleImportInput) decodeYAML(root *yaml.Node) error {
 // each mapping before yaml.v3 resolves aliases and applies merge overrides.
 func prepareRuleImportYAML(node *yaml.Node, path []any) error {
 	switch node.Kind {
-	case yaml.ScalarNode:
-		// Keep timestamp-like strings as text, as the shared YAML-to-JSON reader does.
-		if node.ShortTag() == "!!timestamp" {
-			node.Tag = "!!str"
-		}
 	case yaml.MappingNode:
 		seen := make(map[string]bool, len(node.Content)/2)
 		seenMerge := false
@@ -195,7 +190,7 @@ func (in *ruleImportInput) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	if ruleImportGroupHasStringName(fields) {
-		group, err := decodeRuleImportGroup(fields, "$")
+		group, err := decodeRuleImportGroup(data, fields, "$")
 		if err != nil {
 			return err
 		}
@@ -223,13 +218,21 @@ func (in *ruleImportInput) UnmarshalJSON(data []byte) error {
 }
 
 func decodeRuleImportGroupList(data json.RawMessage, path string) ([]RulerRuleGroup, error) {
-	var fields []map[string]json.RawMessage
-	if err := json.Unmarshal(data, &fields); err != nil || fields == nil {
-		return nil, fmt.Errorf("%s must contain a list of rule groups with name and rules", path)
+	var rawGroups []json.RawMessage
+	const listError = "%s must contain a list of rule groups with name and rules"
+	if err := json.Unmarshal(data, &rawGroups); err != nil || rawGroups == nil {
+		return nil, fmt.Errorf(listError, path)
 	}
-	groups := make([]RulerRuleGroup, 0, len(fields))
-	for i, fields := range fields {
-		group, err := decodeRuleImportGroup(fields, fmt.Sprintf("%s[%d]", path, i))
+	// Check the shape of the entire list before validating any group fields.
+	groupFields := make([]map[string]json.RawMessage, len(rawGroups))
+	for i, raw := range rawGroups {
+		if err := json.Unmarshal(raw, &groupFields[i]); err != nil {
+			return nil, fmt.Errorf(listError, path)
+		}
+	}
+	groups := make([]RulerRuleGroup, 0, len(rawGroups))
+	for i, raw := range rawGroups {
+		group, err := decodeRuleImportGroup(raw, groupFields[i], fmt.Sprintf("%s[%d]", path, i))
 		if err != nil {
 			return nil, err
 		}
@@ -244,19 +247,45 @@ func ruleImportGroupHasStringName(fields map[string]json.RawMessage) bool {
 	return json.Unmarshal(fields["name"], &name) == nil && name != nil
 }
 
-func decodeRuleImportGroup(fields map[string]json.RawMessage, path string) (RulerRuleGroup, error) {
-	var group RulerRuleGroup
+func decodeRuleImportGroup(data []byte, fields map[string]json.RawMessage, path string) (RulerRuleGroup, error) {
 	if err := validateRuleImportGroupFields(fields, path); err != nil {
-		return group, err
+		return RulerRuleGroup{}, err
 	}
-	data, err := json.Marshal(fields)
-	if err != nil {
-		return group, fmt.Errorf("%s: %w", path, err)
+	// Decode the original bytes instead of re-encoding raw fields, which can
+	// grow through JSON escaping. Only the import duration fields need adapters.
+	var wire struct {
+		RulerRuleGroup
+
+		Interval    ruleImportDuration `json:"interval"`
+		QueryOffset ruleImportDuration `json:"query_offset"`
+		Rules       []struct {
+			RulerRule
+
+			For           ruleImportDuration `json:"for"`
+			KeepFiringFor ruleImportDuration `json:"keep_firing_for"`
+		} `json:"rules"`
 	}
-	if err := json.Unmarshal(data, &group); err != nil {
-		return group, fmt.Errorf("%s: %w", path, err)
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return RulerRuleGroup{}, fmt.Errorf("%s: %w", path, err)
+	}
+	group := wire.RulerRuleGroup
+	group.Interval, group.QueryOffset = string(wire.Interval), string(wire.QueryOffset)
+	group.Rules = make([]RulerRule, len(wire.Rules))
+	for i, rule := range wire.Rules {
+		group.Rules[i] = rule.RulerRule
+		group.Rules[i].For, group.Rules[i].KeepFiringFor = string(rule.For), string(rule.KeepFiringFor)
 	}
 	return group, nil
+}
+
+type ruleImportDuration string
+
+func (d *ruleImportDuration) UnmarshalJSON(data []byte) error {
+	if bytes.Equal(data, []byte("0")) {
+		*d = "0"
+		return nil
+	}
+	return json.Unmarshal(data, (*string)(d))
 }
 
 func validateRuleImportGroupFields(fields map[string]json.RawMessage, path string) error {
@@ -294,9 +323,7 @@ func validateRuleImportGroupFields(fields map[string]json.RawMessage, path strin
 			return err
 		}
 	}
-	var err error
-	fields["rules"], err = json.Marshal(rules)
-	return err
+	return nil
 }
 
 func validateRuleImportDurations(fields map[string]json.RawMessage, path string, names ...string) error {
@@ -318,10 +345,6 @@ func validateRuleImportDurations(fields map[string]json.RawMessage, path string,
 		}
 		if _, err := model.ParseDuration(text); err != nil {
 			return fmt.Errorf("invalid %s %q at %s[%q]: %w", name, text, path, name, err)
-		}
-		if raw[0] != '"' {
-			// The only valid numeric duration is 0. Send it as the string "0".
-			fields[name] = json.RawMessage(`"0"`)
 		}
 	}
 	return nil
