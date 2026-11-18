@@ -9,7 +9,9 @@ import (
 	"io"
 	"maps"
 	"slices"
+	"strings"
 
+	"github.com/prometheus/common/model"
 	"gopkg.in/yaml.v3"
 )
 
@@ -25,7 +27,10 @@ type ruleImportDocument struct {
 	index int
 }
 
-func decodeRuleImportDocuments(data []byte) ([]ruleImportDocument, error) {
+// Match the 10 MiB cap used with httputils.ReadResponseBody by the datasource client.
+const ruleImportFileLimit = 10 << 20
+
+func decodeRuleImportDocuments(data []byte, limit int64) ([]ruleImportDocument, error) {
 	if json.Valid(data) {
 		// The JSON decoder checks keys using their decoded text and reports a JSON pointer.
 		value, err := jsontext.NewDecoder(bytes.NewReader(data)).ReadValue()
@@ -41,7 +46,12 @@ func decodeRuleImportDocuments(data []byte) ([]ruleImportDocument, error) {
 	}
 
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
-	var documents []ruleImportDocument
+	type yamlDocument struct {
+		root  *yaml.Node
+		index int
+	}
+	var roots []yamlDocument
+	remaining := limit
 	for index := 1; ; index++ {
 		var node yaml.Node
 		err := decoder.Decode(&node)
@@ -55,26 +65,40 @@ func decodeRuleImportDocuments(data []byte) ([]ruleImportDocument, error) {
 		if root.Kind == yaml.ScalarNode && root.ShortTag() == "!!null" && root.Value == "" && root.Style == 0 {
 			continue // An empty document, not an explicit null value.
 		}
-		doc := ruleImportDocument{index: index}
-		if err := doc.decodeYAML(root); err != nil {
+		budget := ruleImportYAMLBudget{remaining: remaining, limit: limit, anchors: make(map[*yaml.Node]int64)}
+		if err := budget.check(root); err != nil {
 			return nil, fmt.Errorf("document %d: %w", index, err)
 		}
-		documents = append(documents, doc)
+		remaining = budget.remaining
+		roots = append(roots, yamlDocument{root: root, index: index})
 	}
-	if len(documents) == 0 {
+	if len(roots) == 0 {
 		return nil, errors.New("rule import input has no non-empty documents")
+	}
+
+	documents := make([]ruleImportDocument, 0, len(roots))
+	for _, entry := range roots {
+		doc := ruleImportDocument{index: entry.index}
+		if err := doc.decodeYAML(entry.root); err != nil {
+			return nil, fmt.Errorf("document %d: %w", entry.index, err)
+		}
+		documents = append(documents, doc)
 	}
 	return documents, nil
 }
 
 func (in *ruleImportInput) decodeYAML(root *yaml.Node) error {
-	if err := prepareRuleImportYAML(root, "$"); err != nil {
+	if err := prepareRuleImportYAML(root, nil); err != nil {
 		return err
 	}
 	var value any
 	if err := root.Decode(&value); err != nil {
 		return fmt.Errorf("decode YAML: %w", err)
 	}
+	if err := preserveRuleImportYAMLDurations(root, value); err != nil {
+		return err
+	}
+	restoreRuleImportYAMLKeys(value)
 	data, err := json.Marshal(value)
 	if err != nil {
 		return fmt.Errorf("convert YAML values to JSON: %w", err)
@@ -84,7 +108,7 @@ func (in *ruleImportInput) decodeYAML(root *yaml.Node) error {
 
 // prepareRuleImportYAML preserves key text before scalar resolution and checks
 // each mapping before yaml.v3 resolves aliases and applies merge overrides.
-func prepareRuleImportYAML(node *yaml.Node, path string) error {
+func prepareRuleImportYAML(node *yaml.Node, path []any) error {
 	switch node.Kind {
 	case yaml.ScalarNode:
 		// Keep timestamp-like strings as text, as the shared YAML-to-JSON reader does.
@@ -93,6 +117,7 @@ func prepareRuleImportYAML(node *yaml.Node, path string) error {
 		}
 	case yaml.MappingNode:
 		seen := make(map[string]bool, len(node.Content)/2)
+		seenMerge := false
 		for i := 0; i < len(node.Content); i += 2 {
 			key := node.Content[i]
 			resolved := key
@@ -100,31 +125,53 @@ func prepareRuleImportYAML(node *yaml.Node, path string) error {
 				resolved = key.Alias
 			}
 			if resolved.Kind != yaml.ScalarNode {
-				return fmt.Errorf("mapping key at %s must be a scalar", path)
+				return fmt.Errorf("mapping key at %s must be a scalar", ruleImportYAMLPath(path))
 			}
 			name := resolved.Value
-			if seen[name] {
-				return fmt.Errorf("duplicate key %q at %s", name, path)
-			}
-			seen[name] = true
-			if key.ShortTag() != "!!merge" {
-				// Copy the key: an alias may also use the original scalar as a value.
+			if key.Kind == yaml.ScalarNode && name == "<<" && (key.ShortTag() == "!!merge" || key.Tag == "!") {
+				if seenMerge {
+					return fmt.Errorf("duplicate merge key %q at %s", name, ruleImportYAMLPath(path))
+				}
+				seenMerge = true
+			} else {
+				if seen[name] {
+					return fmt.Errorf("duplicate key %q at %s", name, ruleImportYAMLPath(path))
+				}
+				seen[name] = true
+				// Prefix literal keys so yaml.v3 does not compare a literal << to
+				// the directive during duplicate detection or merge processing.
 				stringKey := *resolved
 				stringKey.Tag = "!!str"
+				if name == "<<" || strings.HasPrefix(name, ruleImportYAMLKeyPrefix) {
+					stringKey.Value = ruleImportYAMLKeyPrefix + name
+				}
 				node.Content[i] = new(stringKey)
 			}
-			if err := prepareRuleImportYAML(node.Content[i+1], fmt.Sprintf("%s[%q]", path, name)); err != nil {
+			if err := prepareRuleImportYAML(node.Content[i+1], append(path, name)); err != nil {
 				return err
 			}
 		}
 	case yaml.SequenceNode:
 		for i, child := range node.Content {
-			if err := prepareRuleImportYAML(child, fmt.Sprintf("%s[%d]", path, i)); err != nil {
+			if err := prepareRuleImportYAML(child, append(path, i)); err != nil {
 				return err
 			}
 		}
 	}
 	return nil
+}
+
+func ruleImportYAMLPath(path []any) string {
+	var result strings.Builder
+	result.WriteByte('$')
+	for _, part := range path {
+		if key, ok := part.(string); ok {
+			fmt.Fprintf(&result, "[%q]", key)
+		} else {
+			fmt.Fprintf(&result, "[%d]", part)
+		}
+	}
+	return result.String()
 }
 
 func (in *ruleImportInput) UnmarshalJSON(data []byte) error {
@@ -135,18 +182,21 @@ func (in *ruleImportInput) UnmarshalJSON(data []byte) error {
 	if fields == nil {
 		return errors.New("rule import input must be an object")
 	}
+	if len(fields) == 0 {
+		return errors.New("rule import input has no rule groups")
+	}
 	// A single groups key is a wrapper, even if its list is empty.
 	if groups, ok := fields["groups"]; len(fields) == 1 && ok {
 		var err error
 		in.Groups, err = decodeRuleImportGroupList(groups, `groups wrapper at $["groups"]`)
+		if err == nil && len(in.Groups) == 0 {
+			return errors.New("groups wrapper has no rule groups")
+		}
 		return err
 	}
 	if ruleImportGroupHasStringName(fields) {
-		if err := validateRuleImportGroupFields(fields, "$"); err != nil {
-			return err
-		}
-		var group RulerRuleGroup
-		if err := json.Unmarshal(data, &group); err != nil {
+		group, err := decodeRuleImportGroup(fields, "$")
+		if err != nil {
 			return err
 		}
 		in.Groups = []RulerRuleGroup{group}
@@ -177,15 +227,13 @@ func decodeRuleImportGroupList(data json.RawMessage, path string) ([]RulerRuleGr
 	if err := json.Unmarshal(data, &fields); err != nil || fields == nil {
 		return nil, fmt.Errorf("%s must contain a list of rule groups with name and rules", path)
 	}
-	for i, group := range fields {
-		groupPath := fmt.Sprintf("%s[%d]", path, i)
-		if err := validateRuleImportGroupFields(group, groupPath); err != nil {
+	groups := make([]RulerRuleGroup, 0, len(fields))
+	for i, fields := range fields {
+		group, err := decodeRuleImportGroup(fields, fmt.Sprintf("%s[%d]", path, i))
+		if err != nil {
 			return nil, err
 		}
-	}
-	var groups []RulerRuleGroup
-	if err := json.Unmarshal(data, &groups); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
+		groups = append(groups, group)
 	}
 	return groups, nil
 }
@@ -194,6 +242,21 @@ func ruleImportGroupHasStringName(fields map[string]json.RawMessage) bool {
 	// A namespace map's value at "name", if present, must be a list instead.
 	var name *string
 	return json.Unmarshal(fields["name"], &name) == nil && name != nil
+}
+
+func decodeRuleImportGroup(fields map[string]json.RawMessage, path string) (RulerRuleGroup, error) {
+	var group RulerRuleGroup
+	if err := validateRuleImportGroupFields(fields, path); err != nil {
+		return group, err
+	}
+	data, err := json.Marshal(fields)
+	if err != nil {
+		return group, fmt.Errorf("%s: %w", path, err)
+	}
+	if err := json.Unmarshal(data, &group); err != nil {
+		return group, fmt.Errorf("%s: %w", path, err)
+	}
+	return group, nil
 }
 
 func validateRuleImportGroupFields(fields map[string]json.RawMessage, path string) error {
@@ -212,6 +275,9 @@ func validateRuleImportGroupFields(fields map[string]json.RawMessage, path strin
 	if err := json.Unmarshal(fields["rules"], &rules); err != nil || rules == nil {
 		return fmt.Errorf("%s must contain a list of rules", path)
 	}
+	if err := validateRuleImportDurations(fields, path, "interval", "query_offset"); err != nil {
+		return err
+	}
 	for i, rule := range rules {
 		rulePath := fmt.Sprintf("%s[\"rules\"][%d]", path, i)
 		for _, key := range slices.Sorted(maps.Keys(rule)) {
@@ -223,6 +289,39 @@ func validateRuleImportGroupFields(fields map[string]json.RawMessage, path strin
 		}
 		if _, ok := rule["expr"]; !ok {
 			return fmt.Errorf("%s must be a rule with an expr field", rulePath)
+		}
+		if err := validateRuleImportDurations(rule, rulePath, "for", "keep_firing_for"); err != nil {
+			return err
+		}
+	}
+	var err error
+	fields["rules"], err = json.Marshal(rules)
+	return err
+}
+
+func validateRuleImportDurations(fields map[string]json.RawMessage, path string, names ...string) error {
+	for _, name := range names {
+		raw := fields[name]
+		if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
+			continue
+		}
+		var text string
+		switch raw[0] {
+		case '"':
+			if err := json.Unmarshal(raw, &text); err != nil {
+				return fmt.Errorf("invalid %s at %s[%q]: %w", name, path, name, err)
+			}
+		case '{', '[':
+			return fmt.Errorf("invalid %s at %s[%q]: expected a duration scalar", name, path, name)
+		default:
+			text = string(raw)
+		}
+		if _, err := model.ParseDuration(text); err != nil {
+			return fmt.Errorf("invalid %s %q at %s[%q]: %w", name, text, path, name, err)
+		}
+		if raw[0] != '"' {
+			// The only valid numeric duration is 0. Send it as the string "0".
+			fields[name] = json.RawMessage(`"0"`)
 		}
 	}
 	return nil
@@ -253,7 +352,10 @@ func mergeRuleImportDocuments(documents []ruleImportDocument, namespace string) 
 				seen[name] = make(map[string]int, len(groups))
 			}
 			for _, group := range groups {
-				if prior := seen[name][group.Name]; prior != 0 && prior != doc.index {
+				if prior := seen[name][group.Name]; prior != 0 {
+					if prior == doc.index {
+						return ruleImportSelection{}, fmt.Errorf("document %d: namespace %q has duplicate rule group %q", doc.index, name, group.Name)
+					}
 					return ruleImportSelection{}, fmt.Errorf("namespace %q has rule group %q in both document %d and document %d", name, group.Name, prior, doc.index)
 				}
 				seen[name][group.Name] = doc.index

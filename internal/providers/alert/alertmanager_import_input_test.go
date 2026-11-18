@@ -1,11 +1,13 @@
 package alert_test
 
 import (
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/grafana/gcx/internal/providers/alert"
 	"github.com/stretchr/testify/assert"
@@ -224,7 +226,11 @@ func TestReadAlertmanagerUserConfig_InvalidInput(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			_, err := alert.ReadAlertmanagerUserConfig("-", strings.NewReader(tt.input), nil)
 
-			require.ErrorContains(t, err, tt.wantErr)
+			if tt.name == "empty input" {
+				require.EqualError(t, err, tt.wantErr)
+			} else {
+				require.ErrorContains(t, err, tt.wantErr)
+			}
 		})
 	}
 }
@@ -240,6 +246,18 @@ func TestReadAlertmanagerUserConfig_RequiresFilename(t *testing.T) {
 	_, err := alert.ReadAlertmanagerUserConfig("", strings.NewReader(plainAlertmanagerConfig), nil)
 
 	require.EqualError(t, err, "--filename is required (use - to read from stdin)")
+}
+
+func TestReadAlertmanagerUserConfig_ReadErrors(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "missing.yaml")
+	_, err := alert.ReadAlertmanagerUserConfig(path, nil, nil)
+	require.ErrorIs(t, err, fs.ErrNotExist)
+	require.ErrorContains(t, err, "failed to open file "+path+": ")
+
+	readErr := errors.New("test read error")
+	_, err = alert.ReadAlertmanagerUserConfig("-", iotest.ErrReader(readErr), nil)
+	require.ErrorIs(t, err, readErr)
+	require.EqualError(t, err, "failed to read input: test read error")
 }
 
 func TestReadAlertmanagerUserConfig_Templates(t *testing.T) {

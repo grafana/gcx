@@ -104,6 +104,11 @@ func NewRuleImportsCommandsForTest(loader GrafanaConfigLoader) *cobra.Command {
 	return ruleImportsCommands(loader)
 }
 
+// NewRuleImportsCommandsWithFileLimitForTest sets the file budget for command tests.
+func NewRuleImportsCommandsWithFileLimitForTest(loader GrafanaConfigLoader, limit int64) *cobra.Command {
+	return ruleImportsCommandsWithFileLimit(loader, limit)
+}
+
 // ReadAlertmanagerUserConfig exposes the import input parser to tests.
 func ReadAlertmanagerUserConfig(file string, stdin io.Reader, templatePaths []string) (AlertmanagerUserConfig, error) {
 	return readAlertmanagerUserConfig(file, stdin, templatePaths)

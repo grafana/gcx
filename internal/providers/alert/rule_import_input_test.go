@@ -2,6 +2,7 @@ package alert_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"strings"
@@ -34,6 +35,11 @@ func TestRuleImportsUpsert_FileDocuments(t *testing.T) {
   - &base {name: first, rules: ` + importTestRules + `}
   - {<<: *base, name: second}
 other: [*base]`, want: []map[string][]string{{"ns": {"first", "second"}}, {"other": {"first"}}}},
+		{name: "literal merge key", input: `<<: {ns: ` + group + `}
+"<<": ` + group, want: []map[string][]string{{"<<": {"g"}}, {"ns": {"g"}}}},
+		{name: "anchor redefined", input: "ns: [{name: first, rules: &rules " + importTestRules + "}]\n---\n" +
+			"ns: [{name: second, rules: &rules " + importTestRules + "}, {name: third, rules: *rules}]",
+			want: []map[string][]string{{"ns": {"first", "second", "third"}}}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -57,7 +63,7 @@ other: [*base]`, want: []map[string][]string{{"ns": {"first", "second"}}, {"othe
 			if tt.namespace != "" {
 				args = append(args, tt.namespace)
 			}
-			_, _, err := runCmdSplit(t, alert.NewRuleImportsCommandsForTest(loader), args, tt.input)
+			_, _, err := runCmdSplit(t, alert.NewRuleImportsCommandsWithFileLimitForTest(loader, 1024), args, tt.input)
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, posts)
 		})
@@ -81,6 +87,13 @@ func TestRuleImportsUpsert_RejectsInvalidFileDocuments(t *testing.T) {
 		{"mixed document shapes", "name: one\nrules: " + importTestRules + "\n---\nns: [{name: two, rules: " + importTestRules + "}]", []string{"document 1", "document 2", "different rule import shapes"}},
 		{"duplicate group across documents", "ns: [{name: repeated, rules: " + importTestRules + "}]\n---\n# empty\n---\nns: [{name: repeated, rules: " + importTestRules + "}]", []string{"document 1", "document 3", `namespace "ns" has rule group "repeated"`}},
 		{"duplicate explicit key alongside merge", "ns: [{name: one, rules: &rules " + importTestRules + "}, {<<: {rules: *rules}, name: two, name: three}]", []string{"document 1", `duplicate key "name"`, `$["ns"][1]`}},
+		{"duplicate group in namespace", "ns: [{name: g, rules: " + importTestRules + "}, {name: g, rules: " + importTestRules + "}]", []string{"document 1", `namespace "ns"`, `duplicate rule group "g"`}},
+		{"duplicate group in wrapper", "groups: [{name: g, rules: " + importTestRules + "}, {name: g, rules: " + importTestRules + "}]", []string{"document 1", `namespace "ns"`, `duplicate rule group "g"`}},
+		{"cross-document alias", "ns: [{name: first, rules: &rules " + importTestRules + "}]\n---\nns: [{name: second, rules: *rules}]", []string{"document 2", `alias "rules" refers to an anchor outside this document`}},
+		{"empty wrapper", "groups: []", []string{"document 1", "has no rule groups"}},
+		{"empty map", "{}", []string{"document 1", "has no rule groups"}},
+		{"empty wrapper after valid group", "name: g\nrules: " + importTestRules + "\n---\ngroups: []", []string{"document 2", "has no rule groups"}},
+		{"empty map after valid namespace", "ns: [{name: g, rules: " + importTestRules + "}]\n---\n{}", []string{"document 2", "has no rule groups"}},
 		{"all empty", "---\n# no rules\n---\n\n", []string{"no non-empty documents"}},
 		{"explicit null", "---\nnull\n", []string{"document 1", "must be an object"}},
 		{"padded duration in second document", "name: one\nrules: " + importTestRules + "\n---\nname: two\nquery_offset: ' 30s '\nrules: " + importTestRules, []string{"document 2", `invalid query_offset " 30s "`}},
@@ -97,6 +110,109 @@ func TestRuleImportsUpsert_RejectsInvalidFileDocuments(t *testing.T) {
 			assert.Empty(t, stdout)
 		})
 	}
+}
+
+func TestRuleImportsUpsert_FileBudget(t *testing.T) {
+	setAgentMode(t, false)
+	const limit = 1024
+	scalar := strings.Repeat("x", 365)
+	group := func(name string, aliases int) string {
+		return fmt.Sprintf("name: %s\nrules: [{alert: Down, expr: &expr %s}%s]\n", name, scalar,
+			strings.Repeat(", {alert: Other, expr: *expr}", aliases))
+	}
+	for _, tt := range []struct{ name, input, want string }{
+		{"alias fan-out", group("g", 4), "document 1: expanded rule import input exceeds the 1024-byte limit"},
+		{"expansion across documents", group("one", 1) + "---\n" + group("two", 1), "document 2: expanded rule import input exceeds the 1024-byte limit"},
+		{"oversized input", group("g", 0) + "#" + strings.Repeat(" ", limit), "input exceeds the 1024-byte limit"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			stdout, _, err := runCmdSplit(t, alert.NewRuleImportsCommandsWithFileLimitForTest(rejectAPICalls(t), limit),
+				[]string{"rule-imports", "upsert", "ns", "-f", "-", "--datasource=ds", "--contact-point=cp"}, tt.input)
+			require.ErrorContains(t, err, tt.want)
+			assert.Equal(t, gcxerrors.ExitGeneralError, exitCodeOf(err))
+			assert.Empty(t, stdout)
+		})
+	}
+}
+
+func TestRuleImportsUpsert_FileDurationPresence(t *testing.T) {
+	setAgentMode(t, false)
+	for _, tt := range []struct{ name, scalar, want, invalidField string }{
+		{name: "absent"},
+		{name: "null", scalar: "null"},
+		{name: "plain zero", scalar: "0", want: "0"},
+		{name: "quoted zero", scalar: `"0"`, want: "0"},
+		{name: "empty interval", scalar: `""`, invalidField: "interval"},
+		{name: "empty for", scalar: `""`, invalidField: "for"},
+		{name: "padded query offset", scalar: `" 1m "`, invalidField: "query_offset"},
+		{name: "padded keep firing for", scalar: `" 1m "`, invalidField: "keep_firing_for"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			group := map[string]any{"name": "g"}
+			rule := map[string]any{"alert": "Down", "expr": "up"}
+			group["rules"] = []any{rule}
+			if tt.name == "null" {
+				group["labels"], group["limit"], rule["labels"], rule["annotations"] = nil, nil, nil, nil
+			}
+			for key, target := range map[string]map[string]any{"interval": group, "query_offset": group, "for": rule, "keep_firing_for": rule} {
+				if tt.scalar != "" && (tt.invalidField == "" || tt.invalidField == key) {
+					target[key] = json.RawMessage(tt.scalar)
+				}
+			}
+			data, err := json.Marshal(group)
+			require.NoError(t, err)
+			for _, format := range []string{"json", "yaml"} {
+				t.Run(format, func(t *testing.T) {
+					input := string(data)
+					if format == "yaml" {
+						input = "---\n" + input
+					}
+					args := []string{"rule-imports", "upsert", "ns", "-f", "-"}
+					if tt.invalidField != "" {
+						stdout, _, err := runCmdSplit(t, alert.NewRuleImportsCommandsForTest(rejectAPICalls(t)),
+							append(args, "--datasource=ds", "--contact-point=cp"), input)
+						path := "$"
+						if tt.invalidField == "for" || tt.invalidField == "keep_firing_for" {
+							path += `["rules"][0]`
+						}
+						require.ErrorContains(t, err, fmt.Sprintf("at %s[%q]", path, tt.invalidField))
+						assert.Equal(t, gcxerrors.ExitGeneralError, exitCodeOf(err))
+						assert.Empty(t, stdout)
+						return
+					}
+					var got recordedRequest
+					loader := newAlertFixture(t, recordRequests(t, &got, http.StatusAccepted, ""))
+					_, _, err := runCmdSplit(t, alert.NewRuleImportsCommandsForTest(loader), args, input)
+					require.NoError(t, err)
+					want := `{"ns":[{"name":"g","rules":[{"alert":"Down","expr":"up"}]}]}`
+					if tt.want == "0" {
+						want = `{"ns":[{"name":"g","interval":"0","query_offset":"0","rules":[{"alert":"Down","expr":"up","for":"0","keep_firing_for":"0"}]}]}`
+					}
+					assert.JSONEq(t, want, string(got.body))
+				})
+			}
+		})
+	}
+}
+
+func TestRuleImportsUpsert_ResolvesDurationsAndMerges(t *testing.T) {
+	setAgentMode(t, false)
+	input := `groups:
+  - &base
+    name: first
+    interval: &zero 0
+    labels: {for: " 1m "}
+    rules: [{<<: {alert: Down, expr: up, for: *zero}, keep_firing_for: *zero}]
+  - {<<: *base, name: second, query_offset: *zero, interval: null}
+`
+	var got recordedRequest
+	loader := newAlertFixture(t, recordRequests(t, &got, http.StatusAccepted, ""))
+	_, _, err := runCmdSplit(t, alert.NewRuleImportsCommandsForTest(loader), []string{"rule-imports", "upsert", "ns", "-f", "-"}, input)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"ns":[
+		{"name":"first","interval":"0","labels":{"for":" 1m "},"rules":[{"alert":"Down","expr":"up","for":"0","keep_firing_for":"0"}]},
+		{"name":"second","query_offset":"0","labels":{"for":" 1m "},"rules":[{"alert":"Down","expr":"up","for":"0","keep_firing_for":"0"}]}
+	]}`, string(got.body))
 }
 
 func TestRuleImportsUpsert_PreservesLiteralFilenameAndDurations(t *testing.T) {

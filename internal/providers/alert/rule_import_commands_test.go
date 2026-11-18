@@ -42,7 +42,7 @@ func TestRuleImportInput_DecodesAcceptedShapes(t *testing.T) {
 		{name: "bare group", input: validRuleGroup, wantGroups: 1},
 		{name: "namespace map", input: "production:\n  - " + strings.ReplaceAll(validRuleGroup, "\n", "\n    "), wantNamespaces: 1},
 		{name: "namespace key collisions", input: `{"name":[{"name":"g","rules":[]}],"rules":[{"name":"g","rules":[]}],"interval":[{"name":"g","rules":[]}]}`, wantNamespaces: 3},
-		{name: "empty wrapper", input: "groups: []"},
+		{name: "empty wrapper", input: "groups: []", wantErr: "groups wrapper has no rule groups"},
 		{name: "empty rules", input: "name: api\nrules: []", wantGroups: 1},
 		{name: "known extra fields", input: "name: api\nrules: []\nsource_tenants: []\nevaluation_delay: 1m\nalign_evaluation_time_on_interval: true", wantGroups: 1},
 		{name: "groups used as namespace", input: `{"groups":[{"name":"g","rules":[]}],"production":[{"name":"g","rules":[]}]}`, wantNamespaces: 2},

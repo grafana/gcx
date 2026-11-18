@@ -24,6 +24,10 @@ const ruleImportKind = "rule-import-namespace"
 
 // ruleImportsCommands returns the rule-imports command group.
 func ruleImportsCommands(loader GrafanaConfigLoader) *cobra.Command {
+	return ruleImportsCommandsWithFileLimit(loader, ruleImportFileLimit)
+}
+
+func ruleImportsCommandsWithFileLimit(loader GrafanaConfigLoader, fileLimit int64) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "rule-imports",
 		Short: "[experimental] Convert Prometheus-compatible rules into Grafana-managed alert rules.",
@@ -37,7 +41,7 @@ datasource ruler.`,
 		Annotations: experimentalAnnotations(),
 	}
 	cmd.AddCommand(
-		newRuleImportsUpsertCommand(loader),
+		newRuleImportsUpsertCommand(loader, fileLimit),
 		newRuleImportsGetCommand(loader),
 		newRuleImportsDeleteCommand(loader),
 	)
@@ -210,12 +214,12 @@ func (o *ruleImportsUpsertOpts) requestOptions() RuleImportOptions {
 	}
 }
 
-func (o *ruleImportsUpsertOpts) fileNamespaces(cmd *cobra.Command, namespace string) (ruleImportSelection, error) {
-	data, err := providers.ReadFileOrStdinBytes(o.File, cmd.InOrStdin())
+func (o *ruleImportsUpsertOpts) fileNamespaces(cmd *cobra.Command, namespace string, fileLimit int64) (ruleImportSelection, error) {
+	data, err := providers.ReadFileOrStdinBytesLimit(o.File, cmd.InOrStdin(), fileLimit)
 	if err != nil {
 		return ruleImportSelection{}, err
 	}
-	documents, err := decodeRuleImportDocuments(data)
+	documents, err := decodeRuleImportDocuments(data, fileLimit)
 	if err != nil {
 		return ruleImportSelection{}, err
 	}
@@ -291,7 +295,7 @@ func validateRuleImportGroup(group RulerRuleGroup, promQL bool) error {
 	return group.Validate(promQL)
 }
 
-func newRuleImportsUpsertCommand(loader GrafanaConfigLoader) *cobra.Command {
+func newRuleImportsUpsertCommand(loader GrafanaConfigLoader, fileLimit int64) *cobra.Command {
 	opts := &ruleImportsUpsertOpts{}
 	cmd := &cobra.Command{
 		Use:   "upsert [NAMESPACE] (-f FILE | --from-datasource UID [--group GROUP])",
@@ -360,7 +364,7 @@ request.`,
 					opts.Datasource = opts.FromDatasource
 				}
 			} else {
-				selection, err = opts.fileNamespaces(cmd, namespace)
+				selection, err = opts.fileNamespaces(cmd, namespace, fileLimit)
 			}
 			if err != nil {
 				return err
