@@ -82,10 +82,6 @@ A datasource kind supplies a query command and can supply additional commands th
 
 The [extension guide](docs/architecture/extensions.md) traces query execution; [DESIGN.md](DESIGN.md) owns output and Explore-link behavior.
 
-## Third-party extensions (`gcx ext`)
-
-`gcx ext` runs third-party executables as go-plugin gRPC plugins, installed by `internal/extensions` from git release tags or local directories. gcx serves `Host.Execute`, which runs a gcx command in a new gcx process with the invoking context and configuration file, so extensions don't handle credentials; `Host.Output` carries the extension's stdout and stderr. Extensions are not sandboxed: they run with the user's permissions. The protocol lives in [`extsdk/proto`](extsdk/proto/extension.proto); the Go SDK in `extsdk/` is a separate module that gcx does not import. See the [extensions guide](docs/sources/guides/extensions.md).
-
 ## Configuration and execution context
 
 ```text
