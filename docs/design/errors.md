@@ -109,7 +109,11 @@ These shapes do not replace released result contracts incidentally. Use the shar
 
 `resources push --include-successes` adds `successes` to JSON, YAML and agents results for real writes. Without it, retain success counts only. Each receipt comes from the existing API write response and contains `action` (`created` or `updated`), `requested` (input kind and name), and `target` (`kind`, `name`, `uid` and `namespace` when available). Optional `source` identifies the input file, as it does for failures. References contain no resource body.
 
-Dry-run and skipped operations produce no applied identity references. Neither do API responses without a resource name. When requested but none are available, `successes` is an empty array. If an abort follows a successful write, retain completed references and report partial failure. Entries follow completion order rather than input order. Large agents results use the spill receipt and file described in [output](output.md).
+Skipped operations produce no applied identity references, and a dry run reports `planned` instead (see below). Neither do API responses without a resource name. When requested but none are available, `successes` is an empty array. If an abort follows a successful write, retain completed references and report partial failure. Entries follow completion order rather than input order. Large agents results use the spill receipt and file described in [output](output.md).
+
+### Preview a push with `planned`
+
+`resources push --dry-run` adds a top-level `planned` array to `gcx.mutation_batch`, regardless of `--include-successes`; it is omitted otherwise. Each entry has the shape of a `successes` entry: `action` (`created` or `updated`), `requested`, `target` and optional `source`. For `created`, `target.name` is empty and omitted because the server has not assigned a name; for `updated` it is the existing remote name, which can differ from the requested name when matched by natural key. Entries are sorted by kind, requested name and source. Resources pushed through the envelope path (currently the assistant watcher) have no entry. Human text output prints one `would create` or `would update` line per entry before the summary.
 
 ### Mutation example
 
