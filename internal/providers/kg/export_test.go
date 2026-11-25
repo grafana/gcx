@@ -318,3 +318,6 @@ func SetStatsMaxSearchPages(n int) func() {
 	statsMaxSearchPages = n
 	return func() { statsMaxSearchPages = old }
 }
+
+// ScopesFromMap exposes scopesFromMap for tests.
+func ScopesFromMap(m map[string][]string) []Scope { return scopesFromMap(m) }
