@@ -177,6 +177,10 @@ grafana_slo_sli_window metrics.`,
 				step = definitions.AutoStep(start, end)
 			}
 
+			if err := definitions.ValidateTimelineRange(start, end, step); err != nil {
+				return err
+			}
+
 			if len(rpts) == 0 {
 				// The hint is diagnostic: every format still encodes the
 				// (empty) payload so stdout carries only the result. It comes
