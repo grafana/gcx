@@ -433,7 +433,8 @@ a UID with users list --search <text>. ` + humanOnlyNote + ` ` + noDryRun,
 				return humanOnly(err, true)
 			}
 			current := out.Assignees
-			if i := slices.IndexFunc(current, func(a assignee) bool { return a.UserUID == user.UID }); i >= 0 {
+			i := slices.IndexFunc(current, func(a assignee) bool { return a.UserUID == user.UID })
+			if i >= 0 {
 				user = usersItem{UID: current[i].UserUID, Name: current[i].Name, Login: current[i].Login}
 			}
 			who := user.UID
@@ -441,7 +442,7 @@ a UID with users list --search <text>. ` + humanOnlyNote + ` ` + noDryRun,
 				who = fmt.Sprintf("%s, UID %s", user.shown(), user.UID)
 			}
 			method, action, verb := http.MethodPut, "assigned", "Assigned %s to %s"
-			assigned := slices.ContainsFunc(current, func(a assignee) bool { return a.UserUID == user.UID })
+			assigned := i >= 0
 			if add && assigned {
 				m := assignMutation{mutationBase: c.mutation(action, "Error", opts.id, false)}
 				m.User = user.UID
@@ -458,6 +459,9 @@ a UID with users list --search <text>. ` + humanOnlyNote + ` ` + noDryRun,
 				}
 			}
 			if err := c.do(ctx, method, path+"/assignees/"+url.PathEscape(user.UID), nil, nil, nil); err != nil {
+				if add {
+					err = badRequest(err, "Find a user's UID: "+et("users", "list", "--project", projectOf(cmd)))
+				}
 				return humanOnly(err, true)
 			}
 			m := assignMutation{mutationBase: c.mutation(action, "Error", opts.id, true)}

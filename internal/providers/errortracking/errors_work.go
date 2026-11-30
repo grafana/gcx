@@ -55,7 +55,7 @@ func (o *errorsUpdateOpts) setup(flags *pflag.FlagSet) {
 	flags.Int64Var(&o.RateEvents, "rate-events", 0, "With --status ignored and --rate-window: ignore until this many events arrive within the window")
 	flags.StringVar(&o.RateWindow, "rate-window", "", "With --rate-events: the window, 15m to 7d in steps of 5m (15m, 1h, 1d)")
 	flags.Int64Var(&o.MoreUsers, "more-users", 0, "With --status ignored: ignore until about this many more users are affected")
-	flags.BoolVar(&o.Reviewed, "reviewed", false, "Mark the errors reviewed instead of changing their status, so they no longer count as new (needs a user login with the Editor or Admin role)")
+	flags.BoolVar(&o.Reviewed, "reviewed", false, "Mark the errors reviewed instead of changing their status, so they no longer count as new. "+humanOnlyNote)
 	bindText(&o.IO, flags, mutationText{})
 }
 
@@ -202,6 +202,8 @@ func (o *errorsUpdateOpts) target() string {
 func (o *errorsUpdateOpts) apply(ctx context.Context, c *client, project, id int64) updateOutcome {
 	out := updateOutcome{ID: id}
 	path := routePath("projects", project, "errors", id)
+	// The API has no field selector or summary route for one error, so this GET
+	// returns the full payload; update needs it for the previous status.
 	var before errorDetail
 	if out.err = c.do(ctx, http.MethodGet, path, nil, nil, &before); out.err != nil {
 		return out
@@ -284,9 +286,10 @@ func (o *errorsUpdateOpts) batch(cmd *cobra.Command, c *client, outcomes []updat
 	if len(outcomes) == 1 && b.Summary.Failed == 1 {
 		return outcomes[0].err
 	}
-	b.text = fmt.Sprintf("%s %d of %d errors in %s", statusVerb(o.target()), b.Summary.Succeeded, len(outcomes), c.projectShown())
 	if o.Reviewed {
 		b.text = fmt.Sprintf("Marked %d of %d errors in %s reviewed", b.Summary.Succeeded, len(outcomes), c.projectShown())
+	} else {
+		b.text = fmt.Sprintf("%s %d of %d errors in %s", statusVerb(o.target()), b.Summary.Succeeded, len(outcomes), c.projectShown())
 	}
 	if n := b.Summary.Skipped; n > 0 {
 		b.text += fmt.Sprintf("; %d %s already %s", n, map[bool]string{true: "was", false: "were"}[n == 1], o.target())
@@ -322,9 +325,9 @@ them or the first condition given is met (--until, --more-events,
 status is a success with changed: false, except with --status ignored, which
 replaces its conditions and so always changes it. The result counts the
 changes and lists only the errors that failed or were already in that status,
-whatever the number of IDs. The command exits 4 if some failed and others
-succeeded, and with the failures' own exit code if every one failed the
-same way (1 if they differ). ` + noDryRun,
+whatever the number of IDs. The command exits 4 if only some failed, and
+with the failures' own exit code if every one failed the same way (1 if
+they differ). ` + noDryRun,
 		Example: `  # Resolve an error.
   gcx error-tracking errors update 42 --project 314 --status resolved
 

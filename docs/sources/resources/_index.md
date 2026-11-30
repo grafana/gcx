@@ -54,10 +54,10 @@ The following table lists the main Grafana areas and Grafana Cloud products you 
 | **Dashboards** | Dashboards, their version history, and rendered snapshots | [`gcx dashboards`](../cli-reference/#gcx-dashboards), [`gcx resources`](../cli-reference/#gcx-resources) | <ul><li>[Dashboards as code](./dashboards-as-code/)</li><li>[Lint resources](./lint-resources/)</li></ul> |
 | **Data sources** | Data source configurations and health checks | [`gcx datasources`](../cli-reference/#gcx-datasources) | |
 | **Database Observability** | Monitored database instances | [`gcx dbo11y`](../cli-reference/#gcx-dbo11y) | |
+| **Error Tracking** | Projects, errors and their events, comments, assignees, releases, environments, transactions, custom fields, users, heatmaps, and source maps (experimental) | `gcx error-tracking` | |
 | **Fleet Management** | Collectors and configuration pipelines | [`gcx fleet`](../cli-reference/#gcx-fleet) | |
 | **Folders** | Folders | [`gcx resources`](../cli-reference/#gcx-resources) | |
 | **Frontend Observability** | Frontend apps, source maps, and user sessions | [`gcx frontend`](../cli-reference/#gcx-frontend) | |
-| **Error Tracking** | Projects, errors and their events, comments and assignees, heatmaps, and source maps (experimental) | `gcx error-tracking` | |
 | **Grafana Assistant** | Conversations, investigations, MCP servers, Watchers (experimental), and change review checks (experimental) | [`gcx assistant`](../cli-reference/#gcx-assistant) | <ul><li>[Manage Watchers](./manage-assistant-watchers/)</li><li>[Manage Assistant change review checks](./manage-change-review-checks/)</li><li>[Check Assistant usage and limits](../guides/assistant-usage/)</li></ul> |
 | **Grafana Cloud platform** | Organization memberships and Grafana Cloud stacks | [`gcx cloud`](../cli-reference/#gcx-cloud) | |
 | **Grafana Pages** | Live pages on Grafana data: drafts and published pages (experimental) | [`gcx pages`](../cli-reference/#gcx-pages) | [Build Grafana Pages](./build-grafana-pages/) |

@@ -57,18 +57,10 @@ func argHelp(cmd *cobra.Command, name string, args []string) string {
 		errID = printable(args[0])
 	}
 	switch name {
-	case "<project>":
-		return et("projects", "list")
 	case "<error>":
 		return et("errors", "list", "--project", project)
-	case "<heatmap>":
-		return et("heatmaps", "list")
 	case "<comment>":
 		return et("errors", "activity", "list", errID, "--project", project, "--type", "comment")
-	case "<key>":
-		return et("fields", "list", "--project", project)
-	case "<event>":
-		return et("errors", "events", "list", errID, "--project", project)
 	case "<raw-event>":
 		return et("raw-events", "list", "--project", project)
 	case "<user>":

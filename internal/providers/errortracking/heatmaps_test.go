@@ -55,7 +55,7 @@ func TestHeatmapsListGet(t *testing.T) {
 	list := []string{"GET heatmaps", "GET projects"}
 	f.runCases(t, []cliCase{
 		{name: "list as JSON keeps project IDs", args: []string{"heatmaps", "list", "--jq", "[(.items | length), .items[0].kind, .items[0].metadata.name, .items[0].spec.projectIds, .items[2].spec.projectIds]", "-o", "json"},
-			calls: list, json: `[3,"Heatmap","checkout-by-region-3",[314,5],[314,5,2,77]]`},
+			calls: []string{"GET heatmaps"}, json: `[3,"Heatmap","checkout-by-region-3",[314,5],[314,5,2,77]]`},
 		{name: "a failed project lookup falls back to IDs with one warning", setup: func(f *fakeET) {
 			f.reply("GET projects", 500, `{"error":{"code":"x","message":"server says no"}}`)
 		}, args: []string{"heatmaps", "list", "-o", "table"}, calls: []string{"GET heatmaps", "GET projects"},
@@ -64,10 +64,13 @@ func TestHeatmapsListGet(t *testing.T) {
 				assert.Contains(t, lines(out), "checkout-by-region-3 geo 14d 314, 5")
 				assert.Equal(t, 1, strings.Count(f.stderr.String(), "could not read project names; showing project IDs"), f.stderr.String())
 			}},
-		{name: "and JSON stays reachable", setup: func(f *fakeET) {
+		{name: "JSON makes no project lookup, so no name warning", setup: func(f *fakeET) {
 			f.reply("GET projects", 500, `{"error":{"code":"x","message":"server says no"}}`)
-		}, args: []string{"heatmaps", "get", "3", "--jq", ".spec.projectIds", "-o", "json"}, calls: []string{"GET heatmaps/3", "GET projects"},
-			json: `[314,5]`},
+		}, args: []string{"heatmaps", "get", "3", "--jq", ".spec.projectIds", "-o", "json"}, calls: []string{"GET heatmaps/3"},
+			json: `[314,5]`, check: func(t *testing.T, _ string, _ error, _ []etCall) {
+				t.Helper()
+				assert.NotContains(t, f.stderr.String(), "could not read project names")
+			}},
 		{name: "list as a table names up to 3 projects", args: []string{"heatmaps", "list", "-o", "table"},
 			calls: list, check: func(t *testing.T, out string, _ error, _ []etCall) {
 				t.Helper()
@@ -89,16 +92,16 @@ func TestHeatmapsListGet(t *testing.T) {
 				}, lines(out))
 			}},
 		{name: "list as YAML lists the projects too and keeps their IDs", args: []string{"heatmaps", "list", "-o", "yaml"},
-			calls: list, has: []string{"name: checkout-by-region-3", "projectIds:", "- 314"}, hasNot: []string{"Checkout API"}},
+			calls: []string{"GET heatmaps"}, has: []string{"name: checkout-by-region-3", "projectIds:", "- 314"}, hasNot: []string{"Checkout API"}},
 		{name: "get by ID", args: []string{"heatmaps", "get", "3", "-o", "json"},
-			calls: []string{"GET heatmaps/3", "GET projects"}, has: []string{`"kind": "Heatmap"`, `"name": "checkout-by-region-3"`}, hasNot: []string{"Checkout API"}},
+			calls: []string{"GET heatmaps/3"}, has: []string{`"kind": "Heatmap"`, `"name": "checkout-by-region-3"`}, hasNot: []string{"Checkout API"}},
 		{name: "get as a table", args: []string{"heatmaps", "get", "3"},
 			calls: []string{"GET heatmaps/3", "GET projects"}, check: func(t *testing.T, out string, _ error, _ []etCall) {
 				t.Helper()
 				assert.Equal(t, []string{"NAME FIELD WINDOW PROJECTS", "checkout-by-region-3 geo 14d Checkout API, api-2"}, lines(out))
 			}},
 		{name: "get by NAME lists the heatmaps first", args: []string{"heatmaps", "get", "checkout-by-region-3", "-o", "json"},
-			calls: []string{"GET heatmaps", "GET heatmaps/3", "GET projects"}, has: []string{`"name": "checkout-by-region-3"`}},
+			calls: []string{"GET heatmaps", "GET heatmaps/3"}, has: []string{`"name": "checkout-by-region-3"`}},
 		{name: "get an unknown name", args: []string{"heatmaps", "get", "nope", "-o", "json"},
 			calls: []string{"GET heatmaps"}, exit: gcxerrors.ExitGeneralError, err: `no Error Tracking heatmap has the ID or name "nope"`,
 			check: func(t *testing.T, _ string, err error, _ []etCall) {
@@ -266,17 +269,17 @@ func TestHeatmapsReport(t *testing.T) {
 			args: []string{"heatmaps", "report", "3", "--day", "2026-11-16", "-o", "json"}, calls: []string{route}, query: day,
 			check: func(t *testing.T, _ string, _ error, _ []etCall) {
 				t.Helper()
-				assert.Equal(t, "hint: No events on 2026-11-16. Counts can lag a minute or two behind new events; raw-events list shows arrivals at once\n", f.stderr.String())
+				assert.Equal(t, "hint: No events on 2026-11-16. Counts can lag a minute or two behind new events\n", f.stderr.String())
 			}},
-		{name: "50 values are cut at the API cap, in list_meta and in a hint", setup: func(f *fakeET) {
+		{name: "50 values are cut at the API cap, in a hint", setup: func(f *fakeET) {
 			cells := make([]string, 0, 50)
 			for i := range 50 {
 				cells = append(cells, fmt.Sprintf(`{"bucket":"2026-11-16T00:00:00Z","value":"v%d","eventCount":1}`, i))
 			}
 			f.reply(route, 200, `{"bucket":"1d","from":"2026-11-03T00:00:00Z","to":"2026-11-17T00:00:00Z","cells":[`+strings.Join(cells, ",")+`]}`)
 		}, args: []string{"heatmaps", "report", "3", "-o", "json", "--jq", ".list_meta"},
-			calls: []string{route}, query: window, json: `{"truncated":true,"returned":50,"cap":50}`, stderr: "hint: The API keeps only the 50 custom field values with the most events; with that many, some may not be shown"},
-		{name: "49 values carry no list_meta", setup: func(f *fakeET) {
+			calls: []string{route}, query: window, json: `null`, stderr: "hint: The API keeps only the 50 custom field values with the most events; with that many, some may not be shown"},
+		{name: "49 values carry no hint", setup: func(f *fakeET) {
 			cells := make([]string, 0, 49)
 			for i := range 49 {
 				cells = append(cells, fmt.Sprintf(`{"bucket":"2026-11-16T00:00:00Z","value":"v%d","eventCount":1}`, i))
@@ -398,7 +401,7 @@ func TestHeatmapsDelete(t *testing.T) {
 	})
 }
 
-func TestHeatmapsCreateHelpMarksRequiredFlags(t *testing.T) {
+func TestHelpMarksRequiredFlags(t *testing.T) {
 	f := newFakeET(t)
 	f.runCases(t, []cliCase{
 		{name: "create", args: []string{"heatmaps", "create", "--help"}, check: func(t *testing.T, out string, _ error, _ []etCall) {
