@@ -1,16 +1,12 @@
-# Architecture Documentation
+# Architecture guides
 
-See `ARCHITECTURE.md` at the repository root for the architecture overview and navigation.
+Start with [the framework and its rules](../../ARCHITECTURE.md). Open a deep dive for the part of the operation you own.
 
-The deep-dive docs in this directory cover individual domains:
+| Question | Guide |
+| --- | --- |
+| How do I contribute provider commands, resource types, or datasource queries? | [Extension contracts](extensions.md) |
+| Once a kind is available, how does gcx select, route, transform, and synchronize objects? | [Resource model and operations](resource-model.md) |
+| How do files, context references, and overrides become the configuration for one invocation? | [Configuration](config-system.md) |
+| How does a resolved context become an authenticated request on this host? | [Clients, authentication, and transport](client-api-layer.md) |
 
-- [architecture.md](architecture.md) — Layer boundaries and request flow
-- [auth-system.md](auth-system.md) — Authentication methods (OAuth PKCE, service account tokens, Cloud Access Policy tokens)
-- [cli-layer.md](cli-layer.md) — Command composition and Options pattern
-- [client-api-layer.md](client-api-layer.md) — Dynamic client, auth
-- [config-system.md](config-system.md) — Contexts, env vars, TLS
-- [data-flows.md](data-flows.md) — Push/Pull/Serve/Delete pipelines
-- [login-system.md](login-system.md) — `gcx login` orchestration, sentinel-retry flow, validation pipeline
-- [patterns.md](patterns.md) — Recurring patterns catalog
-- [project-structure.md](project-structure.md) — Module and build boundaries
-- [resource-model.md](resource-model.md) — Resource, Selector, Filter, Discovery
+For a worked implementation, use the [provider recipe](../reference/provider-guide.md). For command grammar, output, and interaction, use the [design rules](../../DESIGN.md).

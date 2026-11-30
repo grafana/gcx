@@ -1,22 +1,14 @@
-# Design Documentation
+# CLI design guides
 
-See `DESIGN.md` at the repository root for the design philosophy overview and navigation.
+Start with [Designing gcx commands](../../DESIGN.md) for the rules shared by human and agent callers.
 
-The docs in this directory are prescriptive implementation guides.
+## Choose a guide
 
-New commands and providers **must comply with all rules documented here**.
+| Implementation question | Guide |
+| --- | --- |
+| Where does the operation belong, and how can a caller discover it? | [Command naming, help, and metadata](command-naming.md) |
+| What authorizes a write or preview when nobody is at the terminal? | [Interaction and safety](safety.md) |
+| Which protocol and format should a terminal, pipe, file, or agent receive? | [Result protocols and rendering](output.md) |
+| How does the caller recognize failure, partial success, or cancellation? | [Errors and outcomes](errors.md) |
 
-| Document | Domain |
-|----------|--------|
-| [output.md](output.md) | Output codecs, status messages, JSON field selection, mutation summaries |
-| [exit-codes.md](exit-codes.md) | Exit code taxonomy and implementation |
-| [safety.md](safety.md) | Confirmation prompts, --yes, dry-run, idempotency |
-| [errors.md](errors.md) | DetailedError structure, converters, in-band JSON errors |
-| [pipe-awareness.md](pipe-awareness.md) | TTY detection, --no-color, pipe behavior |
-| [agent-mode.md](agent-mode.md) | Agent mode detection, behavior changes, opt-out |
-| [provider-checklist.md](provider-checklist.md) | Provider UX compliance (architecture patterns in [patterns.md](../architecture/patterns.md)) |
-| [help-text.md](help-text.md) | Command descriptions, examples format |
-| [naming.md](naming.md) | Resource kinds, file naming, config keys, flags |
-| [command-naming.md](command-naming.md) | Canonical command verbs and placement |
-| [experimental-commands.md](experimental-commands.md) | Marking experimental commands in help text and agent metadata |
-| [environment-variables.md](environment-variables.md) | Canonical environment variable reference |
+For an agent-facing change, start with the command catalog entry. Then check how the agent supplies input and authorization, consumes stdout, and interprets the diagnostic and exit status. For user-facing examples, see [using gcx with agents](../sources/use-gcx-with-agents.md). For local checks, see [contributing](../../CONTRIBUTING.md).

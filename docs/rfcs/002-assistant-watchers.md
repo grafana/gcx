@@ -26,7 +26,7 @@ Version history, comparison and explicit restore are proposed in this RFC. Cross
 
 Local-agent calibration and local coding handoff are deferred to separate RFC(s).
 
-Watchers and their API are in public preview. The `gcx assistant watchers` command tree is therefore marked experimental under the [experimental command rules](../design/experimental-commands.md) until the product contract stabilizes. The API is expected to change as the feature evolves before general availability, so commands may change between releases while they are experimental.
+Watchers and their API are in public preview. The `gcx assistant watchers` command tree is therefore marked experimental under the [experimental command rules](../design/command-naming.md#mark-experimental-commands-before-release) until the product contract stabilizes. The API is expected to change as the feature evolves before general availability, so commands may change between releases while they are experimental.
 
 ## User experience
 
@@ -377,7 +377,7 @@ A pulled definition must not contain credentials or redacted placeholders that w
 
 Reuse existing context authentication. A Watcher runs with the identity that created it, so gcx creates Watchers as the context's configured identity: a user through OAuth or a service account through its token. That identity determines which data sources the Watcher can query and which creator-linked integrations, such as Slack, are available to it. Verify each supported identity and its permissions for reads, definition writes, calibration and execution. Do not infer API support from an ambiguous 404 or silently switch identities. Missing capability, denied access, absent objects and empty collections are distinct outcomes.
 
-Read commands must expose pagination and coverage honestly. Bounded history must not appear complete, and an out-of-range result must not be called nonexistent. Fetch equivalent data across output formats and apply display choices through codecs. Follow existing [output](../design/output.md), [agent-mode](../design/agent-mode.md), and [safety](../design/safety.md) contracts.
+Read commands must expose pagination and coverage honestly. Bounded history must not appear complete, and an out-of-range result must not be called nonexistent. Fetch equivalent data across output formats and apply display choices through codecs. Follow existing [output](../design/output.md) and [safety](../design/safety.md) contracts.
 
 ## Drawbacks
 

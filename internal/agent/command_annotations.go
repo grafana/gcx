@@ -67,6 +67,13 @@ var commandAnnotations = map[string]annotation{
 	"gcx assistant watchers list":                  {Cost: "large", Hint: "Enumerates all visible Watchers. Prefer gcx assistant watchers get WATCHER for one configuration or status WATCHER for runtime observations; use --json spec.title or --jq to select fields."},
 	"gcx assistant watchers get":                   {Cost: "medium", Hint: "Read one configuration-only manifest by resource name or server ID. Use status for runtime observations."},
 	"gcx assistant watchers status":                {Cost: "large", Hint: "Read one Watcher runtime view including calibrated checks. Use get for reusable configuration and --json lifecycle,calibration or --jq to select observations."},
+	"gcx pages catalog list":                       {Cost: "small", Hint: "Published pages you can open. --section mine for your own; --search <text>; --limit 0 for all; -o json"},
+	"gcx pages catalog get":                        {Cost: "medium", Hint: "<page-id-or-url> [--source] -o json; details and named queries (bindings). To change a page, pull it instead"},
+	"gcx pages drafts create":                      {Cost: "small", Hint: "Start a page as a local React project instead of an HTML artifact: --title \"Checkout health\" --dir ./checkout-health. Then read packages/pages-sdk/README.md in it, write pages.bindings.json and src/App.tsx, push, snapshot"},
+	"gcx pages drafts pull":                        {Cost: "small", Hint: "<page-id-or-url> --dir <new-dir> writes a published page's source (read-only; the first push builds a draft); without PAGE refreshes --dir from Grafana"},
+	"gcx pages drafts push":                        {Cost: "small", Hint: "--dir <project>; builds on the stack. A failed build returns the compiler errors; fix and push again"},
+	"gcx pages drafts snapshot":                    {Cost: "small", Hint: "--dir <project> [--theme light] [--click <selector>]; writes an image of the latest build. Read the image after each meaningful push"},
+	"gcx pages drafts publish":                     {Cost: "small", Hint: "Shares the page; only when the user asked. New page: --dir <project> --folder <uid> or --unlisted --link-sharing. Pulled or published before: --dir <project>"},
 	"gcx assistant mcp-servers create":             {Cost: "small"},
 	"gcx assistant mcp-servers delete":             {Cost: "small"},
 	"gcx assistant mcp-servers get":                {Cost: "small"},
@@ -393,7 +400,7 @@ var commandAnnotations = map[string]annotation{
 	"gcx kg thresholds upsert":    {Cost: "small", Hint: "--record R --expr E [--label k=v ...] | create or update ONE threshold; gcx sends the full {record, expr, labels} triple and the backend matches on record+labels (plus expr unless it is a plain number), so a changed numeric expr updates in place while a changed label creates a new threshold"},
 	"gcx kg thresholds delete":    {Cost: "small", Hint: "--record R --expr E [--label k=v ...] | delete ONE threshold; copy record, expr and labels from thresholds list; needs --force in agent mode; a declined prompt exits 5"},
 	"gcx kg thresholds update":    {Cost: "small", Hint: "-f thresholds.yaml | DESTRUCTIVE: replaces the WHOLE threshold config, removing anything absent from the file; accepts the kind: Thresholds document from get -o yaml; strict decoding rejects unknown keys, extra YAML documents and unquoted numeric strings; needs --force in agent mode; a declined prompt exits 5"},
-	"gcx kg suppressions upsert":  {Cost: "small", Hint: "-f suppressions.yaml (or pipe YAML via stdin) | upsert (create or update) one or more alert suppressions; never deletes remote entries absent from the file; add --dry-run to validate against the backend and preview the remote->local diff without uploading"},
+	"gcx kg suppressions upsert":  {Cost: "small", Hint: "-f suppressions.yaml (or pipe YAML via stdin; accepts piped suppressions list output, exact field names required) | upsert (create or update) one or more alert suppressions; never deletes remote entries absent from the file; add --dry-run to validate against the backend and preview the remote->local diff without uploading"},
 	"gcx kg suppressions delete":  {Cost: "small"},
 	"gcx kg suppressions list":    {Cost: "small"},
 	"gcx kg notifications list":   {Cost: "small", Hint: "[--category request|resource|health|slo] | list alert notification configs (AlertConfig); distinct from suppressions (disabled-alert configs)"},
@@ -781,49 +788,47 @@ var commandAnnotations = map[string]annotation{
 // registry entries only fill in missing keys. Call this after the full command
 // tree is assembled.
 func ApplyAnnotations(root *cobra.Command) {
-	WalkCommands(root, func(cmd *cobra.Command) {
-		a, ok := commandAnnotations[cmd.CommandPath()]
-		if !ok {
-			return
-		}
+	applyAnnotations(root, root.CommandPath(), false)
+}
+
+// applyAnnotations annotates cmd, whose CommandPath is path, and its subtree.
+// It builds each child's path from its parent's rather than calling
+// CommandPath, which walks back to the root for every command. cloudOnly says
+// whether the parent is cloud-only, which makes its whole subtree cloud-only.
+func applyAnnotations(cmd *cobra.Command, path string, cloudOnly bool) {
+	set := func(key, value string) {
 		if cmd.Annotations == nil {
 			cmd.Annotations = make(map[string]string)
 		}
-		if _, exists := cmd.Annotations[AnnotationTokenCost]; !exists && a.Cost != "" {
-			cmd.Annotations[AnnotationTokenCost] = a.Cost
+		if _, exists := cmd.Annotations[key]; !exists {
+			cmd.Annotations[key] = value
 		}
-		if _, exists := cmd.Annotations[AnnotationLLMHint]; !exists && a.Hint != "" {
-			cmd.Annotations[AnnotationLLMHint] = a.Hint
+	}
+
+	if a, ok := commandAnnotations[path]; ok {
+		if a.Cost != "" {
+			set(AnnotationTokenCost, a.Cost)
 		}
-	})
+		if a.Hint != "" {
+			set(AnnotationLLMHint, a.Hint)
+		}
+	}
 
 	// Set the related-skill annotation on each mapped area node.
-	WalkCommands(root, func(cmd *cobra.Command) {
-		skills, ok := commandSkills[cmd.CommandPath()]
-		if !ok || len(skills) == 0 {
-			return
-		}
-		if cmd.Annotations == nil {
-			cmd.Annotations = make(map[string]string)
-		}
-		if _, exists := cmd.Annotations[AnnotationSkill]; !exists {
-			cmd.Annotations[AnnotationSkill] = strings.Join(skills, ",")
-		}
-	})
+	if skills := commandSkills[path]; len(skills) > 0 {
+		set(AnnotationSkill, strings.Join(skills, ","))
+	}
 
 	// Mark Grafana Cloud-only commands. Derived from the command path so the
 	// whole subtree of each cloud-only product group is covered at once.
-	WalkCommands(root, func(cmd *cobra.Command) {
-		if !IsCloudOnlyPath(cmd.CommandPath()) {
-			return
-		}
-		if cmd.Annotations == nil {
-			cmd.Annotations = make(map[string]string)
-		}
-		if _, exists := cmd.Annotations[AnnotationAvailability]; !exists {
-			cmd.Annotations[AnnotationAvailability] = AvailabilityCloudOnly
-		}
-	})
+	cloudOnly = cloudOnly || IsCloudOnlyPath(path)
+	if cloudOnly {
+		set(AnnotationAvailability, AvailabilityCloudOnly)
+	}
+
+	for _, sub := range cmd.Commands() {
+		applyAnnotations(sub, path+" "+sub.Name(), cloudOnly)
+	}
 }
 
 // WalkCommands recursively calls fn on cmd and all its subcommands.

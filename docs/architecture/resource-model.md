@@ -1,615 +1,179 @@
-# Core Abstractions and Resource Model
+# Resource model and operations
 
-## Overview
+Use this guide after choosing a resource extension contract. It owns discovery, selection, routing, and operation flow. See [extensions](extensions.md) for contracts and the [provider guide](../reference/provider-guide.md) for a recipe.
 
-gcx's resource model is built on a Kubernetes-style representation borrowed directly from `k8s.io/apimachinery`. Every Grafana resource — dashboard, folder, alert rule — is represented as an `unstructured.Unstructured` object carrying `apiVersion`, `kind`, `metadata`, and `spec` fields. This design choice unlocks use of the full Kubernetes client-go ecosystem, including dynamic clients, paginators, and server-side apply semantics.
+## Manifest identity and descriptors
 
-The central pipeline that enables user-facing commands like `gcx resources get dashboards/my-dash` is:
+A manifest uses a Kubernetes-style envelope. gcx owns the common identity and routing fields; the backend defines the spec and mutation semantics.
 
-```
-User input string
-      |
-      v
-  [Selector]        -- partial spec from user input
-  (selector.go)
-      |
-      v  (via discovery.Registry.MakeFilters)
-  [Filter]          -- fully-resolved spec with complete GVK
-  (filter.go)
-      |
-      v  (via dynamic client)
-  [Resource]        -- concrete fetched/read object
-  (resources.go)
-      |
-      v  (via Processors)
-  [Transformed Resource]  -- ready for write/push
-  (process/)
+```yaml
+apiVersion: widgets.example.grafana.app/v1alpha1
+kind: Widget
+metadata:
+  name: example
+  namespace: stack-namespace
+spec:
+  title: Example widget
 ```
 
----
+[`Resource`](../../internal/resources/resources.go) contains an `unstructured.Unstructured`, a `grafanameta.Accessor` over it, and `SourceInfo{Path, Format}`. The accessor handles Grafana annotations. This envelope does not imply that Grafana serves the kind at `/apis`: an adapter can translate it to a product API.
 
-## 1. The Resource Type
+[`Descriptor`](../../internal/resources/descriptor.go) describes a type with `GroupVersion`, `Kind`, `Singular`, and `Plural`. `GroupVersionKind()` identifies it for adapter lookup; `GroupVersionResource()` supplies the plural API address for the dynamic client. Name and namespace identify an instance within that type.
 
-**File:** `internal/resources/resources.go`
+### Collection identity
 
-```
-┌──────────────────────────────────────────────────────────┐
-│  Resource                                                │
-│                                                          │
-│  Raw    utils.GrafanaMetaAccessor  ←─ typed Grafana API │
-│  Object unstructured.Unstructured  ←─ raw K8s object    │
-│  Source SourceInfo                 ←─ origin tracking   │
-└──────────────────────────────────────────────────────────┘
-```
+`Resources` deduplicates by `Resource.Ref()`: GVK, namespace, and name for named objects. Unnamed native objects with server-derived names use a tagged logical identity. Malformed unnamed inputs retain separate failures by source path, or by in-memory instance when no source exists.
 
-`Resource` wraps two complementary representations:
+`Resources.Add` replaces an existing key. The local reader instead keeps the first received duplicate and reports it. Concurrent reads make duplicates an unreliable ordering mechanism. Kinds opting into batch push preflight retain duplicates until their adapter checks the complete batch. Collection identity does not replace backend collision rules.
 
-- **`Object`**: the raw `unstructured.Unstructured` map (`map[string]any`) from `k8s.io/apimachinery`. This is what gets serialized to JSON/YAML and sent to the API.
-- **`Raw`**: a `GrafanaMetaAccessor` — Grafana's typed accessor layer over the unstructured object. It provides methods like `GetManagerProperties()`, `SetManagerProperties()`, `GetSourceProperties()`, `GetFolder()` that would otherwise require manual map traversal.
+### Manager metadata
 
-### SourceInfo
+Push sets `grafana.app/managedBy: kubectl`, stable `grafana.app/managerId: gcx`, `grafana.app/managerAllowsEdits: true`, and the source path. Version is not part of manager identity. Source checksum/timestamp stay empty: push runs once rather than continuously reconciling a source.
 
-```go
-type SourceInfo struct {
-    Path   string        // absolute file path on disk
-    Format format.Format // JSON or YAML
-}
+`IsManaged()` accepts unset or `kubectl` manager kinds. Push skips other managers unless inclusion is requested; Grafana still enforces ownership. Updates preserve the live manager identity when both objects use `kubectl`, including identities from older clients. This applies to direct lookups and natural-key matches: changing that identity can make Grafana reject an update.
+
+## Discovery and selection
+
+```text
+Selector (partial type, names) -> registry.MakeFilters -> Filter (Descriptor, names)
+                                       ^                           |
+                     native discovery + static adapters     local match / fetch
 ```
 
-Every `Resource` carries a `SourceInfo` recording where it came from. This enables:
-- Round-trip fidelity: pulled YAML stays YAML on push
-- Error messages: "error in file://./resources/dashboards.yaml"
-- The `ServerFieldsStripper` processor to preserve the path annotation
+[`ParseSelectors`](../../internal/resources/selector.go) parses without I/O. Selectors request all instances (`widgets`), one (`widgets/example`), or several (`widgets/first,second`). Kind, singular, plural, and aliases resolve through discovery indexes; short groups use the first DNS label.
 
-### Manager Metadata
+Dot-qualified input first tries `resource.version.group`. If that is not served, discovery tries the retained group-only candidate. Structured selectors with an explicit group/version do not get this fallback. Errors describe both failed candidates. A [`Filter`](../../internal/resources/filter.go) combines a resolved descriptor, selection type, and names. Empty filters match all local resources; multiple filters match if any one matches.
 
-Resources carry manager metadata in annotations (via `GrafanaMetaAccessor`):
-- `grafana.app/managedBy` — manager kind (`kubectl` for gcx).
-- `grafana.app/managerId` — stable identity `gcx` for new resources.
-- `grafana.app/managerAllowsEdits` — set to `true` by the manager processor.
-- `grafana.app/sourcePath` — original file path.
+`MakeFiltersOptions.PreferredVersionOnly` selects preferred versions per group or all served versions. Supported explicit versions stay exact. A native kind at the server-preferred version takes precedence in preferred lookup. If that version lacks the kind, the index can use the first registered static descriptor for its group/kind. Explicit versions never use this fallback.
 
-On update, the pusher preserves the live manager identity when both the local and
-live resources have the `kubectl` manager kind. This includes resources created
-by `grafanactl`, older gcx releases, and gcx releases that stored a version in the
-identity. Grafana rejects identity changes for this manager kind. The rule also
-applies when the pusher finds the target by its natural key.
+### Registry construction
 
-The gcx version is not part of the manager identity. Changing the client version
-must not change resource ownership.
+[`NewDefaultRegistry`](../../internal/resources/discovery/registry.go) discovers server types and adds adapters through `adapter.RegisterAll`. Its per-server HTTP discovery cache has a ten-minute default TTL. `NewStaticRegistry` supports adapter-only use without discovery. Static descriptors and aliases enter the same indexes without constructing clients.
 
-gcx leaves the source checksum and timestamp empty. Grafana uses these fields
-to reconcile a resource from a source over time. gcx pushes once per command.
+Discovery excludes ignored groups, non-namespaced resources, and subresources. Partially exposed groups retain their group/preferred version but expose only allowlisted names. Preserve these filters so new server kinds cannot bypass an explicit exposure policy.
 
-`IsManaged()` returns true when the manifest has the `kubectl` manager kind or
-has no manager. The push pipeline skips manifests with another manager kind
-unless `--include-managed` is set. Grafana still enforces its ownership rules.
+`Registration.GroupAliases` accepts historical groups for an exact kind/version. GVK normalization is shared by matching and routing. Resource name aliases are separate. Old group inputs can warn on stderr; canonical descriptors govern output.
 
-### ResourceRef — the Collection Key
+## Native bindings and typed adapters
 
-```go
-type ResourceRef string
-// Format: "group/version/kind/namespace-name"
+Native bindings provide dedicated commands with a discovered descriptor and dynamic client. They do not register an adapter or change generic routing. Provider-backed kinds contribute static descriptors and lazy factories, connecting their typed model to operations through `TypedCRUD[T]`. Binding construction, declarations, and capability detection belong to [extensions](extensions.md) and the [provider recipe](../reference/provider-guide.md).
+
+### Typed conversion and identity
+
+[`TypedCRUD[T]`](../../internal/resources/adapter/typed.go) wraps domain objects in `TypedObject[T]` (`TypeMeta`, `ObjectMeta`, `Spec T`), exposing an unstructured `ResourceAdapter` through `AsAdapter()`. Dedicated CRUD commands and generic operations must share conversion and data access. Structured output uses envelopes; table codecs can read typed fields. Queries and operational views follow their own output contracts.
+
+`ResourceNamer` requires `GetResourceName() string`. Pointer-side `SetResourceName(string)` restores identity after decoding, including API IDs encoded in names. Setting only a display name is insufficient for round-trip writes. Shared [slug helpers](../../internal/resources/adapter/slug.go) support this without moving product identity into the pipeline.
+
+Hand-built `TypedCRUD` can emulate get-by-name with a full list when `GetFn` is nil. Any list error prevents fallback, even if partial items include the name. Declarative binding makes Get unsupported without `Getter[T]`; it does not enable this fallback. Handle partial-list errors before claiming complete coverage.
+
+Singletons can use a fixed `metadata.name` such as `default`, implementing Get and Update while leaving List/Create/Delete unsupported. They remain available through named selection; bulk pull skips an unsupported List. Where a backend uses ETags, an envelope annotation can carry the value through get/edit/push. An unexported domain field would be lost during serialization; the owning adapter must preserve and apply the annotation.
+
+## Routing and representation conversion
+
+```text
+resolved Descriptor + manifest
+              |
+       ResourceClientRouter
+              |
+     registered GVK factory?
+         /             \
+       yes              no
+        |                |
+ lazy ResourceAdapter    dynamic client -> Grafana /apis
+        |
+ TypedCRUD conversion -> typed backend client
 ```
 
-`Ref()` generates the map key used in `Resources`. Named resources keep the
-existing API-address key. Unnamed TimeInterval and TemplateGroup resources use a
-separately tagged GVK/namespace/logical-identity key, including template kind;
-equivalent identities deduplicate while different titles and kinds remain
-separate. Invalid unnamed native inputs use a source-path key when available, so reading
-the same file twice deduplicates while distinct malformed files remain separate.
-Source-less inputs use a per-resource in-memory key to retain each failure;
-non-opted-in resources retain their existing keys.
+[`ResourceClientRouter`](../../internal/resources/adapter/router.go) receives factories and a dynamic fallback. Adapters initialize once per GVK for that router's lifetime, on first use; instance and initialization error are cached. Unrelated GVKs initialize concurrently. Unregistered GVKs use the dynamic client. The router does not branch on product names.
 
-### The Resources Collection
+`TypedCRUD.ToUnstructured` / `FromUnstructured` bridge typed specs and manifests. `StripFields` describes spec fields removed by adapter conversion; `PullStripFields` separately removes fields that cannot be restored from saved manifests. Get/list keep pull-only fields. Nil-client bindings allow offline conversion without credentials.
 
-```go
-type Resources struct {
-    collection    map[ResourceRef]*Resource  // deduplicates by ref
-    onChangeFuncs []func(resource *Resource)
-}
+### Adapter-owned operation policies
+
+Configuration-free mutation guards reject read-only kinds before reads, including empty or unexportable collections. Optional contracts preserve completeness:
+
+- Pull preflight checks identities before name-keyed insertion. Partial reads retain successes with an explicit failure/skip report.
+- Push preflight sees the full batch before probes or writes. Envelope push handles complete manifests before generic upsert.
+- Delete selection returns minimal identity envelopes before configuration export or deduplication, including annotated identities.
+
+These are the sanctioned seams in [RFC 027](../rfcs/027-provider-owned-resource-hooks.md), not permission for new serialization bridges or a general reconciliation framework. Product identity, collisions, and diagnostics stay in adapters; generic code dispatches shared contracts without importing providers. Kinds without hooks retain the ordinary pipeline.
+
+Dry-run guarantees depend on the execution path and operation:
+
+- Typed adapter Create/Update first require support for that operation and decode the manifest. With `ValidateFn`, they call validation instead of the mutation and return the converted result on success. Without it, they make no backend call and return `ErrDryRunUnverified`, which the pipeline reports as skipped/unverified.
+- Typed adapter Delete first requires `DeleteFn`, then returns success on dry-run without calling it or a validator. This confirms no deletion was sent; it does not verify that the backend would accept the delete.
+- The dynamic fallback sends dry-run mutations only for group/resources in its [built-in or user-asserted allowlist](../../internal/resources/remote/dryrun_allowlist.go). Otherwise the [guard](../../internal/resources/remote/dryrun_guard.go) sends no mutation and reports skipped/unverified; blocked deletes perform a best-effort existence check. Accepting Kubernetes `DryRun` options alone does not prove an API honors them.
+
+The [adapter tests](../../internal/resources/adapter/typed_test.go) cover these operation-specific guarantees. The dynamic fallback keeps [bounded conflict retries](../../internal/resources/remote/conflict_retry.go) inside the dry-run guard, so blocked requests never reach retries or the API. Retries replay the request without refreshing a stale resource version. See [safety](../design/safety.md) for the user-facing guarantees.
+
+## Push, pull, and delete
+
+[Resource commands](../../cmd/gcx/resources/) compose selection, local I/O, processors, routing, and summaries; [`remote`](../../internal/resources/remote/) owns execution. Processors implement `Process(*resources.Resource) error`, run in slice order per resource, and keep transformations separate from file/HTTP I/O.
+
+### Push
+
+```text
+selectors -> filters -> FSReader -> full-batch preflight -> ordered batches
+
+per item: descriptor -> processors -> guards -> envelope push / upsert -> summary
 ```
 
-Key operations:
-- `Add()` — deduplicates: adding the same resource twice overwrites
-- `ForEach()` — sequential iteration with error propagation
-- `ForEachConcurrently(ctx, maxInflight, fn)` — bounded-concurrency iteration via `errgroup.SetLimit`
-- `GroupByKind()` — returns `map[string]*Resources` for writer grouping
-- `Merge()` — merge two collections (used by serve command for live reload)
-- `OnChange(cb)` — event hook called on every `Add()` (used by serve for live updates)
+Push schedules the batch according to its [folder dependencies](#folder-dependencies). Commands wire `NamespaceOverrider` first, then `ManagerFieldsAppender` unless omitted. The target namespace is authoritative for cross-stack pushes. Push resolves descriptors, processes objects, skips read-only natives and excluded managers, and checks mutation and preflight policies.
 
----
+Upsert first probes an explicit name when supplied. With no name or a not-found response, the [natural-key matcher](../../internal/resources/remote/natural_key_match.go) can search a cached destination list. Other lookup errors stop the upsert. An adapter without a natural key skips the list lookup. An adapter with a key uses the first matching object by default. Setting `NaturalKeyPolicy.RequireUnique` makes multiple matches an error. Kinds with [server-derived native names](#server-derived-native-names) also try matching when the supplied name points to a different logical object. A list lookup for native identity rejects multiple matches. Updates use the destination name and resource version and preserve manager identity.
 
-## 2. The Descriptor Type
+### Pull
 
-**File:** `internal/resources/descriptor.go`
-
-A `Descriptor` is the complete, unambiguous identity of a resource type:
-
-```go
-type Descriptor struct {
-    GroupVersion schema.GroupVersion  // e.g. {Group: "dashboard.grafana.app", Version: "v1alpha1"}
-    Kind         string               // e.g. "Dashboard"
-    Singular     string               // e.g. "dashboard"
-    Plural       string               // e.g. "dashboards"
-}
+```text
+selectors -> filters (or all preferred descriptors) -> bounded List/GetMultiple/Get
+     -> preflight before identity insertion -> read-only/manager filtering
+     -> processors -> Resources -> FSWriter
 ```
 
-It provides both `GroupVersionKind()` (for API calls) and `GroupVersionResource()` (for k8s client routing, which uses the plural form). The `Matches(gvk)` method is used by `Filter.Matches()` to check if a resource belongs to a filter.
-
-String representation: `dashboards.v1alpha1.dashboard.grafana.app`
+The native fallback is `VersionedClient`, which can refetch stored versions when native conversion fails. Pull applies `ServerFieldsStripper`, then adapter `PullFieldsStripper`. The server stripper rebuilds an envelope with only `apiVersion`, `kind`, selected metadata, and `spec`, removing server annotations, deprecated internal IDs, and source/manager annotations for gcx-managed objects. Fields outside that structure are deliberately lost.
 
----
+Unsupported collection operations, 404, and 405 count as not listable. `adapter.ErrUnavailable` is skipped only for selector-free collection reads; explicit selections retain their errors. Per-item failures and partial reports remain actionable under the error policy. Incomplete collections cannot prove an object absent.
 
-## 3. The Selector → Filter Resolution Pipeline
+Pull includes read-only natives unless excluded. Get keeps inventory complete; edit rejects read-only objects before opening an editor. Remote delete selection excludes them.
 
-### Selectors (user input layer)
+### Delete
 
-**File:** `internal/resources/selector.go`
+Callers select objects before invoking the deleter. File selection can resolve complete envelopes to adapter-owned identities before any delete. Objects are checked against supported descriptors and mutation policy, then routed by name with dry-run options. Native read-only objects are skipped; unnamed writable server-derived objects fail before a request for that file.
 
-A `Selector` is an unvalidated user specification parsed from CLI arguments:
-
-```go
-type Selector struct {
-    Type             FilterType   // All | Single | Multiple
-    GroupVersionKind PartialGVK   // partial — may lack group/version
-    ResourceUIDs     []string     // resource names, if specified
-}
-```
-
-`PartialGVK` accepts any level of specificity:
-
-```
-Input string formats:
-  <resource>[.<group>][/<uid1>[,<uid2>...]]
-  <resource>.<version>.<group>[/<uid1>[,<uid2>...]]
-
-Parsing rules (SplitN on "."):
-  1 part:  "dashboards"               → Resource="dashboards"
-  2 parts: "dashboards.folder"        → Resource="dashboards", Group="folder"
-  3 parts: "dashboards.v1alpha1.dashboard.grafana.app"
-                                      → Resource="dashboards", Version="v1alpha1",
-                                        Group="dashboard.grafana.app"
-```
-
-For three or more dot-separated segments, discovery first tries the parsed
-`resource.version.group` reading. If that resource is not served at the given
-group and version, `PartialGVK.GroupOnlyCandidate()` supplies the alternate group
-name retained in the parsed selector's `FallbackGroup`, with no version. For example,
-`dashboards.dashboard.grafana.app` resolves to group `dashboard.grafana.app`
-without a version. This also works when a group's first label looks like a
-version, and applies to both discovered resources and static provider adapters.
-If neither reading resolves, the selector error describes both candidates.
-Structured `PartialGVK` values leave `FallbackGroup` empty, so explicitly supplied
-group/version pairs (such as dashboards `--api-version`) require an exact match.
+The deleter does not call `IsManaged()`: callers apply manager exclusion. Dry-run behavior follows the [operation policies](#adapter-owned-operation-policies).
 
-FilterType is assigned during parsing:
-- No UID → `FilterTypeAll`
-- One UID → `FilterTypeSingle`
-- Multiple UIDs (comma-separated) → `FilterTypeMultiple`
+### Server-derived native names
 
-### Concrete examples from selector_test.go
+The [native identity policy](../../internal/resources/native_identity.go) opts kinds into logical identity matching independently of API version. For these kinds, `metadata.name` is an opaque server address; the spec supplies the logical identity. gcx must not compute encoded names. The policy also determines read-only ownership; its [tests](../../internal/resources/native_identity_test.go) cover kind-specific identity and create-payload rules.
 
-```
-"dashboards"                              → FilterTypeAll,    Resource="dashboards"
-"dashboards/foo"                          → FilterTypeSingle,  Resource="dashboards", UIDs=["foo"]
-"dashboards/foo,bar"                      → FilterTypeMultiple, Resource="dashboards", UIDs=["foo","bar"]
-"dashboards.v1alpha1.dashboard.grafana.app/foo,bar"
-                                          → FilterTypeMultiple, Version="v1alpha1",
-                                            Group="dashboard.grafana.app", UIDs=["foo","bar"]
-```
+During push, a supplied API name is a lookup hint: a GET result is used only when its logical identity agrees with the manifest. Natural-key matching must reject ambiguous destinations. Updates use the destination name and resource version; a writable local identity cannot overwrite a read-only destination. Creates remove source server identity and concurrency metadata on a deep copy while preserving desired content and destination namespace. These rules keep cross-stack pushes from overwriting an unrelated object or carrying a source server's address into a create. See the [HTTP push tests](../../internal/resources/remote/native_push_test.go).
 
-### Filters (resolved layer)
+Reads retain objects owned by another source. Mutation paths enforce the shared read-only policy before a write, while pull can explicitly exclude those objects. Generic delete still requires the actual `metadata.name`; it does not resolve unnamed manifests by logical identity. Dry-run guarantees remain those of the [operation policies](#adapter-owned-operation-policies), including when an API ignores `DryRun`. The [read-only](../../internal/resources/remote/native_readonly_test.go), [delete identity](../../internal/resources/remote/native_delete_name_test.go), and [dry-run tests](../../internal/resources/remote/native_dryrun_test.go) cover these pipeline boundaries.
 
-**File:** `internal/resources/filter.go`
+## Ordering, concurrency, and source tracking
 
-A `Filter` is a Selector that has been resolved against the discovery registry. It replaces `PartialGVK` with a concrete `Descriptor`:
+### Folder dependencies
 
-```go
-type Filter struct {
-    Type         FilterType
-    Descriptor   Descriptor   // complete GVK + plural/singular — fully resolved
-    ResourceUIDs []string
-}
-```
+Push must preserve folders first, then non-folders. Parent-before-child levels run sequentially, with concurrency within levels. Parents outside the batch must already exist. Cycles fail before folder writes. An unordered batch would race children and dashboards against their parents.
 
-`Filter.Matches(res Resource)` checks both the descriptor (GVK equality) and the UIDs list. `Filters.Matches(res)` returns true if any filter in the list matches — empty filters match all resources.
+### Concurrency limits
 
-### The Resolution Step: Registry.MakeFilters
+Limits belong where work is scheduled, independently of HTTP rate limiting. File decoding, fetching remote objects, and applying a batch each bound their own work. Push schedules one folder level at a time before scheduling the remaining objects. A provider can supply its own multi-reader when its API supports batch reads.
 
-**File:** `internal/resources/discovery/registry.go`
+[`Puller.Pull`](../../internal/resources/remote/puller.go) and [`NamespacedClient.GetMultiple`](../../internal/resources/dynamic/namespaced_client.go) both use `errgroup.SetLimit`. Multiple-name filters schedule bounded nested groups; the outer limit is not a process-wide request cap. `Resources.ForEachConcurrently` supplies push/delete scheduling. With stop-on-error, a returned worker error cancels the group context. Otherwise operations record errors and continue where permitted. Invocation cancellation must still propagate.
 
-```
-Selector (PartialGVK)
-      |
-      v  registry.MakeFilters(opts)
-      |
-      ├── preferredVersionOnly? ─ LookupPreferredPerGroup ─→ []Descriptor → []Filters
-      |
-      └── all versions? ───────── LookupAllVersionsForPartialGVK → []Descriptor → []Filters
-```
+### Results and partial failure
 
-`MakeFiltersOptions.PreferredVersionOnly` controls whether to resolve to the
-preferred version per group or all served versions. A supported explicit version
-returns a single descriptor in either mode. If only the group-only candidate
-resolves, the same preferred/all-version policy applies to that group.
+[`OperationSummary`](../../internal/resources/remote/summary.go) uses atomic counters and locked result collections. Inspect error and summary: recorded failures need not return errors when continuing. Skips carry reasons, including read-only, unavailable, not listable, and not server-verified. Mutation failures can include source paths. Requested/returned success identities are opt-in, contain no bodies, and require a real successful write with a returned identity.
 
----
+### Local files and codecs
 
-## 4. The Discovery System
+[`FSReader`](../../internal/resources/local/reader.go) walks paths, schedules bounded reads, and records source paths/formats. Extensions select JSON or YAML (`.json`, `.yaml`, `.yml`), without content sniffing. Each file represents one resource; multi-document YAML reads only the first and warns. Error listeners receive read and identity diagnostics.
 
-**Files:** `internal/resources/discovery/registry.go`, `registry_index.go`
+[`FSWriter`](../../internal/resources/local/writer.go) writes sequentially with one selected encoder. The default pull layout is `{plural}.{version}.{group}/{name}.{ext}` under the output directory, using descriptor plurals passed to `GroupResourcesByKind` by [pull](../../cmd/gcx/resources/pull.go). Source format does not override the pull encoder. [Codecs](../../internal/format/codec.go) share JSON marshaling hooks. Source format supports save-back; push does not rewrite files. See [title-based filenames](../sources/resources/manage-resources.md#name-pulled-files-by-title) for title selection and collision handling.
 
-### Architecture
+### Local preview and save-back
 
-```
-Grafana API (/apis endpoint)
-      |
-      v  k8s discovery.Client.ServerGroupsAndResources()
-      |
-[APIGroup list]   [APIResourceList list]
-      |
-      v  FilterDiscoveryResults()  ← strips ignoredResourceGroups + non-namespaced + subresources
-      |
-      v  RegistryIndex.Update()
-      |
-      ├── shortGroups:       {"dashboard": "dashboard.grafana.app", ...}
-      ├── longGroups:        {"dashboard.grafana.app": {}, ...}
-      ├── preferredVersions: {"dashboard.grafana.app": {Group:..., Version:"v1"}, ...}
-      ├── descriptors:       {GroupVersion → []Descriptor}
-      ├── kindNames:         {"Dashboard": [{Group:"dashboard.grafana.app", Kind:"Dashboard"}]}
-      ├── singularNames:     {"dashboard": [...]}
-      └── pluralNames:       {"dashboards": [...]}
-```
+[`dev serve`](../../cmd/gcx/resources/serve.go) combines local reading/watching with the [preview server](../../internal/server/server.go). Changes update in-memory resources and trigger LiveReload. Dashboard reads serve local specs; saves write to `SourcePath()` in source format, remove the UI-save annotation, and reset generation. Objects without source paths cannot be saved back.
 
-### RegistryIndex — the lookup core
-
-**File:** `internal/resources/discovery/registry_index.go`
-
-The index resolves a partial name string to candidates via `getKindCandidates()`, which checks three maps in order: `kindNames` → `singularNames` → `pluralNames`. This means `"Dashboard"`, `"dashboard"`, and `"dashboards"` all resolve to the same candidates.
-
-`filterCandidates()` then narrows by group and version, falling back to `preferredVersions` when version is omitted.
-
-Short group names work: `"folders.folder"` resolves `"folder"` via `shortGroups` to `"folder.grafana.app"`. The short name is the first DNS label: `makeShortName("folder.grafana.app") → "folder"`.
-
-### Ignored Resource Groups
-
-Discovery excludes internal, identity, storage, and read-only service groups that are outside the managed-resource surface. The group policy lives in [the discovery registry](../../internal/resources/discovery/registry.go).
-
-For partially exposed groups, `partiallyExposedGroups` retains the group's `APIGroup` entry and preferred version while hiding resources outside its allowlist. This preserves native version selection without exposing the entire group.
-
-`FilterDiscoveryResults()` also excludes non-namespaced resources and subresources such as `dashboards/status`. Keep these filters when adding registrations or changing discovery.
-
-### Preferred Versions
-
-Grafana follows standard Kubernetes API versioning: each group advertises a `preferredVersion` that clients should use by default. The registry tracks this in `preferredVersions` map. When a user specifies `"dashboards"` without a version, the preferred version (e.g. `v1`) is selected automatically.
-
----
-
-## 5. The Processor Pattern
-
-**File:** `internal/resources/remote/remote.go` (interface), `internal/resources/process/` (implementations)
-
-```go
-// Defined in remote/remote.go
-type Processor interface {
-    Process(res *resources.Resource) error
-}
-```
-
-Processors transform resources in-place before push or after pull. They are passed as `[]Processor` in `PushRequest` and `PullRequest` and applied sequentially per resource.
-
-### ManagerFieldsAppender (push pipeline)
-
-**File:** `internal/resources/process/managerfields.go`
-
-Applied during push. Writes manager metadata into annotations on resources that are managed by gcx:
-
-```
-r.Raw.SetManagerProperties({Kind: ResourceManagerKind, Identity: "gcx"})
-r.Raw.SetSourceProperties({Path: "file:///path/to/resource.yaml"})
-```
-
-Skipped if `r.IsManaged()` returns false — protects externally-managed resources.
-Skipped entirely when `--omit-manager-fields` CLI flag is set.
-
-### ServerFieldsStripper (pull pipeline)
-
-**File:** `internal/resources/process/serverfields.go`
-
-Applied during pull. Removes server-generated ephemeral fields to produce clean, round-trippable files:
-
-Annotations removed:
-- `grafana.app/createdBy`, `grafana.app/updatedBy`, `grafana.app/updatedTimestamp` — always
-- `grafana.app/manager-*`, `grafana.app/source-*` — only for gcx-managed resources (re-added on push)
-
-Labels removed:
-- `grafana.app/deprecatedInternalID`
-
-Also reconstructs the object as a clean minimal structure (`apiVersion`, `kind`, `metadata`, `spec`) stripping any other server-injected top-level fields.
-
-### NamespaceOverrider (push pipeline)
-
-**File:** `internal/resources/process/namespace.go`
-
-Always applied first in the push pipeline. Overwrites the `metadata.namespace` of every resource with the target context's namespace. This enables pulling from one org/stack and pushing to another without manually editing files.
-
-### Pull Output Directory Structure
-
-Files written by the pull pipeline use a versioned path that includes Kind, API version, and group:
-
-```
-{OutputDir}/{Kind}.{Version}.{Group}/{Name}.{ext}
-Example:  ./resources/Dashboard.v1alpha1.dashboard.grafana.app/my-dash.yaml
-```
-
-This replaces the old format (`{Kind}/{Name}.{ext}`) to make the API version
-and group unambiguous, which is important when multiple versions of the same
-resource type are pulled simultaneously.
-
-`adapter.PullFieldsStripper` applies each registration's optional `PullStripFields`
-list to saved manifests. Providers declare spec keys that cannot be restored.
-Get and list retain these fields. The generic command does not import providers.
-
-### Pipeline Wiring
-
-```
-PUSH pipeline (cmd/gcx/resources/push.go):
-  procs = [NamespaceOverrider(cfg.Namespace), ManagerFieldsAppender{}]
-  PushRequest{Resources, Processors: procs, ...}
-  → pusher.Push() calls Process() on each resource before Create/Update
-
-PULL pipeline (cmd/gcx/resources/pull.go):
-  PullRequest{Processors: [ServerFieldsStripper{}, adapter.PullFieldsStripper{}], ...}
-  → puller.Pull() calls Process() on each resource after fetching from API
-```
-
----
-
-## 5b. Provider-Backed Resources: ResourceAdapter, TypedCRUD, and Router
-
-**Files:** `internal/resources/adapter/adapter.go`, `internal/resources/adapter/typed.go`, `internal/resources/adapter/identity.go`, `internal/resources/adapter/router.go`
-
-Some resource types are backed by provider REST APIs (SLO, Synthetic Monitoring)
-rather than by the Grafana k8s-compatible `/apis` endpoint. These types plug into the
-unified `resources` pipeline via the `ResourceAdapter` interface:
-
-```
-ResourceAdapter interface
-  +-- List(ctx, ListOptions)    → (*UnstructuredList, error)
-  +-- Get(ctx, name, GetOptions) → (*Unstructured, error)
-  +-- Create(ctx, obj, CreateOptions) → (*Unstructured, error)
-  +-- Update(ctx, obj, UpdateOptions) → (*Unstructured, error)
-  +-- Delete(ctx, name, DeleteOptions) → error
-  +-- Descriptor() Descriptor
-  +-- Aliases() []string
-  +-- Schema() json.RawMessage
-  +-- Example() json.RawMessage
-```
-
-`adapter.Factory` is `func(ctx context.Context) (ResourceAdapter, error)` — a lazy
-constructor that is only called on first use and its result cached for the router's
-lifetime.
-
-SLO definitions and reports match `spec.name` through their registered natural-key
-extractor, which slugifies names. Both generic resource push and the deprecated
-SLO push commands reject multiple remote matches instead of choosing one; supply
-an explicit `metadata.name` UUID to disambiguate. Legacy push only matches names
-when the UUID is omitted and caches remote resources across its file batch,
-including successful writes. Its dry-run remains a local manifest preview.
-
-### Adapter-owned read and mutation policies
-
-Adapters may provide an optional per-pull preflight that runs before identity-keyed
-insertion, and a multi-reference reader that retains successful items with a
-partial-read report. Provider packages own resource identities, collision rules
-and diagnostic metadata; the router and generic pipeline dispatch these contracts
-without importing concrete provider types. Ordinary collection errors remain
-fatal under the selected error policy. Adapters can opt in to `adapter.ErrUnavailable`
-for unavailable collection APIs: selector-free get/pull counts those types as
-skipped, while explicit selections and per-item failures retain their error
-behavior.
-
-Registration may also supply a configuration-free mutation guard. Push and delete
-invoke it before resource reads so a read-only resource is refused even when its
-collection is empty or its configuration cannot be exported. Unregistered native
-resources retain their existing mutation paths.
-
-Optional `PushPreflighter` and `EnvelopePusher` contracts let an owned adapter resolve the full local batch and dispatch complete envelopes before generic existence or natural-key probes. The reader retains same-name objects only for kinds opting into batch preflight. `DeleteSelector` returns minimal identity envelopes before full configuration reads or deduplication; file-based selection can therefore enforce annotated IDs exactly. Shared resource code does not own product identity or reconciliation. Kinds without these hooks retain their existing behavior. See [RFC 027](../rfcs/027-provider-owned-resource-hooks.md) for the sanctioned dispatch exception.
-
-### TypedCRUD and ResourceIdentity
-
-Most providers use `TypedCRUD[T]` to implement `ResourceAdapter` without hand-writing
-the marshal/unmarshal boilerplate. `TypedCRUD` wraps typed Go functions (`ListFn`,
-`GetFn`, `CreateFn`, `UpdateFn`, `DeleteFn`) and handles:
-
-- Wrapping domain objects in `TypedObject[T]` — a generic K8s-style envelope
-  (`TypeMeta` + `ObjectMeta` + `Spec T`)
-- Converting between typed domain objects and `unstructured.Unstructured`
-- Stripping server-managed fields (`StripFields`)
-- Client-side get-by-name fallback when `GetFn` is nil (lists + filters)
-
-List methods retain partial items alongside an error for callers that explicitly
-handle incomplete coverage. The error must still be handled; partial items do
-not establish a complete collection. The get-by-name fallback requires a
-successful full list and returns any list error without selecting a partial item.
-
-The type constraint `ResourceNamer` (value-type subset of `ResourceIdentity`)
-requires domain types to implement `GetResourceName() string`. The full
-`ResourceIdentity` interface adds `SetResourceName(string)` for round-trip
-support (pointer receiver).
-
-**`SetResourceName` contract:** `SetResourceName` must restore enough internal
-state for CRUD operations to work — not just set the name string. For types
-with numeric API IDs encoded in a slug-id composite name (e.g.
-`grafana-instance-health-5594`), `SetResourceName` must parse and restore the
-numeric ID. Failing to do so causes `UpdateFn`/`DeleteFn` to receive a zero ID
-after a K8s round-trip through the `resources push/pull` pipeline. Shared
-helpers in `adapter/slug.go` (`ExtractIDFromSlug`, `ExtractInt64IDFromSlug`)
-support this pattern.
-
-```
-ResourceIdentity interface (pointer types)
-  +-- GetResourceName() string       -- extract identity for metadata.name
-  +-- SetResourceName(name string)   -- restore identity after K8s round-trip
-
-ResourceNamer interface (value types — TypedCRUD constraint)
-  +-- GetResourceName() string
-
-TypedObject[T ResourceNamer]
-  +-- TypeMeta    (apiVersion, kind)
-  +-- ObjectMeta  (name, namespace)
-  +-- Spec T      (domain object)
-
-TypedCRUD[T ResourceNamer]
-  +-- ListFn, GetFn, CreateFn, UpdateFn, DeleteFn  -- typed function pointers
-  +-- List(ctx) → []TypedObject[T]                  -- typed public API
-  +-- AsAdapter() → ResourceAdapter                 -- bridge to unstructured pipeline
-```
-
-### Unified Registration
-
-Providers implement `TypedRegistrations() []adapter.Registration` on the `Provider`
-interface. `providers.Register(p)` auto-registers both the provider and its adapter
-registrations atomically — a single call in `init()` populates both registries:
-
-```go
-// In providers/registry.go
-func Register(p Provider) {
-    registry = append(registry, p)
-    for _, reg := range p.TypedRegistrations() {
-        adapter.Register(reg)   // auto-register adapters
-    }
-}
-```
-
-`Registration` carries the static metadata and lazy factory for one adapter:
-
-```go
-Registration
-  +-- Descriptor, Aliases, GVK, Schema, Example
-  +-- Factory func(ctx) (ResourceAdapter, error)
-```
-
-Provider commands bind the same declaration through `Resource.TypedCRUD(client,
-namespace)`, sharing capability dispatch, descriptor, stripping, and examples
-with generic resource factories. Grafana-backed providers can use
-`providers.BindGrafanaResource(loader, declaration).Load(ctx)` to construct the client
-and return the resolved config snapshot for auxiliary queries. Convert manifests
-with `TypedCRUD.ToUnstructured` / `FromUnstructured`; a nil-client binding supports
-offline conversion without loading credentials.
-
-Providers can derive a registration from an `adapter.Resource[T]` declaration
-through `adapter.NewProvider`. Providers whose client methods need explicit
-adapters use `adapter.BuildRegistration[T, C]` instead.
-
-| Registration path | Use when |
-|---|---|
-| `Resource[T]` through `NewProvider` | Client methods implement the capability interfaces directly. |
-| `BuildRegistration` | Client methods need explicit per-verb adaptation. |
-| Handwritten `Registration` | Required metadata or factory behavior is not supported by either builder. |
-
-This replaces the old pattern where providers called `adapter.Register()` directly
-in their `init()` functions alongside `providers.Register()`.
-
-`Registration.GroupAliases` accepts old API groups for an exact kind and version.
-Unlike `Aliases` (resource names), it applies to manifests and group-qualified
-selectors. Registration adds aliases to `resources` without extra discovery entries.
-File filtering, push, and delete accept old manifests; discovery accepts full and
-short group names. Descriptor matching uses the same GVK normalisation as routing,
-including per-plugin datasource groups. Output uses the descriptor's group.
-
-Agent Observability uses `agento11y.ext.grafana.app/v1alpha1` for `evaluators`,
-`evalrules`, `hookrules`, and `collections`. Its `sigil.ext.grafana.app` alias keeps
-old manifests and selectors such as `evalrules.sigil` working. Resource commands
-warn on stderr when an old group is used in a selector or a selected local manifest.
-Warnings name the replacement group and do not change stdout.
-
-### ResourceClientRouter
-
-`ResourceClientRouter` wraps both a `DynamicClient` (k8s path) and a
-`map[GVK]Factory` (adapter path). For every CRUD call:
-1. Look up GVK in the factory map
-2. If found: lazily initialize the adapter (first call only), then delegate
-3. If not found: fall through to the k8s dynamic client
-
-This makes provider-backed types transparent to the rest of the pipeline — the
-Pusher, Puller, and Deleter call the router without knowing whether the underlying
-client is a REST adapter or the k8s dynamic client.
-
-### Discovery Integration
-
-Provider descriptors are injected into the `RegistryIndex` via `RegisterStatic(desc, aliases)`
-so that provider types appear in `resources list-types` output and resolve correctly from
-selector strings like `"slos"` or `"rules"`.
-
-Native discovery retains the group's preferred version. If that version lacks a requested kind, unversioned lookup and preferred-resource enumeration use the first registered provider descriptor for that group/kind. A native kind present in the preferred version takes precedence. Explicit version requests remain exact and never use this fallback.
-
----
-
-## 6. Why the Kubernetes Resource Model
-
-Grafana 12+ exposes its API as a Kubernetes-style API server (using `grafana/grafana/pkg/apimachinery`). The same `apiVersion/kind/metadata/spec` structure used by Kubernetes is used by Grafana's API. This was not a gcx design choice — it is a direct consequence of Grafana's server architecture.
-
-Given that reality, using `k8s.io/client-go` and `k8s.io/apimachinery` directly provides:
-
-1. **Dynamic discovery** — `ServerGroupsAndResources()` returns all supported types without needing hardcoded lists; new resource types in Grafana are automatically available
-2. **Pagination** — `k8s.io/client-go`'s pager handles continuation tokens transparently
-3. **Dry-run semantics** — the K8s `dryRun: All` option maps directly to Grafana's API
-4. **Unstructured representation** — `map[string]any` accommodates any resource shape without pre-generated Go types for each Grafana resource kind
-5. **Familiar UX** — the kubectl-style CLI patterns (`resources get dashboards/foo`, context switching) are immediately recognizable to Grafana users who work with Kubernetes
-
----
-
-## Server-derived native names
-
-`internal/resources/native_identity.go` opts TimeInterval and TemplateGroup into
-logical identity matching independently of API version. Time intervals match
-`spec.name`; template groups match kind and `spec.title`, with absent historical
-kind treated as `grafana` for matching only. Local manifests validate known kinds
-strictly. Unknown template kinds returned by the server remain readable: tables
-show their raw kind and an unknown read-only status, and logical matching ignores
-items whose identity cannot be parsed. A known-kind title filter excludes them;
-unfiltered title lookup keeps them as candidates.
-
-The shared `IsReadOnlyNative` rule applies to both kinds: `spec.kind: mimir` or
-`grafana.com/provenance` equal to `system`, `converted_prometheus`, or `file`.
-Absent provenance and `api` remain writable. Generic pull includes read-only objects by default; `--skip-read-only` excludes
-them and counts the read-only reason. Push and delete always skip them, while
-reads still return them. Generic
-edit rejects them before opening an editor, and dedicated mutations reject them
-before a write. Unknown kinds alone are not assumed to be read-only.
-
-During push, a supplied API name is a lookup hint. A GET result is used only when
-its logical identity agrees with the manifest; otherwise the cached destination
-list is matched, rejecting ambiguity. Updates use the destination name and current
-resource version. A writable local identity that matches a read-only destination
-fails before update, preserving the destination and explaining how to manage its
-source or choose another local identity. Creates remove server identity and
-concurrency metadata on a deep copy while preserving spec, annotations, labels, and destination namespace.
-GCX computes no encoded names, because template encoding changed within
-`v0alpha1`. Ordinary kinds retain their caller-selected names.
-
-Dedicated `update <current-title>` explicitly selects the existing object and
-may rename it using the caller's fetched resource version. Generic push ensures
-the manifest's desired identity exists and leaves any old identity untouched.
-Neither path rewrites local files. Generic delete requires the actual
-`metadata.name`: an unnamed writable manifest fails before any request for that
-file, with a hint to use the dedicated title-based delete command or a pulled
-manifest. Read-only files are skipped first. Both kinds remain outside the
-server-dry-run allowlist; previews report skipped/unverified and send no mutation by default.
-
----
-
-## 7. Type Relationship Summary
-
-```mermaid
-flowchart LR
-    Selector[Selector: partial type and names] -->|discovery resolution| Filter[Filter: descriptor and names]
-    Filter -->|fetch or local matching| Resource[Resource: object, metadata access, source]
-    Resource -->|deduplicate by GVK and name| Resources[Resources collection]
-```
-
-## Implementation Boundary
-
-[internal/resources](../../internal/resources/) defines the shared model, selection, and identity policies. Its discovery, adapter, local I/O, processor, and remote-operation packages implement the boundaries described above. [Resource commands](../../cmd/gcx/resources/) compose those pieces; see [data flows](data-flows.md) for execution order and mutation guards.
+The proxy uses the selected REST transport, removes browser authorization and Origin headers, and supplies selected credentials through the transport. Token, Basic, and mTLS work. OAuth is rejected until rotating-token refresh can persist through a source-aware config handle. LiveReload checks loopback/configured-host WebSocket origins; one hub broadcasts reload messages. See [transport boundaries](client-api-layer.md) before changing proxy authentication.

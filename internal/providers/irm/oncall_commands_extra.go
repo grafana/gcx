@@ -456,8 +456,7 @@ func newAlertGroupListCommand(loader OnCallConfigLoader) *cobra.Command {
 			}
 
 			// Truncation hint: the standardized shape shared by all list
-			// commands (see docs/design/output.md § List Truncation
-			// Contract), emitted only when the metadata says the page is
+			// commands (see docs/design/output.md#shape-and-bound-structured-results), emitted only when the metadata says the page is
 			// partial. Replaces the bespoke D2-round-14 doubled-limit hint —
 			// the shared helper suggests the same doubled limit for a
 			// user-bounded page and renders the argv-derived continuation
@@ -825,9 +824,7 @@ type alertGroupPageInfo struct {
 // pagination ends at or before the limit, and always at limit == 0. Nothing
 // is silenced here; each caller decides how to surface the page info. The
 // list command emits list_meta plus stderr hints; resolveBulkTargets
-// discards it, so a bounded bulk-by-filter sweep is still silent. See the
-// open disclosure decision in docs/design/output.md § 15.7
-// (IRM bulk-by-filter mutations).
+// discards it, so a bounded bulk-by-filter sweep is still silent.
 func listAlertGroupsRaw(ctx context.Context, c *OnCallClient, filters alertGroupListFilters, limit int) ([]json.RawMessage, alertGroupPageInfo, error) {
 	params := url.Values{}
 	if w := filters.StartedAt; w != nil {
@@ -1771,7 +1768,7 @@ type alertGroupItemsEnvelope struct {
 	Items []alertGroupEnvelope `json:"items" yaml:"items"`
 	// ListMeta is attached only when the output is a truncated page, so
 	// agents cannot mistake a page for the complete set. Reserved key —
-	// see docs/design/output.md § List Truncation Contract.
+	// see docs/design/output.md#shape-and-bound-structured-results.
 	ListMeta *cmdio.ListMeta `json:"list_meta,omitempty" yaml:"list_meta,omitempty"`
 }
 

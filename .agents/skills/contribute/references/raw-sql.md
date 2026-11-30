@@ -74,12 +74,7 @@ When `--limit` is omitted (default 100):
 
 `--limit 0` is silent and sends the SQL unchanged.
 
-Handing back fewer rows than asked for without saying so is a completeness
-defect — T3 in `.agents/skills/contribute/references/self-review.md`.
-A stderr warning discharges it here because `docs/design/output.md` §15 is
-PROPOSED and opt-in, not because this shape earns lighter treatment:
-`QueryResponse{columns, rows}` is envelope-shaped, and T3's table would ask an
-envelope for `list_meta` in the payload if §15 were binding.
+Disclose any cap on the query. The SQL query response keeps its released `columns` and `rows` shape and reports the cap on stderr. See [bounded results](../../../../docs/design/output.md#shape-and-bound-structured-results).
 
 ## The bail predicate
 

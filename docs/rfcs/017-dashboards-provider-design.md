@@ -198,7 +198,7 @@ CRUD + search + snapshot surface.
   Wide:   NAME  TITLE  FOLDER  TAGS  PANELS  URL  AGE
   ```
 
-  **STATUS column is intentionally dropped for dashboards** — dashboards have no runtime state (no "enabled/failing/ok"), and Contract 1 explicitly qualifies STATUS as applicable only "if the resource has a state". The column is omitted and this choice is documented as a Contract 1 exception in [docs/design/output.md](../design/output.md). See [Open question 1](#open-questions) for the alternative of surfacing `schemaVersion` as a separate column.
+  **STATUS column is intentionally dropped for dashboards** — dashboards have no runtime state (no "enabled/failing/ok"), and Contract 1 explicitly qualifies STATUS as applicable only "if the resource has a state". The column is omitted under the [table rendering rules](../design/output.md#render-to-a-terminal-pipe-or-file). See [Open question 1](#open-questions) for the alternative of surfacing `schemaVersion` as a separate column.
 
 - **Contract 2 (envelope)** — `get -o yaml|json`, `list -o yaml|json`,
   `search -o yaml|json`, and `list-versions -o yaml|json` all produce

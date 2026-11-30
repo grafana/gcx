@@ -468,7 +468,7 @@ func TestCommand_ListTable_Golden(t *testing.T) {
 
 // The Reliability Inbox is an experimental service, so every command in the
 // subtree carries the repo's experimental marking
-// (docs/design/experimental-commands.md). cmd/gcx/root only checks commands
+// (docs/design/command-naming.md#mark-experimental-commands-before-release). cmd/gcx/root only checks commands
 // that already carry the marker, so an unmarked one would pass CI there.
 func TestCommands_AreMarkedExperimental(t *testing.T) {
 	const preamble = "This command is experimental. It may be removed, or its subcommands, " +

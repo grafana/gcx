@@ -12,9 +12,9 @@ Update documentation when a change affects what readers need to know. Explain be
 ## What to update
 
 - **User-visible behavior:** update the relevant guide in `docs/sources/`, including examples that change. `README.md` is the product tour: update it when the behavior it shows changes, not merely because behavior changed somewhere.
-- **Architecture or shared contracts:** update the relevant `docs/architecture/` or `docs/design/` document. Update `ARCHITECTURE.md` when system boundaries or extension points change. A new package alone does not require a documentation update. Architecture documents describe patterns and anything that guides an implementation decision, not the structure of individual providers; the code is a provider's reference. Framework wiring is documented only where getting it wrong fails silently.
+- **Architecture or shared contracts:** update the relevant `docs/architecture/` or `docs/design/` document. Update `ARCHITECTURE.md` when system boundaries or extension points change. A new package alone does not require a documentation update. Architecture documents describe patterns and anything that guides an implementation decision, not the structure of individual providers; the code is a provider's reference. Adding a provider or datasource kind through an existing contract normally needs no core architecture edit. When the contract changes, update its owning deep dive and check the worked provider recipe.
 - **Contributor workflows:** update `CONTRIBUTING.md`, `AGENTS.md`, or the affected contributor skill where that guidance lives. `CLAUDE.md` is a symlink to `AGENTS.md`.
-- **Design proposals and decisions:** follow the [RFC conventions](../rfcs/README.md). Keep status, rationale, terminology, and meaningful implementation evidence in the RFC. Update current architecture documentation when a design is implemented, not merely proposed.
+- **Design proposals and decisions:** follow the [RFC conventions](../rfcs/README.md). Keep status, rationale, terminology, and meaningful implementation evidence in the RFC. Document an accepted design or explicit maintainer decision as the direction for new work, including during partial adoption. Verify implementation claims against source and label proposals with their status.
 
 ## Writing rules
 

@@ -119,7 +119,7 @@ func TestErrorToDetailedError_ContextNotFoundListsAvailable(t *testing.T) {
 	require.NotNil(t, got)
 	assert.Equal(t, "Invalid configuration", got.Summary)
 	require.NotEmpty(t, got.Suggestions)
-	// The first suggestion is a runnable command (docs/design/errors.md 4.2).
+	// The first suggestion is a runnable command (docs/design/errors.md#write-an-actionable-diagnostic).
 	assert.Equal(t,
 		"Use one of the configured contexts (auth, default, dev), for example: gcx config use-context auth",
 		got.Suggestions[0])
@@ -758,12 +758,15 @@ func TestErrorToDetailedError_AdaptiveMetricsScopeError(t *testing.T) {
 	}{
 		{"list rules", errors.New(`adaptive-metrics: list rules: status 401: authentication error: invalid scope requested`), "adaptive-metrics-rules:read"},
 		{"get rule", errors.New(`adaptive-metrics: get rule: status 401: authentication error: invalid scope requested`), "adaptive-metrics-rules:read"},
-		{"list recommended rules", errors.New(`adaptive-metrics: list recommended rules: status 401: authentication error: invalid scope requested`), "adaptive-metrics-rules:read"},
+		{"list metrics", errors.New(`adaptive-metrics: list metrics: request failed with status 401: invalid scope requested`), "adaptive-metrics-rules:read"},
+		{"get metric", errors.New(`adaptive-metrics: get metric: request failed with status 401: invalid scope requested`), "adaptive-metrics-rules:read"},
+		{"get recommendation", errors.New(`adaptive-metrics: get recommendation: request failed with status 401: invalid scope requested`), "adaptive-metrics-rules:read"},
+		{"summarize recommendations", errors.New(`adaptive-metrics: summarize recommendations: request failed with status 401: invalid scope requested`), "adaptive-metrics-rules:read"},
 		{"create rule", errors.New(`adaptive-metrics: create rule: status 401: authentication error: invalid scope requested`), "adaptive-metrics-rules:write"},
 		{"update rule", errors.New(`adaptive-metrics: update rule: status 401: authentication error: invalid scope requested`), "adaptive-metrics-rules:write"},
-		{"sync rules", errors.New(`adaptive-metrics: sync rules: status 401: authentication error: invalid scope requested`), "adaptive-metrics-rules:write"},
-		{"validate rules", errors.New(`adaptive-metrics: validate rules: status 401: authentication error: invalid scope requested`), "adaptive-metrics-rules:write"},
-		{"delete rule", errors.New(`adaptive-metrics: delete rule: status 401: authentication error: invalid scope requested`), "adaptive-metrics-rules:delete"},
+		{"apply recommendations", errors.New(`adaptive-metrics: apply recommendations: request failed with status 401: invalid scope requested`), "adaptive-metrics-rules:write"},
+		{"delete rule", errors.New(`adaptive-metrics: delete rule: status 401: authentication error: invalid scope requested`), "adaptive-metrics-rules:write"},
+		{"delete preflight", errors.New(`delete rule foo: adaptive-metrics: get rule: request failed with status 401: invalid scope requested`), "adaptive-metrics-rules:read"},
 		{"list recommendations", errors.New(`adaptive-metrics: list recommendations: status 401: authentication error: invalid scope requested`), "adaptive-metrics-recommendations:read"},
 		{"list segments", errors.New(`adaptive-metrics: list segments: status 401: authentication error: invalid scope requested`), "adaptive-metrics-segments:read"},
 		{"create segment", errors.New(`adaptive-metrics: create segment: status 401: authentication error: invalid scope requested`), "adaptive-metrics-segments:write"},

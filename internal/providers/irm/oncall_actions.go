@@ -214,7 +214,7 @@ func emitTTYSummary(stderr io.Writer, line string) {
 // exactly (RFC 020 § 3.4).
 type alertGroupActionVerbOpts struct {
 	// IO routes mutation-result output through the codec system
-	// (DESIGN.md § Output Model: primary output goes through the shared output system). The default is JSON to
+	// (DESIGN.md#choose-the-result-and-its-protocol: primary output goes through the shared output system). The default is JSON to
 	// preserve the locked MutationResult on-the-wire contract; -o yaml and
 	// -o text are also available via the registered custom codecs.
 	IO cmdio.Options
@@ -806,8 +806,7 @@ func resolveSingleTarget(ctx context.Context, client OnCallAPI, id string) (ackn
 // limit to bound it, so it keeps one of its own rather than acking or
 // resolving an unbounded set. A filter matching more than this still operates
 // silently on the first alertGroupBulkTargetCap raw items before target
-// deduplication; the open disclosure decision is recorded in
-// docs/design/output.md § 15.7 (IRM bulk-by-filter mutations).
+// deduplication.
 const alertGroupBulkTargetCap = 1000
 
 // resolveBulkTargets returns the deduplicated, sorted list of targets to

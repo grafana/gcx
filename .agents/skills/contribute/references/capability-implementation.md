@@ -94,9 +94,7 @@ paths — are the same checks the review mode runs, so they live once, in
 [self-review.md](self-review.md). Read it now, not after
 you write the code.
 
-Everything else follows the governing docs: `docs/reference/provider-guide.md`,
-AGENTS.md Key Conventions (datasource reuse), `docs/design/output.md`,
-`docs/design/safety.md`, `docs/design/errors.md`.
+Follow the [provider recipe](../../../../docs/reference/provider-guide.md) for resource commands and [Sharing query operations across entry points](../../../../docs/architecture/extensions.md#sharing-query-operations-across-entry-points) for datasource reuse. Check the command against the [output](../../../../docs/design/output.md), [safety](../../../../docs/design/safety.md), and [error](../../../../docs/design/errors.md) guides.
 
 Close by reading your command back the way agents see it — `bin/gcx help-tree`,
 `bin/gcx commands --flat -o json` — and re-check the routing metadata against
@@ -116,25 +114,23 @@ Never state proposed or conventional guidance as law.
 | A `finite` leaf emits exactly one JSON value in agent mode | **CI-enforced** (`TestAgentConformance_*`) |
 | One `providers.Register()` per provider; no `adapter.Register()` outside it | **Rule**, `ARCHITECTURE.md` § Rules; review-enforced |
 | Error summaries from the closed vocabulary | **Law, scoped to `cmd/gcx/fail/`** converters — not a constraint on arbitrary command error text |
-| Exit codes 0-6 | Real and reachable when you set it. **Documented gap:** an unknown flag and a missing positional arg still exit 1, not 2 (`docs/design/exit-codes.md` §2.3 has the verified table) — don't claim 2 for a path you didn't wire |
+| Exit codes | Run the invalid invocation through the CLI. Verify the [outcome code](../../../../docs/design/errors.md#map-the-outcome-to-an-exit-code) and diagnostic location. |
 | `Args:` on every leaf | Strong convention; no CI check |
-| `list_meta` truncation metadata | `docs/design/output.md` §15 is **PROPOSED** and opt-in. Not repo-wide, not required for every list command |
+| `list_meta` truncation metadata | See [bounded results](../../../../docs/design/output.md#shape-and-bound-structured-results) for the opt-in envelope and released bare-array contracts. |
 | Empty array serialized as `[]` not `null` | Convention with local test precedent; no doc rule |
 
-**Completeness is the honesty rule underneath §15.** A caller handed a partial
-result with no signal reads a page as the whole inventory — wrong but plausible
+**Disclose partial results.** A caller handed a partial result with no signal reads a page as the whole inventory — wrong but plausible
 instead of big but correct. The trigger is the mechanism (a `--limit`, a slice, an
 early paging stop, a source cap), never a guess about whether truncation is
 "likely". *Where* to disclose depends on the output shape: an envelope carries
 `list_meta`, but a **released bare array gets the stderr hint only** — wrapping it
 in an envelope is a breaking output change belonging to a deliberate
-compatibility migration, not a feature PR. Shared helpers, §15's real status and
-the full shape table: [self-review.md](self-review.md) T3.
+compatibility migration, not a feature PR. For shared helpers and the shape table, see [self-review.md](self-review.md) T3.
 
 **Empty results are schema fidelity, not a mode rule** — an array your schema
 declares must not serialize as `null` when empty, in the machine formats your
 command declares. Human codecs render their own empty state.
 
 **Output rules are per protocol class** — the eight classes in
-`docs/design/agent-mode.md` §6.4 do not share one JSON-document contract.
+`docs/design/output.md#declare-the-output-protocol` do not share one JSON-document contract.
 Examples and tests follow the class (table in contract-and-tests.md).

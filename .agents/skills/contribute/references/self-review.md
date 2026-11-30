@@ -154,13 +154,12 @@ That judgment is exactly what authors get wrong.
 reads a page as the whole inventory — wrong but plausible instead of big but
 correct. So the partiality has to be disclosed somewhere the caller will see it.
 
-**Where, per output shape** — `docs/design/output.md` §15.2 settles this, and it
-is not "always in the payload":
+See [bounded results](../../../../docs/design/output.md#shape-and-bound-structured-results) for the disclosure rules.
 
 | Output shape | Disclosure |
 |---|---|
 | Envelope (items + sibling keys) | `list_meta` in the payload, via the shared helpers |
-| **Bare array**, already released | **stderr hint only.** §15.2: bare arrays "cannot carry the signal; they get the stderr hint only and should migrate to an envelope when their consumers can absorb the shape change". So the envelope migration is sanctioned, but it is a breaking output change: treat it as an explicit compatibility migration — verify consumers can absorb it, and do not slip it into an unrelated feature PR. Otherwise keep the array, emit the stderr hint, and record the migration as a follow-up. (The frozen-surface rule is not the authority here — it covers command paths, aliases, flags and positional syntax. DESIGN.md does lock payload shape in one narrower place: envelopes that shipped before the agent output contract keep their form until their own versioned migrations; `docs/design/output.md` § 12 names them) |
+| Released bare array | Preserve the array and emit a stderr hint. Coordinate an envelope migration with consumers. |
 | New command, your choice of shape | choose an envelope, so the signal has somewhere to live |
 
 **The shared mechanism** (for the envelope case): `internal/output/listmeta.go` —
@@ -169,7 +168,7 @@ is not "always in the payload":
 `TruncatePagedList` for paginated ones), `AttachListMeta` to finalize, and
 `EmitListTruncationHint` after the payload.
 
-**Its status, stated accurately:** `docs/design/output.md` §15 is marked **PROPOSED** (#387 Track C) and is implemented as an *opt-in* contract, migrated so far only to the exemplar commands §15 names — read it there, since which commands have migrated changes as the contract rolls out. It is **not** a repo-wide requirement and **not** mandatory for every new list command. Note also that a client-side-capped source must not use the binder, because "0 means all" would be dishonest there — it discloses the cap via `ListMeta.Cap` and the cap-variant hint instead. Use the contract in `docs/design/output.md` when planning further migrations.
+The shared metadata helpers are opt-in. Bind an unlimited mode only if the source can honor it. A capped source discloses its ceiling through `ListMeta.Cap` and a continuation hint.
 
 Also check the zero-result path: a field your success schema declares as an
 array must not serialize as `null` when empty, in the machine formats your
@@ -183,14 +182,12 @@ a file with a receipt, and pre-truncation defeats it.
 
 ## T4: Errors
 
-- Summaries in `cmd/gcx/fail/` converters must come from the closed vocabulary
-  in `docs/design/errors.md` §"Summary vocabulary". That scope is the converters
-  — it is not a constraint on arbitrary command error text.
-- Exit codes per `docs/design/exit-codes.md` (0-6). Unknown flags and invalid
+- Use the [summary vocabulary](../../../../docs/design/errors.md#summary-vocabulary) for `cmd/gcx/fail/` converters.
+- Exit codes per `docs/design/errors.md#map-the-outcome-to-an-exit-code` (0-6). Unknown flags and invalid
   positional arguments are wrapped as usage errors by the root command and
   exit **2**, as do unknown commands, missing required flags, and usage errors
   raised through `fail.NewCommandUsageError`. Verify the actual exit code for
-  each changed error path; §2.3 describes the Cobra usage-error handling.
+  each changed error path.
 - Invalid input reports the rejected value, the expected format or allowed
   values, and a runnable corrected call. "invalid selector" alone strands both
   humans and agents.
@@ -253,7 +250,7 @@ Released names are frozen within the major version — a wrong name is not
 fixable later, which is why this question has repeatedly consumed review rounds
 when left to review time. It is answerable in minutes.
 
-Read the placement and catalog-facet rules in [command naming](../../../../docs/design/command-naming.md), including the [addressability precedents](../../../../docs/design/command-naming.md#addressability-precedents), then check the real tree:
+Read the placement and catalog-facet rules in [command naming](../../../../docs/design/command-naming.md), including the [identity and filter rules](../../../../docs/design/command-naming.md#distinguish-identity-from-filters-and-relationship-operands), then check the real tree:
 
 ```bash
 bin/gcx help-tree

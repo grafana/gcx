@@ -472,7 +472,7 @@ Secrets are redacted in the output. See [configuration reference](../sources/con
 
 ## How login works (mental model)
 
-A short vocabulary so the troubleshooting entries below make sense. For the internal design, see the [login system architecture](../architecture/login-system.md) and [authentication subsystem](../architecture/auth-system.md) docs.
+A short vocabulary so the troubleshooting entries below make sense. For the internal design, see the [client and authentication guide](../architecture/client-api-layer.md).
 
 **Contexts.** A context binds together a named *stack entry* (server URL, Grafana credentials, provider config) and, optionally, a named *cloud entry* (grafana.com credentials, shareable across contexts) in your gcx config file. `gcx login` creates a stack named after the context plus the binding; `gcx cloud login` creates or reuses a cloud entry and binds it. Commands run against the *current* context unless you pass `--context` to target another one. The model and on-disk format mirror `kubectl` kubeconfig. See [configuration and context system](../architecture/config-system.md) for the full layout.
 
@@ -568,7 +568,6 @@ Each entry pairs the error you see with what it means and how to fix it.
 
 - [`gcx login` flag reference](../sources/cli-reference.md#gcx-login-gcx-login) — exhaustive list of flags and options.
 - [Keychain credential storage](configuration/keychain.md) — credential storage rules and keychain error procedures.
-- [Login system architecture](../architecture/login-system.md) — how the login orchestrator works internally.
-- [Authentication subsystem](../architecture/auth-system.md) — OAuth PKCE, token lifecycle, `RefreshTransport`.
+- [Client and authentication architecture](../architecture/client-api-layer.md) — login, token lifecycle, and authenticated requests.
 - [Configuration and context system](../architecture/config-system.md) — how contexts are stored and merged.
 - [RFC 028: Login + config consolidation](../rfcs/028-login-config-consolidation.md) — historical rationale.

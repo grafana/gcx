@@ -374,7 +374,7 @@ func TestNewListRuleScoresCommand_TruncationWarning(t *testing.T) {
 	cmd.SetArgs([]string{"rule-1", "--limit", "2", "-o", "json"})
 	require.NoError(t, cmd.ExecuteContext(context.Background()), "stderr: %s", stderr.String())
 
-	// Standardized §15.4 truncation hint on stderr; the hint never leaks to stdout.
+	// Standard truncation hint on stderr; the hint never leaks to stdout.
 	assert.Contains(t, stderr.String(), "showing first 2")
 	assert.Contains(t, stderr.String(), "more results are available")
 	assert.NotContains(t, stdout.String(), "showing first")

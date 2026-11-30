@@ -5,7 +5,7 @@ command-contract decisions. The canonical recipe is
 [provider-guide.md](../../../../docs/reference/provider-guide.md); consult
 [provider discovery](../../../../docs/reference/provider-discovery-guide.md)
 for unresolved API facts and the
-[provider checklist](../../../../docs/design/provider-checklist.md) for review.
+[UX review rules](../../../../DESIGN.md#rules-for-review) for review.
 
 ## Resolve implementation details
 
@@ -38,7 +38,7 @@ them in the existing plan or working notes and report their results in the PR.
 
 Cover only the verbs the stage actually implements — do not smoke-test CRUD
 verbs the provider doesn't expose. Destructive commands use `--force`
-(never `--yes`; see `docs/design/safety.md` §3.2). Mark in the plan which
+(never `--yes`; see `docs/design/safety.md#choose-required-input-defaults-and-confirmation`). Mark in the plan which
 commands mutate state and their intended test target so existing authorization
 can be checked before running them.
 Example pattern (replace with real product/resource names in actual spec):
@@ -62,12 +62,12 @@ bin/gcx resources get {alias}
 ## Implement
 
 
-> **Guide**: `docs/reference/provider-guide.md` (Steps 1–7)
+> **Guide**: [provider capability recipe](../../../../docs/reference/provider-guide.md)
 > **UX Guide**: `docs/design/`
 
 Implement reviewable slices within the accepted scope and existing plan.
 
-Follow `provider-guide.md` Steps 1–7, or the relevant subset for an extension.
+Follow the [provider capability recipe](../../../../docs/reference/provider-guide.md), choosing the branch for the backend.
 Summary of the key steps:
 
 1. Provider interface + `init()` with a single `providers.Register()` call + `providers.ConfigLoader` (mirror the SLO reference)
@@ -109,24 +109,15 @@ gap is not.
 
 ### Run Checklists
 
-From `docs/design/provider-checklist.md` and `docs/reference/provider-guide.md`:
+From `DESIGN.md#rules-for-review` and `docs/reference/provider-guide.md`:
 
 **Interface**: All 6 Provider methods (incl. `TypedRegistrations()` — `nil` is
 valid for commands-only providers), `Name()` lowercase/unique, ConfigKeys
 complete, secrets marked, Validate returns actionable errors, blank import added.
 
-**UX**: `-o json/yaml` support, text table default, actionable error suggestions,
-no `os.Exit()`, cmdio status messages, help text standards, push idempotent,
-format-agnostic data fetching, promql-builder for PromQL.
+**Command UX.** Check help, recovery suggestions, status output, and interaction against the [design review rules](../../../../DESIGN.md#rules-for-review). For resource-manifest writes, check the [push contract](../../../../ARCHITECTURE.md#how-resource-operations-run). For generated PromQL, follow the [datasource rules](../../../../ARCHITECTURE.md#datasource-extensions-and-queries).
 
-**Agent contract**: every new leaf command has an entry in
-`cmd/gcx/root/testdata/output_classes.json` and a token-cost annotation (plus
-`llm_hint` whenever the worst case is medium/large) — the `TestConsistency_*` and
-`TestAgentConformance_*` suites in `cmd/gcx/root/` fail CI on a missing output
-class or token cost. The hint check is weaker: it matches the annotation exactly
-against `"medium"`/`"large"`, so a qualified cost like `small (large with --all)`
-evades it. Write the hint regardless — the rule is the worst case, not the
-spelling.
+**Output and agent discovery.** For each public runnable command, including runnable parents, declare its [output class](../../../../docs/design/output.md#declare-the-output-protocol) and verify the [defaults and explicit formats](../../../../docs/design/output.md#apply-the-commands-defaults-and-explicit-flags) for its operation. Check the [discovery metadata](../../../../docs/design/command-naming.md#publish-agent-discovery-metadata), including a useful hint when a flag can raise the worst-case response size to medium or large.
 
 **Build**: `mise run all` once, then `bin/gcx providers list` lists it and `bin/gcx config view` redacts its secrets.
 

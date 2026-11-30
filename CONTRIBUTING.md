@@ -35,7 +35,7 @@ Please report security vulnerabilities privately through the [security policy](h
 
 Have an idea for gcx? Use the [Feature proposal form](https://github.com/grafana/gcx/issues/new?template=2-feature-proposal.yml) to explain the problem you want to solve and show how the feature would work, with usage examples where helpful. The [project vision](VISION.md) and [design guidelines](DESIGN.md) can help you shape your proposal.
 
-For a new command, consider its [name and placement](docs/design/command-naming.md) and whether it should be [experimental](docs/design/experimental-commands.md). If you have a technical approach in mind, include a short outline that fits the [architecture](ARCHITECTURE.md). You don't need a complete design to suggest an idea.
+For a new command, consider its [name and placement](docs/design/command-naming.md) and whether it should be [experimental](docs/design/command-naming.md#mark-experimental-commands-before-release). If you have a technical approach in mind, include a short outline that fits the [architecture](ARCHITECTURE.md). You don't need a complete design to suggest an idea.
 
 If you're unsure where your idea fits, ask us in Slack or [GitHub discussions](https://github.com/grafana/gcx/discussions). We're happy to help you work through it.
 

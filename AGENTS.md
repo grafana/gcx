@@ -4,7 +4,7 @@
 
 ## Quick Start
 
-**gcx** is a unified CLI for managing Grafana resources. It operates in two tiers: (1) a **K8s resource tier** that uses Grafana 12+'s Kubernetes-compatible API via `k8s.io/client-go` for dashboards, folders, and other K8s-native resources, and (2) a **Cloud provider tier** with pluggable providers for Grafana Cloud products (SLO, Synthetic Monitoring, IRM, Fleet Management, etc.) that use product-specific REST APIs. Built in Go, it uses Cobra for CLI structure.
+**gcx** is a Go CLI framework for Grafana. Core and provider commands share configuration, transport, and output conventions. Providers can also expose typed resources to the generic manifest pipeline. Datasource kinds have a separate query extension contract.
 
 ## Documentation Map
 
@@ -15,16 +15,12 @@
 | [DESIGN.md](DESIGN.md) | CLI and agent-facing rules: command grammar, output contract, exit codes, safety |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Contribution workflow, code conventions, dev setup, test environment |
 | [README.md](README.md) | Product tour for gcx users |
-| [docs/architecture/](docs/architecture/) | Deep-dive architecture docs (patterns, resource model, CLI layer, data flows, …) |
+| [docs/architecture/](docs/architecture/) | Extension contracts, resource operations, configuration, and clients |
 | [docs/design/](docs/design/) | Prescriptive UX implementation rules (output, errors, agent mode, naming, …) |
 | [docs/rfcs/](docs/rfcs/README.md) | Engineering proposals, design tradeoffs, and open questions |
 | [docs/sources/](docs/sources/) | Public user documentation, published to the Grafana website |
 | [docs/contributing/](docs/contributing/) | Contributor guides, including [documentation maintenance](docs/contributing/doc-maintenance.md) |
 | [docs/reference/](docs/reference/) | Provider guides and references being re-homed into `docs/sources/` and `docs/contributing/`; add nothing new here |
-
-## Architecture at a Glance
-
-Two tiers: **K8s resource tier** (dashboards, folders via `/apis`) and **Cloud provider tier** (SLO, SM, IRM, etc. via product REST APIs). See [ARCHITECTURE.md](ARCHITECTURE.md) for pipeline diagrams and extension pipelines.
 
 ## Key Conventions
 
@@ -56,17 +52,17 @@ New behavior ships with tests; prefer table-driven tests. See [CONTRIBUTING.md �
 
 ## Source navigation
 
-Start with [project structure](docs/architecture/project-structure.md) for module boundaries. Browse `cmd/gcx/` for command wiring and `internal/` for implementation; use `bin/gcx help-tree` for the current command surface.
+Start with [framework boundaries](ARCHITECTURE.md#the-gcx-framework) for module boundaries. Browse `cmd/gcx/` for command wiring and `internal/` for implementation; use `bin/gcx help-tree` for the current command surface.
 
 ## What to Read Before You Start
 
 | Task | Read first | Then |
 |------|-----------|------|
-| **Adding a new command** | [docs/design/command-naming.md](docs/design/command-naming.md) (verb + placement), [DESIGN.md](DESIGN.md) (grammar, output model) | [docs/design/](docs/design/) for implementation rules, [ARCHITECTURE.md](ARCHITECTURE.md) § CLI layer |
-| **Adding a new provider** | [ARCHITECTURE.md](ARCHITECTURE.md) § Provider System | [docs/reference/provider-guide.md](docs/reference/provider-guide.md), [docs/design/provider-checklist.md](docs/design/provider-checklist.md) |
-| **Adding a signal provider command** | [ARCHITECTURE.md](ARCHITECTURE.md) § Signal Providers | Existing signal provider code for the SharedOpts pattern |
-| **Modifying resource handling** | [ARCHITECTURE.md](ARCHITECTURE.md) § Resources Pipeline | [docs/architecture/resource-model.md](docs/architecture/resource-model.md), [docs/architecture/data-flows.md](docs/architecture/data-flows.md) |
-| **Changing config or auth** | [ARCHITECTURE.md](ARCHITECTURE.md) § Configuration + § Auth | [docs/architecture/config-system.md](docs/architecture/config-system.md), [docs/architecture/client-api-layer.md](docs/architecture/client-api-layer.md) |
+| **Adding a new command** | [docs/design/command-naming.md](docs/design/command-naming.md) (verb + placement), [DESIGN.md](DESIGN.md) (grammar, output model) | [docs/design/](docs/design/) for implementation rules, [extension contracts](docs/architecture/extensions.md) |
+| **Adding a new provider** | [command and resource extension points](ARCHITECTURE.md#commands-and-extension-points) | [docs/reference/provider-guide.md](docs/reference/provider-guide.md), [UX review rules](DESIGN.md#rules-for-review) |
+| **Adding a signal provider command** | [datasource extensions and queries](ARCHITECTURE.md#datasource-extensions-and-queries) | Existing signal provider code for the SharedOpts pattern |
+| **Modifying resource handling** | [resource operations](ARCHITECTURE.md#how-resource-operations-run) | [docs/architecture/resource-model.md](docs/architecture/resource-model.md) |
+| **Changing config or auth** | [configuration and execution context](ARCHITECTURE.md#configuration-and-execution-context) | [docs/architecture/config-system.md](docs/architecture/config-system.md), [docs/architecture/client-api-layer.md](docs/architecture/client-api-layer.md) |
 | **Fixing a bug** | [ARCHITECTURE.md](ARCHITECTURE.md) for the relevant subsystem | Jump directly to the deep-dive doc for that domain |
 | **Creating or revising an RFC** | [RFC conventions](docs/rfcs/README.md), repo-local [create-rfc](.agents/skills/create-rfc/SKILL.md) | Use [update-rfc](.agents/skills/update-rfc/SKILL.md) when explicitly asked to reconcile verified implementation evidence |
 | **Reviewing an RFC** | Repo-local [review-rfc](.agents/skills/review-rfc/SKILL.md), the originating request and [RFC conventions](docs/rfcs/README.md) | Check claims, scope, repository rules, consistency and unresolved questions before sharing or acceptance |
@@ -84,7 +80,7 @@ Check work against these documents while planning, designing and implementing, i
 | 1 | [VISION.md](VISION.md) | **Product fit** — violation is wasted work | Does this belong in gcx? Does it serve the core beliefs? | Pause. Confirm direction with a human before investing more effort. |
 | 2 | [ARCHITECTURE.md § Rules](ARCHITECTURE.md#rules) and [DESIGN.md](DESIGN.md) | **Rules** — violation is a bug | Layering, pipeline, provider registration, transport, command grammar, output contract, exit codes, safety | Fix before proceeding. Existing violations are tracked debt, not precedent. Waiving a rule needs maintainer approval in the PR. |
 | 3 | [CONTRIBUTING.md](CONTRIBUTING.md#rules-and-code-conventions) | **Code conventions** — violation is a review defect | Options pattern, tests, dependencies, linter suppressions, commit titles | Fix. |
-| 4 | [docs/design/](docs/design/) | **Design mechanics** — violation is a UX defect | Command naming, codecs, errors, exit codes, safety, provider UX checklist | Fix. New code must comply. |
+| 4 | [docs/design/](docs/design/) | **Design mechanics** — violation is a UX defect | Command naming and discovery, output protocols, interaction, safety and outcomes | Fix. New code must comply. |
 | 5 | [docs/architecture/](docs/architecture/README.md) | **Architecture mechanics** — how to follow the architecture rules | Patterns, data flows, client layer | Prefer compliance. A deviation needs its rationale in the PR or an RFC. |
 
 **When to check:**

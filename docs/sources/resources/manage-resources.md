@@ -214,7 +214,7 @@ For example, a dashboard titled `Ventas Overview` is saved as `ventas-overview.j
 
 `gcx` converts the title to lowercase letters, digits, and hyphens, and limits it to 100 characters. If a resource has no usable title, `gcx` uses its `metadata.name` instead.
 
-If two resources produce the same filename, for example two dashboards titled `Overview`, `gcx` appends each resource's `metadata.name` to keep them apart, such as `overview-adkg9x2.json` and `overview-b71fq0m.json`. `gcx` never overwrites a file that belongs to a different resource. For the complete rules, refer to the [file naming rules](https://github.com/grafana/gcx/blob/main/docs/design/naming.md#92-file-naming).
+If two resources produce the same filename, for example two dashboards titled `Overview`, `gcx` appends each resource's `metadata.name` to keep them apart, such as `overview-adkg9x2.json` and `overview-b71fq0m.json`. `gcx` never overwrites a file that belongs to a different resource.
 
 ### Remove stale files before you push
 
