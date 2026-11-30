@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"path"
 	"strconv"
 	"strings"
 
@@ -82,16 +83,15 @@ var dashboardOps = map[string]string{
 
 // normalize validates the config the way the backend does and rewrites it into
 // the form the backend stores: matcher ops become wire values, and the dashboard
-// URI is cut to its last three path segments (/d/<uid>/<slug>). The backend does
-// the same trimming on upsert but not on delete, where the URI must equal the
-// stored one, so trimming here keeps both calls consistent.
+// URI becomes its cleaned path cut to the last three segments. The backend does
+// the same cut on upsert (CustomKpiDashService.updateUriValue) but compares
+// URIs exactly on delete, so normalizing here keeps both calls consistent.
 func (d *DashboardConfig) normalize() error {
-	if strings.TrimSpace(d.DashboardURI) == "" {
-		return errors.New("dashboardUri is required (for example /d/<uid>/<slug>); uid alone is not enough")
+	uri, err := normalizeDashboardURI(d.DashboardURI)
+	if err != nil {
+		return err
 	}
-	if parts := strings.Split(d.DashboardURI, "/"); len(parts) > 3 {
-		d.DashboardURI = "/" + strings.Join(parts[len(parts)-3:], "/")
-	}
+	d.DashboardURI = uri
 	for i := range d.PropertyMatchers {
 		m := &d.PropertyMatchers[i]
 		if m.Name == "" {
@@ -111,6 +111,28 @@ func (d *DashboardConfig) normalize() error {
 		}
 	}
 	return nil
+}
+
+// normalizeDashboardURI drops the scheme, host, query and fragment, cleans the
+// path and keeps its last three segments: /d/<uid>/<slug> for a dashboard, or
+// /grafana-assistant-app/pages/<id> for a page tab the Asserts UI stores.
+func normalizeDashboardURI(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", errors.New("dashboardUri is required (for example /d/<uid>/<slug>); uid alone is not enough")
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "", fmt.Errorf("dashboardUri %q is not a valid URL: %w", raw, err)
+	}
+	segments := strings.Split(strings.TrimPrefix(path.Clean("/"+u.Path), "/"), "/")
+	if len(segments) > 3 {
+		segments = segments[len(segments)-3:]
+	}
+	if len(segments) != 3 || segments[0] == "" {
+		return "", fmt.Errorf("dashboardUri %q must have the form /d/<uid>/<slug>", raw)
+	}
+	return "/" + strings.Join(segments, "/"), nil
 }
 
 // dashboardOpList is the operator hint shown for an unsupported op.
@@ -144,6 +166,9 @@ func (c *Client) GetDashboards(ctx context.Context, entityType string) (*Dashboa
 	}
 	if out.EntityType == "" {
 		out.EntityType = entityType
+	}
+	if out.Configs == nil {
+		out.Configs = []DashboardConfig{} // print [] rather than null for an entity type with no configs
 	}
 	return &out, nil
 }
@@ -251,8 +276,10 @@ Configs on the entity type that are absent from the file are never removed.
 The input may be one config, a list of configs, or the entityType/dashConfigDto
 document printed by "dashboards get". Field names are case-sensitive and unknown
 fields are rejected. The backend identifies a config by dashboardUri, so
-upserting an existing dashboardUri replaces that config; dashboardUri is required
-and is cut to its last three path segments. Property matcher ops accept the wire
+upserting an existing dashboardUri replaces that config. dashboardUri is required:
+a full URL or a path is accepted, its scheme, host, query and fragment are dropped,
+and the path is cut to its last three segments (/d/<uid>/<slug>). Two configs with
+the same resulting URI are rejected. Property matcher ops accept the wire
 symbols (= <> > >= < <=), the spelled-out forms (STARTS WITH, ENDS WITH, CONTAINS,
 IN, IS NULL, IS NOT NULL) and the underscored names (EQUALS, NOT_EQUALS,
 STARTS_WITH, ENDS_WITH, IS_NULL, IS_NOT_NULL); they are normalized before sending.
@@ -422,8 +449,15 @@ func (o *dashboardsDeleteOpts) Validate() error {
 	if err := o.dashboardsWriteOpts.Validate(); err != nil {
 		return err
 	}
-	if (o.File == "-" || o.File == "") && !o.Force {
-		return errors.New("reading the configs from stdin leaves nothing for the confirmation prompt: pass --force, or use -f <file>")
+	if o.File != "-" && o.File != "" {
+		return nil
+	}
+	bypass, err := providers.CheckDestructiveBypass(o.Force)
+	if err != nil {
+		return err
+	}
+	if !bypass {
+		return errors.New("reading the configs from stdin leaves nothing for the confirmation prompt: pass --force or set GCX_AUTO_APPROVE, or use -f <file>")
 	}
 	return nil
 }
@@ -448,10 +482,16 @@ func (o *dashboardsWriteOpts) load(cmd *cobra.Command) ([]DashboardConfig, error
 	if len(configs) == 0 {
 		return nil, errors.New("no dashboard configs found in file")
 	}
+	seen := make(map[string]int, len(configs))
 	for i := range configs {
 		if err := configs[i].normalize(); err != nil {
 			return nil, fmt.Errorf("dashboard config %d: %w", i, err)
 		}
+		// The backend keys configs by URI, so a later duplicate would silently replace the earlier one.
+		if j, dup := seen[configs[i].DashboardURI]; dup {
+			return nil, fmt.Errorf("dashboard configs %d and %d both have dashboardUri %q", j, i, configs[i].DashboardURI)
+		}
+		seen[configs[i].DashboardURI] = i
 	}
 	return configs, nil
 }
