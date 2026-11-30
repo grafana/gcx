@@ -211,7 +211,7 @@ func TestProjectsUse(t *testing.T) {
 		{name: "an env var that overrides a cleared default is a success with a warning", setup: both(withConfig("314"), withEnv("5")), args: []string{"projects", "use", "--unset"},
 			has: []string{"Default project for stack test: 5 " + fromEnv}, stderr: projectEnv + "=5 wins over the stack's saved default, so commands here use project 5", check: saved("")},
 		{name: "an empty env var does not stop the default from being saved", setup: withEnv(""), args: []string{"projects", "use", "314"},
-			calls: []string{"GET projects/314"}, stderr: projectEnv + "=", check: saved("314")},
+			calls: []string{"GET projects/314"}, stderr: projectEnv + " is set but empty, so commands here have no default project", check: saved("314")},
 		{name: "an env var holding the same project still reports the write as a change", setup: withEnv("314"), args: []string{"projects", "use", "314", "-o", "json"},
 			calls: []string{"GET projects/314"}, has: []string{`"changed": true`}, check: saved("314")},
 		{name: "--unset clears it", setup: withConfig("314"), args: []string{"projects", "use", "--unset"},
@@ -285,10 +285,30 @@ stacks:
         project: "314"
 `), 0o600))
 	}
+	defaultContext := func(f *fakeET) {
+		require.NoError(t, os.WriteFile(f.cfg, []byte(`version: 1
+contexts:
+  default:
+    stack: test
+stacks:
+  test:
+    providers:
+      errortracking:
+        project: "314"
+`), 0o600))
+	}
 	unset := `{"type":"gcx.mutation","schema_version":"1","action":"unset","target":{"kind":"Project"},"changed":true,"stack":"test"}`
 	unsetWithServer := `{"type":"gcx.mutation","schema_version":"1","action":"unset","target":{"kind":"Project","namespace":"stacks-123"},"changed":true,"stack":"test"}`
 	f.runCases(t, []cliCase{
 		{name: "--unset clears the default of a context that has no server", setup: noServer, args: []string{"projects", "use", "--unset", "-o", "json"},
+			json: unset,
+			check: func(t *testing.T, _ string, _ error, _ []etCall) {
+				t.Helper()
+				data, err := os.ReadFile(f.cfg)
+				require.NoError(t, err)
+				assert.NotContains(t, string(data), `"314"`)
+			}},
+		{name: "--unset reads the default context when none is current", setup: defaultContext, args: []string{"projects", "use", "--unset", "-o", "json"},
 			json: unset,
 			check: func(t *testing.T, _ string, _ error, _ []etCall) {
 				t.Helper()

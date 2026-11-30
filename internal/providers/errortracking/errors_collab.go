@@ -460,7 +460,7 @@ a UID with users list --search <text>. ` + humanOnlyNote + ` ` + noDryRun,
 			}
 			if err := c.do(ctx, method, path+"/assignees/"+url.PathEscape(user.UID), nil, nil, nil); err != nil {
 				if add {
-					err = badRequest(err, "Find a user's UID: "+et("users", "list", "--project", projectOf(cmd)))
+					err = badRequest(err, "Find a user's UID: "+et("users", "list", "--project", strconv.FormatInt(opts.Project.id, 10)))
 				}
 				return humanOnly(err, true)
 			}

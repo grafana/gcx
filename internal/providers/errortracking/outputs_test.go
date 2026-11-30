@@ -3,7 +3,6 @@ package errortracking_test
 import (
 	"encoding/json"
 	"net/http"
-	"slices"
 	"strings"
 	"testing"
 
@@ -32,8 +31,6 @@ type outputCase struct {
 	sel     []string
 	jq      []string
 	noTable bool
-	// names marks a last call that reads project names, which only the table and wide formats use.
-	names bool
 }
 
 func assertJSONSubset(t *testing.T, want, got any, path string) {
@@ -237,11 +234,11 @@ func outputCases() []outputCase {
 			json:   `{"items":[{"release":"v1.2.3","file":"main.js.map","uploadedAt":"2026-11-17T08:00:00Z"}]}`,
 			narrow: []string{" ago"}, table: []string{"RELEASE", "FILE", "UPLOADED", "v1.2.3", "main.js.map"}, wide: []string{"2026-11-17 08:00:00Z"},
 			sel: []string{"file", `{"items":[{"file":"main.js.map"}]}`}},
-		{name: "heatmaps list", names: true, calls: []string{"GET heatmaps", "GET projects"}, args: []string{"heatmaps", "list"},
+		{name: "heatmaps list", calls: []string{"GET heatmaps", "GET projects"}, args: []string{"heatmaps", "list"},
 			json:  `{"items":[{"apiVersion":"error-tracking.ext.grafana.app/v0alpha1","kind":"Heatmap","metadata":{"name":"by-region-3",` + ns + `},"spec":{"id":3,"name":"By region","customFieldKey":"region","windowDays":14,"projectIds":[314]}}]}`,
 			table: []string{"NAME", "FIELD", "WINDOW", "PROJECTS", "by-region-3", "region", "14d", "Checkout API"}, wide: []string{"PROJECT IDS", "UPDATED", "2026-11-02 09:30:00Z", "CREATED", "2026-11-01 09:30:00Z"},
 			jq: []string{".items[0].spec.windowDays", "14"}},
-		{name: "heatmaps get", names: true, calls: []string{"GET heatmaps/3", "GET projects"}, args: []string{"heatmaps", "get", "3"},
+		{name: "heatmaps get", calls: []string{"GET heatmaps/3", "GET projects"}, args: []string{"heatmaps", "get", "3"},
 			json:  `{"kind":"Heatmap","metadata":{"name":"by-region-3"},"spec":{"id":3,"projectIds":[314]}}`,
 			table: []string{"NAME", "by-region-3", "Checkout API"}, wide: []string{"CREATED"}, jq: []string{".spec.customFieldKey", `"region"`}},
 		{name: "heatmaps report", calls: []string{"GET heatmaps/3/data"}, args: []string{"heatmaps", "report", "3"}, exact: true,
@@ -270,11 +267,7 @@ func TestOutputFormats(t *testing.T) {
 				out, err := f.run(append(append([]string{}, tc.args...), args...)...)
 				require.NoError(t, err)
 				calls := f.takeCalls()
-				want := tc.calls
-				if tc.names && len(args) > 0 && !slices.Contains([]string{"table", "wide"}, args[len(args)-1]) {
-					want = want[:len(want)-1]
-				}
-				require.Equal(t, want, routesOf(calls), "the requests behind %v", args)
+				require.Equal(t, tc.calls, routesOf(calls), "the requests behind %v", args)
 				last := calls[len(calls)-1]
 				got := map[string]string{}
 				for k := range last.Query {
@@ -283,11 +276,11 @@ func TestOutputFormats(t *testing.T) {
 						got[k] = "*"
 					}
 				}
-				wantQuery := tc.query
-				if wantQuery == nil {
-					wantQuery = map[string]string{}
+				want := tc.query
+				if want == nil {
+					want = map[string]string{}
 				}
-				assert.Equal(t, wantQuery, got, "the query of %s", last.Route)
+				assert.Equal(t, want, got, "the query of %s", last.Route)
 				if tc.body != "" {
 					assert.JSONEq(t, tc.body, last.Body)
 				}

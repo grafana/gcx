@@ -321,7 +321,11 @@ func saveDefault(cmd *cobra.Command, loader *providers.ConfigLoader, opts *proje
 	if err != nil {
 		return "", saved, err
 	}
-	if after != value {
+	switch after {
+	case value:
+	case "":
+		cmdio.EmitWarn(cmd.ErrOrStderr(), projectEnv+" is set but empty, so commands here have no default project; unset it to use what projects use saves")
+	default:
 		cmdio.EmitWarn(cmd.ErrOrStderr(), fmt.Sprintf("%s=%s wins over the stack's saved default, so commands here use project %s; unset it to use what projects use saves",
 			projectEnv, printable(after), printable(after)))
 	}

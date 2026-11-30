@@ -64,6 +64,8 @@ type heatmapReport struct {
 	From   string            `json:"from"`
 	To     string            `json:"to"`
 	Cells  list[heatmapCell] `json:"cells"`
+
+	ListMeta *cmdio.ListMeta `json:"list_meta,omitempty"`
 }
 
 type heatmapBreakdownProject struct {
@@ -159,12 +161,7 @@ func (n *projectNames) shown(ids []int64) string {
 	return cmdio.OrDash(strings.Join(s, ", "))
 }
 
-// projectNamesOrIDs reads the project names only the table and wide formats show;
-// JSON, YAML and the other formats carry IDs and make no projects request.
 func (c *client) projectNamesOrIDs(cmd *cobra.Command, io *cmdio.Options, heatmaps ...heatmap) projectNames {
-	if io.OutputFormat != cmdio.FormatTable && io.OutputFormat != cmdio.FormatWide {
-		return projectNames{}
-	}
 	names, err := c.projectNames(cmd.Context(), heatmaps...)
 	if err != nil {
 		msg := "could not read project names; showing project IDs: " + printable(err.Error())
@@ -212,9 +209,8 @@ func newHeatmapsListCommand(loader *providers.ConfigLoader) *cobra.Command {
 		Short: "List Error Tracking heatmaps.",
 		Long: `List the stack's Error Tracking heatmaps with their custom field, window and
 projects; the API returns them all, so there is no --limit. PROJECTS names up
-to 3 projects, at the cost of one projects list that only the table and -o wide
-read, and counts more; -o wide adds their IDs and when each heatmap was created
-and updated.`,
+to 3 projects, at the cost of one projects list, and counts more; -o wide adds
+their IDs and when each heatmap was created and updated.`,
 		Example: `  # List every heatmap.
   gcx error-tracking heatmaps list
 
@@ -278,9 +274,9 @@ func newHeatmapsGetCommand(loader *providers.ConfigLoader) *cobra.Command {
 		Use:   "get <heatmap>",
 		Short: "Get one Error Tracking heatmap.",
 		Long: `Get one Error Tracking heatmap's settings: its custom field, window and
-projects, named in the table and -o wide at the cost of one projects list.
-<heatmap> is its ID from heatmaps list, name (case-insensitive) or name-ID; a
-name costs one heatmaps list. heatmaps report shows its counts.`,
+projects, named at the cost of one projects list. <heatmap> is its ID from
+heatmaps list, name (case-insensitive) or name-ID; a name costs one heatmaps
+list. heatmaps report shows its counts.`,
 		Example: `  # Get a heatmap by ID.
   gcx error-tracking heatmaps get 3
 
@@ -821,9 +817,9 @@ func newHeatmapsReportCommand(loader *providers.ConfigLoader) *cobra.Command {
 custom field, per UTC day over its window (ending yesterday), or per hour of
 one day with --day. Tables have one row per value, most events first, a
 column per bucket and a TOTAL, and JSON keeps the API's shape (bucket, from,
-to, cells). The API keeps only the 50 values with the most events, so a grid
-with 50 values may be missing some, and "(no fields)" ("" in JSON) counts
-events without custom fields.`,
+to, cells, plus list_meta when 50 values came back). The API keeps only the 50
+values with the most events, so list_meta.returned counts values, not cells,
+and "(no fields)" ("" in JSON) counts events without custom fields.`,
 		Example: `  # The daily grid over the heatmap's window.
   gcx error-tracking heatmaps report 3
 
@@ -855,6 +851,7 @@ events without custom fields.`,
 			for _, cell := range r.Cells {
 				values[cell.Value] = true
 			}
+			r.ListMeta = cmdio.PagedListMeta(len(values), 0, len(values) >= maxHeatmapValues, maxHeatmapValues)
 			if err := opts.IO.Encode(cmd.OutOrStdout(), r); err != nil {
 				return err
 			}
@@ -865,7 +862,7 @@ events without custom fields.`,
 				opts.emptyHint(cmd.ErrOrStderr(), id, r)
 				return nil
 			}
-			if len(values) >= maxHeatmapValues {
+			if r.ListMeta != nil {
 				say(cmd.ErrOrStderr(), fmt.Sprintf("The API keeps only the %d custom field values with the most events; with that many, some may not be shown", maxHeatmapValues), "")
 			}
 			return nil
