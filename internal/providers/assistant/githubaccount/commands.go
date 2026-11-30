@@ -181,13 +181,8 @@ linked, nothing changes; to link a different one, unlink it first.`,
 	return cmd
 }
 
-type linkClient interface {
-	Status(ctx context.Context) (*client.Status, error)
-	AuthorizationURL(ctx context.Context) (string, error)
-}
-
 type linker struct {
-	client   linkClient
+	client   *client.Client
 	out      io.Writer
 	open     func(string) (bool, error)
 	interval time.Duration
