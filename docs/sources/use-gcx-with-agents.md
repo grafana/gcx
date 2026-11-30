@@ -144,7 +144,7 @@ If `gcx` doesn't detect your tool automatically, set [`GCX_AGENT_NAME`](../cli-r
 GCX_AGENT_NAME=crush gcx resources get dashboards
 ```
 
-Set one of the supported [`GCX_AGENT_NAME`](../cli-reference/#gcx_agent_name) names only in the agent's environment, not in a shell that people also use.
+Set the label only in the agent's environment, not in a shell that people also use. For the list of supported labels, refer to [`GCX_AGENT_NAME`](../cli-reference/#gcx_agent_name) in the CLI reference.
 
 For details on how to set environment variables and how `gcx` uses them, refer to [Environment variables](../cli-reference/#environment-variables).
 
@@ -158,6 +158,7 @@ To turn agent mode on or off regardless of detection:
 | Turn agent mode off | `--agent=false` or `GCX_AGENT_MODE=0` |
 
 The `--agent` flag takes precedence over environment variables. `GCX_AGENT_MODE` accepts `1`, `true`, or `yes` to turn agent mode on, and `0`, `false`, or `no` to turn it off.
+
 
 ### Log failed agent calls
 
