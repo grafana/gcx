@@ -1,6 +1,6 @@
 # `panel-units`
 
-Checks that every panel has a unit specified, and that the unit is valid per the [current list](https://github.com/grafana/grafana/blob/main/packages/grafana-data/src/valueFormats/categories.ts) defined in Grafana.
+Checks that every panel has a unit specified, and that the unit is valid per the [current list](https://github.com/grafana/grafana/blob/main/packages/grafana-data/src/valueFormats/categories.ts) defined in Grafana. Grafana's custom unit forms (`prefix:`, `suffix:`, `time:`, `si:`, `count:` and `currency:` followed by text, e.g. `count:req`) are accepted too.
 
 ## Best Practice
 
