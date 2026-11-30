@@ -28,6 +28,11 @@ const (
 	AnnoKeySourceChecksum     = "grafana.app/sourceChecksum"
 	AnnoKeySourceTimestamp    = "grafana.app/sourceTimestamp"
 
+	// AnnoKeyGrantPermissions asks Grafana to grant the creator (and the
+	// default role permissions) access on create. Grafana ignores it on update.
+	AnnoKeyGrantPermissions     = "grafana.app/grant-permissions"
+	AnnoGrantPermissionsDefault = "default"
+
 	LabelKeyDeprecatedInternalID = "grafana.app/deprecatedInternalID"
 
 	// annoKeyRepoName is the manager identity's older key, which implies a

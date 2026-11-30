@@ -690,6 +690,7 @@ type mockPushClient struct {
 	failureError      error
 	existingResources map[string]*unstructured.Unstructured
 	updatedObjects    map[string]*unstructured.Unstructured
+	createdObjects    map[string]*unstructured.Unstructured
 	listResults       map[schema.GroupVersionKind]*unstructured.UnstructuredList
 	listError         error
 }
@@ -702,6 +703,10 @@ func (m *mockPushClient) Create(
 
 	name := obj.GetName()
 	m.operations = append(m.operations, "create-"+name)
+	if m.createdObjects == nil {
+		m.createdObjects = make(map[string]*unstructured.Unstructured)
+	}
+	m.createdObjects[name] = obj.DeepCopy()
 
 	if m.shouldFail != nil && m.shouldFail[name] {
 		return nil, m.failureError
@@ -825,4 +830,42 @@ func TestPusher_MissingReturnedIdentityHasNoReceipt(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1, summary.SuccessCount())
 	require.Empty(t, summary.Successes())
+}
+
+func TestPusher_Push_GrantsCreatorPermissionsOnCreateOnly(t *testing.T) {
+	const key = "grafana.app/grant-permissions"
+
+	mockClient := &mockPushClient{
+		existingResources: map[string]*unstructured.Unstructured{
+			"dash-existing": makeExistingDashboard("dash-existing", "5"),
+		},
+	}
+	mockRegistry := &mockPushRegistry{
+		supportedResources: []resources.Descriptor{
+			{GroupVersion: schema.GroupVersion{Group: "dashboard.grafana.app", Version: "v1"}, Kind: "Dashboard", Singular: "dashboard", Plural: "dashboards"},
+			{GroupVersion: schema.GroupVersion{Group: "folder.grafana.app", Version: "v1"}, Kind: "Folder", Singular: "folder", Plural: "folders"},
+		},
+	}
+	pusher := remote.NewPusher(mockClient, mockRegistry)
+
+	optedOut := createDashboardResource("dash-custom")
+	optedOut.Raw.SetAnnotations(map[string]string{key: "none"})
+
+	_, err := pusher.Push(t.Context(), remote.PushRequest{
+		Resources: resources.NewResources(
+			createDashboardResource("dash-new"),
+			createDashboardResource("dash-existing"),
+			optedOut,
+			createFolderResource("folder-new", "v1"),
+		),
+		MaxConcurrency: 1,
+		IncludeManaged: true,
+	})
+	require.NoError(t, err)
+
+	for _, name := range []string{"dash-new", "folder-new"} {
+		require.Equal(t, "default", mockClient.createdObjects[name].GetAnnotations()[key], name)
+	}
+	require.Equal(t, "none", mockClient.createdObjects["dash-custom"].GetAnnotations()[key])
+	require.NotContains(t, mockClient.updatedObjects["dash-existing"].GetAnnotations(), key)
 }
