@@ -75,6 +75,8 @@ Provider (internal/providers/slo/)
 
 Machine Learning uses the Grafana ML plugin proxy. Its jobs, holidays, and outlier detectors share typed adapters with the resource pipeline. Alerts require a parent ID and use parent-scoped commands. ML writes use `ClientDeps.GrafanaURL` for the public stack URL and `BaseURL` for transport, including OAuth proxy routing.
 
+Error Tracking is a commands-only provider. It registers no adapter, because Error Tracking's API is custom routes rather than list and watch resources; the JSON for projects and heatmaps uses the envelope kinds `Project` and `Heatmap`. Its commands call the namespaced custom routes under `error-tracking.ext.grafana.app/v0alpha1` on the stack's Grafana with the context's credentials; `sourcemaps upsert` sends the maps to the upload address the project returns, using the Grafana Cloud token. The command shape, including the `--project` scope that can default to the stack's saved project and the nested noun groups whose leaves take the parent's ID first, is the one proposed in [RFC 033](docs/rfcs/033-error-tracking-area.md).
+
 Resource declarations can require unique natural-key matches and name the explicit identifier used in recovery messages. The generic matcher reads that policy from the adapter registry.
 
 **Deep-dive:** [resource and provider patterns](docs/architecture/patterns.md). Implementation guide: [provider-guide.md](docs/reference/provider-guide.md).
@@ -102,8 +104,6 @@ Codec Pipeline               table (default) | graph (terminal chart) | json | y
 **Standardized verbs**: `query` (execute queries), `labels` (list label names/values), `series`/`metrics` (list series or compute metric queries), `metadata` (metric metadata). All four signal providers share these verbs with identical flag semantics.
 
 **Dual command mounting**: Datasource commands are accessible via two paths — top-level signal commands (`gcx metrics query`) and the `datasources` subgroup (`gcx datasources prometheus query`). Both paths call the same exported command constructors in `internal/datasources/{kind}/`. Signal command shape (shared config flags, root hook chaining, command metadata, adaptive subtree mounting) and signal-backed datasource provider wiring are centralized in `internal/signals/`. Top-level signal providers use `signals.Command(...)`; built-in datasource providers use `signals.DatasourceProvider(...)` and self-register via `init()` in `internal/datasources/providers/` (blank-imported from `cmd/gcx/root/command.go`).
-
-**Adaptive telemetry** nests under each signal provider (`metrics adaptive`, `logs adaptive`, `traces adaptive`) with its own CRUD resources (rules, policies, exemptions, segments) and operational views (recommendations, patterns). Uses `internal/auth/adaptive/` for shared, GCOM-resolved Basic auth.
 
 **Graph rendering:** `internal/graph/` converts query responses to terminal charts via ntcharts + lipgloss. Available as `-o graph` on all query commands and SLO/synth timeline commands.
 

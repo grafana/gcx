@@ -61,6 +61,10 @@ type DirectProviderPolicy struct {
 
 	// RequireGrafana validates and materializes Grafana auth before returning.
 	RequireGrafana bool
+
+	// SkipGrafanaTransport lets Cloud-only consumers resolve Cloud credentials
+	// without depending on the Grafana credential. RequireGrafana takes precedence.
+	SkipGrafanaTransport bool
 }
 
 // DirectProviderSnapshot is a coherent, trust-checked view used by providers
@@ -341,6 +345,17 @@ func (l *ConfigLoader) loadCloudBase(ctx context.Context) (cloudBase, error) {
 	}, nil
 }
 
+type StackLookupError struct {
+	Slug string
+	Err  error
+}
+
+func (e *StackLookupError) Error() string {
+	return fmt.Sprintf("failed to get stack info for %q: %v", e.Slug, e.Err)
+}
+
+func (e *StackLookupError) Unwrap() error { return e.Err }
+
 // missingCloudAuthError explains how to get cloud auth onto the current
 // context: bind an existing entry (named when exactly one exists) or run
 // `gcx cloud login`. Cloud binding is optional at validation time, so this is
@@ -396,7 +411,7 @@ func (l *ConfigLoader) LoadCloudConfig(ctx context.Context) (CloudRESTConfig, er
 
 	stack, err := base.client.GetStack(ctx, slug)
 	if err != nil {
-		return CloudRESTConfig{}, fmt.Errorf("failed to get stack info for %q: %w", slug, err)
+		return CloudRESTConfig{}, &StackLookupError{Slug: slug, Err: err}
 	}
 
 	namespace := "default"
@@ -526,7 +541,7 @@ func (l *ConfigLoader) LoadDirectProviderSnapshot(ctx context.Context, policy Di
 
 	namespace := "default"
 	var grafanaCfg *config.NamespacedRESTConfig
-	if curCtx.Grafana != nil && !curCtx.Grafana.IsEmpty() {
+	if (policy.RequireGrafana || !policy.SkipGrafanaTransport) && curCtx.Grafana != nil && !curCtx.Grafana.IsEmpty() {
 		nrc, err := curCtx.ToRESTConfig(ctx)
 		if err != nil {
 			return DirectProviderSnapshot{}, err
@@ -608,7 +623,7 @@ func (l *ConfigLoader) resolveSnapshotCloudConfig(
 	}
 	stack, err := client.GetStack(ctx, slug)
 	if err != nil {
-		return CloudRESTConfig{}, fmt.Errorf("failed to get stack info for %q: %w", slug, err)
+		return CloudRESTConfig{}, &StackLookupError{Slug: slug, Err: err}
 	}
 
 	result := CloudRESTConfig{
