@@ -207,9 +207,8 @@ func (linter *Linter) Rules(ctx context.Context) ([]Rule, error) {
 		annotation := annotations[0]
 		r.Description = annotation.Description
 
-		if severity, ok := annotation.Custom["severity"]; ok {
-			//nolint:forcetypeassert
-			r.Severity = severity.(string)
+		if severity, ok := annotation.Custom["severity"].(string); ok {
+			r.Severity = severity
 		}
 
 		for _, related := range annotation.RelatedResources {
