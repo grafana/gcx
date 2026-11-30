@@ -2814,10 +2814,10 @@ func newSummaryCommand(loader RESTConfigLoader) *cobra.Command {
 	ioOpts := &summaryOpts{}
 	cmd := &cobra.Command{
 		Use:   "stats",
-		Short: "Show entity counts by type and active-insight counts by category, severity, and insight name.",
-		Long: fmt.Sprintf(`Show entity counts by type and active-insight counts by category, severity, and
-insight name, for the requested window (the last hour by default; pass --from/--to
-for older data).
+		Short: "Show entity counts by type and active-insight counts by category (with per-name counts) and severity.",
+		Long: fmt.Sprintf(`Show entity counts by type and active-insight counts by category (with
+per-name counts) and severity, for the requested window (the last hour by
+default; pass --from/--to for older data).
 
 entities.total and entities.byType leave out the graph's catalog records: the
 counted types that 'kg meta schema' does not list for the same window. They are
@@ -2976,19 +2976,16 @@ type insightsSummary struct {
 	Total           int                     `json:"total" yaml:"total"`
 	ByCategory      map[string]insightGroup `json:"byCategory" yaml:"byCategory"`
 	BySeverity      map[string]int          `json:"bySeverity" yaml:"bySeverity"`
-	ByName          map[string]int          `json:"byName" yaml:"byName"`
 	IncompleteTypes []string                `json:"incompleteTypes,omitempty" yaml:"incompleteTypes,omitempty"`
 }
 
 // summarizeInsights counts the active insights on the given entities by
-// severity, by name, and by category (each category with its own per-name
-// counts). Missing names, severities and categories count as UNKNOWN /
-// unknown.
+// severity and by category (each category with its own per-name counts).
+// Missing names, severities and categories count as UNKNOWN / unknown.
 func summarizeInsights(results []SearchResult) insightsSummary {
 	out := insightsSummary{
 		ByCategory: map[string]insightGroup{},
 		BySeverity: map[string]int{},
-		ByName:     map[string]int{},
 	}
 	for _, r := range results {
 		assertions, _ := r.Assertion["assertions"].([]any)
@@ -3002,7 +2999,6 @@ func summarizeInsights(results []SearchResult) insightsSummary {
 			if name == "" {
 				name = "UNKNOWN"
 			}
-			out.ByName[name]++
 			sev, _ := m["severity"].(string)
 			if sev == "" {
 				out.BySeverity["UNKNOWN"]++

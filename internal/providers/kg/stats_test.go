@@ -215,7 +215,6 @@ func TestSummarizeInsights(t *testing.T) {
 			want: kg.InsightsSummary{
 				ByCategory: map[string]kg.InsightGroup{},
 				BySeverity: map[string]int{},
-				ByName:     map[string]int{},
 			},
 		},
 		{
@@ -238,7 +237,6 @@ func TestSummarizeInsights(t *testing.T) {
 					"anomaly": {Total: 1, ByName: map[string]int{"InsightC": 1}},
 				},
 				BySeverity: map[string]int{"CRITICAL": 2, "INFO": 1, "WARNING": 1},
-				ByName:     map[string]int{"InsightA": 2, "InsightB": 1, "InsightC": 1},
 			},
 		},
 		{
@@ -257,7 +255,6 @@ func TestSummarizeInsights(t *testing.T) {
 					"unknown":    {Total: 1, ByName: map[string]int{"UNKNOWN": 1}},
 				},
 				BySeverity: map[string]int{"WARNING": 1, "UNKNOWN": 1},
-				ByName:     map[string]int{"InsightE": 1, "UNKNOWN": 1},
 			},
 		},
 	}
@@ -431,6 +428,17 @@ type statsOutput struct {
 		} `json:"byCategory"`
 		IncompleteTypes []any `json:"incompleteTypes"`
 	} `json:"insights"`
+}
+
+// assertNoTopLevelInsightNames checks that per-name insight counts appear
+// only under insights.byCategory, not as a top-level insights.byName.
+func assertNoTopLevelInsightNames(t *testing.T, out string) {
+	t.Helper()
+	var raw struct {
+		Insights map[string]json.RawMessage `json:"insights"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(out), &raw), out)
+	assert.NotContains(t, raw.Insights, "byName", "per-name counts live only under insights.byCategory")
 }
 
 func TestStatsCommand(t *testing.T) {
@@ -662,6 +670,7 @@ func TestStatsCommand(t *testing.T) {
 				gotCats[k] = v.Total
 			}
 			assert.Equal(t, tt.wantByCategory, gotCats)
+			assertNoTopLevelInsightNames(t, out)
 			assert.Equal(t, tt.wantIncomplete, got.Insights.IncompleteTypes)
 			assert.Equal(t, tt.wantSearched, fake.searchedTypes())
 		})
