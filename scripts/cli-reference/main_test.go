@@ -9,8 +9,8 @@ import (
 	"github.com/grafana/gcx/cmd/gcx/root"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
-	"github.com/yuin/goldmark"
-	"github.com/yuin/goldmark/renderer/html"
+	"github.com/yuin/goldmark/v2"
+	"github.com/yuin/goldmark/v2/renderer/html"
 )
 
 func TestLongHelpShellComments(t *testing.T) {
