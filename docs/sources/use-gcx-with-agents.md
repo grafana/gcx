@@ -161,10 +161,9 @@ The `--agent` flag takes precedence over environment variables. `GCX_AGENT_MODE`
 
 #### Override the output format
 
-To use a format other than the default for the current mode, pass `-o` with `text`, `json`, or `yaml`. For example:
+The agent doesn't choose the default output format. `gcx` sets it based on the mode: compact JSON in agent mode, and readable tables without agent mode. Commands that write files, such as `gcx resources pull`, use the same default file format in both modes.
 
-- In agent mode, `-o text` prints a readable table.
-- Without agent mode, `-o json` prints JSON.
+To use a different format, pass `-o` with `text`, `json`, or `yaml`. An explicit `-o` always takes precedence over the default, whether you or the agent passes it. 
 
 `-o json` also writes the full result to `stdout` in agent mode, without [saving large results to a temporary file](#handle-large-results).
 
