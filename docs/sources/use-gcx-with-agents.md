@@ -134,9 +134,9 @@ gcx commands
 
 Commands follow a consistent `gcx <area> <noun> <verb>` grammar, for example `gcx slo definitions list`, so agents can predict commands they haven't seen. Every command also has `--help` text with commented examples that agents can read to learn the syntax.
 
-### Configure agent mode
+## Configure agent mode
 
-#### Override agent mode detection
+### Override agent mode detection
 
 If `gcx` doesn't detect your tool automatically, set [`GCX_AGENT_NAME`](../cli-reference/#gcx_agent_name) to a supported label in the agent's command environment. For example, to identify **Crush**, run the following command:
 
@@ -148,7 +148,7 @@ Set the label only in the agent's environment, not in a shell that people also u
 
 For details on how to set environment variables and how `gcx` uses them, refer to [Environment variables](../cli-reference/#environment-variables).
 
-#### Turn agent mode on or off
+### Turn agent mode on or off
 
 To turn agent mode on or off regardless of detection:
 
@@ -159,7 +159,7 @@ To turn agent mode on or off regardless of detection:
 
 The `--agent` flag takes precedence over environment variables. `GCX_AGENT_MODE` accepts `1`, `true`, or `yes` to turn agent mode on, and `0`, `false`, or `no` to turn it off.
 
-#### Override the output format
+### Override the output format
 
 The agent doesn't choose the default output format. `gcx` sets it based on the mode: compact JSON in agent mode, and readable tables without agent mode. Commands that write files, such as `gcx resources pull`, use the same default file format in both modes.
 
@@ -167,7 +167,7 @@ To use a different format, pass `-o` with `text`, `json`, or `yaml`. An explicit
 
 `-o json` also writes the full result to `stdout` in agent mode, without [saving large results to a temporary file](#handle-large-results).
 
-#### Log failed agent calls
+### Log failed agent calls
 
 To record failed agent-mode calls locally for debugging, enable `diagnostics.agent-invocation-log` in your [configuration](../configuration/#configuration-reference):
 
