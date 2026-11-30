@@ -385,6 +385,7 @@ func TestRun(t *testing.T) {
 		{name: "output", args: []string{"echo", "a", "--b"}, stdout: "[a --b]\n", stderr: "to stderr\n"},
 		{name: "exit code", args: []string{"exit", "3"}, code: 3},
 		{name: "agent mode", args: []string{"agent"}, stdout: "true\n"},
+		{name: "session", args: []string{"session"}, stdout: "true prod https://example.grafana.net\n"},
 		{name: "exit code out of range", args: []string{"exit", "300"}, code: 1},
 		{
 			name:   "gcx command",
@@ -401,6 +402,7 @@ func TestRun(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 			code, err := ext.Run(t.Context(), extensions.RunOptions{
 				Args: tt.args, GCX: gcx, Context: "prod", ConfigFile: "/tmp/gcx.yaml",
+				Interactive: true, ContextName: "prod", Server: "https://example.grafana.net",
 				Stdout: &stdout, Stderr: &stderr,
 			})
 			require.NoError(t, err)

@@ -115,13 +115,26 @@ func (e *ExitError) Error() string { return e.Message }
 // new gcx process that uses the context and configuration the extension was
 // started with.
 type GCX struct {
-	host      extensionpb.HostClient
-	agentMode bool
+	host                extensionpb.HostClient
+	agentMode           bool
+	interactive         bool
+	contextName, server string
 }
 
 // AgentMode reports whether gcx runs in agent mode, where its caller is an
 // agent rather than a person.
 func (g *GCX) AgentMode() bool { return g.agentMode }
+
+// Interactive reports whether gcx's stdin and stdout are both terminals and
+// gcx isn't in agent mode, so the extension can prompt or draw a terminal UI.
+func (g *GCX) Interactive() bool { return g.interactive }
+
+// ContextName returns the name of the context the extension's commands use,
+// or "" when gcx couldn't load its configuration.
+func (g *GCX) ContextName() string { return g.contextName }
+
+// Server returns the context's Grafana server URL, or "" when it has none.
+func (g *GCX) Server() string { return g.server }
 
 // Execute runs a gcx command. A command that exits non-zero returns its
 // output and exit code with a nil error, because gcx can report a partial
@@ -224,7 +237,14 @@ func (s *extensionServer) Run(ctx context.Context, req *extensionpb.RunRequest) 
 		return nil, fmt.Errorf("connect to gcx output: %w", err)
 	}
 	code, err := captureOutput(output, func() int {
-		return exitCode(s.run(ctx, &GCX{host: host, agentMode: req.GetAgentMode()}, req.GetArgs()))
+		gcx := &GCX{
+			host:        host,
+			agentMode:   req.GetAgentMode(),
+			interactive: req.GetInteractive(),
+			contextName: req.GetContext(),
+			server:      req.GetServer(),
+		}
+		return exitCode(s.run(ctx, gcx, req.GetArgs()))
 	})
 	if err != nil {
 		return nil, fmt.Errorf("send output to gcx: %w", err)

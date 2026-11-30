@@ -23,6 +23,9 @@ func main() {
 		case "agent":
 			fmt.Println(gcx.AgentMode())
 			return nil
+		case "session":
+			fmt.Println(gcx.Interactive(), gcx.ContextName(), gcx.Server())
+			return nil
 		case "exit":
 			code, err := strconv.Atoi(args[1])
 			if err != nil {
