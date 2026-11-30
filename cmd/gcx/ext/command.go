@@ -117,30 +117,37 @@ func installCommand() *cobra.Command {
 			"SOURCE is a git URL (https, ssh or file) or a local directory containing " + extensions.ManifestFile + ". " +
 			"A repository is installed at its latest semantic version tag; the release for this OS and architecture is downloaded and its checksum verified. " +
 			"A local directory is installed in place, so rebuilding its executable needs no reinstall. " +
-			"In agent mode, --force is required.",
+			"gcx asks for confirmation before installing; --force skips it, and agent mode requires it.",
 		Example: `  gcx ext install https://github.com/example/gcx-hello.git
   gcx ext install git@github.com:example/gcx-hello.git
   gcx ext install .
-  gcx --agent ext install --force https://github.com/example/gcx-hello.git`,
+  gcx ext install --force https://github.com/example/gcx-hello.git`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := out.Validate(); err != nil {
 				return err
 			}
-			// An agent could be talked into installing an extension, which then runs
-			// as the user, so it must confirm the install explicitly.
-			if _, err := providers.CheckDestructiveBypass(force); errors.Is(err, providers.ErrAgentModeRequiresForce) {
+			cmdio.EmitWarn(cmd.ErrOrStderr(), disclosure)
+			// An extension runs as the user, and an agent could be talked into
+			// installing one, so the install must be confirmed.
+			proceed, err := providers.ConfirmDestructive(cmd.InOrStdin(), cmd.ErrOrStderr(), force,
+				fmt.Sprintf("Install the extension from %s?", args[0]))
+			if errors.Is(err, providers.ErrAgentModeRequiresForce) {
 				usage := gcxerrors.NewCommandUsageError(cmd, "installing an extension in agent mode requires --force", err)
 				usage.Suggestions = append(usage.Suggestions, "Install only extensions the user asked for, then re-run with --force")
 				return usage
-			} else if err != nil {
+			}
+			if err != nil {
 				return err
+			}
+			if !proceed {
+				code := gcxerrors.ExitCancelled
+				return &gcxerrors.DetailedError{Summary: "install cancelled", ExitCode: &code}
 			}
 			ext, err := newStore().Install(cmd.Context(), args[0])
 			if err != nil {
 				return err
 			}
-			cmdio.EmitWarn(cmd.ErrOrStderr(), disclosure)
 			return out.Encode(cmd.OutOrStdout(), ext)
 		},
 	}
@@ -148,7 +155,7 @@ func installCommand() *cobra.Command {
 		_, err := fmt.Fprintf(w, "Installed %s %s from %s\n", ext.Name, ext.Version, ext.Source)
 		return err
 	}))
-	cmd.Flags().BoolVar(&force, "force", false, "Install in agent mode, where installing requires explicit confirmation")
+	cmd.Flags().BoolVar(&force, "force", false, "Install without asking for confirmation (required in agent mode)")
 	return cmd
 }
 
