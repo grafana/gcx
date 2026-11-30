@@ -159,14 +159,6 @@ To turn agent mode on or off regardless of detection:
 
 The `--agent` flag takes precedence over environment variables. `GCX_AGENT_MODE` accepts `1`, `true`, or `yes` to turn agent mode on, and `0`, `false`, or `no` to turn it off.
 
-### Override the output format
-
-The agent doesn't choose the default output format. `gcx` sets it based on the mode: compact JSON in agent mode, and readable tables without agent mode. Commands that write files, such as `gcx resources pull`, use the same default file format in both modes.
-
-To use a different format, pass `-o` with `text`, `json`, or `yaml`. An explicit `-o` always takes precedence over the default, whether you or the agent passes it. 
-
-`-o json` also writes the full result to `stdout` in agent mode, without [saving large results to a temporary file](#handle-large-results).
-
 ### Log failed agent calls
 
 To record failed agent-mode calls locally for debugging, enable `diagnostics.agent-invocation-log` in your [configuration](../configuration/#configuration-reference):
