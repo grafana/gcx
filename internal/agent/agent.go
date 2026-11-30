@@ -27,8 +27,12 @@ type Env struct {
 	// no disable it. The --agent flag takes precedence.
 	Mode string `env:"GCX_AGENT_MODE"`
 	// Name identifies the calling agent and enables agent mode unless disabled
-	// explicitly. Use a supported name from the agent detection reference.
-	// Unknown names are ignored and are never sent in usage telemetry.
+	// explicitly. Supported names are `aider`, `amazon-q`, `amp`, `augment`,
+	// `claude-code`, `cline`, `codex`, `crush`, `cursor`, `devin`,
+	// `factory-droid`, `gemini-cli`, `github-copilot`, `goose`, `hermes`,
+	// `junie`, `kilo-code`, `kiro`, `openclaw`, `opencode`, `openhands`, `pi`,
+	// and `qwen-code`. Unknown names are ignored and are never sent in usage
+	// telemetry.
 	Name string `env:"GCX_AGENT_NAME"`
 	// AIIdentity follows the AI_AGENT convention. A supported name or
 	// name@version enables agent mode. Unknown names and versions are not sent.
