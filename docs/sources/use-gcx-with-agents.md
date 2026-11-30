@@ -138,13 +138,13 @@ Commands follow a consistent `gcx <area> <noun> <verb>` grammar, for example `gc
 
 ### Override agent mode detection
 
-If `gcx` doesn't detect your tool automatically, set [`GCX_AGENT_NAME`](../cli-reference/#gcx_agent_name) to a supported label in the agent's command environment. For example, to identify **Crush**, run the following command:
+If `gcx` doesn't detect your tool automatically, set [`GCX_AGENT_NAME`](../cli-reference/#gcx_agent_name) to a supported name in the agent's command environment. For example, to identify **Crush**, run the following command:
 
 ```bash
 GCX_AGENT_NAME=crush gcx resources get dashboards
 ```
 
-Set the label only in the agent's environment, not in a shell that people also use. Supported labels for `GCX_AGENT_NAME` (and the shared `AI_AGENT` variable) are `aider`, `amazon-q`, `amp`, `augment`, `claude-code`, `cline`, `codex`, `crush`, `cursor`, `devin`, `factory-droid`, `gemini-cli`, `github-copilot`, `goose`, `hermes`, `junie`, `kilo-code`, `kiro`, `openclaw`, `opencode`, `openhands`, `pi`, and `qwen-code`.
+Set one of the supported [`GCX_AGENT_NAME`](../cli-reference/#gcx_agent_name) names only in the agent's environment, not in a shell that people also use.
 
 For details on how to set environment variables and how `gcx` uses them, refer to [Environment variables](../cli-reference/#environment-variables).
 
