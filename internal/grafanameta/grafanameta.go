@@ -197,3 +197,29 @@ func formatTrue(b bool) string {
 	}
 	return ""
 }
+
+// GrantCreatorPermissions sets the grafana.app/grant-permissions annotation on
+// a Dashboard or Folder about to be created. Without it Grafana's k8s API
+// creates them with an empty permission list, so a non-admin creator loses
+// access. Grafana ignores the annotation on update, so call it on create only.
+//
+// Other kinds are left alone, even in the same API group: Grafana rejects the
+// annotation on LibraryPanel and Snapshot creates. An annotation already
+// present in the manifest, whatever its value, is respected.
+func GrantCreatorPermissions(obj *unstructured.Unstructured) {
+	switch obj.GroupVersionKind().GroupKind() {
+	case schema.GroupKind{Group: "dashboard.grafana.app", Kind: "Dashboard"},
+		schema.GroupKind{Group: "folder.grafana.app", Kind: "Folder"}:
+	default:
+		return
+	}
+	annotations := obj.GetAnnotations()
+	if _, ok := annotations[AnnoKeyGrantPermissions]; ok {
+		return
+	}
+	if annotations == nil {
+		annotations = map[string]string{}
+	}
+	annotations[AnnoKeyGrantPermissions] = AnnoGrantPermissionsDefault
+	obj.SetAnnotations(annotations)
+}

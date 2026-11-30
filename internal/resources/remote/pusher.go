@@ -424,7 +424,7 @@ func (p *Pusher) upsertResource(
 	if nativePolicy {
 		obj = *resources.PrepareNativeCreate(&obj)
 	}
-	grantCreatorPermissions(&obj)
+	grafanameta.GrantCreatorPermissions(&obj)
 	applied, err := p.client.Create(ctx, desc, &obj, metav1.CreateOptions{
 		DryRun: dryRunOpts,
 	})
@@ -434,28 +434,6 @@ func (p *Pusher) upsertResource(
 
 	log.Info("Resource created")
 	return applied, "created", nil
-}
-
-// grantCreatorPermissions sets the grafana.app/grant-permissions annotation on
-// dashboards and folders about to be created. Without it Grafana's k8s API
-// creates them with an empty permission list, so a non-admin creator loses
-// access. Grafana ignores the annotation on update, so it is only set on
-// create. An annotation already set by the manifest is respected.
-func grantCreatorPermissions(obj *unstructured.Unstructured) {
-	switch obj.GroupVersionKind().Group {
-	case "dashboard.grafana.app", "folder.grafana.app":
-	default:
-		return
-	}
-	annotations := obj.GetAnnotations()
-	if _, ok := annotations[grafanameta.AnnoKeyGrantPermissions]; ok {
-		return
-	}
-	if annotations == nil {
-		annotations = map[string]string{}
-	}
-	annotations[grafanameta.AnnoKeyGrantPermissions] = grafanameta.AnnoGrantPermissionsDefault
-	obj.SetAnnotations(annotations)
 }
 
 // preserveManagerIdentity keeps the live kubectl identity on updates. Grafana

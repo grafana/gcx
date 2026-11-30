@@ -844,12 +844,20 @@ func TestPusher_Push_GrantsCreatorPermissionsOnCreateOnly(t *testing.T) {
 		supportedResources: []resources.Descriptor{
 			{GroupVersion: schema.GroupVersion{Group: "dashboard.grafana.app", Version: "v1"}, Kind: "Dashboard", Singular: "dashboard", Plural: "dashboards"},
 			{GroupVersion: schema.GroupVersion{Group: "folder.grafana.app", Version: "v1"}, Kind: "Folder", Singular: "folder", Plural: "folders"},
+			{GroupVersion: schema.GroupVersion{Group: "dashboard.grafana.app", Version: "v1"}, Kind: "LibraryPanel", Singular: "librarypanel", Plural: "librarypanels"},
 		},
 	}
 	pusher := remote.NewPusher(mockClient, mockRegistry)
 
+	libraryPanel := resources.MustFromObject(map[string]any{
+		"apiVersion": "dashboard.grafana.app/v1",
+		"kind":       "LibraryPanel",
+		"metadata":   map[string]any{"name": "panel-new", "namespace": "default"},
+		"spec":       map[string]any{"title": "Panel"},
+	}, resources.SourceInfo{})
+
 	optedOut := createDashboardResource("dash-custom")
-	optedOut.Raw.SetAnnotations(map[string]string{key: "none"})
+	optedOut.Raw.SetAnnotations(map[string]string{key: ""})
 
 	_, err := pusher.Push(t.Context(), remote.PushRequest{
 		Resources: resources.NewResources(
@@ -857,6 +865,7 @@ func TestPusher_Push_GrantsCreatorPermissionsOnCreateOnly(t *testing.T) {
 			createDashboardResource("dash-existing"),
 			optedOut,
 			createFolderResource("folder-new", "v1"),
+			libraryPanel,
 		),
 		MaxConcurrency: 1,
 		IncludeManaged: true,
@@ -866,6 +875,11 @@ func TestPusher_Push_GrantsCreatorPermissionsOnCreateOnly(t *testing.T) {
 	for _, name := range []string{"dash-new", "folder-new"} {
 		require.Equal(t, "default", mockClient.createdObjects[name].GetAnnotations()[key], name)
 	}
-	require.Equal(t, "none", mockClient.createdObjects["dash-custom"].GetAnnotations()[key])
+	// A pre-set empty value is kept as present-and-empty, not replaced or dropped.
+	customAnnotations := mockClient.createdObjects["dash-custom"].GetAnnotations()
+	require.Contains(t, customAnnotations, key)
+	require.Empty(t, customAnnotations[key])
+	// Other kinds in the dashboard group are not annotated: Grafana rejects it.
+	require.NotContains(t, mockClient.createdObjects["panel-new"].GetAnnotations(), key)
 	require.NotContains(t, mockClient.updatedObjects["dash-existing"].GetAnnotations(), key)
 }

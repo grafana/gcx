@@ -37,6 +37,7 @@ type fakeMutationClient struct {
 	deleteErr error
 
 	createCalled bool
+	createdObj   *unstructured.Unstructured
 	updateCalled bool
 	deleteCalled bool
 	deletedName  string
@@ -46,6 +47,7 @@ func (f *fakeMutationClient) Create(
 	_ context.Context, _ resources.Descriptor, obj *unstructured.Unstructured, _ metav1.CreateOptions,
 ) (*unstructured.Unstructured, error) {
 	f.createCalled = true
+	f.createdObj = obj.DeepCopy()
 	if f.createErr != nil {
 		return nil, f.createErr
 	}
@@ -407,5 +409,19 @@ func TestDeleteCommand_AgentModeRequiresForce(t *testing.T) {
 	}
 	if stdout != "" {
 		t.Errorf("stdout = %q, want empty (error rendering is owned by reportError)", stdout)
+	}
+}
+
+func TestCreateCommand_GrantsCreatorPermissions(t *testing.T) {
+	agent.SetFlag(false)
+	t.Cleanup(agent.ResetForTesting)
+
+	fc := &fakeMutationClient{}
+	cmd := buildCommand("create", fc)
+	if _, _, err := runMutationCmd(t, cmd, []string{"-f", writeTestManifest(t, "my-dash")}, ""); err != nil {
+		t.Fatalf("Execute() = %v", err)
+	}
+	if got := fc.createdObj.GetAnnotations()["grafana.app/grant-permissions"]; got != "default" {
+		t.Fatalf("grant-permissions annotation = %q, want %q", got, "default")
 	}
 }
