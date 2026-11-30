@@ -4,34 +4,44 @@ Update documentation when a change affects what readers need to know. Explain be
 
 ## Where documentation lives
 
-- `docs/sources/` is the public documentation for people using gcx, including user-facing reference material such as configuration keys, linter rules, and costs. `mise run docs` publishes this tree to the Grafana website.
-- `docs/contributing/` is the documentation for people changing gcx: workflows, conventions, and implementation guides. It is not part of the website build.
-- `docs/architecture/` and `docs/design/` hold the mechanics behind the rules in `ARCHITECTURE.md` and `DESIGN.md`.
-- `docs/reference/` is being retired. Do not add documents there; its files move into `docs/sources/` or `docs/contributing/` by audience.
+- `docs/sources/` — public documentation for people using gcx, published to the Grafana website by `mise run docs`.
+- `docs/contributing/` — contributor process and reference guides (not part of the website build).
+- `docs/architecture/` and `docs/design/` — the mechanics behind the rules in `ARCHITECTURE.md` and `DESIGN.md`.
+- `.agents/skills/` — procedural agent workflows (interviews, step order, verification loops, review reports). Skills link to `#anchors` in `docs/` rather than restating contracts.
+- `docs/reference/` — retiring. Do not add documents there; user-facing files move to `docs/sources/` and contributor files move to `docs/contributing/`.
+
+## What belongs in a doc (the three-part test)
+
+Before adding or keeping a statement in architecture, design, or contributor docs, check three gates in order:
+
+1. **Is this the rule we want?** Docs codify the target, not today's violations. Keep the desired rule and track existing code violations in an issue or test allowlist; never name violators in rule text. If it is not a rule we want, delete it.
+2. **Could a competent agent with repo access and a built binary reconstruct it in under a minute?** If yes, delete it and point to the source file or command instead.
+3. **Who gets it wrong and what breaks?** If there is no clear answer, it is decoration; delete it.
+
+Architecture docs describe **patterns and anything that guides an implementation decision**, not individual providers. A provider gets a markdown doc only for a commitment the code cannot make (a deprecation window, API tier requirement, auth peculiarity, or known gap).
 
 ## What to update
 
-- **User-visible behavior:** update the relevant guide in `docs/sources/`, including examples that change. `README.md` is the product tour: update it when the behavior it shows changes, not merely because behavior changed somewhere.
-- **Architecture or shared contracts:** update the relevant `docs/architecture/` or `docs/design/` document. Update `ARCHITECTURE.md` when system boundaries or extension points change. A new package alone does not require a documentation update. Architecture documents describe patterns and anything that guides an implementation decision, not the structure of individual providers; the code is a provider's reference. Adding a provider or datasource kind through an existing contract normally needs no core architecture edit. When the contract changes, update its owning deep dive and check the worked provider recipe.
-- **Contributor workflows:** update `CONTRIBUTING.md`, `AGENTS.md`, or the affected contributor skill where that guidance lives. `CLAUDE.md` is a symlink to `AGENTS.md`.
-- **Design proposals and decisions:** follow the [RFC conventions](../rfcs/README.md). Keep status, rationale, terminology, and meaningful implementation evidence in the RFC. Document an accepted design or explicit maintainer decision as the direction for new work, including during partial adoption. Verify implementation claims against source and label proposals with their status.
+- **User-visible behavior:** update the relevant guide in `docs/sources/`. `README.md` is the product tour: update it when behavior it shows changes.
+- **Architecture or shared contracts:** update the owning file in `docs/architecture/` or `docs/design/`, and `ARCHITECTURE.md` or `DESIGN.md` when top-level boundaries or rules change. Adding a provider or datasource kind through an existing contract normally needs no core architecture edit.
+- **Contributor workflows:** update `CONTRIBUTING.md`, `AGENTS.md`, or the affected skill in `.agents/skills/`. `CLAUDE.md` is a symlink to `AGENTS.md`.
+- **Design proposals:** follow [RFC conventions](../rfcs/README.md). Keep status, rationale, and verification evidence in the RFC.
 
-## Writing rules
+## Style for humans and agents
 
-`ARCHITECTURE.md` and `DESIGN.md` state each rule and its consequence: what you must do and what breaks otherwise. The document below them holds the mechanics of following it. Neither restates the other's half.
+`ARCHITECTURE.md` and `DESIGN.md` state each binding rule and its consequence (what you must do and what breaks otherwise). The guides below them hold the mechanics. Neither restates the other's half.
 
-State the rule the project wants, not a description of today's code. Where existing code violates a rule, new code still follows it, and the violation is migration debt: track it in an issue or a test allowlist, never by naming violators in the rule's text.
+- **Lead with the decision table or bulleted rule list**, then show one minimal example, then link to the owning code or test.
+- **Keep paragraphs short (2–4 sentences)** and put one invariant per bullet so both humans and agents can scan without missing edge cases.
+- **Keep headings short and stable** — contributor skills link directly to `#anchors`.
+- **Put the verification command beside the rule** when a local test or CLI command enforces it.
+- **Give each rule one home.** A pointer is a link plus at most one sentence explaining why to follow it; never copy the rule body into another doc or skill.
+- **Avoid volatile counts, dependency versions, timestamps, and hand-maintained inventories.**
 
-## Keep maintenance proportional
-
-Give each rule one home and link to it instead of copying it. A pointer is a link plus at most one sentence saying why to follow it; it never restates the rule. Keep root documents concise entry points. Link directly to source directories, commands, or configuration when readers need a current inventory; do not maintain package maps, file catalogues, command trees, or RFC lists by hand.
-
-Keep navigation that helps readers find a topic, without requiring every file to appear in several indexes. Avoid volatile counts, dependency versions, timestamps, and progress inventories that repeat repository state. Historical decision dates and concrete compatibility constraints remain useful.
-
-When moving or deleting a document, repair incoming links and references in contributor skills, code comments, and repository configuration as well as other docs. Preserve decision rationale and distinguish proposed, accepted, implemented, superseded, and retired work. Keep restricted research outside this public checkout.
+When moving or deleting a document, repair incoming links across docs, `.agents/skills/`, Go comments, and repository configuration. Keep restricted research outside this public checkout.
 
 ## Verification
 
-Check changed examples and links against the source and run `mise run docs` to validate the Grafana website documentation. The website build covers `docs/sources/`; check contributor-document links separately.
+Check changed examples and links against source and run `mise run docs` to validate `docs/sources/`. Check contributor-document links separately.
 
-Do not regenerate `docs/sources/cli-reference.md` in command PRs. `mise run tag` refreshes the released reference in the release changelog PR; use `mise run docs:refresh` for standalone updates to the latest stable release. Test generator changes with `go test ./scripts/...`.
+Do not regenerate `docs/sources/cli-reference.md` in command PRs. `mise run tag` refreshes the released reference during releases; use `mise run docs:refresh` for standalone updates. Test generator changes with `go test ./scripts/...`.

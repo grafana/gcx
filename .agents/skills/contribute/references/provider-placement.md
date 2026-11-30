@@ -9,8 +9,8 @@ First check whether the existing command surface covers the operation. For a new
 | Backend and operation | Placement |
 | --- | --- |
 | Ordinary resource operation on a discoverable Grafana kind | Use the existing generic resource command and dynamic discovery. |
-| Dedicated workflow over that native kind | Contribute a provider command and use [the native binding](../../../../docs/reference/provider-guide.md#bind-a-native-resource). Discovery already supplies the resource kind. |
-| Product API with an object that belongs in manifest workflows | [Declare a provider-backed resource](../../../../docs/reference/provider-guide.md#declare-a-provider-backed-resource). Generic resource operations and dedicated CRUD share its typed operations and manifest conversion. |
+| Dedicated workflow over that native kind | Contribute a provider command and use [the native binding](../../../../docs/architecture/extensions.md#bind-a-native-resource). Discovery already supplies the resource kind. |
+| Product API with an object that belongs in manifest workflows | [Declare a provider-backed resource](../../../../docs/architecture/extensions.md#declare-a-provider-backed-resource). Generic resource operations and dedicated CRUD share its typed operations and manifest conversion. |
 | Product operation without a manifest contract | Contribute a domain command using the appropriate product client. |
 | Datasource query by kind | Use the [datasource extension contract](../../../../docs/architecture/extensions.md#datasource-kinds-and-query-command-mounting). |
 
@@ -27,7 +27,7 @@ Pick the row by **where the request goes and which credential it carries**, then
 | Grafana Cloud operation targeting a stack | Empty `[]` | `LoadCloudConfig` | `cloudCfg.HTTPClient(ctx)` for requests to `cfg.Host`; `httputils.NewDefaultClient(ctx)` for any other host |
 | Product API authenticated directly, endpoint fixed or configurable | `[{Name: "token", Secret: true}]`, plus `{Name: "url"}` if the endpoint is configurable | `LoadDirectProviderSnapshot` | `httputils.NewDefaultClient(ctx)` |
 
-Choose the loader for the request destination. Direct-auth product APIs use `LoadDirectProviderSnapshot` to check the endpoint and its credential together. Use `LoadProviderConfig` for non-secret settings. For the implementation, see [command configuration](../../../../docs/architecture/extensions.md#command-configuration) and [destination and credential selection](../../../../docs/architecture/client-api-layer.md#destination-and-credential-selection).
+Choose the loader for the request destination. Direct-auth product APIs use `LoadDirectProviderSnapshot` to check the endpoint and its credential together. Use `LoadProviderConfig` for non-secret settings. For the implementation, see [command configuration](../../../../docs/architecture/extensions.md#command-configuration) and [destination and credential selection](../../../../docs/architecture/config-and-clients.md#destination-and-credential-selection).
 
 ## Validation
 

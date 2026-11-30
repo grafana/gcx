@@ -1,13 +1,13 @@
 # Provider Discovery Guide
 
 > How to research and design a new provider *before* you start implementing it.
-> Companion to [provider-guide.md](provider-guide.md) (which covers implementation).
+> Companion to [extensions.md](../architecture/extensions.md) (which covers provider implementation).
 
 ## When to Use This Guide
 
 Use this guide when you're adding a provider for a Grafana product you haven't
 integrated before. The goal is to answer the design questions that
-[provider-guide.md](provider-guide.md) assumes you already know — API shape,
+[extensions.md](../architecture/extensions.md) assumes you already know — API shape,
 auth model, resource structure, command surface — before writing any code.
 
 ---

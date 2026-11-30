@@ -14,10 +14,10 @@ Meanwhile, Grafana Cloud has grown into a platform with dozens of products — S
 
 ## The Solution
 
-gcx is a single CLI that unifies access to the entire Grafana stack — across OSS, Enterprise, and Cloud. It works in two tiers:
+gcx is a single CLI that unifies access to the entire Grafana stack — across OSS, Enterprise, and Cloud. Core commands and provider extensions share configuration, transport, and output conventions, while command ownership stays independent of the backend API:
 
-1. **K8s resource tier** — dashboards, folders, and other Grafana-native resources via Grafana 12's Kubernetes-compatible API (`k8s.io/client-go`)
-2. **Cloud provider tier** — pluggable providers for every Grafana Cloud product via product-specific REST APIs
+1. **Grafana-native APIs** — dashboards, folders, and other server-discovered resources accessed through Grafana 12's Kubernetes-compatible API (`k8s.io/client-go`)
+2. **Product and datasource APIs** — pluggable providers for Grafana Cloud products and datasource query kinds, either as standalone operations or participating in the generic manifest pipeline through typed adapters
 
 Every command serves both humans and AI agents. Agent mode is auto-detected (Claude Code, Cursor, Copilot) and switches defaults (JSON output, no color, no truncation) without removing any capability: an interaction an agent cannot perform becomes a flag it passes. It does not auto-approve destructive prompts — those require an explicit bypass via `--force` or enabled `GCX_AUTO_APPROVE` (see [unattended interaction](docs/design/safety.md#run-without-a-terminal)).
 

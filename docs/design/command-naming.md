@@ -94,9 +94,9 @@ gcx resources push dashboards -p ./dashboards/
 
 Use kebab-case for flags, such as `--max-concurrent`, `--dry-run`, and `--on-error`. Prefer positive boolean sense and established action names: use `--skip-validation` rather than `--no-validate`. `--no-color` follows the `NO_COLOR` convention. Released flags keep working even when their spelling differs from these rules.
 
-Reserve short flags for the most common shared options, such as `-o`, `-p`, `-v`, `-e`, `-d`, and `-t`. Do not assign short flags to provider-specific options. Inherit `--context` from root and obtain `--config` through the parent's `providers.ConfigLoader` rather than inventing provider-local selection behavior. Configuration keys, provider environment overrides, and precedence belong to [configuration](../architecture/config-system.md) and the [configuration reference](../sources/configuration.md).
+Reserve short flags for the most common shared options, such as `-o`, `-p`, `-v`, `-e`, `-d`, and `-t`. Do not assign short flags to provider-specific options. Inherit `--context` from root and obtain `--config` through the parent's `providers.ConfigLoader` rather than inventing provider-local selection behavior. Configuration keys, provider environment overrides, and precedence belong to [config and clients](../architecture/config-and-clients.md) and the [configuration reference](../sources/configuration.md).
 
-Resource kinds use singular PascalCase, such as `Dashboard`; selectors use plural names such as `dashboards/my-dash`. Manifest identities, numeric API IDs encoded in resource names, and local pull filenames belong to the [resource model](../architecture/resource-model.md). HTTP path construction belongs to the [client guide](../architecture/client-api-layer.md#api-paths).
+Resource kinds use singular PascalCase, such as `Dashboard`; selectors use plural names such as `dashboards/my-dash`. Manifest identities, numeric API IDs encoded in resource names, and local pull filenames belong to the [resource model](../architecture/resource-model.md). HTTP path construction belongs to [config and clients](../architecture/config-and-clients.md#api-paths).
 
 ## Expose the operation in help and command metadata
 

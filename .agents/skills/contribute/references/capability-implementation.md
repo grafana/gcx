@@ -94,7 +94,7 @@ paths — are the same checks the review mode runs, so they live once, in
 [self-review.md](self-review.md). Read it now, not after
 you write the code.
 
-Follow the [provider recipe](../../../../docs/reference/provider-guide.md) for resource commands and [Sharing query operations across entry points](../../../../docs/architecture/extensions.md#sharing-query-operations-across-entry-points) for datasource reuse. Check the command against the [output](../../../../docs/design/output.md), [safety](../../../../docs/design/safety.md), and [error](../../../../docs/design/errors.md) guides.
+Follow the [extension guide and provider recipe](../../../../docs/architecture/extensions.md) for resource commands and [Sharing query operations across entry points](../../../../docs/architecture/extensions.md#sharing-query-operations-across-entry-points) for datasource reuse. Check the command against the [output](../../../../docs/design/output.md), [safety](../../../../docs/design/safety.md), and [error](../../../../docs/design/errors.md) guides.
 
 Close by reading your command back the way agents see it — `bin/gcx help-tree`,
 `bin/gcx commands --flat -o json` — and re-check the routing metadata against

@@ -4,7 +4,7 @@
 - [Configuration](../sources/configuration.md#configuration-reference)
 - [Adaptive Metrics rules](adaptive-metrics.md)
 - [Assistant MCP servers](assistant-mcp-servers.md)
-- [Keychain credential storage](configuration/keychain.md)
+- [Keychain credential storage](../sources/keychain.md)
 - [Linter rules](linter-rules/index.md)
 - [Costs and billing](costs.md)
 - [SCIM provisioning](scim.md)

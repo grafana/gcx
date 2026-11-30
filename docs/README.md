@@ -24,7 +24,8 @@ To build the Grafana.com-style docs locally:
 - **[CONTRIBUTING.md](../CONTRIBUTING.md)** — Contribution workflow, code conventions, dev setup
 - **[Contributor guides](contributing/)** — Documentation maintenance and other contributor guides
 - **[Engineering RFCs](rfcs/README.md)** — Proposals, tradeoffs, and open questions
-- **[Architecture](architecture/README.md)** — Deep-dive architecture docs per domain
+- **[Architecture](architecture/)** — Deep-dive guides: extensions, resource model, config and clients
+- **[Design](design/)** — Deep-dive CLI design guides: naming, safety, output, and errors
 
 ## Maintaining documentation
 

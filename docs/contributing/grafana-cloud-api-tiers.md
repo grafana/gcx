@@ -123,7 +123,7 @@ calls go to the global host.
 | Model                        | Used for                                                | gcx                                          |
 | ---------------------------- | ------------------------------------------------------- | -------------------------------------------- |
 | GCOM token                   | Control plane                                           | `internal/cloud/`                            |
-| OAuth PKCE                   | Interactive stack login                                 | `internal/auth/` + `cmd/gcx/auth/`           |
+| OAuth PKCE                   | Interactive stack login                                 | `internal/auth/` + `cmd/gcx/login/`          |
 | Service-account token        | Stack REST + K8s API                                    | `internal/config/` (rest.Config builder)     |
 | Instance credential          | Regional runtime (signal stores)                        | `internal/auth/adaptive/`                    |
 | Product tokens               | SM, OnCall, Faro, k6                                    | per-provider client                          |
@@ -190,4 +190,4 @@ login       │  (OAuth)                 │
 4. **Gap analysis is tier-shaped.** The biggest gcx gaps today are:
    Tier 1 (stacks, access policies, tokens), slices of Tier 2 (full IAM,
    datasource CRUD, library panels, correlations), and Tier 1 integrations
-   installers. See [migration-gap-analysis.md](migration-gap-analysis.md).
+   installers.

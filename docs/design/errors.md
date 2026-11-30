@@ -58,15 +58,14 @@ The same failure uses this machine envelope (optional diagnostic fields are omit
 | `suggestions` | string array | no | Actionable recovery steps. |
 | `docsLink` | string | no | Relevant documentation. |
 
-The point of failure determines which flags the process reporter can use. The root records the command's output flags in persistent pre-run, after Cobra validates positional arguments. Earlier failures follow the active mode. For example, `gcx --agent providers list -o yaml extra` returns a JSON usage error on stdout, while `gcx --agent=false resources edit -o json` with a missing argument reports the usage error on stderr. Both exit 2.
+The point of failure determines which flags the process reporter can use:
 
-After pre-run, an explicit `--json` requests an in-band error in either mode. In agent mode an explicit human stdout format such as `-o yaml` selects a stderr diagnostic. A flag that selects an artifact's format or path leaves error routing alone. In human mode `-o json`, `-o agents` or `--jq` alone can select structured results while the process reporter still writes failures to stderr. See the [routing predicate](../../internal/output/errors.go) and [root pre-run](../../cmd/gcx/root/command.go).
+- **Before persistent pre-run** (flag parse or arg validation): routing follows the active mode. For example, `gcx --agent providers list -o yaml extra` writes a JSON usage error on stdout, while `gcx --agent=false resources edit -o json` with a missing argument writes to stderr. Both exit 2.
+- **After persistent pre-run**: an explicit `--json` requests an in-band error in either mode; in agent mode, an explicit human stdout format such as `-o yaml` routes errors to stderr. Artifact format/path flags do not change error routing. In human mode, `-o json`, `-o agents`, or `--jq` alone still routes process-level failures to stderr.
+- **Explicit `--jq`**: bare `--jq` or `-o json --jq` can write values before evaluation fails, then report the error (stdout in agent mode, stderr in human mode). Consumers must check process status even after reading values. See [jq framing and buffering](output.md#transform-the-result-with-jq).
+- **Single-document guarantee**: serialize a finite document before writing stdout; if writing stdout fails, fall back to stderr. A command that already emitted its complete result (including errors) returns `gcxerrors.EmittedError` so the reporter never appends a second document.
 
-Explicit jq permits zero or more values. Bare jq or jq with `-o json` can write values before evaluation fails. With agent defaults the reporter then writes an error document after those values. In human mode it writes the diagnostic to stderr. Consumers must check process status even after reading a value. See [jq framing and buffering](output.md#transform-the-result-with-jq).
-
-Success documents have no top-level `error` field. Serialize a complete finite document before writing it so encoding failures cannot leave an unfinished JSON value. If writing stdout itself fails, the process reporter falls back to stderr; a failed destination cannot guarantee receipt of a complete document. A command that has emitted its complete result, including error content, returns `EmittedError` so the reporter appends neither a second JSON value nor a duplicate human error.
-
-Before a stream opens or file production begins, a command can fail through ordinary error routing. With agent defaults this can be a single `gcx.error`. Once a stream opens, report its outcome in the terminal event. Once an artifact command reports produced files, include partial failures in its receipt. Emit each outcome once. See [output protocols](output.md#declare-the-output-protocol), the [error serializers](../../internal/gcxerrors/json.go) and the [process reporter](../../cmd/gcx/main.go).
+Before a stream opens or file production begins, a command fails through ordinary error routing. Once a stream opens, report its outcome in the terminal event; once an artifact command reports produced files, include partial failures in its receipt. See [output protocols](output.md#declare-the-output-protocol), the [routing predicate](../../internal/output/errors.go), the [error serializers](../../internal/gcxerrors/json.go), and the [process reporter](../../cmd/gcx/main.go).
 
 ## Represent partial results and mutation summaries
 
@@ -90,7 +89,7 @@ When a finite operation returns items and an error, use the fused envelope:
 
 ### Choose a mutation result
 
-New finite mutations encode structured results through `io.Options`. Use the constructors in [mutation.go](../../internal/output/mutation.go) so `type` and `schema_version` are populated.
+New finite mutations encode structured results through `output.Options`. Use the constructors in [mutation.go](../../internal/output/mutation.go) so `type` and `schema_version` are populated.
 
 | Constructor | Purpose |
 | --- | --- |

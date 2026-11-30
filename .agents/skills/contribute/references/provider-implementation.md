@@ -2,8 +2,8 @@
 
 Use for an already-placed Cloud provider. Reuse accepted scope, placement and
 command-contract decisions. The canonical recipe is
-[provider-guide.md](../../../../docs/reference/provider-guide.md); consult
-[provider discovery](../../../../docs/reference/provider-discovery-guide.md)
+[extensions.md](../../../../docs/architecture/extensions.md); consult
+[provider discovery](../../../../docs/contributing/provider-discovery-guide.md)
 for unresolved API facts and the
 [UX review rules](../../../../DESIGN.md#rules-for-review) for review.
 
@@ -62,12 +62,12 @@ bin/gcx resources get {alias}
 ## Implement
 
 
-> **Guide**: [provider capability recipe](../../../../docs/reference/provider-guide.md)
+> **Guide**: [extension guide and provider recipe](../../../../docs/architecture/extensions.md)
 > **UX Guide**: `docs/design/`
 
 Implement reviewable slices within the accepted scope and existing plan.
 
-Follow the [provider capability recipe](../../../../docs/reference/provider-guide.md), choosing the branch for the backend.
+Follow the [extension guide and provider recipe](../../../../docs/architecture/extensions.md), choosing the branch for the backend.
 Summary of the key steps:
 
 1. Provider interface + `init()` with a single `providers.Register()` call + `providers.ConfigLoader` (mirror the SLO reference)
@@ -77,7 +77,7 @@ Summary of the key steps:
 5. Register via `adapter.NewProvider(...).WithCommands(...)` for adapter-backed resources (blank import in `cmd/gcx/root/command.go`; adapter registration flows through `TypedRegistrations()` — never call `adapter.Register()` directly)
 6. Tests (interface compliance, client httptest request mapping; adapter round-trip only when an adapter exists)
 
-**Key patterns** (see provider-guide.md for details):
+**Key patterns** (see `docs/architecture/extensions.md` for details):
 - Hand-roll HTTP client (~200 LOC) — don't use generated OpenAPI clients
 - Use `providers.ConfigLoader` (instantiate once in `Commands()`, `BindFlags` on the parent) — don't hand-roll config loading or import `cmd/gcx/config`
 - Config key names use hyphen-case
@@ -109,7 +109,7 @@ gap is not.
 
 ### Run Checklists
 
-From `DESIGN.md#rules-for-review` and `docs/reference/provider-guide.md`:
+From `DESIGN.md#rules-for-review` and `docs/architecture/extensions.md`:
 
 **Interface**: All 6 Provider methods (incl. `TypedRegistrations()` — `nil` is
 valid for commands-only providers), `Name()` lowercase/unique, ConfigKeys

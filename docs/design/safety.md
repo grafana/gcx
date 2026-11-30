@@ -12,7 +12,7 @@ Classify the operation before choosing its prompt, defaults or preview. A read c
 | Resource deletion | Keep the selector guard: named targets can be deleted directly; broader selectors require `--force`. No interactive confirmation prompt. |
 | Resource-manifest push | Apply the manifest without prompting. Repeated pushes converge on the desired state. |
 | Resource-manifest pull | Write the files without prompting. Callers manage local changes through their normal workflow. |
-| Explicit configuration edit | Apply the requested edit without a confirmation prompt. Changing a destination can clear its bound credentials for every context sharing the entry. See [Literal edits and destination changes](../architecture/config-system.md#literal-edits-and-destination-changes). |
+| Explicit configuration edit | Apply the requested edit without a confirmation prompt. Changing a destination can clear its bound credentials for every context sharing the entry. See [Literal edits and destination changes](../architecture/config-and-clients.md#literal-edits-and-destination-changes). |
 
 Other writes need their own retry contract. See [how resource operations run](../../ARCHITECTURE.md#how-resource-operations-run).
 

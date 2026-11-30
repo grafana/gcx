@@ -1,6 +1,6 @@
 # Resource model and operations
 
-Use this guide after choosing a resource extension contract. It owns discovery, selection, routing, and operation flow. See [extensions](extensions.md) for contracts and the [provider guide](../reference/provider-guide.md) for a recipe.
+Use this guide after choosing a resource extension contract. It owns discovery, selection, routing, and operation flow. See [extensions](extensions.md) for contracts and the provider recipe.
 
 ## Manifest identity and descriptors
 
@@ -56,7 +56,7 @@ Discovery excludes ignored groups, non-namespaced resources, and subresources. P
 
 ## Native bindings and typed adapters
 
-Native bindings provide dedicated commands with a discovered descriptor and dynamic client. They do not register an adapter or change generic routing. Provider-backed kinds contribute static descriptors and lazy factories, connecting their typed model to operations through `TypedCRUD[T]`. Binding construction, declarations, and capability detection belong to [extensions](extensions.md) and the [provider recipe](../reference/provider-guide.md).
+Native bindings provide dedicated commands with a discovered descriptor and dynamic client. They do not register an adapter or change generic routing. Provider-backed kinds contribute static descriptors and lazy factories, connecting their typed model to operations through `TypedCRUD[T]`. Binding construction, declarations, and capability detection belong to [extensions](extensions.md).
 
 ### Typed conversion and identity
 
@@ -118,9 +118,14 @@ selectors -> filters -> FSReader -> full-batch preflight -> ordered batches
 per item: descriptor -> processors -> guards -> envelope push / upsert -> summary
 ```
 
-Push schedules the batch according to its [folder dependencies](#folder-dependencies). Commands wire `NamespaceOverrider` first, then `ManagerFieldsAppender` unless omitted. The target namespace is authoritative for cross-stack pushes. Push resolves descriptors, processes objects, skips read-only natives and excluded managers, and checks mutation and preflight policies.
+Push schedules the batch according to its [folder dependencies](#folder-dependencies), wiring `NamespaceOverrider` first and `ManagerFieldsAppender` unless omitted. The target namespace is authoritative for cross-stack pushes. Push resolves descriptors, runs processors, skips read-only natives and excluded managers, and checks mutation and preflight policies.
 
-Upsert first probes an explicit name when supplied. With no name or a not-found response, the [natural-key matcher](../../internal/resources/remote/natural_key_match.go) can search a cached destination list. Other lookup errors stop the upsert. An adapter without a natural key skips the list lookup. An adapter with a key uses the first matching object by default. Setting `NaturalKeyPolicy.RequireUnique` makes multiple matches an error. Kinds with [server-derived native names](#server-derived-native-names) also try matching when the supplied name points to a different logical object. A list lookup for native identity rejects multiple matches. Updates use the destination name and resource version and preserve manager identity.
+Upsert resolution order:
+
+1. Probe an explicit `metadata.name` when supplied. Stop on any lookup error other than not-found.
+2. When no name is supplied or the probe returns not-found, the [natural-key matcher](../../internal/resources/remote/natural_key_match.go) searches a cached destination list (skipped for adapters without a natural key).
+3. Adapters with a natural key match the first hit by default; set `NaturalKeyPolicy.RequireUnique` to reject multiple matches. Native server-derived kinds always reject multiple matches and also fall back to matching when a supplied name points to a different logical object.
+4. Updates use the destination name and resource version and preserve live `kubectl` manager identity.
 
 ### Pull
 
@@ -144,11 +149,13 @@ The deleter does not call `IsManaged()`: callers apply manager exclusion. Dry-ru
 
 ### Server-derived native names
 
-The [native identity policy](../../internal/resources/native_identity.go) opts kinds into logical identity matching independently of API version. For these kinds, `metadata.name` is an opaque server address; the spec supplies the logical identity. gcx must not compute encoded names. The policy also determines read-only ownership; its [tests](../../internal/resources/native_identity_test.go) cover kind-specific identity and create-payload rules.
+The [native identity policy](../../internal/resources/native_identity.go) opts kinds into logical identity matching independently of API version. For these kinds, `metadata.name` is an opaque server address and `spec` supplies the logical identity; gcx never computes encoded names.
 
-During push, a supplied API name is a lookup hint: a GET result is used only when its logical identity agrees with the manifest. Natural-key matching must reject ambiguous destinations. Updates use the destination name and resource version; a writable local identity cannot overwrite a read-only destination. Creates remove source server identity and concurrency metadata on a deep copy while preserving desired content and destination namespace. These rules keep cross-stack pushes from overwriting an unrelated object or carrying a source server's address into a create. See the [HTTP push tests](../../internal/resources/remote/native_push_test.go).
+- **Push:** a supplied `metadata.name` is only a lookup hint and is reused only if the destination's logical identity matches. Natural-key lookup rejects ambiguous matches; writable local manifests cannot overwrite read-only destinations; creates strip source server identity and concurrency metadata on a deep copy while keeping destination namespace.
+- **Read, edit, and delete:** reads keep externally owned objects; pull can exclude them; mutation paths reject read-only objects before writes. Generic delete still requires the actual `metadata.name` rather than resolving unnamed manifests by logical identity.
+- **Dry-run:** follows the [operation policies](#adapter-owned-operation-policies), including when an API ignores `DryRun`.
 
-Reads retain objects owned by another source. Mutation paths enforce the shared read-only policy before a write, while pull can explicitly exclude those objects. Generic delete still requires the actual `metadata.name`; it does not resolve unnamed manifests by logical identity. Dry-run guarantees remain those of the [operation policies](#adapter-owned-operation-policies), including when an API ignores `DryRun`. The [read-only](../../internal/resources/remote/native_readonly_test.go), [delete identity](../../internal/resources/remote/native_delete_name_test.go), and [dry-run tests](../../internal/resources/remote/native_dryrun_test.go) cover these pipeline boundaries.
+See the [identity](../../internal/resources/native_identity_test.go), [HTTP push](../../internal/resources/remote/native_push_test.go), [read-only](../../internal/resources/remote/native_readonly_test.go), [delete identity](../../internal/resources/remote/native_delete_name_test.go), and [dry-run tests](../../internal/resources/remote/native_dryrun_test.go).
 
 ## Ordering, concurrency, and source tracking
 
@@ -174,6 +181,6 @@ Limits belong where work is scheduled, independently of HTTP rate limiting. File
 
 ### Local preview and save-back
 
-[`dev serve`](../../cmd/gcx/resources/serve.go) combines local reading/watching with the [preview server](../../internal/server/server.go). Changes update in-memory resources and trigger LiveReload. Dashboard reads serve local specs; saves write to `SourcePath()` in source format, remove the UI-save annotation, and reset generation. Objects without source paths cannot be saved back.
+[`dev serve`](../../cmd/gcx/resources/serve.go) pairs local file reading and watching with the [preview server](../../internal/server/server.go). Dashboard reads serve local specs, and saves write back to `SourcePath()` in source format (objects without a source path cannot be saved back).
 
-The proxy uses the selected REST transport, removes browser authorization and Origin headers, and supplies selected credentials through the transport. Token, Basic, and mTLS work. OAuth is rejected until rotating-token refresh can persist through a source-aware config handle. LiveReload checks loopback/configured-host WebSocket origins; one hub broadcasts reload messages. See [transport boundaries](client-api-layer.md) before changing proxy authentication.
+The preview proxy uses the selected REST transport (Token, Basic, and mTLS; OAuth is rejected until rotating-token persistence is wired through a source-aware config handle) and strips browser authorization and `Origin` headers. See [transport boundaries](config-and-clients.md) before changing proxy authentication.

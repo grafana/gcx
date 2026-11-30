@@ -277,7 +277,7 @@ keychain; it does not offer to save them anyway. Check the username/password,
 whether Basic authentication is enabled, and whether a proxy blocks the request.
 
 Successful login stores `auth-method: basic`, the username, and the password
-through the existing [credential storage policy](configuration/keychain.md),
+through the existing [credential storage policy](../sources/keychain.md),
 and clears previous token/OAuth credentials for that stack entry. On subsequent
 commands, a non-blank `GRAFANA_TOKEN` still selects token authentication for that
 invocation; unset it to use the saved Basic login.
@@ -472,9 +472,9 @@ Secrets are redacted in the output. See [configuration reference](../sources/con
 
 ## How login works (mental model)
 
-A short vocabulary so the troubleshooting entries below make sense. For the internal design, see the [client and authentication guide](../architecture/client-api-layer.md).
+A short vocabulary so the troubleshooting entries below make sense. For the internal design, see [configuration, clients, and transport](../architecture/config-and-clients.md).
 
-**Contexts.** A context binds together a named *stack entry* (server URL, Grafana credentials, provider config) and, optionally, a named *cloud entry* (grafana.com credentials, shareable across contexts) in your gcx config file. `gcx login` creates a stack named after the context plus the binding; `gcx cloud login` creates or reuses a cloud entry and binds it. Commands run against the *current* context unless you pass `--context` to target another one. The model and on-disk format mirror `kubectl` kubeconfig. See [configuration and context system](../architecture/config-system.md) for the full layout.
+**Contexts.** A context binds together a named *stack entry* (server URL, Grafana credentials, provider config) and, optionally, a named *cloud entry* (grafana.com credentials, shareable across contexts) in your gcx config file. `gcx login` creates a stack named after the context plus the binding; `gcx cloud login` creates or reuses a cloud entry and binds it. Commands run against the *current* context unless you pass `--context` to target another one. The model and on-disk format mirror `kubectl` kubeconfig. See [configuration, clients, and transport](../architecture/config-and-clients.md) for the full layout.
 
 **Cloud vs on-premises.** gcx detects whether `--server` points at Grafana Cloud or an on-premises instance. The hostname is matched against known Cloud suffixes first (no network call); loopback and RFC1918 addresses are classified as on-premises; anything else is probed with a short HTTP request. The classification drives which auth methods appear in the prompt.
 
@@ -495,7 +495,7 @@ those inputs.
 
 **Credential storage.** Grafana credentials persist under the context's named
 stack entry; CAP and Cloud OAuth credentials occupy distinct fields on the
-referenced Cloud entry. See [Keychain credential storage](configuration/keychain.md)
+referenced Cloud entry. See [Keychain credential storage](../sources/keychain.md)
 for storage rules and keychain error procedures. `gcx config view` redacts
 secret fields. Do not commit a credential-bearing config file to version
 control.
@@ -554,7 +554,7 @@ Each entry pairs the error you see with what it means and how to fix it.
 
 13. **A credential was `rejected before network use`**
     - *Means:* a credential reference was missing or foreign, a destination changed, or an environment credential was paired with an auto-discovered repository destination. gcx withheld it instead of sending an empty or misrouted credential.
-    - *Fix:* For an auto-discovered repository destination, review the file and rerun with its explicit `--config` path. Re-authenticate, or replace or unset the rejected field. See [Keychain credential storage](configuration/keychain.md) if the error identifies a keychain reference.
+    - *Fix:* For an auto-discovered repository destination, review the file and rerun with its explicit `--config` path. Re-authenticate, or replace or unset the rejected field. See [Keychain credential storage](../sources/keychain.md) if the error identifies a keychain reference.
 
 14. **`Cloud credential destination is ambiguous`**
     - *Means:* one credential-bearing Cloud entry has no explicit endpoint pair and is referenced by contexts in different Cloud environments. gcx will not guess which API destination may receive it.
@@ -567,7 +567,6 @@ Each entry pairs the error you see with what it means and how to fix it.
 ## See also
 
 - [`gcx login` flag reference](../sources/cli-reference.md#gcx-login-gcx-login) — exhaustive list of flags and options.
-- [Keychain credential storage](configuration/keychain.md) — credential storage rules and keychain error procedures.
-- [Client and authentication architecture](../architecture/client-api-layer.md) — login, token lifecycle, and authenticated requests.
-- [Configuration and context system](../architecture/config-system.md) — how contexts are stored and merged.
+- [Keychain credential storage](../sources/keychain.md) — credential storage rules and keychain error procedures.
+- [Configuration, clients, and transport](../architecture/config-and-clients.md) — how contexts are stored, merged, and turned into authenticated requests.
 - [RFC 028: Login + config consolidation](../rfcs/028-login-config-consolidation.md) — historical rationale.

@@ -11,49 +11,70 @@ gcx --agent=false --no-such-option  → stderr: usage diagnostic  → exit 2
 gcx --agent       --no-such-option  → stdout: one gcx.error     → exit 2
 ```
 
-Agent mode selects defaults. A pipe changes terminal capabilities. Explicit flags express the caller's choice. A person can pipe output, and an agent can ask for YAML. For implementation boundaries, see [the gcx framework](ARCHITECTURE.md).
+- **Keep mode, pipe state, and explicit flags independent.** Agent mode selects defaults, a pipe changes terminal capabilities, and explicit flags express the caller's choice. Treating a pipe as agent mode or ignoring explicit flags breaks scripts and prevents people or agents from choosing their format.
+
+For implementation boundaries, see [the gcx framework](ARCHITECTURE.md).
 
 ## Place and name an operation
 
-Start with the closest existing command. Place a new domain operation beside the resource it acts on, using the shape `gcx <area> <noun> <verb>`. An area without a meaningful noun can take a verb directly. Bare top-level verbs are a closed set for bootstrapping and the binary itself. A parent-scoped child operation belongs under its parent and requires the parent identity.
+Start with the closest existing command. Place a new domain operation beside the resource it acts on, using `gcx <area> <noun> <verb>` (or `gcx <area> <verb>` when an area has no meaningful noun).
 
-Choose verbs by behavior. Use `get` to retrieve one identified object, `list` to enumerate objects, and `push` to reconcile manifests at the destination. Positional arguments identify subjects. Flags modify the operation. For example, `gcx resources push --path ./dashboards` takes its manifests from a directory. Its positional arguments select resources. Add dedicated operations when they expose a domain workflow. Avoid adding a second command for an existing operation within the same surface.
+- **Keep bare top-level verbs closed.** Only bootstrapping commands (`signup`, `login`, `setup`) and binary commands (`version`, `help`, `completion`) sit at root; adding domain verbs at root crowds discovery and breaks command grouping.
+- **Place parent-scoped operations under the parent.** If an operation requires a parent's identity, mount it under that parent; mounting it as a standalone noun group misleads callers into expecting unscoped access.
+- **Choose verbs by behavior and keep subjects positional.** Use `get` for one object, `list` to enumerate, and `push` to reconcile manifests. Positional arguments identify subjects; flags modify the operation (for example, `gcx resources push --path ./dashboards`). Avoid adding a second command for an existing operation in the same surface.
+- **Preserve released invocations through the major version.** Released command paths, aliases, flags, and positional syntax keep working across v1.x; breaking them breaks existing scripts and skills. Mark unstable surfaces experimental before release so callers know their compatibility terms.
 
-Released paths, aliases, flags and positional syntax keep working throughout a major version. Mark an experimental surface before release so callers know its compatibility terms. The [command guide](docs/design/command-naming.md) owns placement, naming, and how to evolve an invocation.
+The [command guide](docs/design/command-naming.md) owns placement, naming, and how to evolve an invocation.
 
 ## Make the operation discoverable
 
-A person reading help should be able to choose the command, identify its required input, and predict what running it will do. Give a runnable example when syntax alone cannot show that. An agent inspecting the command catalog needs the same information, including effects, availability, experimental status, and likely output cost. Keep both descriptions attached to the command. Use `gcx help-tree` and `gcx commands --flat` for the installed surface.
+- **Keep human help and agent metadata attached to the command.** Help must let a caller choose the command, supply required input, and predict its effects (with runnable examples when syntax alone is not enough). Agent metadata must expose effects, availability, experimental status, and output cost; missing or stale metadata causes agents to pick the wrong command or blow context budgets.
+
+Use `gcx help-tree` and `gcx commands --flat` for the installed surface.
 
 ## Decide when interaction is safe
 
-Validate the request before doing work. Require explicit intent for destructive operations. Agent detection alone never authorizes a write. Use safe defaults for optional interaction and give an unattended caller an explicit way to supply required input. Distinguish an omitted input, a refusal to proceed, and a cancelled operation so the caller can recover appropriately.
+- **Validate before acting and require explicit intent for destructive operations.** Agent detection alone never authorizes a write; silent approval in agent mode risks unintended data loss.
+- **Give unattended callers an explicit path for every interaction.** Use safe defaults for optional prompts and flags or arguments for required input; waiting on stdin hangs unattended runs.
+- **Distinguish omitted input, refusal, and cancellation.** Collapsing them into one error prevents callers from choosing between supplying a flag, aborting, or retrying.
+- **Make push-like operations repeatable and disclose preview limits.** Document what a preview checks and what it skips, and report what succeeded before a partial failure so callers know what already changed before retrying.
 
-Design push-like operations for repetition. Document what a preview checks and which work it skips. When a workflow can partially mutate state, report what succeeded before the failure. Use the [safety guide](docs/design/safety.md) to choose confirmation, selector guards, preview behavior, and retry advice.
+Use the [safety guide](docs/design/safety.md) to choose confirmation, selector guards, preview behavior, and retry advice.
 
 ## Choose the result and its protocol
 
-Filters select resources and projections select fields. Switching the display format preserves the operation and its data. If a format switch would perform a different backend operation, give that operation its own command. For an adapter-backed kind, dedicated and generic reads of the same resource agree on identity and serialize its fields the same way in JSON and YAML. Writes report their effects. A dedicated update can return a single-mutation result, while a generic push reports outcomes across the batch. A datasource query exposes its corresponding Explore link through `--share-link` and `--open`.
+Filters select resources and projections select fields. Writes report their effects: a dedicated update can return a single-mutation result, while a generic push reports outcomes across the batch.
 
-Declare the agent output protocol of each public runnable command, including a parent that can execute on its own. With agent defaults, a finite command emits one JSON value. A command rejected before it opens a stream or starts producing files can return an ordinary error document. Once a stream opens, it emits typed, versioned JSONL and finishes with a terminal event. File-producing commands report the artifacts they produced in a receipt. Interactive, server, shell, prose, and raw commands keep their declared protocols. Give new gcx-owned protocol envelopes a `type` and a `schema_version`. Preserve previously shipped shapes.
+- **Keep data acquisition independent of output format.** Switching `-o` must preserve the operation and its data; if another format would run a different backend call, make it a separate command.
+- **Match dedicated and generic reads for adapter-backed kinds.** Dedicated and generic reads of the same resource must agree on identity and serialize the same fields in JSON and YAML, or callers cannot combine the two workflows.
+- **Expose Explore links on datasource query commands.** Every query-class datasource leaf supports `--share-link` and `--open` so callers can jump from a terminal result to Grafana Explore.
+- **Declare the agent output protocol for every public runnable command.** Including runnable parents:
+  - `finite` emits exactly one JSON value with agent defaults (never empty stdout, never a second document).
+  - `stream` emits typed, versioned JSONL once opened and ends with a terminal event.
+  - `artifact` emits a receipt listing produced files and counts.
+  - `interactive`, `server`, `shell`, `prose`, and `raw` keep their declared protocols.
+  - New gcx-owned envelopes carry `type` and `schema_version`; previously shipped shapes stay intact.
+- **Use the shared output system.** Honor explicit formats and field selection, keep structured output free of terminal decoration, disclose incomplete lists instead of truncating silently, and pin file formats independently of rendering mode.
 
-Use the shared output system. Honor explicit formats and field selection. Keep structured results free of terminal decoration, distinguish an incomplete list from a complete one, and pin file defaults independently of the caller's rendering mode. The [output guide](docs/design/output.md) owns framing, selection, and rendering.
+The [output guide](docs/design/output.md) owns framing, selection, and rendering.
 
 ## Report the outcome
 
-Stdout carries the requested result. Use stderr for progress and advisory diagnostics, and for the human error when the active protocol calls for one. Match process status to the operation's outcome. A caller must be able to distinguish an empty result from failure, and a partial success from a completed batch. Count successes and skips and identify individual failures. After emitting a complete outcome document, finish without appending another.
+- **Keep stdout for the declared result and stderr for diagnostics.** Writing progress lines, warnings, or fallback notices to stdout corrupts redirected JSON and piped output.
+- **Match the exit code to the operation's outcome.** Callers must be able to distinguish an empty result from failure, and partial success from a completed batch. Count successes and skips, identify individual failures, and stop after emitting a complete outcome document without appending another.
+- **Make every error actionable.** Name the rejected input or failed operation, the reason, and a concrete recovery step. Use verbosity flags for diagnostic detail and reserve sensitive HTTP payload dumps for explicit opt-in debugging.
 
-Give an error the rejected input or failed operation, the reason, and a concrete recovery step. For example, an unknown flag can direct a caller to the affected command's help. Use verbosity flags for diagnostic detail. Reserve sensitive HTTP dumps for explicit debugging. See [errors and outcomes](docs/design/errors.md).
+See [errors and outcomes](docs/design/errors.md).
 
 ## Rules for review
 
-These rules apply to new work. A waiver requires maintainer approval in the PR. Preserve released compatibility when correcting an implementation. Use the existing [design and architecture debt tracker](https://github.com/grafana/gcx/issues/1694) or an applicable test allowlist to track exceptions.
+Every bulleted rule above applies to new work. A waiver requires maintainer approval in the PR. Preserve released compatibility when correcting an implementation. Use the existing [design and architecture debt tracker](https://github.com/grafana/gcx/issues/1694) or an applicable test allowlist to track exceptions.
 
-| When reviewing a command, ask… | Owner |
+| When reviewing a command, ask… | Binding rules to check |
 | --- | --- |
-| Can a caller find it, name the subject, and keep using a released invocation? | [Placement](#place-and-name-an-operation) and [discovery](#make-the-operation-discoverable) |
-| What input authorizes the effect at a terminal and with stdin closed? | [Safety](#decide-when-interaction-is-safe) |
-| Can each caller consume the result in its chosen format and recognize truncation or completion? | [Output protocol](#choose-the-result-and-its-protocol) |
-| Do stdout, stderr, and the exit code agree, including after partial success? | [Outcome](#report-the-outcome) |
+| Can a caller find it, name the subject, and keep using a released invocation? | Closed root verbs; parent-scoped placement; behavioral verbs + positional subjects; v1.x compatibility or pre-release experimental tag; attached help + agent metadata ([Placement](#place-and-name-an-operation) · [Discovery](#make-the-operation-discoverable)) |
+| What input authorizes the effect at a terminal and with stdin closed? | Pre-work validation; explicit destructive authorization (never via agent mode); unattended input path; distinct omitted/refused/cancelled outcomes; repeatable pushes with disclosed previews ([Safety](#decide-when-interaction-is-safe)) |
+| Can each caller consume the result in its chosen format and recognize truncation or completion? | Format-agnostic fetching; dedicated/generic parity; Explore links on queries; declared agent output class + single JSON/terminal event/receipt; shared output system + truncation disclosure ([Output protocol](#choose-the-result-and-its-protocol)) |
+| Do stdout, stderr, and the exit code agree, including after partial success? | Clean stdout; matching exit codes; partial-failure counts without duplicate error documents; actionable diagnostics ([Outcome](#report-the-outcome)) |
 
-The [design guides](docs/design/README.md) explain how to implement and check these contracts.
+Design guides: [command naming](docs/design/command-naming.md) · [safety](docs/design/safety.md) · [output](docs/design/output.md) · [errors](docs/design/errors.md).
