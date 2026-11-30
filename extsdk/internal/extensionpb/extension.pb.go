@@ -78,7 +78,13 @@ type RunRequest struct {
 	Args []string `protobuf:"bytes,2,rep,name=args,proto3" json:"args,omitempty"`
 	// Whether gcx runs in agent mode, from --agent, GCX_AGENT_MODE or an
 	// agent's environment.
-	AgentMode     bool `protobuf:"varint,3,opt,name=agent_mode,json=agentMode,proto3" json:"agent_mode,omitempty"`
+	AgentMode bool `protobuf:"varint,3,opt,name=agent_mode,json=agentMode,proto3" json:"agent_mode,omitempty"`
+	// Whether gcx's stdin and stdout are both terminals, outside agent mode.
+	Interactive bool `protobuf:"varint,4,opt,name=interactive,proto3" json:"interactive,omitempty"`
+	// The context the extension's commands use and its Grafana server URL,
+	// without credentials. Empty when gcx can't load its configuration.
+	Context       string `protobuf:"bytes,5,opt,name=context,proto3" json:"context,omitempty"`
+	Server        string `protobuf:"bytes,6,opt,name=server,proto3" json:"server,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -132,6 +138,27 @@ func (x *RunRequest) GetAgentMode() bool {
 		return x.AgentMode
 	}
 	return false
+}
+
+func (x *RunRequest) GetInteractive() bool {
+	if x != nil {
+		return x.Interactive
+	}
+	return false
+}
+
+func (x *RunRequest) GetContext() string {
+	if x != nil {
+		return x.Context
+	}
+	return ""
+}
+
+func (x *RunRequest) GetServer() string {
+	if x != nil {
+		return x.Server
+	}
+	return ""
 }
 
 type RunResponse struct {
@@ -405,13 +432,16 @@ var File_extension_proto protoreflect.FileDescriptor
 
 const file_extension_proto_rawDesc = "" +
 	"\n" +
-	"\x0fextension.proto\x12\x10gcx.extension.v1\"e\n" +
+	"\x0fextension.proto\x12\x10gcx.extension.v1\"\xb9\x01\n" +
 	"\n" +
 	"RunRequest\x12$\n" +
 	"\x0ehost_broker_id\x18\x01 \x01(\rR\fhostBrokerId\x12\x12\n" +
 	"\x04args\x18\x02 \x03(\tR\x04args\x12\x1d\n" +
 	"\n" +
-	"agent_mode\x18\x03 \x01(\bR\tagentMode\"*\n" +
+	"agent_mode\x18\x03 \x01(\bR\tagentMode\x12 \n" +
+	"\vinteractive\x18\x04 \x01(\bR\vinteractive\x12\x18\n" +
+	"\acontext\x18\x05 \x01(\tR\acontext\x12\x16\n" +
+	"\x06server\x18\x06 \x01(\tR\x06server\"*\n" +
 	"\vRunResponse\x12\x1b\n" +
 	"\texit_code\x18\x01 \x01(\x05R\bexitCode\":\n" +
 	"\x0eExecuteRequest\x12\x12\n" +

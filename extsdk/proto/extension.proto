@@ -30,6 +30,12 @@ message RunRequest {
   // Whether gcx runs in agent mode, from --agent, GCX_AGENT_MODE or an
   // agent's environment.
   bool agent_mode = 3;
+  // Whether gcx's stdin and stdout are both terminals, outside agent mode.
+  bool interactive = 4;
+  // The context the extension's commands use and its Grafana server URL,
+  // without credentials. Empty when gcx can't load its configuration.
+  string context = 5;
+  string server = 6;
 }
 
 message RunResponse {

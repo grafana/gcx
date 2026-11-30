@@ -11,6 +11,7 @@ import (
 	"time"
 
 	cmdconfig "github.com/grafana/gcx/cmd/gcx/config"
+	"github.com/grafana/gcx/internal/agent"
 	"github.com/grafana/gcx/internal/config"
 	"github.com/grafana/gcx/internal/extensions"
 	"github.com/grafana/gcx/internal/format"
@@ -19,8 +20,10 @@ import (
 	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/grafana/gcx/internal/providers"
 	"github.com/grafana/gcx/internal/style"
+	"github.com/grafana/gcx/internal/terminal"
 	"github.com/grafana/gcx/internal/version"
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 )
 
 const disclosure = "Extensions are third-party programs that run with your permissions and have the same access as you, including to the credentials gcx has saved. Grafana Labs does not review or support them. Install only extensions you trust."
@@ -76,14 +79,25 @@ func run(cmd *cobra.Command, opts *cmdconfig.Options, name string, args []string
 	if err != nil {
 		return err
 	}
-	code, err := ext.Run(cmd.Context(), extensions.RunOptions{
-		Args:       args,
-		GCX:        gcx,
-		Context:    config.ContextNameFromCtx(cmd.Context()),
-		ConfigFile: opts.ConfigFile,
-		Stdout:     cmd.OutOrStdout(),
-		Stderr:     cmd.ErrOrStderr(),
-	})
+	runOpts := extensions.RunOptions{
+		Args:        args,
+		GCX:         gcx,
+		Context:     config.ContextNameFromCtx(cmd.Context()),
+		ConfigFile:  opts.ConfigFile,
+		Interactive: term.IsTerminal(int(os.Stdin.Fd())) && terminal.StdoutIsTerminal() && !agent.IsAgentMode(),
+		Stdout:      cmd.OutOrStdout(),
+		Stderr:      cmd.ErrOrStderr(),
+	}
+	// An extension may not use the stack at all, so a configuration that won't
+	// load is left for the commands it runs to report.
+	loader := cmdconfig.Options{ConfigFile: opts.ConfigFile, Context: runOpts.Context}
+	if cfg, err := loader.LoadConfigTolerant(cmd.Context()); err == nil {
+		runOpts.ContextName = cfg.CurrentContext
+		if current := cfg.GetCurrentContext(); current != nil && current.Grafana != nil {
+			runOpts.Server = current.Grafana.Server
+		}
+	}
+	code, err := ext.Run(cmd.Context(), runOpts)
 	if err != nil {
 		return err
 	}

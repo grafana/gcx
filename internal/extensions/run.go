@@ -42,6 +42,12 @@ type RunOptions struct {
 	// so they all use the same stack. Empty values are not passed.
 	Context    string
 	ConfigFile string
+	// Interactive, ContextName and Server are passed to the extension so it
+	// needn't work them out itself. ContextName is the context that Context, or
+	// the configuration's current context, resolves to.
+	Interactive bool
+	ContextName string
+	Server      string
 	// Stdout and Stderr receive the extension's own output.
 	Stdout io.Writer
 	Stderr io.Writer
@@ -108,7 +114,14 @@ func (e *Extension) Run(ctx context.Context, opts RunOptions) (int, error) {
 		return 0, ctx.Err()
 	}
 
-	resp, err := ext.client.Run(ctx, &extensionpb.RunRequest{HostBrokerId: brokerID, Args: opts.Args, AgentMode: agent.IsAgentMode()})
+	resp, err := ext.client.Run(ctx, &extensionpb.RunRequest{
+		HostBrokerId: brokerID,
+		Args:         opts.Args,
+		AgentMode:    agent.IsAgentMode(),
+		Interactive:  opts.Interactive,
+		Context:      opts.ContextName,
+		Server:       opts.Server,
+	})
 	if err != nil {
 		return 0, contextError(ctx, fmt.Errorf("run extension %s: %w", e.Name, err))
 	}
