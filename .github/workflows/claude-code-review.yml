@@ -13,9 +13,11 @@ jobs:
   claude-review:
     # Two entry points.
     #
-    # pull_request: opened/ready_for_review, if not draft. Skip all bot PRs
+    # pull_request: opened/ready_for_review, if not draft. Skip bot PRs
     # (Renovate, etc.) — user.type is 'Bot' for GitHub App accounts, 'User'
-    # for humans.
+    # for humans. The one exception is grafana-assistant-ops[bot], which opens
+    # hand-written fix PRs for the team (Grafana Assistant Grots) that need the
+    # same review as a person's.
     #
     # issue_comment: a top-level '@claude review' on a PR, matching the command
     # people know from the Code Review docs. Without this the comment fell
@@ -33,7 +35,8 @@ jobs:
     if: |
       github.repository == 'grafana/gcx' && (
         (github.event_name == 'pull_request' &&
-          github.event.pull_request.user.type != 'Bot' &&
+          (github.event.pull_request.user.type != 'Bot' ||
+            github.event.pull_request.user.login == 'grafana-assistant-ops[bot]') &&
           github.event.pull_request.draft == false) ||
         (github.event_name == 'issue_comment' &&
           github.event.issue.pull_request != null &&
