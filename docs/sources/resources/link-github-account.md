@@ -19,31 +19,52 @@ Grafana Assistant authors pull requests and answers `@grafana` mentions with the
 
 ## Before you begin
 
-- [Configure a gcx context](../../configuration/) for a Grafana Cloud stack with GitHub connected to Grafana Assistant, and sign in to it with `gcx login --oauth`. A GitHub account links to a Grafana user, so a context that uses a service account token can't run these commands.
-- Linking requires the `grafana-assistant-app.chats:access` or `grafana-assistant-app.github:write` action.
+Before you link your GitHub account, complete the following tasks:
+
+- [Configure a gcx context](../../configuration/) for a Grafana Cloud stack with GitHub connected to Grafana Assistant.
+- [Sign in to the context as yourself](../../authentication/) with `gcx login --oauth`. A GitHub account links to a Grafana user, so you can't use a context that authenticates with a service account token.
+- Make sure you have the `grafana-assistant-app.chats:access` or `grafana-assistant-app.github:write` action.
 
 ## Link your account
 
-```shell
-gcx assistant github-account link
-```
+To link your GitHub account to your Grafana user, complete the following steps:
 
-`gcx` opens GitHub in your browser. Approve access there while your browser is signed in to Grafana as the same user as your `gcx` context. `gcx` links whichever GitHub account approves, so your GitHub and Grafana usernames don't need to match. The command waits up to 10 minutes and finishes when the link completes. You can then close the browser tab.
+1. Run the following command:
+
+   ```shell
+   gcx assistant github-account link
+   ```
+
+   `gcx` opens GitHub in your browser. If the browser doesn't open, visit the URL that `gcx` prints.
+
+1. Make sure your browser is signed in to Grafana as the same user as your `gcx` context.
+
+1. Approve access on GitHub.
+
+   `gcx` links the GitHub account that approves access, so your GitHub and Grafana usernames don't need to match. The command waits up to 10 minutes for you to approve access. To cancel, press `Ctrl+C`.
+
+1. When `gcx` confirms the linked account, close the browser tab.
 
 When an account is already linked, `link` changes nothing. To link a different account, unlink the current one first.
 
 ## Check the linked account
 
+To see which GitHub account is linked to your Grafana user, run the following command:
+
 ```shell
 gcx assistant github-account status
 ```
 
-An account shows as not linked when its GitHub authorization has been revoked. Run `link` again to restore it.
+If someone revokes the account's GitHub authorization, `status` shows the account as not linked. To restore the link, run `link` again.
 
 ## Unlink your account
+
+To remove the GitHub account from your Grafana user, run the following command:
 
 ```shell
 gcx assistant github-account unlink
 ```
 
-Unlinking also revokes Grafana Assistant's GitHub authorization for the account. The command asks for confirmation; use `--force` to skip it. An account connected under **Git hosts** in Grafana Assistant settings can only be disconnected there.
+Unlinking also revokes Grafana Assistant's GitHub authorization for the account. The command asks for confirmation. To skip it, add `--force`.
+
+If you connected the account under **Git hosts** in Grafana Assistant settings, you can only disconnect it there.
