@@ -2,29 +2,49 @@ package kg_test
 
 import (
 	"bytes"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/grafana/gcx/internal/providers"
 	"github.com/grafana/gcx/internal/providers/kg"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
+// runDashboards runs in human mode with GCX_AUTO_APPROVE=0 and returns stdout.
 func runDashboards(t *testing.T, server *httptest.Server, stdin string, args ...string) (string, error) {
 	t.Helper()
 	pinHumanMode(t)
 	t.Setenv("GCX_AUTO_APPROVE", "0")
+	stdout, _, err := execDashboards(t, server, stdin, args...)
+	return stdout, err
+}
+
+// execDashboards leaves agent mode and GCX_AUTO_APPROVE as the caller set them.
+func execDashboards(t *testing.T, server *httptest.Server, stdin string, args ...string) (string, string, error) {
+	t.Helper()
 	cmd := kg.NewDashboardsCommand(thresholdsLoader(server))
-	var buf bytes.Buffer
-	cmd.SetOut(&buf)
-	cmd.SetErr(&buf)
+	var stdout, stderr bytes.Buffer
+	cmd.SetOut(&stdout)
+	cmd.SetErr(&stderr)
 	cmd.SetIn(strings.NewReader(stdin))
 	cmd.SetArgs(args)
 	err := cmd.Execute()
-	return buf.String(), err
+	return stdout.String(), stderr.String(), err
+}
+
+// sentURI returns the dashboardUri of a recorded request body.
+func sentURI(t *testing.T, body string) string {
+	t.Helper()
+	var cfg struct {
+		DashboardURI string `json:"dashboardUri"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &cfg))
+	return cfg.DashboardURI
 }
 
 const dashboardsGetBody = `{"entityType":"Service","dashConfigDto":[{"uid":"u1","dashboardUri":"/d/u1/kafka","overrideEntityUri":false}]}`
@@ -60,6 +80,54 @@ func TestDashboardsReads(t *testing.T) {
 	require.Error(t, err)
 	_, err = runDashboards(t, server, "", "get", " ")
 	require.Error(t, err)
+}
+
+func TestDashboardsGetEmptyPrintsEmptyList(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"entityType":"Pod","dashConfigDto":null}`)
+	}))
+	t.Cleanup(server.Close)
+
+	out, err := runDashboards(t, server, "", "get", "Pod")
+	require.NoError(t, err)
+	assert.Contains(t, out, "dashConfigDto: []")
+}
+
+func TestDashboardsNormalizesURIs(t *testing.T) {
+	for in, want := range map[string]string{
+		"/d/u1/kafka/":                        "/d/u1/kafka",
+		"/d/uid/slug?var-path=/api/v1/users":  "/d/uid/slug",
+		"/d/uid//slug":                        "/d/uid/slug",
+		"https://host/grafana/d/uid/slug#x":   "/d/uid/slug",
+		"/a/grafana-assistant-app/pages/p1":   "/grafana-assistant-app/pages/p1",
+		"  /grafana-assistant-app/pages/p1  ": "/grafana-assistant-app/pages/p1",
+	} {
+		t.Run(in, func(t *testing.T) {
+			server, got := recordingServer(t)
+			_, err := runDashboards(t, server, "", "upsert", "Service", "-f", writeTempYAML(t, "dashboardUri: '"+in+"'\n"))
+			require.NoError(t, err)
+			require.Len(t, *got, 1)
+			assert.Equal(t, want, sentURI(t, (*got)[0].Body))
+		})
+	}
+
+	for _, in := range []string{"///", "/d/uid", "https://host/d/uid", "%zz"} {
+		t.Run("rejects "+in, func(t *testing.T) {
+			server, got := recordingServer(t)
+			_, err := runDashboards(t, server, "", "upsert", "Service", "-f", writeTempYAML(t, "dashboardUri: '"+in+"'\n"))
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "dashboardUri")
+			assert.Empty(t, *got)
+		})
+	}
+
+	t.Run("rejects two configs with the same normalized URI", func(t *testing.T) {
+		server, got := recordingServer(t)
+		_, err := runDashboards(t, server, "- dashboardUri: /d/a/a\n- dashboardUri: /grafana/d/a/a/\n", "upsert", "Service", "-f", "-")
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), `both have dashboardUri "/d/a/a"`)
+		assert.Empty(t, *got)
+	})
 }
 
 func TestDashboardsUpsert(t *testing.T) {
@@ -140,9 +208,13 @@ dashParams: {cluster: cluster_name}
 			}
 		}))
 		t.Cleanup(server.Close)
-		_, err := runDashboards(t, server, "- dashboardUri: /d/a/a\n- dashboardUri: /d/b/b\n- dashboardUri: /d/c/c\n", "upsert", "Service", "-f", "-")
+		pinHumanMode(t)
+		stdout, stderr, err := execDashboards(t, server, "- dashboardUri: /d/a/a\n- dashboardUri: /d/b/b\n- dashboardUri: /d/c/c\n", "upsert", "Service", "-f", "-")
 		require.Error(t, err)
 		assert.Equal(t, 2, calls)
+		assert.Contains(t, stdout, "1 dashboard config(s) upserted, 1 failed (1 skipped)")
+		assert.Contains(t, stderr, `failed to apply dashboard config "/d/b/b" (1/3 succeeded)`)
+		assert.NotContains(t, stdout, "failed to apply")
 	})
 }
 
@@ -200,6 +272,25 @@ func TestDashboardsDelete(t *testing.T) {
 		server, got := recordingServer(t)
 		_, err := runDashboards(t, server, "dashboardUri: /d/u1/u1\n", append(args, "-")...)
 		require.Error(t, err)
+		assert.Empty(t, *got)
+	})
+
+	t.Run("GCX_AUTO_APPROVE lets stdin input through", func(t *testing.T) {
+		server, got := recordingServer(t)
+		pinHumanMode(t)
+		t.Setenv("GCX_AUTO_APPROVE", "1")
+		stdout, _, err := execDashboards(t, server, "dashboardUri: /d/u1/u1\n", append(args, "-")...)
+		require.NoError(t, err)
+		assert.Contains(t, stdout, "1 dashboard config(s) deleted")
+		assert.Len(t, *got, 1)
+	})
+
+	t.Run("agent mode without --force reports the shared error", func(t *testing.T) {
+		server, got := recordingServer(t)
+		setAgentMode(t)
+		t.Setenv("GCX_AUTO_APPROVE", "0")
+		_, _, err := execDashboards(t, server, "dashboardUri: /d/u1/u1\n", append(args, "-")...)
+		require.ErrorIs(t, err, providers.ErrAgentModeRequiresForce)
 		assert.Empty(t, *got)
 	})
 }
