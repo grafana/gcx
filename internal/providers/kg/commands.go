@@ -876,7 +876,10 @@ scoped to the entries in the input file, without uploading.
 
 The input may be a disabledAlertConfigs wrapper, one bare suppression, or a bare
 list of suppressions (what suppressions list prints). Field names are
-case-sensitive and unknown fields are rejected.`,
+case-sensitive and unknown fields are rejected.
+
+managedBy is sent as given: keep it, as list prints it, to preserve a Terraform
+owner. An entry that omits it is stored without one.`,
 		Example: `  gcx kg suppressions upsert -f suppressions.yaml
 
   # Re-apply everything list prints:
@@ -1374,8 +1377,10 @@ func runSuppressionsDryRun(cmd *cobra.Command, ioOpts *cmdio.Options, client *Cl
 // absent from the file are ignored — `upsert` never deletes — so surfacing
 // them would only add noise.
 //
-// managedBy is compared like any other field: upsert sends it as given and the
-// backend stores it, so a file that omits it would clear a "terraform" owner.
+// managedBy is compared like any other field. The backend builds the stored entry
+// from the request, where an absent managedBy is null, and replaces the entry of
+// the same name (asserts-adi: DisabledAlertConfigController.putDisabledAlertConfig,
+// DisabledAlertConfigs.upsert), so a file that omits it clears a "terraform" owner.
 func buildSuppressionsDryRunResult(remote, local *Suppressions) (SuppressionsDryRunResult, error) {
 	remoteByName := make(map[string]Suppression, len(remote.DisabledAlertConfigs))
 	for _, s := range remote.DisabledAlertConfigs {
@@ -1709,10 +1714,10 @@ func reportRulesDryRun(cmd *cobra.Command, kind string, result RulesDryRunResult
 	}
 }
 
-// modelRulesForDiff returns a copy of m with system-managed fields cleared, so
-// dry-run comparison and diffing consider only the user-authored fields.
-// managedBy is set by the backend (e.g. "terraform"), not the input file, so
-// including it would flag unchanged configs as modified.
+// modelRulesForDiff returns a copy of m with managedBy cleared, so dry-run
+// comparison and diffing consider only the user-authored fields. Unlike
+// suppressions (see buildSuppressionsDryRunResult), whether the model-rules
+// backend clears an omitted managedBy is unverified, so it stays out of the diff.
 func modelRulesForDiff(m ModelRules) ModelRules {
 	m.ManagedBy = ""
 	return m
