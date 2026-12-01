@@ -181,3 +181,48 @@ func assertSchemaCovers(t *testing.T, path string, node map[string]any, value an
 		}
 	}
 }
+
+// TestReadAppFromFile_Shapes checks that the one-element list printed by
+// `get -o yaml|json` is accepted, and that other list sizes are rejected.
+func TestReadAppFromFile_Shapes(t *testing.T) {
+	tests := []struct {
+		name    string
+		input   string
+		wantErr string
+	}{
+		{
+			name:  "single object",
+			input: "apiVersion: faro.ext.grafana.app/v1alpha1\nkind: App\nmetadata:\n  name: my-app-42\nspec:\n  name: my-app\n",
+		},
+		{
+			name:  "one-item YAML list",
+			input: "- apiVersion: faro.ext.grafana.app/v1alpha1\n  kind: App\n  metadata:\n    name: my-app-42\n  spec:\n    name: my-app\n",
+		},
+		{
+			name:  "one-item JSON list",
+			input: `[{"apiVersion":"faro.ext.grafana.app/v1alpha1","kind":"App","metadata":{"name":"my-app-42"},"spec":{"name":"my-app"}}]`,
+		},
+		{
+			name:    "multi-item list",
+			input:   `[{"spec":{"name":"a"}},{"spec":{"name":"b"}}]`,
+			wantErr: "exactly one app, got 2",
+		},
+		{
+			name:    "empty list",
+			input:   "[]",
+			wantErr: "exactly one app, got 0",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			app, err := readAppFromFile("-", strings.NewReader(tc.input))
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, "my-app", app.Name)
+			assert.Equal(t, "42", app.ID)
+		})
+	}
+}
