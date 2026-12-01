@@ -153,7 +153,7 @@ the first column.>
 | Custom Breach threshold that replaced an earlier custom value | `gcx kg thresholds upsert --record <record> --expr <old value> --label …` |
 | Tenant-wide setting (range width or error-ratio cap) that was at the default (`scope: global` in Step 4a) | `gcx kg thresholds delete --record <record> --expr <new value> --force` |
 | Tenant-wide setting that already had a custom value | `gcx kg thresholds upsert --record <record> --expr <old value>` |
-| Notification `for:` | For each changed config, set `for:` back to the original value, which the report states, then `gcx kg notifications upsert -f <file>` |
+| Notification `for:` | For each changed config, set `for:` back to the original value the report states, or remove the key if the original was "none", then `gcx kg notifications upsert -f <file>` |
 
 Delete commands ask for confirmation on a terminal, and refuse in agent mode without `--force`. The
 undo commands carry `--force` because the user confirms them in the conversation first. Never run

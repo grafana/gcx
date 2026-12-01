@@ -78,7 +78,7 @@ INSIGHT="LatencyP95Anomaly"
 W="7d"
 A="asserts:alerts{alertname=\"$INSIGHT\", asserts_source_entity_type=\"\"}"
 q(){ gcx metrics query "$1" -o table; }                 # add --context <ctx> -d <uid> when needed
-qt(){ gcx metrics query "$1" --time "$T" -o table; }    # T is pinned in Step 2
+qt(){ gcx metrics query "$1" --time "${T:?pin T in Step 2}" -o table; }    # T is pinned in Step 2
 qv(){ gcx metrics query "$1" --time "$(( ${C:?set C, the change time} + 86400 ))" -o table; }   # C: Step 4d
 # flag starts per series: starts <selector> <window> [offset]
 starts(){ local s="$1"; echo "count_over_time((last_over_time(${s}[2m]) unless last_over_time(${s}[2m] offset 1m))[${2}:1m]${3:+ offset $3})"; }
@@ -91,8 +91,9 @@ Start every later Bash call with `. "${TMPDIR:-/tmp}/kg-tune-insights/vars.sh"`:
 below assumes it. Append each variable you set later to the file (`cat >> "$V/vars.sh"`), never
 only to the current shell.
 
-To switch insight, rewrite the file from this block with the new `INSIGHT`, then redo Step 1 and the
-what-if setup. Otherwise the old insight's metrics stay in force.
+To switch insight, rewrite the file from this block with the new `INSIGHT`, then redo Step 1, re-pin
+`T` (Step 2's first line) and redo the what-if setup. Otherwise the old insight's metrics stay in
+force.
 
 When the defaults do not apply, add `--context` to every gcx command, and `-d` to every
 `gcx metrics query`: the `q`, `qt` and `qv` helpers and the direct calls. `gcx kg` commands do not
@@ -375,7 +376,7 @@ gcx kg suppressions list --jq '.[]? | select((.matchLabels.alertname // ".*") as
 | Anomaly flags spread across the stack | Widen the band: raise `K` (volatile series) or `M` (stable series). Do not propose the covar knob: it cannot be simulated | **tenant-wide** | `gcx kg thresholds upsert` |
 | Breach fires on a scope whose normal level sits above the default | Custom Breach threshold for that scope | scoped | `gcx kg thresholds upsert` with an `asserts_threshold_level` label |
 | Error-ratio Breach flags come mostly from operations above the automatic threshold's cap | Raise the cap | **tenant-wide** | `gcx kg thresholds upsert` |
-| Firing volume matters only for notifications | Longer notification `for:`, or silence the notification config | notification only | `gcx kg notifications upsert` |
+| Firing volume matters only for notifications | Longer notification `for:` | notification only | `gcx kg notifications upsert` |
 | User never acts on the low side of a two-sided band | Raise `M` to 1 or more, which turns the low side off. It also widens the high side to at least 2× the prediction | **tenant-wide** | `gcx kg thresholds upsert` |
 | Rule `for:` too short, eligible scope too broad, never acts on the high side | Shipped-rule change | not tunable from gcx | Contact Grafana Support with the report |
 
