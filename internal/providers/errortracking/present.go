@@ -36,6 +36,7 @@ const (
 	projectSlot = "gcx-slot-project"
 	errorSlot   = "gcx-slot-error"
 	dirSlot     = "gcx-slot-dir"
+	idSlot      = "gcx-slot-id"
 )
 
 func et(args ...string) string {

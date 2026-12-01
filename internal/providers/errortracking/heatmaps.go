@@ -104,16 +104,19 @@ type heatmapRef struct {
 }
 
 func (r *heatmapRef) validate(cmd *cobra.Command) error {
-	r.use = cmd.CommandPath() + " {id}"
+	// et quotes the whole command for the caller's shell; the ID slot is
+	// shell-safe, so it survives quoting and pick fills it in.
+	args := slices.Concat(strings.Fields(cmd.CommandPath())[2:], []string{idSlot})
 	cmd.Flags().VisitAll(func(f *pflag.Flag) {
 		switch {
 		case f.Annotations[cobra.BashCompOneRequiredFlag] == nil:
 		case f.Changed:
-			r.use += " --" + f.Name + " " + cmdio.ShellCommand([]string{f.Value.String()})
+			args = append(args, "--"+f.Name, f.Value.String())
 		default:
-			r.use += " --" + f.Name + " <" + f.Name + ">"
+			args = append(args, "--"+f.Name, "<"+f.Name+">")
 		}
 	})
+	r.use = strings.NewReplacer("'"+idSlot+"'", "{id}", idSlot, "{id}").Replace(et(args...))
 	return r.parse(cmd, "<heatmap>", "heatmap")
 }
 
