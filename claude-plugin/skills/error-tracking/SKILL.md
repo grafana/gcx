@@ -1,7 +1,7 @@
 ---
 name: error-tracking
 description: >-
-  (Experimental) Moves an app from Sentry to Grafana Error Tracking, or adds a Sentry SDK, then investigates, fixes and triages its errors via gcx error-tracking. Use for Sentry, a DSN, an error ID or what broke in a release. For metrics, logs and traces use debug-with-grafana.
+  (Experimental) Moves an app from Sentry to Grafana Error Tracking or adds a Sentry SDK, then fixes and triages its errors. Use for Sentry SDKs or DSNs, an Error Tracking error or its ID, or the Error Tracking errors a release added or reopened. For metrics, logs and traces use debug-with-grafana.
 allowed-tools: Bash, Read, Write, Edit, Grep, Glob, WebFetch
 ---
 
