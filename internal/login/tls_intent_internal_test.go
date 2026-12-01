@@ -1,7 +1,6 @@
 package login
 
 import (
-	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
@@ -107,11 +106,11 @@ func TestPreAuthProbeSuppressesStaleClientIdentityForNonMTLSIntent(t *testing.T)
 				t.Errorf("client identity kept = %v, want %v", identityKept, tc.wantIdentityKept)
 			}
 
-			client, err := tlsAwareClient(context.Background(), selectedTLS)
+			client, err := tlsAwareClient(t.Context(), selectedTLS, nil)
 			if err != nil {
 				t.Fatalf("tlsAwareClient() error = %v", err)
 			}
-			target, err := probeTarget(context.Background(), server.URL, client)
+			target, err := probeTarget(t.Context(), server.URL, client)
 			if err != nil {
 				t.Fatalf("probeTarget() error = %v", err)
 			}

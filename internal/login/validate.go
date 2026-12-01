@@ -133,6 +133,7 @@ func Validate(ctx context.Context, opts Options, restCfg config.NamespacedRESTCo
 			Server:   opts.Server,
 			APIToken: opts.GrafanaToken,
 			TLS:      opts.TLS,
+			Headers:  opts.Headers,
 		},
 	}
 
