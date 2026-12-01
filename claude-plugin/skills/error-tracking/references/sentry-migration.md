@@ -78,7 +78,17 @@ gcx et sourcemaps upsert --project checkout-api --release "$RELEASE" -f dist/
 gcx et sourcemaps list --project checkout-api --release "$RELEASE" --limit 0
 ```
 
-`$RELEASE` must be the exact `release` the SDK sends. The build must still emit `.map` files; keep the bundler's source map setting and drop only Sentry's upload plugin. The upload needs two credentials: the gcx login to the stack, which reads the project (`GRAFANA_SERVER` and `GRAFANA_TOKEN` in CI), and a Grafana Cloud access policy token with the `sourcemaps:write` and `stacks:read` scopes (`GRAFANA_CLOUD_TOKEN` in CI). The person creates that token; never ask for its value in chat. Run the upload through a context whose Grafana server is the stack's own address: gcx refuses to send the Cloud token to an upload host outside the server's domain, which a custom domain usually is. Remove the old Sentry auth token from CI once nothing uses it.
+`$RELEASE` must be the exact `release` the SDK sends. The build must still emit `.map` files; keep the bundler's source map setting and drop only Sentry's upload plugin. The upload needs two credentials: the gcx login to the stack, which reads the project (`GRAFANA_SERVER` and `GRAFANA_TOKEN` in CI), and a Grafana Cloud access policy token with the `sourcemaps:write` and `stacks:read` scopes (`GRAFANA_CLOUD_TOKEN` in CI). The person creates that token; never ask for its value in chat. Run the upload through a context whose Grafana server is the stack's own address: gcx refuses to send the Cloud token to an upload host outside the server's domain, which a custom domain usually is.
+
+To remove maps, such as a release uploaded under the wrong name or maps that should never have shipped, delete a whole release or one file in it:
+
+```bash
+gcx et sourcemaps delete --project checkout-api --release "$RELEASE"
+gcx et sourcemaps delete --project checkout-api --release "$RELEASE" --file main.3f2a1c.js.map
+gcx et sourcemaps list --project checkout-api --release "$RELEASE" --limit 0
+```
+
+`--release` is required; `--file` takes the file name exactly as `sourcemaps list` shows it. A delete can't be undone. Show which maps go and wait for a yes, then pass `--force` (agent mode refuses without it). The result says how many maps it removed; none matching is a success. Events already stored keep their frames; new events from that release show minified frames until the maps are uploaded again, after about a minute while ingest drops its cached copy. Other releases are untouched. The delete uses the gcx login, not the Cloud token, and needs the same permission as deleting a project. Remove the old Sentry auth token from CI once nothing uses it.
 
 ## C. Send to both
 
