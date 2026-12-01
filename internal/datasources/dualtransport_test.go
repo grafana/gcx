@@ -326,6 +326,81 @@ func TestDualListForbiddenGroupFallsBackToREST(t *testing.T) {
 	assert.Len(t, list, 2)
 }
 
+// unreachableGroup is a plugin group whose collection requests fail at the
+// transport level, as when an HTTPS proxy rejects the connection.
+const (
+	unreachableGroup      = "grafana-sentry-datasource.datasource.grafana.app"
+	unreachableCollection = "/apis/" + unreachableGroup + "/v0alpha1/namespaces/stacks-1/datasources"
+	twoGroupDiscovery     = `{"kind":"APIGroupList","groups":[` +
+		`{"name":"prometheus.datasource.grafana.app"},{"name":"` + unreachableGroup + `"}]}`
+)
+
+// dropConnection closes the connection without a response, so the client sees
+// a transport error rather than an HTTP status.
+func dropConnection(t *testing.T, w http.ResponseWriter) {
+	t.Helper()
+	conn, _, err := http.NewResponseController(w).Hijack()
+	if err != nil {
+		t.Errorf("hijack: %v", err)
+		return
+	}
+	_ = conn.Close()
+}
+
+// TestDualUnreachableGroupFallsBackToREST asserts that a transport error from
+// one plugin group makes the app-platform view incomplete, so List and GetByUID
+// fall back to the legacy REST API instead of failing outright.
+func TestDualUnreachableGroupFallsBackToREST(t *testing.T) {
+	newTransport := func(t *testing.T) datasources.Transport {
+		t.Helper()
+		return newDualTransport(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.URL.Path == "/apis":
+				_, _ = w.Write([]byte(twoGroupDiscovery))
+			case r.URL.Path == nsCollection:
+				_, _ = w.Write([]byte(`{"items":[{"metadata":{"name":"my-prom"},"spec":{}}]}`))
+			case r.URL.Path == unreachableCollection:
+				dropConnection(t, w)
+			case r.Method == http.MethodGet && r.URL.Path == "/api/datasources":
+				_, _ = w.Write([]byte(`[{"uid":"my-prom","name":"My Prom","type":"prometheus"},{"uid":"sentry","name":"Sentry","type":"grafana-sentry-datasource"}]`))
+			case r.Method == http.MethodGet && r.URL.Path == "/api/datasources/uid/sentry":
+				_, _ = w.Write([]byte(`{"uid":"sentry","name":"Sentry","type":"grafana-sentry-datasource"}`))
+			default:
+				t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+				w.WriteHeader(http.StatusInternalServerError)
+			}
+		}))
+	}
+
+	t.Run("list", func(t *testing.T) {
+		list, err := newTransport(t).List(context.Background())
+		require.NoError(t, err)
+		require.Len(t, list, 2)
+		assert.Equal(t, "sentry", list[1].UID)
+	})
+
+	t.Run("get by UID", func(t *testing.T) {
+		got, err := newTransport(t).GetByUID(context.Background(), "sentry")
+		require.NoError(t, err)
+		assert.Equal(t, "Sentry", got.Name)
+	})
+}
+
+// TestDualListAllUnreachableReturnsError asserts List still fails when every
+// plugin group and the legacy REST fallback are unreachable.
+func TestDualListAllUnreachableReturnsError(t *testing.T) {
+	tr := newDualTransport(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/apis" {
+			_, _ = w.Write([]byte(twoGroupDiscovery))
+			return
+		}
+		dropConnection(t, w)
+	}))
+
+	_, err := tr.List(context.Background())
+	require.Error(t, err)
+}
+
 // TestDualGetNotServedFallsBackToREST asserts a not-found via the legacy
 // fallback maps through IsNotFound when app-platform is not served.
 func TestDualGetNotServedFallsBackToREST(t *testing.T) {
