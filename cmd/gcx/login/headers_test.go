@@ -1,4 +1,4 @@
-package login
+package login_test
 
 import (
 	"bytes"
@@ -11,6 +11,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/grafana/gcx/cmd/gcx/login"
 	"github.com/grafana/gcx/internal/config"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -34,7 +35,7 @@ func TestParseHeaderFlags(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := parseHeaderFlags(tt.flags)
+			got, err := login.ParseHeaderFlags(tt.flags)
 			if tt.wantErr != "" {
 				require.ErrorContains(t, err, tt.wantErr)
 				return
@@ -101,7 +102,7 @@ func TestLoginCustomHeadersSentAndPersisted(t *testing.T) {
 	server, state := loginHeaderServer(t, "X-Auth-Token")
 	path := filepath.Join(t.TempDir(), "config.yaml")
 
-	cmd := Command()
+	cmd := login.Command()
 	cmd.SilenceErrors = true
 	cmd.SilenceUsage = true
 	var output bytes.Buffer
@@ -149,7 +150,7 @@ contexts:
 current-context: local
 `), 0o600))
 
-	cmd := Command()
+	cmd := login.Command()
 	cmd.SilenceErrors = true
 	cmd.SilenceUsage = true
 	var output bytes.Buffer
@@ -210,7 +211,7 @@ contexts:
 current-context: local
 `), 0o600))
 
-	cmd := Command()
+	cmd := login.Command()
 	cmd.SilenceErrors = true
 	cmd.SilenceUsage = true
 	var output bytes.Buffer

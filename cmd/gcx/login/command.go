@@ -486,7 +486,7 @@ func runLogin(cmd *cobra.Command, flags *loginOpts, args []string) error {
 	// different server — the same rule the stored-token destination guard
 	// enforces. Flag parsing rejects malformed and Authorization headers before
 	// any network use.
-	loginHeaders, err := parseHeaderFlags(flags.Headers)
+	loginHeaders, err := ParseHeaderFlags(flags.Headers)
 	if err != nil {
 		return err
 	}
@@ -1129,13 +1129,13 @@ func storedGrafanaProxyEndpoint(sourceCtx *config.Context) string {
 	return sourceCtx.Grafana.ProxyEndpoint
 }
 
-// parseHeaderFlags parses the repeatable --header Name=Value flags into a map
+// ParseHeaderFlags parses the repeatable --header Name=Value flags into a map
 // and validates them with the same rules config headers follow, so login never
 // sends a malformed, injection-capable, or authentication-shadowing header on
 // the wire.
-func parseHeaderFlags(raw []string) (map[string]string, error) {
+func ParseHeaderFlags(raw []string) (map[string]string, error) {
 	if len(raw) == 0 {
-		return nil, nil
+		return map[string]string{}, nil
 	}
 	headers := make(map[string]string, len(raw))
 	for _, spec := range raw {
