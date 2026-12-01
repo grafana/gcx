@@ -199,15 +199,21 @@ func (linter *Linter) Rules(ctx context.Context) ([]Rule, error) {
 	mods := preparedQuery.Modules()
 	rules := make([]Rule, 0, len(mods))
 
-	updateFromAnnotations := func(r *Rule, annotations []*ast.Annotations) {
+	updateFromAnnotations := func(r *Rule, annotations []*ast.Annotations) error {
 		if len(annotations) == 0 {
-			return
+			return nil
 		}
 
 		annotation := annotations[0]
 		r.Description = annotation.Description
 
-		if severity, ok := annotation.Custom["severity"].(string); ok {
+		if raw, present := annotation.Custom["severity"]; present {
+			severity, ok := raw.(string)
+			if !ok || (severity != "warning" && severity != "error") {
+				return fmt.Errorf("rule %s/%s/%s: custom.severity must be \"warning\" or \"error\", got %v",
+					r.Resource, r.Category, r.Name, raw)
+			}
+
 			r.Severity = severity
 		}
 
@@ -217,6 +223,8 @@ func (linter *Linter) Rules(ctx context.Context) ([]Rule, error) {
 				Description: related.Description,
 			})
 		}
+
+		return nil
 	}
 
 	// Builtin rules
@@ -242,7 +250,9 @@ func (linter *Linter) Rules(ctx context.Context) ([]Rule, error) {
 			Severity: "error",
 		}
 
-		updateFromAnnotations(&rule, module.Annotations)
+		if err := updateFromAnnotations(&rule, module.Annotations); err != nil {
+			return nil, err
+		}
 
 		rules = append(rules, rule)
 	}
@@ -270,7 +280,9 @@ func (linter *Linter) Rules(ctx context.Context) ([]Rule, error) {
 			Severity: "error",
 		}
 
-		updateFromAnnotations(&rule, module.Annotations)
+		if err := updateFromAnnotations(&rule, module.Annotations); err != nil {
+			return nil, err
+		}
 
 		rules = append(rules, rule)
 	}

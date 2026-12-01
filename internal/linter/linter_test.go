@@ -337,7 +337,7 @@ func TestLinter_Lint_disableAll_enableResource(t *testing.T) {
 	req.Equal("alertrule", report.Violations[0].ResourceType)
 }
 
-func TestLinter_Rules_nonStringSeverityDoesNotPanic(t *testing.T) {
+func TestLinter_Rules_invalidSeverityReturnsError(t *testing.T) {
 	engine, err := linter.New(
 		linter.WithCustomRules([]string{"./testdata/custom-rules/non_string_severity_rule.rego"}),
 	)
@@ -347,14 +347,8 @@ func TestLinter_Rules_nonStringSeverityDoesNotPanic(t *testing.T) {
 	require.NotPanics(t, func() {
 		rules, err = engine.Rules(context.TODO())
 	})
-	require.NoError(t, err)
-
-	var found bool
-	for _, r := range rules {
-		if r.Name == "non_string_severity_rule" {
-			found = true
-			require.Equal(t, "error", r.Severity, "falls back to the default severity")
-		}
-	}
-	require.True(t, found, "custom rule is listed")
+	require.Nil(t, rules)
+	require.ErrorContains(t, err, "dashboard/custom/non_string_severity_rule")
+	require.ErrorContains(t, err, `custom.severity must be "warning" or "error"`)
+	require.ErrorContains(t, err, "got 5")
 }
