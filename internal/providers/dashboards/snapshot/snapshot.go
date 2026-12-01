@@ -93,7 +93,7 @@ func (opts *snapshotOpts) Validate() error {
 		return fmt.Errorf("--theme must be \"light\" or \"dark\", got %q", opts.Theme)
 	}
 	if opts.Concurrency < 1 {
-		return errors.New("--concurrency must be at least 1")
+		return &gcxerrors.UsageError{Message: "--concurrency must be at least 1"}
 	}
 	if opts.timeoutSet {
 		if opts.Timeout <= 0 {
