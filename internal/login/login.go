@@ -140,6 +140,15 @@ type Inputs struct {
 	// retain the historical behavior unless they opt in.
 	PreserveStoredTLS bool
 	StoredTLS         *config.TLS
+
+	// Headers are additional HTTP headers sent with every request this login
+	// makes to the Grafana server (target detection, health, REST discovery,
+	// basic auth, OAuth token refresh). The CLI resolves them from explicit
+	// --header flags, falling back to the stored grafana.headers block on
+	// re-auth of an existing context — and never carrying stored headers to a
+	// different server, since they are a credential for one gateway. The
+	// browser OAuth page itself cannot receive headers.
+	Headers map[string]string
 	// PreserveStoredProxyEndpoint is the proxy equivalent for an ephemeral
 	// GRAFANA_PROXY_ENDPOINT override. RuntimeProxyEndpoint is the effective
 	// override and StoredProxyEndpoint is the durable value. Bearer logins fail
@@ -670,7 +679,7 @@ func detectTarget(ctx context.Context, opts Options) (Target, error) {
 	if opts.DetectFn != nil {
 		return opts.DetectFn(ctx, opts.Server)
 	}
-	client, err := tlsAwareClient(ctx, preAuthTLS(opts))
+	client, err := tlsAwareClient(ctx, preAuthTLS(opts), opts.Headers)
 	if err != nil {
 		return TargetUnknown, fmt.Errorf("TLS configuration: %w", err)
 	}
@@ -693,17 +702,26 @@ func preAuthTLS(opts Options) *config.TLS {
 }
 
 // tlsAwareClient returns a TLS-aware *http.Client when tlsCfg is non-nil and
-// non-empty, or a default client otherwise. Used by the login flow for target
-// detection and connectivity validation against mTLS servers.
-func tlsAwareClient(ctx context.Context, tlsCfg *config.TLS) (*http.Client, error) {
+// non-empty, or a default client otherwise. Configured headers, when any, are
+// attached to every request the client makes. Used by the login flow for
+// target detection and connectivity validation against mTLS servers. The
+// returned client is only ever pointed at the Grafana server, so headers need
+// no host scoping here.
+func tlsAwareClient(ctx context.Context, tlsCfg *config.TLS, headers map[string]string) (*http.Client, error) {
+	var client *http.Client
 	if tlsCfg == nil || tlsCfg.IsEmpty() {
-		return httputils.NewDefaultClient(ctx), nil
+		client = httputils.NewDefaultClient(ctx)
+	} else {
+		stdTLS, err := tlsCfg.ToStdTLSConfig()
+		if err != nil {
+			return nil, err
+		}
+		client = httputils.NewDefaultClientWithTLS(ctx, stdTLS)
 	}
-	stdTLS, err := tlsCfg.ToStdTLSConfig()
-	if err != nil {
-		return nil, err
+	if len(headers) > 0 {
+		client.Transport = &httputils.HeadersTransport{Base: client.Transport, Headers: headers}
 	}
-	return httputils.NewDefaultClientWithTLS(ctx, stdTLS), nil
+	return client, nil
 }
 
 // resolveGrafanaAuth determines how to authenticate against Grafana (step 4).
@@ -727,6 +745,7 @@ func resolveGrafanaAuth(ctx context.Context, opts Options, target Target) (strin
 		ProxyEndpoint: opts.RuntimeProxyEndpoint,
 		OrgID:         int64(opts.OrgID),
 		TLS:           opts.TLS,
+		Headers:       opts.Headers,
 	}
 
 	var method string
@@ -1165,6 +1184,7 @@ func mergeGrafanaAuthIntoStack(cfg *config.Config, existing *config.Context, src
 	g.User = src.User
 	g.ProxyEndpoint = src.ProxyEndpoint
 	g.TLS = src.TLS
+	g.Headers = src.Headers
 	if err := finishDestinationMutation(); err != nil {
 		return err
 	}

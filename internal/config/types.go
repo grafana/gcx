@@ -882,7 +882,7 @@ func (grafana GrafanaConfig) validateWithAuthSelection(ctx context.Context, cont
 		}
 	}
 
-	if err := validateHeaders(grafana.Headers, contextName); err != nil {
+	if err := ValidateHeaders(grafana.Headers, contextName); err != nil {
 		return err
 	}
 
@@ -899,11 +899,11 @@ func (grafana GrafanaConfig) validateWithAuthSelection(ctx context.Context, cont
 	return nil
 }
 
-// validateHeaders rejects header names or values that would be malformed on
+// ValidateHeaders rejects header names or values that would be malformed on
 // the wire: empty names, or CR/LF characters that would enable header
 // injection. Called at every load boundary that can build a network client,
 // so malformed headers fail closed instead of reaching the transport.
-func validateHeaders(headers map[string]string, contextName string) error {
+func ValidateHeaders(headers map[string]string, contextName string) error {
 	if len(headers) == 0 {
 		return nil
 	}

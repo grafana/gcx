@@ -186,6 +186,13 @@ func discoverStackIDWhoami(ctx context.Context, cfg GrafanaConfig, mode grafanaA
 		// Client certificate (if any) is carried by the TLS config.
 	}
 
+	// The whoami request targets the Grafana server itself (or the OAuth proxy
+	// endpoint that fronts it), so configured headers apply here too,
+	// host-scoping by construction.
+	for name, value := range cfg.Headers {
+		req.Header.Set(name, value)
+	}
+
 	resp, err := doDiscoveryRequest(client, req)
 	if err != nil {
 		return 0, err

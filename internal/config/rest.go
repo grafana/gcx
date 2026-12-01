@@ -478,7 +478,7 @@ func NewNamespacedRESTConfig(ctx context.Context, cfg Context) (NamespacedRESTCo
 
 	// Fail closed on malformed headers at every client build, not only where
 	// strict config validation runs.
-	if err := validateHeaders(selectedGrafana.Headers, cfg.Name); err != nil {
+	if err := ValidateHeaders(selectedGrafana.Headers, cfg.Name); err != nil {
 		return NamespacedRESTConfig{}, err
 	}
 
