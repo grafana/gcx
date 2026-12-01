@@ -485,10 +485,24 @@ func readAppFromFile(file string, stdin io.Reader) (*FaroApp, error) {
 	}
 
 	yamlCodec := format.NewYAMLCodec()
-	var obj unstructured.Unstructured
-	if err := yamlCodec.Decode(reader, &obj); err != nil {
+	var raw any
+	if err := yamlCodec.Decode(reader, &raw); err != nil {
 		return nil, fmt.Errorf("failed to parse input: %w", err)
 	}
+
+	// `get -o yaml|json` emits a one-element list; accept that shape so the
+	// output can be edited and passed back to create/update.
+	if items, isList := raw.([]any); isList {
+		if len(items) != 1 {
+			return nil, fmt.Errorf("manifest list must hold exactly one app, got %d", len(items))
+		}
+		raw = items[0]
+	}
+	manifest, ok := raw.(map[string]any)
+	if !ok {
+		return nil, errors.New("manifest must be an object or a list with one object")
+	}
+	obj := unstructured.Unstructured{Object: manifest}
 
 	specRaw, ok := obj.Object["spec"]
 	if !ok {
