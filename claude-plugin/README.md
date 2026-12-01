@@ -85,6 +85,7 @@ canonical portable skill bundle.
 | `error-tracking` | (Experimental) Move an app from Sentry to Grafana Error Tracking, then browse, investigate, fix, and triage its errors |
 | `diagnose-entity-graph` | Diagnose Knowledge Graph problems: missing entities, missing edges, broken trace context propagation, service-name collisions |
 | `map-source-code` | Scan local repositories and link services to the repositories that build and deploy them and to the buckets, queues, topics, tables and databases they use, using the Knowledge Graph `sourcecode` schema |
+| `kg-tune-insights` | Tune Knowledge Graph insights to a stack's own traffic: analyze how often each insight fires, then simulate and suggest threshold and suppression settings |
 | `slo-check-status` | Check SLO health and summarize current status |
 | `slo-investigate` | Diagnose why a specific SLO is breaching or alerting |
 | `slo-manage` | Create, update, pull, push, and delete SLO definitions |

@@ -31,6 +31,8 @@ skills:
     status: active
   investigate-alert:
     status: active
+  kg-tune-insights:
+    status: active
   manage-dashboards:
     status: active
   map-source-code:

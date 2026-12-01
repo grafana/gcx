@@ -34,6 +34,12 @@ var commandSkills = map[string][]string{
 	"gcx setup":       {"setup-gcx"},
 	"gcx login":       {"setup-gcx"},
 	"gcx signup":      {"setup-gcx"},
+
+	// Threshold, suppression and notification edits are tuning work, which
+	// the kg-tune-insights skill drives; graph diagnosis does not cover them.
+	"gcx kg thresholds":    {"kg-tune-insights"},
+	"gcx kg suppressions":  {"kg-tune-insights"},
+	"gcx kg notifications": {"kg-tune-insights"},
 }
 
 // SkillsForCommand returns the bundled skill names mapped to the nearest mapped
