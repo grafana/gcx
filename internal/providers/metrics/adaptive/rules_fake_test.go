@@ -250,15 +250,9 @@ func (f *fakeRules) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	raw, _ := io.ReadAll(r.Body)
 	body := string(raw)
 	rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
-	// dropped is closed only after the request is recorded, so a client that
-	// sees the connection fail can already observe the request.
-	var dropped io.Closer
 	defer func() {
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		if dropped != nil {
-			defer dropped.Close()
-		}
 		f.reqs = append(f.reqs, fakeReq{Via: via, Method: r.Method, Path: rest, Query: r.URL.Query(), Auth: r.Header.Get("Authorization"), Body: body, Status: rec.status})
 	}()
 	orig := w
@@ -271,7 +265,7 @@ func (f *fakeRules) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				f.t.Errorf("drop connection: %v", err)
 				return
 			}
-			dropped = conn
+			_ = conn.Close()
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
