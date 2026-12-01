@@ -647,3 +647,127 @@ has no source map upload service.`,
 	opts.setup(cmd.Flags())
 	return cmd
 }
+
+type sourcemapsDeleteOpts struct {
+	IO      cmdio.Options
+	Project projectRef
+	Release string
+	File    string
+	Force   bool
+}
+
+func (o *sourcemapsDeleteOpts) setup(flags *pflag.FlagSet) {
+	o.Project.setup(flags)
+	flags.StringVar(&o.Release, "release", "", "Release whose maps to delete, matched exactly (required)")
+	flags.StringVar(&o.File, "file", "", "Delete only this map of the release, its file name from sourcemaps list")
+	flags.BoolVar(&o.Force, "force", false, "Delete without asking")
+	_ = cobra.MarkFlagRequired(flags, "release")
+	bindText(&o.IO, flags, mutationText{})
+}
+
+func (o *sourcemapsDeleteOpts) Validate(cmd *cobra.Command) error {
+	if err := o.Project.validate(cmd); err != nil {
+		return err
+	}
+	if err := nonEmpty(cmd, "release", "file"); err != nil {
+		return err
+	}
+	o.Release, o.File = strings.TrimSpace(o.Release), strings.TrimSpace(o.File)
+	if strings.Contains(o.File, "/") {
+		return usage(cmd, fmt.Sprintf("--file %s: a file name, without a directory", printable(o.File)),
+			"See the release's file names: "+et("sourcemaps", "list", "--project", projectOf(cmd), "--release", printable(o.Release), "--limit", "0"))
+	}
+	return validIO(cmd, &o.IO)
+}
+
+func (o *sourcemapsDeleteOpts) what() string {
+	if o.File != "" {
+		return fmt.Sprintf("source map %s of release %s", o.File, o.Release)
+	}
+	return "every source map of release " + o.Release
+}
+
+func newSourcemapsDeleteCommand(loader *providers.ConfigLoader) *cobra.Command {
+	opts := &sourcemapsDeleteOpts{}
+	cmd := &cobra.Command{
+		Use:   "delete",
+		Short: "Delete the source maps of one release.",
+		Long: `Delete every source map uploaded to an Error Tracking project under one
+release, or with --file only one of them. --release is always required, so a
+whole project's maps cannot be deleted at once. The maps leave sourcemaps list
+at once, though ingest may keep using a cached map for about a minute. Other
+releases keep their maps, even identical files, and the release can be
+uploaded again afterwards. A delete that matches nothing
+succeeds with changed false and says so on stderr. It uses the context's
+Grafana sign-in or token, not the Cloud token upsert needs.
+
+gcx asks first; --force or GCX_AUTO_APPROVE skips the question, agent mode
+refuses without one of them, and declining exits 5. ` + noDryRun,
+		Example: `  # Delete a release's maps, after a prompt.
+  gcx error-tracking sourcemaps delete --project 314 --release v1.2.3
+
+  # Delete one map of the release.
+  gcx et sourcemaps delete --project 314 --release v1.2.3 --file main.3f2a1c.js.map --force
+
+  # As an agent: delete without a prompt and read how many went.
+  gcx error-tracking sourcemaps delete --project 314 --release v1.2.3 --force -o json --jq .deleted`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := opts.Validate(cmd); err != nil {
+				return err
+			}
+			force, err := deleteBypass(cmd, opts.Force)
+			if err != nil {
+				return err
+			}
+			ctx := cmd.Context()
+			c, id, err := connect(ctx, loader, &opts.Project, nil)
+			if err != nil {
+				return err
+			}
+			if !force {
+				if opts.Project.name == "" {
+					p, err := c.getProject(ctx, id)
+					if err != nil {
+						return err
+					}
+					c.knowProject(p.ID, p.Name)
+				}
+				if err := confirm(cmd, fmt.Sprintf("Delete %s in Error Tracking %s?", opts.what(), c.projectShown()),
+					"delete cancelled", "The prompt was declined; no source maps were deleted."); err != nil {
+					return err
+				}
+			}
+			q := url.Values{"release": {opts.Release}}
+			if opts.File != "" {
+				q.Set("file", opts.File)
+			}
+			var out struct {
+				Deleted int `json:"deleted"`
+			}
+			project := strconv.FormatInt(id, 10)
+			release := et("sourcemaps", "list", "--project", project, "--release", printable(opts.Release), "--limit", "0")
+			if err := c.do(ctx, http.MethodDelete, routePath("projects", id, "sourcemaps"), q, nil, &out); err != nil {
+				return badRequest(err, "See the release's maps: "+release)
+			}
+			m := sourceMapDeleteMutation{mutationBase: c.mutation("deleted", "SourceMap", 0, out.Deleted > 0),
+				Release: opts.Release, File: opts.File, Deleted: out.Deleted}
+			if out.Deleted == 0 {
+				m.text = fmt.Sprintf("Nothing to delete: %s has no %s", c.projectShown(), strings.TrimPrefix(opts.what(), "every "))
+				if opts.File != "" {
+					return emit(cmd, &opts.IO, m, hint{"No source map matched, so nothing was deleted; see the release's maps", release})
+				}
+				return emit(cmd, &opts.IO, m, hint{"No source map matched, so nothing was deleted; see the project's maps", et("sourcemaps", "list", "--project", project)})
+			}
+			noun := "source maps"
+			if out.Deleted == 1 {
+				noun = "source map"
+			}
+			m.text = fmt.Sprintf("Deleted %d %s of release %s from %s", out.Deleted, noun, opts.Release, c.projectShown())
+			return emit(cmd, &opts.IO, m)
+		},
+		Annotations: map[string]string{agent.AnnotationTokenCost: "small", agent.AnnotationLLMHint: "--project 314 --release <release> --force -o json"},
+	}
+	opts.setup(cmd.Flags())
+	return cmd
+}

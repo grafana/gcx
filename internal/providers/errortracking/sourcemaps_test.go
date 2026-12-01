@@ -950,3 +950,48 @@ func TestSourcemapsList(t *testing.T) {
 		{name: "a bad project", args: []string{"sourcemaps", "list", "--project", "0"}, exit: gcxerrors.ExitUsageError},
 	})
 }
+
+func TestSourcemapsDelete(t *testing.T) {
+	t.Setenv("GCX_AUTO_APPROVE", "")
+	os.Unsetenv("GCX_AUTO_APPROVE")
+
+	f := newFakeET(t)
+	const route = "DELETE projects/314/sourcemaps"
+	f.reply("GET projects/314", 200, `{"id":314,"name":"Checkout API","stats":{"dailyEvents":[]}}`)
+	f.reply(route, 200, `{"deleted":3}`)
+	del := func(args ...string) []string {
+		return append([]string{"sourcemaps", "delete", "--project", "314"}, args...)
+	}
+	mutation := func(changed bool, rest string) string {
+		return `{"type":"gcx.mutation","schema_version":"1","action":"deleted","changed":` + strconv.FormatBool(changed) +
+			`,"target":{"kind":"SourceMap","namespace":"stacks-123"},"project":{"id":314}` + rest + `}`
+	}
+	f.runCases(t, []cliCase{
+		{name: "a release with --force", args: del("--release", "web@1.2/3 +b&x=y", "--force", "-o", "json"),
+			calls: []string{route}, query: url.Values{"release": {"web@1.2/3 +b&x=y"}},
+			json: mutation(true, `,"release":"web@1.2/3 +b&x=y","deleted":3`)},
+		{name: "one file of a release", setup: func(f *fakeET) { f.reply(route, 200, `{"deleted":1}`) },
+			args:  del("--release", "v1", "--file", "main.3f2a1c.js.map", "--force"),
+			calls: []string{route}, query: url.Values{"release": {"v1"}, "file": {"main.3f2a1c.js.map"}},
+			has: []string{"Deleted 1 source map of release v1 from project 314"}},
+		{name: "nothing matched is a success that says so", setup: func(f *fakeET) { f.reply(route, 200, `{"deleted":0}`) },
+			args: del("--release", "v9", "--force", "-o", "json"), calls: []string{route},
+			json:   mutation(false, `,"release":"v9","deleted":0`),
+			stderr: "No source map matched, so nothing was deleted; see the project's maps: gcx error-tracking sourcemaps list --project 314\n"},
+		{name: "a declined prompt deletes nothing", stdin: "n\n", args: del("--release", "v1", "--file", "main.js.map", "-o", "json"),
+			calls: []string{"GET projects/314"}, exit: gcxerrors.ExitCancelled,
+			stderr: "Delete source map main.js.map of release v1 in Error Tracking project Checkout API (ID 314)?"},
+		{name: "agent mode refuses without --force", setup: asAgent, args: del("--release", "v1", "-o", "json"),
+			exit: gcxerrors.ExitUsageError, err: "destructive operation in agent mode: use --force to proceed"},
+		{name: "a --file with a directory", args: del("--release", "v1", "--file", "assets/main.js.map", "--force"),
+			exit: gcxerrors.ExitUsageError, err: "--file assets/main.js.map: a file name, without a directory"},
+		{name: "an empty --release is refused before any call", args: del("--release", " ", "--force"),
+			exit: gcxerrors.ExitUsageError, err: "--release must not be empty"},
+		{name: "an empty --file does not widen to the release", args: del("--release", "v1", "--file", " ", "--force"),
+			exit: gcxerrors.ExitUsageError, err: "--file must not be empty"},
+		{name: "a 400 shows the server's message", setup: func(f *fakeET) {
+			f.reply(route, http.StatusBadRequest, `{"error":{"code":"invalid_request","message":"release must not be empty"}}`)
+		}, args: del("--release", "v1", "--force"), calls: []string{route},
+			exit: gcxerrors.ExitGeneralError, err: "release must not be empty (HTTP 400)"},
+	})
+}

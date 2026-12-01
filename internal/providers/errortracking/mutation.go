@@ -64,6 +64,14 @@ type sourceMapMutation struct {
 	SkippedLinks []string      `json:"skippedLinks,omitempty"`
 }
 
+type sourceMapDeleteMutation struct {
+	mutationBase `json:",inline"`
+
+	Release string `json:"release"`
+	File    string `json:"file,omitempty"`
+	Deleted int    `json:"deleted"`
+}
+
 type noted interface {
 	line() string
 }
