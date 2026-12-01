@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -183,10 +184,19 @@ func (o *upsertOpts) add(cmd *cobra.Command, p string, info fs.FileInfo) error {
 	return nil
 }
 
+// notNull records whether a JSON value is present and not null without keeping
+// a copy of it, since a source map's mappings are most of the file.
+type notNull bool
+
+func (n *notNull) UnmarshalJSON(b []byte) error {
+	*n = string(b) != "null"
+	return nil
+}
+
 func mapProblem(data []byte) string {
 	var m struct {
 		Version  json.RawMessage `json:"version"`
-		Mappings json.RawMessage `json:"mappings"`
+		Mappings notNull         `json:"mappings"`
 	}
 	if err := json.Unmarshal(data, &m); err != nil {
 		if _, ok := errors.AsType[*json.SyntaxError](err); ok {
@@ -197,7 +207,7 @@ func mapProblem(data []byte) string {
 	switch {
 	case len(m.Version) == 0 || string(m.Version) == "null":
 		return `no "version"`
-	case len(m.Mappings) == 0 || string(m.Mappings) == "null":
+	case !bool(m.Mappings):
 		return `no "mappings"`
 	}
 	return ""
@@ -300,14 +310,14 @@ apply-sourcemap. ` + noDryRun,
 				if len(m.Skipped) == 1 {
 					files = "file that is not a source map"
 				}
-				cmdio.Warning(cmd.ErrOrStderr(), "skipped %d %s: %s", len(m.Skipped), files, printable(joinShort(m.Skipped)))
+				cmdio.EmitWarn(cmd.ErrOrStderr(), fmt.Sprintf("skipped %d %s: %s", len(m.Skipped), files, printable(joinShort(m.Skipped))))
 			}
 			if len(m.SkippedLinks) > 0 {
 				links := "links"
 				if len(m.SkippedLinks) == 1 {
 					links = "link"
 				}
-				cmdio.Warning(cmd.ErrOrStderr(), "skipped %d %s, since links are not followed: %s", len(m.SkippedLinks), links, printable(joinShort(m.SkippedLinks)))
+				cmdio.EmitWarn(cmd.ErrOrStderr(), fmt.Sprintf("skipped %d %s, since links are not followed: %s", len(m.SkippedLinks), links, printable(joinShort(m.SkippedLinks))))
 			}
 			return nil
 		},
@@ -321,7 +331,7 @@ func uploadTable() cmdio.Table[uploadedMap] {
 	return cmdio.Table[uploadedMap]{Columns: []cmdio.Column[uploadedMap]{
 		{Header: "FILE", Content: func(m uploadedMap) string { return m.File }},
 		{Header: "BUNDLE", Content: func(m uploadedMap) string { return m.Bundle }},
-		{Header: "SIZE", Content: func(m uploadedMap) string { return humanize.Bytes(uint64(max(m.Size, 0))) }},
+		{Header: "SIZE", Content: func(m uploadedMap) string { return humanize.IBytes(uint64(max(m.Size, 0))) }},
 	}}
 }
 
@@ -393,7 +403,7 @@ func uploadURL(raw string) (string, string, error) {
 	if base == "" {
 		return "", "", &gcxerrors.DetailedError{
 			Summary: gcxerrors.SummaryEndpointNotAvailable,
-			Details: "Error Tracking isn't enabled for this stack, so source maps cannot be uploaded.\nAsk your Grafana Labs account team to enable it.",
+			Details: "This Grafana deployment has no source map upload service set up, so source maps cannot be uploaded.\nAsk your Grafana administrator or Grafana Labs account team to set it up.",
 		}
 	}
 	u, err := url.Parse(base)
@@ -405,7 +415,7 @@ func uploadURL(raw string) (string, string, error) {
 }
 
 func sameSite(uploadHost, grafana string, cloudStack bool) error {
-	upload, server := strings.ToLower(hostOf("https://"+uploadHost)), strings.ToLower(hostOf(grafana))
+	upload, server := hostOf("https://"+uploadHost), hostOf(grafana)
 	if isLoopback(upload) && isLoopback(server) {
 		return nil
 	}
@@ -483,6 +493,8 @@ func upload(ctx context.Context, base string, stackID int64, token string, opts 
 	req.Header.Set("Content-Type", contentType)
 	req.Header.Set("Authorization", fmt.Sprintf("Bearer %d:%s", stackID, token))
 
+	// No payload-logging middleware on purpose: --insecure-log-http-payload
+	// would dump the Cloud token in Authorization and the uploaded maps.
 	resp, err := httputils.NewClient(httputils.ClientOpts{
 		Timeout:       5 * time.Minute,
 		DisableRetry:  true,
@@ -528,8 +540,6 @@ type sourceMap struct {
 	UploadedAt string `json:"uploadedAt"`
 }
 
-const sourceMapsCap = 1000
-
 type sourcemapsListOpts struct {
 	IO      cmdio.Options
 	Project projectRef
@@ -539,8 +549,8 @@ type sourcemapsListOpts struct {
 
 func (o *sourcemapsListOpts) setup(flags *pflag.FlagSet) {
 	o.Project.setup(flags)
-	flags.StringVar(&o.Release, "release", "", "Only the maps of this release, matched exactly; the filter runs on the client over the newest 1,000 source maps the API returns")
-	flags.IntVar(&o.Limit, "limit", 50, "Maximum number of source maps to show. 0 shows every map the API returns, at most 1,000")
+	flags.StringVar(&o.Release, "release", "", "Only the maps of this release, matched exactly")
+	flags.IntVar(&o.Limit, "limit", 50, "Maximum number of source maps to show. 0 shows every map")
 	bindListTable(&o.IO, flags, cmdio.Table[sourceMap]{Columns: []cmdio.Column[sourceMap]{
 		{Header: "RELEASE", Content: func(m sourceMap) string { return m.Release }},
 		{Header: "FILE", Content: func(m sourceMap) string { return m.File }},
@@ -557,7 +567,7 @@ func (o *sourcemapsListOpts) Validate(cmd *cobra.Command) error {
 	}
 	o.Release = strings.TrimSpace(o.Release)
 	if o.Limit < 0 {
-		return usage(cmd, fmt.Sprintf("invalid --limit %d: must be >= 0 (0 shows every map the API returns, at most 1,000)", o.Limit))
+		return usage(cmd, fmt.Sprintf("invalid --limit %d: must be >= 0 (0 shows every map)", o.Limit))
 	}
 	return validIO(cmd, &o.IO)
 }
@@ -571,10 +581,10 @@ func newSourcemapsListCommand(loader *providers.ConfigLoader) *cobra.Command {
 the release each belongs to, its file name and when it arrived. --release
 keeps the maps of one release.
 
-The API returns at most 1,000, and none when the stack's upload service is not
-set up. --limit 0 shows every map the API returns. A list cut off at --limit
-says so in list_meta and on stderr; a list cut only at the API's 1,000 says so
-in list_meta.cap and on stderr.`,
+The command follows the API's pages until it has --limit maps; --limit 0
+shows every map. A list cut off at --limit says so in list_meta and on stderr
+with a command that shows more. An empty list can also mean the deployment
+has no source map upload service.`,
 		Example: `  # The latest uploads.
   gcx error-tracking sourcemaps list --project 314
 
@@ -593,53 +603,41 @@ in list_meta.cap and on stderr.`,
 			if err != nil {
 				return err
 			}
-			var out struct {
-				SourceMaps []sourceMap `json:"sourcemaps"`
+			query := url.Values{}
+			if opts.Release != "" {
+				query.Set("release", opts.Release)
 			}
-			if err := c.do(ctx, http.MethodGet, routePath("projects", id, "sourcemaps"), nil, nil, &out); err != nil {
+			// The source map list takes release, search and cursor but no page
+			// size, so the computed size goes unused; collectPages still stops
+			// once it has --limit maps.
+			items, hasMore, err := collectPages(ctx, opts.Limit, func(ctx context.Context, cursor string, _ int) ([]sourceMap, string, error) {
+				q := maps.Clone(query)
+				if cursor != "" {
+					q.Set("cursor", cursor)
+				}
+				var page struct {
+					SourceMaps []sourceMap `json:"sourcemaps"`
+					NextCursor string      `json:"nextCursor"`
+				}
+				err := c.do(ctx, http.MethodGet, routePath("projects", id, "sourcemaps"), q, nil, &page)
+				return page.SourceMaps, page.NextCursor, err
+			})
+			if err != nil {
 				return err
 			}
-			maps := out.SourceMaps
-			if opts.Release != "" {
-				maps = make([]sourceMap, 0, len(out.SourceMaps))
-				for _, m := range out.SourceMaps {
-					if m.Release == opts.Release {
-						maps = append(maps, m)
-					}
-				}
-			}
-			items, meta := cmdio.TruncateCompleteList(maps, opts.Limit)
-			capped := len(out.SourceMaps) >= sourceMapsCap
-			cut := meta != nil
-			if capped && !cut {
-				meta = cmdio.PagedListMeta(len(items), opts.Limit, true, sourceMapsCap)
-				meta.Cap = sourceMapsCap
-			}
-			if capped && !cut {
-				if _, err := writeList(cmd, c, &opts.IO, items, meta); err != nil {
-					return err
-				}
-			} else if err := encodeList(cmd, c, &opts.IO, items, meta); err != nil {
+			if err := encodeList(cmd, c, &opts.IO, items, cmdio.PagedListMeta(len(items), opts.Limit, hasMore, 0)); err != nil {
 				return err
 			}
 			if opts.IO.JSONDiscovery {
 				return nil
 			}
 			w := cmd.ErrOrStderr()
-			among := ""
-			if capped && !cut {
-				among = " among the newest 1,000 the API returns"
-				if len(items) > 0 {
-					say(w, fmt.Sprintf("The API returns only the newest 1,000 source maps of %s; older ones are not listed", c.projectShown()), "")
-					return nil
-				}
-			}
 			if len(items) > 0 {
 				return nil
 			}
 			if opts.Release != "" {
 				release := printable(opts.Release)
-				say(w, fmt.Sprintf("No source maps for release %s%s in %s; upload them", release, among, c.projectShown()),
+				say(w, fmt.Sprintf("No source maps for release %s in %s; upload them", release, c.projectShown()),
 					et("sourcemaps", "upsert", "--project", strconv.FormatInt(id, 10), "--release", release, "-f", dirSlot))
 				return nil
 			}
@@ -648,6 +646,130 @@ in list_meta.cap and on stderr.`,
 			return nil
 		},
 		Annotations: map[string]string{agent.AnnotationTokenCost: "medium", agent.AnnotationLLMHint: "--project 314 --release v1.2.3 --json release,file"},
+	}
+	opts.setup(cmd.Flags())
+	return cmd
+}
+
+type sourcemapsDeleteOpts struct {
+	IO      cmdio.Options
+	Project projectRef
+	Release string
+	File    string
+	Force   bool
+}
+
+func (o *sourcemapsDeleteOpts) setup(flags *pflag.FlagSet) {
+	o.Project.setup(flags)
+	flags.StringVar(&o.Release, "release", "", "Release whose maps to delete, matched exactly (required)")
+	flags.StringVar(&o.File, "file", "", "Delete only this map of the release, its file name from sourcemaps list")
+	flags.BoolVar(&o.Force, "force", false, "Delete without asking")
+	_ = cobra.MarkFlagRequired(flags, "release")
+	bindText(&o.IO, flags, mutationText{})
+}
+
+func (o *sourcemapsDeleteOpts) Validate(cmd *cobra.Command) error {
+	if err := o.Project.validate(cmd); err != nil {
+		return err
+	}
+	if err := nonEmpty(cmd, "release", "file"); err != nil {
+		return err
+	}
+	o.Release, o.File = strings.TrimSpace(o.Release), strings.TrimSpace(o.File)
+	if strings.Contains(o.File, "/") {
+		return usage(cmd, fmt.Sprintf("--file %s: a file name, without a directory", printable(o.File)),
+			"See the release's file names: "+et("sourcemaps", "list", "--project", projectOf(cmd), "--release", printable(o.Release), "--limit", "0"))
+	}
+	return validIO(cmd, &o.IO)
+}
+
+func (o *sourcemapsDeleteOpts) what() string {
+	if o.File != "" {
+		return fmt.Sprintf("source map %s of release %s", o.File, o.Release)
+	}
+	return "every source map of release " + o.Release
+}
+
+func newSourcemapsDeleteCommand(loader *providers.ConfigLoader) *cobra.Command {
+	opts := &sourcemapsDeleteOpts{}
+	cmd := &cobra.Command{
+		Use:   "delete",
+		Short: "Delete the source maps of one release.",
+		Long: `Delete every source map uploaded to an Error Tracking project under one
+release, or with --file only one of them. --release is always required, so a
+whole project's maps cannot be deleted at once. The maps leave sourcemaps list
+at once, though ingest may keep using a cached map for about a minute. Other
+releases keep their maps, even identical files, and the release can be
+uploaded again afterwards. A delete that matches nothing
+succeeds with changed false and says so on stderr. It uses the context's
+Grafana sign-in or token, not the Cloud token upsert needs.
+
+gcx asks first; --force or GCX_AUTO_APPROVE skips the question, agent mode
+refuses without one of them, and declining exits 5. ` + noDryRun,
+		Example: `  # Delete a release's maps, after a prompt.
+  gcx error-tracking sourcemaps delete --project 314 --release v1.2.3
+
+  # Delete one map of the release.
+  gcx et sourcemaps delete --project 314 --release v1.2.3 --file main.3f2a1c.js.map --force
+
+  # As an agent: delete without a prompt and read how many went.
+  gcx error-tracking sourcemaps delete --project 314 --release v1.2.3 --force -o json --jq .deleted`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := opts.Validate(cmd); err != nil {
+				return err
+			}
+			force, err := deleteBypass(cmd, opts.Force)
+			if err != nil {
+				return err
+			}
+			ctx := cmd.Context()
+			c, id, err := connect(ctx, loader, &opts.Project, nil)
+			if err != nil {
+				return err
+			}
+			if !force {
+				if opts.Project.name == "" {
+					p, err := c.getProject(ctx, id)
+					if err != nil {
+						return err
+					}
+					c.knowProject(p.ID, p.Name)
+				}
+				if err := confirm(cmd, fmt.Sprintf("Delete %s in Error Tracking %s?", opts.what(), c.projectShown()),
+					"delete cancelled", "The prompt was declined; no source maps were deleted."); err != nil {
+					return err
+				}
+			}
+			q := url.Values{"release": {opts.Release}}
+			if opts.File != "" {
+				q.Set("file", opts.File)
+			}
+			var out struct {
+				Deleted int `json:"deleted"`
+			}
+			project := strconv.FormatInt(id, 10)
+			release := et("sourcemaps", "list", "--project", project, "--release", printable(opts.Release), "--limit", "0")
+			if err := c.do(ctx, http.MethodDelete, routePath("projects", id, "sourcemaps"), q, nil, &out); err != nil {
+				return badRequest(err, "See the release's maps: "+release)
+			}
+			m := sourceMapDeleteMutation{mutationBase: c.mutation("deleted", "SourceMap", 0, out.Deleted > 0),
+				Release: opts.Release, File: opts.File, Deleted: out.Deleted}
+			if out.Deleted == 0 {
+				m.text = fmt.Sprintf("Nothing to delete: %s has no %s", c.projectShown(), strings.TrimPrefix(opts.what(), "every "))
+				if opts.File != "" {
+					return emit(cmd, &opts.IO, m, hint{"No source map matched, so nothing was deleted; see the release's maps", release})
+				}
+				return emit(cmd, &opts.IO, m, hint{"No source map matched, so nothing was deleted; see the project's maps", et("sourcemaps", "list", "--project", project)})
+			}
+			noun := "source maps"
+			if out.Deleted == 1 {
+				noun = "source map"
+			}
+			m.text = fmt.Sprintf("Deleted %d %s of release %s from %s", out.Deleted, noun, opts.Release, c.projectShown())
+			return emit(cmd, &opts.IO, m)
+		},
+		Annotations: map[string]string{agent.AnnotationTokenCost: "small", agent.AnnotationLLMHint: "--project 314 --release <release> --force -o json"},
 	}
 	opts.setup(cmd.Flags())
 	return cmd

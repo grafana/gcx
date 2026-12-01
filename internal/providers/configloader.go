@@ -345,6 +345,8 @@ func (l *ConfigLoader) loadCloudBase(ctx context.Context) (cloudBase, error) {
 	}, nil
 }
 
+// StackLookupError reports that the Grafana Cloud stack with the given slug
+// could not be looked up; Err is the underlying cause.
 type StackLookupError struct {
 	Slug string
 	Err  error
@@ -475,6 +477,28 @@ func (l *ConfigLoader) LoadProviderConfig(ctx context.Context, providerName stri
 
 	providerCfg := curCtx.Providers[providerName]
 	return providerCfg, namespace, nil
+}
+
+// LoadFileProviderConfig loads the provider-specific config map as saved in the
+// config file, without GRAFANA_PROVIDER_<NAME>_<KEY> env var overrides. Like
+// SaveProviderConfig, it falls back to the "default" context when none is
+// current. It returns an empty map when no config file or context holds one.
+// Use it to read back what SaveProviderConfig wrote; use LoadProviderConfig
+// for the effective values.
+func (l *ConfigLoader) LoadFileProviderConfig(ctx context.Context, providerName string) (map[string]string, error) {
+	loaded, err := config.LoadLayered(ctx, l.resolvedConfigFile(ctx), contextSelectionOverride(l.resolvedContextName(ctx)))
+	if err != nil {
+		return nil, err
+	}
+	ctxName := loaded.CurrentContext
+	if ctxName == "" && loaded.HasContext(config.DefaultContextName) {
+		ctxName = config.DefaultContextName
+	}
+	curCtx := loaded.Contexts[ctxName]
+	if curCtx == nil || curCtx.Providers[providerName] == nil {
+		return map[string]string{}, nil
+	}
+	return curCtx.Providers[providerName], nil
 }
 
 // LoadDirectProviderSnapshot loads one provider's direct-API destination and

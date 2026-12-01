@@ -334,7 +334,7 @@ func (o *errorsListOpts) filters(cmd *cobra.Command) error {
 		if uid = strings.TrimSpace(uid); uid == "" {
 			return usage(cmd, "--assignee must not be empty")
 		}
-		o.filter.Add("assigneeUser", strings.TrimSpace(uid))
+		o.filter.Add("assigneeUser", uid)
 	}
 	if len(o.Assignees) > 0 {
 		kinds++
@@ -400,7 +400,7 @@ func (c *client) findRelease(ctx context.Context, project int64, name string) (*
 	return &out.Releases[i], nil
 }
 
-const countsLag = "Counts can lag a minute or two behind new events; raw-events list shows arrivals at once"
+const countsLag = "Counts can lag a minute or two behind new events"
 
 func noFirstEvent(c *client, project int64, name string) error {
 	return &gcxerrors.DetailedError{
