@@ -24,3 +24,4 @@ synth-investigate-check
 synth-manage-checks
 map-source-code
 grafana-pages
+error-tracking
