@@ -82,6 +82,7 @@ canonical portable skill bundle.
 | `investigate-alert` | Investigate why a Grafana alert is firing and what it impacts |
 | `oncall-triage` | Triage active Grafana OnCall alert groups: list, inspect, acknowledge, silence, resolve |
 | `debug-with-grafana` | Investigate with metrics, logs, and traces; use baseline candidates and trace diff to localize request regressions |
+| `error-tracking` | (Experimental) Move an app from Sentry to Grafana Error Tracking, then browse, investigate, fix, and triage its errors |
 | `diagnose-entity-graph` | Diagnose Knowledge Graph problems: missing entities, missing edges, broken trace context propagation, service-name collisions |
 | `map-source-code` | Scan local repositories and link services to the repositories that build and deploy them and to the buckets, queues, topics, tables and databases they use, using the Knowledge Graph `sourcecode` schema |
 | `slo-check-status` | Check SLO health and summarize current status |
