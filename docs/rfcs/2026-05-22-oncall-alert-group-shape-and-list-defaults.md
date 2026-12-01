@@ -5,6 +5,7 @@
 **Supersedes**: none
 
 > **Implementation note:** the state filter ships as `--state` on `alert-groups list` and the bulk verbs; examples below that use `--status` predate that name.
+> **Implementation note:** the confirmation-skip flag ships as the repository-wide `--force`, not `--yes`.
 
 ## Context
 

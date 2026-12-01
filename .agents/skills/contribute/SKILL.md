@@ -30,7 +30,7 @@ Follow AGENTS.md privacy rules. File or change a shared issue within publication
 
 ## 3. Load only the planning that is needed
 
-Follow CONTRIBUTING for the RFC requirement on new features and the product-team exception. Use [create-rfc](../create-rfc/SKILL.md) for the required design, [review-rfc](../review-rfc/SKILL.md) for design review, and [update-rfc](../update-rfc/SKILL.md) when explicitly asked to reconcile existing implementation evidence. Reuse the issue's accepted behavior and scope.
+Follow CONTRIBUTING for the RFC requirement on new features and the product-team exception. Use [create-rfc](../create-rfc/SKILL.md) for the required design, [review-rfc](../review-rfc/SKILL.md) for design review, and [update-rfc](../update-rfc/SKILL.md) when explicitly asked to check an RFC against its implementation and route any design divergence. Reuse the issue's accepted behavior and scope.
 
 Developers choose their own implementation and planning approach. Reuse the accepted issue and any RFC for scope and acceptance criteria. An RFC can describe the overarching design and PR sequence; straightforward slices can be tracked on the issue.
 

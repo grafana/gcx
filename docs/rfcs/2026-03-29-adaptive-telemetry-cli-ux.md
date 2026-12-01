@@ -1,10 +1,9 @@
 # Adaptive Telemetry Provider: CLI UX and Resource Adapter Design
 
 **Created**: 2026-03-27
-**Status**: superseded
-**Superseded by**: [Cross-signal command consistency](2026-04-03-cross-signal-command-consistency.md)
+**Status**: accepted
 
-> **Superseded by PR #324**: Adaptive commands are now nested under their signal providers (e.g., `gcx metrics adaptive`) rather than a top-level `gcx adaptive` command.
+> **Implementation note:** PR [#324](https://github.com/grafana/gcx/pull/324) (`67a8d527`) nested the adaptive commands under their signal commands (`gcx metrics adaptive`, `gcx logs adaptive`, `gcx traces adaptive`) instead of a top-level `gcx adaptive`. This record is a candidate for deletion.
 
 **Bead**: grafanactl-experiments-e6h.1
 **Supersedes**: none

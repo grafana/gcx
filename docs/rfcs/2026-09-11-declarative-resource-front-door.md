@@ -2,7 +2,7 @@
 
 **Created**: 2026-07-07
 **Status**: accepted
-**Supersedes**: none
+**Supersedes**: [Table-driven TypedCRUD](2026-03-25-table-driven-typedcrud.md)
 
 ## Context
 

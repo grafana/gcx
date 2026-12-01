@@ -5,6 +5,7 @@
 **Origin**: PR #747 (`gcx assistant mcp-servers` CRUD, command-only)
 
 > **Implementation note:** the bounded-list hint reads "showing first N" rather than "N of TOTAL". The provider later also registered the Watcher resource ([Assistant Watchers](2026-10-07-assistant-watchers.md)).
+> **Implementation note:** the `dashboard` subcommand was removed in PR [#1230](https://github.com/grafana/gcx/pull/1230) (`4444e3fe`).
 
 ## Context
 

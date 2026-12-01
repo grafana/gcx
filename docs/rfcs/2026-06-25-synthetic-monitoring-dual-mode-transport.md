@@ -4,7 +4,7 @@
 **Status**: accepted
 **Supersedes**: none
 
-> **Note:** [grafana/gcx#1682](https://github.com/grafana/gcx/pull/1682) proposes removing the direct SM API fallback. Until it lands, the dual-mode transport below is the shipped behavior; when it lands, record the replacement design and update this status.
+> **Implementation note:** [grafana/gcx#1682](https://github.com/grafana/gcx/issues/1682) proposes removing the direct SM API fallback. Until it lands, the dual-mode transport below is the shipped behavior; when it lands, record the replacement design and update this status.
 
 ## Context
 

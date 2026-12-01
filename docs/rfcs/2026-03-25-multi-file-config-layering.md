@@ -4,8 +4,9 @@
 **Status**: accepted
 **Bead**: none
 **Supersedes**: none
+**Amended by**: [Versioned split config and secret trust](2026-07-23-versioned-split-config-and-secret-trust.md)
 
-> **Amended by:** [Versioned split config and secret trust](2026-07-23-versioned-split-config-and-secret-trust.md) retains system/user/local discovery and explicit write targeting, but replaces field-level merge for credential-bearing entries with atomic `stacks` and `cloud` entries and adds a semantic preflight for layered legacy migration.
+> **Implementation note:** the split-config RFC retains system/user/local discovery and explicit write targeting, but replaces field-level merge for credential-bearing entries with atomic `stacks` and `cloud` entries and adds a semantic preflight for layered legacy migration.
 
 ## Context
 

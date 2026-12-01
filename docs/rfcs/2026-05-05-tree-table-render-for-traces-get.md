@@ -1,10 +1,10 @@
 # Tree-Table Rendering for `traces get`
 
 **Created**: 2026-04-30
-**Status**: open
+**Status**: accepted
 **Supersedes**: none
 
-> **Implementation note:** table and wide rendering shipped; the explicit "graph output is not supported for individual traces" error is not implemented (graph falls through to a generic error).
+> **Implementation note:** the explicit "graph output is not supported for individual traces" message is not implemented; `-o graph` falls through to the generic invalid-type error.
 
 <!-- Spike: branch feat/traces-get-table -->
 

@@ -4,8 +4,9 @@
 **Accepted**: 2026-04-17
 **Status**: accepted
 **Supersedes**: none
+**Amended by**: [Versioned split config and secret trust](2026-07-23-versioned-split-config-and-secret-trust.md)
 
-> **Amended by:** [Versioned split config and secret trust](2026-07-23-versioned-split-config-and-secret-trust.md) replaces the config-storage details in this RFC: login writes named stack/Cloud entries and preserves the distinction and metadata between CAP and OAuth Cloud credentials. Login orchestration remains accepted.
+> **Implementation note:** the split-config RFC replaces the config-storage details in this RFC: login writes named stack/Cloud entries and preserves the distinction and metadata between CAP and OAuth Cloud credentials. Login orchestration remains accepted.
 
 ## Context
 

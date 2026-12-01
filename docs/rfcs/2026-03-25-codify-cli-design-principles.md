@@ -5,7 +5,7 @@
 **Bead**: gcx-experiments-uxu
 **Supersedes**: none
 
-> **Implementation note:** `CONSTITUTION.md` no longer exists. Its rules were dissolved into [ARCHITECTURE.md](../../ARCHITECTURE.md), [DESIGN.md](../../DESIGN.md), and [docs/design/](../design/); this record's document taxonomy is not implemented.
+> **Implementation note:** `CONSTITUTION.md` was dissolved into [ARCHITECTURE.md](../../ARCHITECTURE.md), [DESIGN.md](../../DESIGN.md), and [docs/design/](../design/) during the documentation overhaul, so this record's document taxonomy is not implemented. Whether to delete this RFC or mark it superseded awaits a maintainer decision.
 
 ## Context
 

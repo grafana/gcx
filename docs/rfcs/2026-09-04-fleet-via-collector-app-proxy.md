@@ -3,6 +3,7 @@
 **Created**: 2026-08-31
 **Status**: accepted
 **Supersedes**: none
+**Amends**: [CloudConfig and GCOM stack discovery](2026-03-25-cloud-config-and-gcom.md)
 
 ## Context
 

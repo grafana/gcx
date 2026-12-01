@@ -2,7 +2,9 @@
 
 **Created**: 2026-04-02
 **Status**: accepted
-**Issue**: https://github.com/grafana/gcx/issues/89
+**Issue**: [grafana/gcx#89](https://github.com/grafana/gcx/issues/89)
+
+> **Implementation note:** `get` and `update` take a positional `<slug-id|name>` instead of a `--name` flag.
 
 ## Context
 

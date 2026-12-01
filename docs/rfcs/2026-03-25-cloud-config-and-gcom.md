@@ -4,8 +4,9 @@
 **Status**: accepted
 **Bead**: none
 **Supersedes**: none
+**Amended by**: [Versioned split config and secret trust](2026-07-23-versioned-split-config-and-secret-trust.md), [Fleet via collector app proxy](2026-09-04-fleet-via-collector-app-proxy.md)
 
-> **Amended by:** [Versioned split config and secret trust](2026-07-23-versioned-split-config-and-secret-trust.md) moves Grafana connection/provider data to named `stacks`, moves GCOM auth to named `cloud` entries, and makes contexts thin bindings. [Fleet via collector app proxy](2026-09-04-fleet-via-collector-app-proxy.md) replaces the Fleet `LoadCloudConfig` proof of concept. The GCOM discovery and shared `LoadCloudConfig` decisions below stand.
+> **Implementation note:** the split-config RFC moves Grafana connection/provider data to named `stacks`, moves GCOM auth to named `cloud` entries, and makes contexts thin bindings. The Fleet RFC replaces the Fleet `LoadCloudConfig` proof of concept. The GCOM discovery and shared `LoadCloudConfig` decisions below stand.
 
 ## Context
 

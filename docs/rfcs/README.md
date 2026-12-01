@@ -8,7 +8,7 @@ Follow the [contribution workflow](../../CONTRIBUTING.md#contributing-code) to d
 
 ### Files and headings
 
-Name each RFC `YYYY-MM-DD-<slug>.md`, using the date the RFC was first proposed and a short, specific slug (for example `2026-09-04-fleet-via-collector-app-proxy.md`). Title it `# <Title>`, without a number. Refer to other RFCs by linked title, not by number. Do not maintain a separate RFC list or copy status into other documents.
+Name each RFC `YYYY-MM-DD-<slug>.md`, using the date the RFC was first committed and a short, specific slug (for example `2026-09-04-fleet-via-collector-app-proxy.md`). Title it `# <Title>`, without a number. Refer to other RFCs by linked title, not by number. Do not maintain a separate RFC list or copy status into other documents.
 
 ### Status
 
