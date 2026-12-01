@@ -1,6 +1,6 @@
-# RFC 001: Unify alerting configuration and resource workflows
+# Unify alerting configuration and resource workflows
 
-**Status**: proposed
+**Status**: open
 
 ## Summary
 
@@ -250,9 +250,9 @@ provenance, and Grafana 12.x runtime remain unit/recording-test coverage.
 
 ## Prior art
 
-**Dashboards provider.** The [dashboards provider](017-dashboards-provider-design.md) uses the same native resource model and dynamic client machinery for dedicated commands and `gcx resources`, so users can mix imperative and declarative workflows without meeting different identities or manifest formats. This RFC applies that model to alerting and proposes a shared binding for both command surfaces.
+**Dashboards provider.** The [dashboards provider](2026-04-30-dashboards-provider-design.md) uses the same native resource model and dynamic client machinery for dedicated commands and `gcx resources`, so users can mix imperative and declarative workflows without meeting different identities or manifest formats. This RFC applies that model to alerting and proposes a shared binding for both command surfaces.
 
-**Declarative provider framework.** REST-only resources already use `adapter.Resource[T]`, `TypedCRUD` and `providers.BindGrafanaResource`, as described in the [extension guide](../architecture/extensions.md) and the [declarative provider architecture](026-declarative-resource-front-door.md). Suitable alerting resources keep that path instead of gaining a new one.
+**Declarative provider framework.** REST-only resources already use `adapter.Resource[T]`, `TypedCRUD` and `providers.BindGrafanaResource`, as described in the [extension guide](../architecture/extensions.md) and the [declarative provider architecture](2026-09-11-declarative-resource-front-door.md). Suitable alerting resources keep that path instead of gaining a new one.
 
 ## Unresolved questions
 

@@ -13,7 +13,7 @@ This is a public repository. Use public evidence or independently developed mate
 
 Read the supplied material, relevant repository guidance, and existing RFC conventions. Identify the problem, audience, constraints, settled decisions, and consequential gaps. An existing draft is the starting artifact: preserve its accepted decisions and focus on contradictions or missing reasoning.
 
-In this repository, use `docs/rfcs/NNN-title.md` and record status near the title. Select the next available number starting at `001`. Outside a repository, use a suitable user-visible working directory. Keep subsequent revisions in the same file. If the destination is shared, prepare a private copy until publication is authorized.
+In this repository, use `docs/rfcs/YYYY-MM-DD-<slug>.md` with today's date and a short, specific slug, title it `# <Title>` without a number, and set `**Status**: open` near the title. Outside a repository, use a suitable user-visible working directory. Keep subsequent revisions in the same file. If the destination is shared, prepare a private copy until publication is authorized.
 
 Create an initial RFC with established facts and clearly marked open questions. Use it as the single design document rather than creating separate glossaries, context documents or research reports. Place terminology near the end, followed by a references section when needed. Required private execution notes may hold resumption state, but must not become an alternative design source. Keep incidental experiment artifacts out of the RFC's narrative.
 

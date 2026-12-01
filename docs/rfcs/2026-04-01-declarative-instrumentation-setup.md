@@ -1,7 +1,8 @@
-# RFC 015: Declarative Instrumentation Setup under `gcx setup`
+# Declarative Instrumentation Setup under `gcx setup`
 
 **Created**: 2026-03-30
-**Status**: superseded by [RFC 019](019-cli-redesign.md)
+**Status**: superseded
+**Superseded by**: [Instrumentation CLI redesign](2026-05-08-instrumentation-cli-redesign.md)
 **Bead**: gcx-4r1g
 **Supersedes**: none
 

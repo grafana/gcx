@@ -1,9 +1,11 @@
-# RFC 007: Codify CLI Design Principles in CONSTITUTION.md and Design Guide
+# Codify CLI Design Principles in CONSTITUTION.md and Design Guide
 
 **Created**: 2026-03-25
-**Status**: accepted
+**Status**: open
 **Bead**: gcx-experiments-uxu
 **Supersedes**: none
+
+> **Implementation note:** `CONSTITUTION.md` no longer exists. Its rules were dissolved into [ARCHITECTURE.md](../../ARCHITECTURE.md), [DESIGN.md](../../DESIGN.md), and [docs/design/](../design/); this record's document taxonomy is not implemented.
 
 ## Context
 

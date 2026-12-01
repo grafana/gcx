@@ -1,8 +1,10 @@
-# RFC 022: Assistant Provider + MCP Servers as Resources
+# Assistant Provider + MCP Servers as Resources
 
 **Created**: 2026-07-07
-**Status**: proposed
+**Status**: accepted
 **Origin**: PR #747 (`gcx assistant mcp-servers` CRUD, command-only)
+
+> **Implementation note:** the bounded-list hint reads "showing first N" rather than "N of TOTAL". The provider later also registered the Watcher resource ([Assistant Watchers](2026-10-07-assistant-watchers.md)).
 
 ## Context
 

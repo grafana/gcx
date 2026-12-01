@@ -1,4 +1,4 @@
-# RFC 024: Fleet Management through the collector app plugin proxy
+# Fleet Management through the collector app plugin proxy
 
 **Created**: 2026-08-31
 **Status**: accepted

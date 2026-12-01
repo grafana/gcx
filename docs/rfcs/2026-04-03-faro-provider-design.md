@@ -1,7 +1,7 @@
-# RFC 016: Faro Provider Design
+# Faro Provider Design
 
 **Created**: 2026-04-02
-**Status**: proposed
+**Status**: accepted
 **Issue**: https://github.com/grafana/gcx/issues/89
 
 ## Context

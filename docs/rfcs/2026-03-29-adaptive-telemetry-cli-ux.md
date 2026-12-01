@@ -1,7 +1,8 @@
-# RFC 012: Adaptive Telemetry Provider: CLI UX and Resource Adapter Design
+# Adaptive Telemetry Provider: CLI UX and Resource Adapter Design
 
 **Created**: 2026-03-27
 **Status**: superseded
+**Superseded by**: [Cross-signal command consistency](2026-04-03-cross-signal-command-consistency.md)
 
 > **Superseded by PR #324**: Adaptive commands are now nested under their signal providers (e.g., `gcx metrics adaptive`) rather than a top-level `gcx adaptive` command.
 

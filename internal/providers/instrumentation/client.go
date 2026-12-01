@@ -404,7 +404,7 @@ func (c *Client) SetAppInstrumentation(ctx context.Context, clusterName string, 
 // Note: wire-fixture tests confirm the response mapper
 // correctly preserves SELECTION_EXCLUDED. If the live stack returns "" after
 // SetK8SInstrumentation(SELECTION_EXCLUDED), the bug is server-side.
-// See docs/rfcs/019-cli-redesign.md § "E — Selection enum hygiene".
+// See docs/rfcs/2026-05-08-instrumentation-cli-redesign.md § "E — Selection enum hygiene".
 func (c *Client) GetK8SInstrumentation(ctx context.Context, clusterName string) (*GetK8SInstrumentationResponse, error) {
 	resp, err := c.fleet.DoRequest(ctx, pathGetK8SInstrumentation, getK8SRequest{ClusterName: clusterName})
 	if err != nil {

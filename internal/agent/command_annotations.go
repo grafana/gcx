@@ -165,7 +165,7 @@ var commandAnnotations = map[string]annotation{
 	"gcx setup status": {Cost: "small"},
 
 	// -----------------------------------------------------------------------
-	// Instrumentation provider (action-verb tree — RFC 019)
+	// Instrumentation provider (action-verb tree — docs/rfcs/2026-05-08-instrumentation-cli-redesign.md)
 	// -----------------------------------------------------------------------
 
 	// clusters verb group

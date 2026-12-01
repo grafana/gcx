@@ -1,7 +1,8 @@
-# RFC 011: Table-driven TypedCRUD[T] for OnCall Adapter
+# Table-driven TypedCRUD[T] for OnCall Adapter
 
 **Created**: 2026-03-24
-**Status**: proposed
+**Status**: superseded
+**Superseded by**: [Declarative provider resource registration](2026-09-11-declarative-resource-front-door.md)
 **Bead**: gcx-experiments-ghh
 **Supersedes**: none
 

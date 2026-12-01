@@ -1,4 +1,4 @@
-# RFC 026: Declarative provider resource registration
+# Declarative provider resource registration
 
 **Created**: 2026-07-07
 **Status**: accepted
@@ -6,7 +6,7 @@
 
 ## Context
 
-[RFC 009](009-typed-resource-adapter-foundation.md) established `TypedCRUD[T]` and the single `providers.Register()` entry point. It left providers to construct their own `adapter.Registration` values. SLO repeated its CRUD wiring in two factories, while OnCall maintained a private generic registration builder. The unused `TypedRegistration[T]` offered a third construction path.
+[Typed resource adapter foundation](2026-03-26-typed-resource-adapter-foundation.md) established `TypedCRUD[T]` and the single `providers.Register()` entry point. It left providers to construct their own `adapter.Registration` values. SLO repeated its CRUD wiring in two factories, while OnCall maintained a private generic registration builder. The unused `TypedRegistration[T]` offered a third construction path.
 
 Registrations also repeated schema and GVK derivation. Adapters produced by
 `TypedCRUD.AsAdapter()` returned a nil schema despite having enough type

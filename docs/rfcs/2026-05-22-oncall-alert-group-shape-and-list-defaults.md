@@ -1,8 +1,10 @@
-# RFC 020: Rich `AlertGroup` shape and actionable `alert-groups list` defaults
+# Rich `AlertGroup` shape and actionable `alert-groups list` defaults
 
 **Created**: 2026-05-05
-**Status**: implemented
+**Status**: accepted
 **Supersedes**: none
+
+> **Implementation note:** the state filter ships as `--state` on `alert-groups list` and the bulk verbs; examples below that use `--status` predate that name.
 
 ## Context
 

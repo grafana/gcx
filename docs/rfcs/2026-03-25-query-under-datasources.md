@@ -1,7 +1,8 @@
-# RFC 003: Move query under datasources with per-kind subcommands
+# Move query under datasources with per-kind subcommands
 
 **Created**: 2026-03-19
-**Status**: accepted
+**Status**: superseded
+**Superseded by**: [Cross-signal command consistency](2026-04-03-cross-signal-command-consistency.md)
 **Bead**: none
 **Supersedes**: none
 

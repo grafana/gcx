@@ -1,4 +1,4 @@
-# RFC 017: Dashboards provider: CRUD shorthands, search, and version history
+# Dashboards provider: CRUD shorthands, search, and version history
 
 > **Amendment (2026-07-21, #387 naming batch):** `versions list` shipped as
 > designed and was later renamed to `dashboards list-versions` (versions have
@@ -7,11 +7,11 @@
 > the historical decision record.
 
 **Created**: 2026-04-21
-**Status**: accepted (research complete — see [Research Findings](#research-findings))
+**Status**: accepted
 **Bead**: none
 **Supersedes**: none
 
-<!-- Status lifecycle: proposed -> accepted -> deprecated | superseded -->
+> **Implementation note:** `delete` and `versions restore` confirm with the repository-wide `--force` flag rather than `--yes`.
 
 ## Context
 

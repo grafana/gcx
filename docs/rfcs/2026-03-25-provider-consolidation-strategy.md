@@ -1,9 +1,11 @@
-# RFC 008: Provider Consolidation Strategy
+# Provider Consolidation Strategy
 
 **Created**: 2026-03-20
-**Status**: accepted
+**Status**: open
 **Bead**: none
 **Supersedes**: none
+
+> **Implementation note:** phases 0–4 shipped; phase 5 (`gcx init` and the permissions registry) is not implemented.
 
 ## Context
 

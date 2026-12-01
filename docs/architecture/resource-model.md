@@ -96,7 +96,7 @@ Configuration-free mutation guards reject read-only kinds before reads, includin
 - Push preflight sees the full batch before probes or writes. Envelope push handles complete manifests before generic upsert.
 - Delete selection returns minimal identity envelopes before configuration export or deduplication, including annotated identities.
 
-These are the sanctioned seams in [RFC 027](../rfcs/027-provider-owned-resource-hooks.md), not permission for new serialization bridges or a general reconciliation framework. Product identity, collisions, and diagnostics stay in adapters; generic code dispatches shared contracts without importing providers. Kinds without hooks retain the ordinary pipeline.
+These are the sanctioned seams in [Provider-owned resource hooks](../rfcs/2026-10-15-provider-owned-resource-hooks.md), not permission for new serialization bridges or a general reconciliation framework. Product identity, collisions, and diagnostics stay in adapters; generic code dispatches shared contracts without importing providers. Kinds without hooks retain the ordinary pipeline.
 
 Dry-run guarantees depend on the execution path and operation:
 

@@ -1,4 +1,4 @@
-# RFC 027: Provider-owned identity and reconciliation hooks
+# Provider-owned identity and reconciliation hooks
 
 **Status**: accepted
 

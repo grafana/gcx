@@ -1,8 +1,10 @@
-# RFC 021: Synthetic Monitoring dual-mode transport: datasource proxy primary, direct SM API fallback
+# Synthetic Monitoring dual-mode transport: datasource proxy primary, direct SM API fallback
 
 **Created**: 2026-06-16
 **Status**: accepted
 **Supersedes**: none
+
+> **Note:** [grafana/gcx#1682](https://github.com/grafana/gcx/pull/1682) proposes removing the direct SM API fallback. Until it lands, the dual-mode transport below is the shipped behavior; when it lands, record the replacement design and update this status.
 
 ## Context
 
