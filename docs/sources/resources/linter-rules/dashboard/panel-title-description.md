@@ -5,7 +5,7 @@ labels:
     - cloud
     - enterprise
     - oss
-description: Dashboard lint rule panel-title-description.
+description: Checks that every dashboard panel has a title and a description.
 keywords:
   - gcx
   - Grafana CLI

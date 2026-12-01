@@ -7,6 +7,7 @@ labels:
     - cloud
     - enterprise
     - oss
+description: Roles and access policy scopes that `gcx` commands need, and how to fix authorization errors.
 weight: 6
 ---
 

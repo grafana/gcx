@@ -7,6 +7,7 @@ labels:
     - cloud
     - enterprise
     - oss
+description: What `gcx` reports to Grafana Labs, and how to opt out.
 weight: 30
 ---
 

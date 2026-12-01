@@ -9,10 +9,10 @@ description: Create or re-authenticate a gcx context with gcx login, and trouble
 keywords:
   - gcx
   - Grafana CLI
-weight: 4
+weight: 5
 ---
 
-# Logging In
+# Log in to gcx
 
 `gcx login` creates or re-authenticates a context. The context binds a named
 stack entry containing the Grafana server and authentication and, optionally, a
@@ -580,7 +580,7 @@ Each entry pairs the error you see with what it means and how to fix it.
 
 ## See also
 
-- [`gcx login` flag reference](../cli-reference/#gcx-login-gcx-login) — exhaustive list of flags and options.
+- [`gcx login` flag reference](../cli-reference/#gcx-login) — exhaustive list of flags and options.
 - [Keychain credential storage](../keychain/) — credential storage rules and keychain error procedures.
 - [Configuration, clients, and transport](https://github.com/grafana/gcx/blob/main/docs/architecture/config-and-clients.md) — how contexts are stored, merged, and turned into authenticated requests.
 - [RFC 028: Login + config consolidation](https://github.com/grafana/gcx/blob/main/docs/rfcs/028-login-config-consolidation.md) — historical rationale.

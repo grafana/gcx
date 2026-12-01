@@ -7,6 +7,7 @@ labels:
     - cloud
     - enterprise
     - oss
+description: Sign in with browser OAuth, a service account token, or basic authentication.
 weight: 4
 ---
 

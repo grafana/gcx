@@ -12,7 +12,7 @@ keywords:
 weight: 40
 ---
 
-# `--insecure-log-http-payload`
+# Log HTTP payloads for debugging
 
 `gcx --insecure-log-http-payload <command>` enables full HTTP request/response
 body logging for the lifetime of the command. This flag is intended for local
@@ -20,9 +20,8 @@ debugging of authentication and API issues only.
 
 ## What gets logged
 
-When this flag is set, every HTTP round-trip through
-`RequestResponseLoggingRoundTripper` writes the full dump (via
-`httputil.DumpRequestOut` / `httputil.DumpResponse`) to the debug log, including:
+When this flag is set, `gcx` writes the full HTTP request and response of every
+call to the debug log, including:
 
 - **Authorization tokens** (`Authorization: Bearer …`, `X-Grafana-Token: …`)
 - **Cookies** (session tokens, CSRF tokens)
@@ -67,8 +66,8 @@ Content-Length: 42
 No response dump appears when the round trip fails, because there is no
 response to dump. The `WARN http error` line carries the reason.
 
-The dump also covers the OAuth token refresh exchange, because
-`auth.RefreshTransport` sends the refresh request through the same inner layer.
+The dump also covers the OAuth token refresh exchange, because `gcx` sends the
+refresh request through the same logging.
 Those dumps carry the refresh token and, on success, the rotated token pair.
 When a refresh fails, gcx never sends your original request, so only the refresh
 exchange appears. The `WARN http error` line still carries the reason. Log in
@@ -80,7 +79,7 @@ WARN http error method=GET url=https://… error="token refresh failed: session 
 
 ## Why redaction is intentional
 
-gcx engineers debugging authentication flows need to verify that the correct
+When you debug authentication problems, you need to verify that the correct
 token is being sent and that the server is returning the expected response.
 Redacting credentials would defeat the flag's purpose. The flag's name
 (`--insecure-log-http-payload`) is a deliberate signal that enabling it

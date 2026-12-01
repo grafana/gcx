@@ -5,7 +5,7 @@ labels:
     - cloud
     - enterprise
     - oss
-description: Dashboard lint rule target-valid-promql.
+description: Checks that each Prometheus target on a dashboard panel uses a valid PromQL query.
 keywords:
   - gcx
   - Grafana CLI

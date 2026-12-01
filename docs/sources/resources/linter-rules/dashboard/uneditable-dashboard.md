@@ -5,7 +5,7 @@ labels:
     - cloud
     - enterprise
     - oss
-description: Dashboard lint rule uneditable-dashboard.
+description: Checks that a dashboard cannot be edited in the Grafana UI, so code stays the source of truth.
 keywords:
   - gcx
   - Grafana CLI

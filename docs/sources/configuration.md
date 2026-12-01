@@ -7,6 +7,7 @@ labels:
     - cloud
     - enterprise
     - oss
+description: Set up contexts with the configuration file or environment variables.
 weight: 5
 ---
 

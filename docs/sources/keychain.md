@@ -7,6 +7,7 @@ labels:
     - cloud
     - enterprise
     - oss
+description: How `gcx` stores credentials in your operating system's keychain, and when it falls back to plaintext.
 weight: 50
 ---
 

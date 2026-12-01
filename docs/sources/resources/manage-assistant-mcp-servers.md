@@ -144,4 +144,4 @@ gcx resources push mcpservers/tenant-github.yaml
 
 ## CLI reference
 
-For the generated command reference, see [`gcx assistant mcp-servers`](../cli-reference/#gcx-assistant-mcp-servers-gcx-assistant-mcp-servers).
+For the generated command reference, see [`gcx assistant mcp-servers`](../../cli-reference/#gcx-assistant-mcp-servers).

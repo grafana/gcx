@@ -64,10 +64,10 @@ The following table lists the main Grafana areas and Grafana Cloud products you 
 | **Instrumentation** | Kubernetes clusters, cluster apps, and monitored services | [`gcx instrumentation`](../cli-reference/#gcx-instrumentation) | |
 | **IRM Incidents** | Incidents and post-incident reviews | [`gcx irm incidents`](../cli-reference/#gcx-irm-incidents), [`gcx resources`](../cli-reference/#gcx-resources) | [Incident descriptions](./manage-resources/#incident-descriptions) |
 | **IRM OnCall** | Schedules, escalation chains, integrations, team working hours, and other OnCall configuration | [`gcx irm oncall`](../cli-reference/#gcx-irm-oncall) | [Manage OnCall notification rules](./manage-oncall-notification-rules/) |
-| **Knowledge Graph** | Entities, relationships, and the rules that shape them | [`gcx kg`](../cli-reference/#gcx-kg) | |
+| **Knowledge Graph** | Entities, relationships, and the rules that shape them | [`gcx kg`](../cli-reference/#gcx-kg) | [Migrate Knowledge Graph Cypher queries](./migrate-kg-cypher-queries/) |
 | **Machine Learning** | Forecasts, holidays, outlier detectors, and their alerts | [`gcx ml`](../cli-reference/#gcx-ml), [`gcx resources`](../cli-reference/#gcx-resources) | <ul><li>[Use gcx to manage Machine Learning resources](https://grafana.com/docs/grafana-cloud/ai-tools/machine-learning/additional-configuration/gcx/)</li><li>[Manage Machine Learning resources as code](./manage-machine-learning/)</li></ul> |
 | **Performance Testing (k6)** | Projects, load tests, schedules, and test runs | [`gcx k6`](../cli-reference/#gcx-k6) | |
-| **SCIM provisioning** | SCIM sync settings, the SCIM endpoint, and SCIM-provisioned users | [`gcx scim`](../cli-reference/#gcx-scim) | |
+| **SCIM provisioning** | SCIM sync settings, the SCIM endpoint, and SCIM-provisioned users | [`gcx scim`](../cli-reference/#gcx-scim) | [Manage SCIM provisioning](./manage-scim/) |
 | **SLOs** | SLO definitions and reports | [`gcx slo`](../cli-reference/#gcx-slo), [`gcx resources`](../cli-reference/#gcx-resources) | [Use gcx to manage SLO resources](https://grafana.com/docs/grafana-cloud/observe-and-act/alert-and-measure-reliability/slo/set-up/gcx/) |
 | **Synthetic Monitoring** | Checks, probes, and saved queries | [`gcx synthetic-monitoring`](../cli-reference/#gcx-synthetic-monitoring), [`gcx resources`](../cli-reference/#gcx-resources) | |
 

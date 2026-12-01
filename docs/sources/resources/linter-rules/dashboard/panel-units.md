@@ -5,7 +5,7 @@ labels:
     - cloud
     - enterprise
     - oss
-description: Dashboard lint rule panel-units.
+description: Checks that every dashboard panel has a valid unit set.
 keywords:
   - gcx
   - Grafana CLI
