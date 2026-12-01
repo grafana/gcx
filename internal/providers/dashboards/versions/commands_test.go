@@ -577,6 +577,8 @@ func TestVersionsTableCodec_AnnotationValues(t *testing.T) {
 	assert.Contains(t, out, "auto-save")
 }
 
+// TestVersionsList_NegativeLimitRejected verifies a negative --limit is rejected
+// before any request is sent.
 func TestVersionsList_NegativeLimitRejected(t *testing.T) {
 	fc := &fakeVersionsClient{}
 
