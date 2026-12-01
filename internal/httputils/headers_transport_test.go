@@ -1,10 +1,12 @@
-package httputils
+package httputils_test
 
 import (
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"testing"
 
+	"github.com/grafana/gcx/internal/httputils"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -21,11 +23,17 @@ func TestHeadersTransportAddsHeaders(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client := &http.Client{Transport: &HeadersTransport{
+	client := &http.Client{Transport: &httputils.HeadersTransport{
 		Base:    http.DefaultTransport,
 		Headers: map[string]string{"X-Auth-Token": "secret"},
 	}}
-	resp, err := client.Get(server.URL)
+	serverURL, err := url.Parse(server.URL)
+	require.NoError(t, err)
+	req := &http.Request{
+		Method: http.MethodGet,
+		URL:    serverURL,
+	}
+	resp, err := client.Do(req)
 	require.NoError(t, err)
 	defer resp.Body.Close()
 	assert.Equal(t, "secret", got)
