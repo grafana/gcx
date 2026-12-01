@@ -1,11 +1,25 @@
+---
+title: Linter rules
+labels:
+  products:
+    - cloud
+    - enterprise
+    - oss
+description: Built-in gcx lint rules and the restrictions on custom rules.
+keywords:
+  - gcx
+  - Grafana CLI
+weight: 100
+---
+
 # Linter rules
 
 Run `gcx dev lint list-rules` to list the rules bundled with your installed version.
 
-- [Panel title and description](dashboard/panel-title-description.md)
-- [Panel units](dashboard/panel-units.md)
-- [Valid PromQL targets](dashboard/target-valid-promql.md)
-- [Uneditable dashboards](dashboard/uneditable-dashboard.md)
+- [Panel title and description](./dashboard/panel-title-description/)
+- [Panel units](./dashboard/panel-units/)
+- [Valid PromQL targets](./dashboard/target-valid-promql/)
+- [Uneditable dashboards](./dashboard/uneditable-dashboard/)
 
 ## Custom rules
 

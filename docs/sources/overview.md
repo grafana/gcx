@@ -46,7 +46,7 @@ For example:
 - Performance Testing (k6) is charged per Virtual User Hour.
 - IRM is billed per monthly active user.
 
-For details, refer to the [Cost Management and Billing documentation](https://grafana.com/docs/grafana-cloud/cost-management-and-billing/) and [Grafana Cloud pricing](https://grafana.com/pricing/).
+For the billable commands, refer to [Costs and billing](../costs/). For more details, refer to the [Cost Management and Billing documentation](https://grafana.com/docs/grafana-cloud/cost-management-and-billing/) and [Grafana Cloud pricing](https://grafana.com/pricing/).
 
 ## Compatibility
 

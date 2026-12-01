@@ -1,3 +1,17 @@
+---
+title: Log HTTP payloads for debugging
+labels:
+  products:
+    - cloud
+    - enterprise
+    - oss
+description: Use --insecure-log-http-payload to debug authentication and API issues.
+keywords:
+  - gcx
+  - Grafana CLI
+weight: 40
+---
+
 # `--insecure-log-http-payload`
 
 `gcx --insecure-log-http-payload <command>` enables full HTTP request/response

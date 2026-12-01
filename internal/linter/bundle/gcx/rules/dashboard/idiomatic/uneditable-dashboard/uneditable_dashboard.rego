@@ -1,7 +1,7 @@
 # METADATA
 # description: Dashboards should not be editable.
 # related_resources:
-#  - ref: https://github.com/grafana/gcx/blob/main/docs/reference/linter-rules/dashboard/uneditable-dashboard.md
+#  - ref: https://github.com/grafana/gcx/blob/main/docs/sources/resources/linter-rules/dashboard/uneditable-dashboard.md
 #    description: documentation
 # custom:
 #  severity: warning

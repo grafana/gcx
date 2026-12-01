@@ -1,5 +1,13 @@
 ---
 title: Costs and billing
+labels:
+  products:
+    - cloud
+description: Which gcx commands operate billable Grafana Cloud products, and which do not.
+keywords:
+  - gcx
+  - Grafana CLI
+weight: 3
 ---
 
 # Costs and billing

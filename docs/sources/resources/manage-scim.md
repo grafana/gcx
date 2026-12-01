@@ -1,3 +1,16 @@
+---
+title: Manage SCIM provisioning
+labels:
+  products:
+    - cloud
+    - enterprise
+description: Read and update SCIM sync settings with gcx scim.
+keywords:
+  - gcx
+  - Grafana CLI
+weight: 100
+---
+
 # SCIM provisioning
 
 Use `gcx scim settings` to read or update SCIM sync settings. These commands use
