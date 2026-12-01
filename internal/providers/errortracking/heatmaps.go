@@ -106,7 +106,11 @@ type heatmapRef struct {
 func (r *heatmapRef) validate(cmd *cobra.Command) error {
 	r.use = cmd.CommandPath() + " {id}"
 	cmd.Flags().VisitAll(func(f *pflag.Flag) {
-		if f.Annotations[cobra.BashCompOneRequiredFlag] != nil {
+		switch {
+		case f.Annotations[cobra.BashCompOneRequiredFlag] == nil:
+		case f.Changed:
+			r.use += " --" + f.Name + " " + cmdio.ShellCommand([]string{f.Value.String()})
+		default:
 			r.use += " --" + f.Name + " <" + f.Name + ">"
 		}
 	})

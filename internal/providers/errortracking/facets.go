@@ -208,7 +208,8 @@ key gives an empty list that stderr explains.`,
 				}
 				say(cmd.ErrOrStderr(), what+"; its keys", fmt.Sprintf("gcx error-tracking fields list --project %d", project))
 			}
-			return badRequest(opts.list(cmd, loader, "customFields/values", "values", q), "See the keys: "+et("fields", "list", "--project", projectOf(cmd)))
+			err := opts.list(cmd, loader, "customFields/values", "values", q)
+			return badRequest(err, "See the keys: "+et("fields", "list", "--project", strconv.FormatInt(opts.Project.id, 10)))
 		},
 		Annotations: map[string]string{agent.AnnotationTokenCost: "medium", agent.AnnotationLLMHint: "<key> --project 314 --prefix <text>"},
 	}

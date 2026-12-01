@@ -328,6 +328,8 @@ func TestHeatmapsBreakdown(t *testing.T) {
 		}
 	}
 	f.runCases(t, []cliCase{
+		{name: "a renamed heatmap's ID command keeps the --value given", args: []string{"heatmaps", "breakdown", "old-name-3", "--value", "e u"},
+			calls: []string{"GET heatmaps"}, exit: gcxerrors.ExitGeneralError, err: "Use the ID: gcx error-tracking heatmaps breakdown 3 --value 'e u'"},
 		{name: "a fixed window", args: []string{"heatmaps", "breakdown", "3", "--value", "eu",
 			"--from", "2026-11-16T00:00:00Z", "--to", "2026-11-17T00:00:00Z", "-o", "table"},
 			calls: []string{route}, query: fixed, check: func(t *testing.T, out string, _ error, _ []etCall) {

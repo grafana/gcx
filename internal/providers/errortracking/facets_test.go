@@ -88,11 +88,11 @@ func TestFacetsEmptyAndUsage(t *testing.T) {
 func TestUsersList(t *testing.T) {
 	f := newFakeET(t)
 	const route = "GET projects/314/users"
-	f.reply(route, 200, `{"users":[{"uid":"u1","name":"Alex","login":"alex"},{"uid":"u2","name":"Alexis","login":"alexis"}],"page":1,"perPage":100,"totalCount":3}`)
+	f.reply(route, 200, `{"users":[{"uid":"u1","name":"Alex","login":"alex","email":"alex@example.com"},{"uid":"u2","name":"Alexis","login":"alexis"}],"page":1,"perPage":100,"totalCount":3}`)
 
 	f.runCases(t, []cliCase{
 		{name: "one request with the search", args: []string{"users", "list", "--project", "314", "--search", "alex", "-o", "json"},
-			calls: []string{route}, query: map[string][]string{"page": {"1"}, "limit": {"51"}, "query": {"alex"}}, json: `{"items":[
+			calls: []string{route}, query: map[string][]string{"page": {"1"}, "limit": {"51"}, "query": {"alex"}}, hasNot: []string{"alex@example.com"}, json: `{"items":[
 				{"uid":"u1","name":"Alex","login":"alex","avatarUrl":""},
 				{"uid":"u2","name":"Alexis","login":"alexis","avatarUrl":""}]}`},
 		{name: "the table leads with the UID", args: []string{"users", "list", "--project", "314", "-o", "table"},

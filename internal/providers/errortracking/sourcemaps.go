@@ -607,6 +607,9 @@ has no source map upload service.`,
 			if opts.Release != "" {
 				query.Set("release", opts.Release)
 			}
+			// The source map list takes release, search and cursor but no page
+			// size, so the computed size goes unused; collectPages still stops
+			// once it has --limit maps.
 			items, hasMore, err := collectPages(ctx, opts.Limit, func(ctx context.Context, cursor string, _ int) ([]sourceMap, string, error) {
 				q := maps.Clone(query)
 				if cursor != "" {
