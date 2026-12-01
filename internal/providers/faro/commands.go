@@ -257,7 +257,10 @@ label.
 
 Create and update send spec.settings. Set geolocationLevel to continent,
 country, subdivision, city, or network. Set geolocationCountryDenylist to ISO
-country codes, such as [DE], to skip enrichment for those sessions.`,
+country codes, such as [DE], to skip enrichment for those sessions.
+
+The file may be a single manifest or the one-element list that
+"gcx frontend apps get -o yaml" prints.`,
 		Example: `  # Create an app from a YAML file.
   gcx frontend apps create -f app.yaml
 
@@ -347,7 +350,10 @@ The API cannot rename an app, so spec.name must match the stored name exactly. O
 spec.corsOrigins or spec.extraLogLabels to keep the stored list; an empty list
 or map clears it. Omit spec.runtime to keep the stored runtime; an empty
 runtime is invalid. The API ignores changes to spec.appType. Omitted settings
-keep their stored values; an empty geolocationCountryDenylist clears it.`,
+keep their stored values; an empty geolocationCountryDenylist clears it.
+
+The file may be a single manifest or the one-element list that
+"gcx frontend apps get -o yaml" prints.`,
 		Example: `  # Update an app using its slug-id.
   gcx frontend apps update my-web-app-42 -f app.yaml`,
 		Args: cobra.ExactArgs(1),
