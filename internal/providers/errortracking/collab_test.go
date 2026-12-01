@@ -129,7 +129,7 @@ func TestErrorsAssignees(t *testing.T) {
 	f.reply(del, http.StatusNoContent, ``)
 	f.reply("PUT projects/314/errors/42/assignees/u%2Fx", 200, `{}`)
 	f.reply("GET projects/314/errors/42", 200, errorFixture)
-	f.reply(me, 200, `{"uid":"u-alex","login":"alex","name":"Alex","email":"alex@example.com"}`)
+	f.reply(me, 200, `{"uid":"u-alex","login":"alex","name":"Alex"}`)
 	robot := func(f *fakeET) { f.useToken(serviceAccountToken) }
 	unassigned := func(f *fakeET) { f.reply(list, 200, `{"assignees":[],"canAssign":true}`) }
 	assigned := `{"type":"gcx.mutation","schema_version":"1","action":"assigned","changed":true,"target":{"kind":"Error","id":"42","namespace":"stacks-123"},"project":{"id":314,"name":"Checkout API"},"user":"u-alex"}`

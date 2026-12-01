@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -36,9 +37,12 @@ const (
 
 func sent() []string { return []string{stackRoute, readProject, uploadRoute} }
 
+// cloudToken is a synthetic token, distinctive enough to assert it never leaks into output.
+const cloudToken = "synthetic-cloud-token-5c1e"
+
 func cloudEnv(t *testing.T, gcom string) {
 	t.Helper()
-	t.Setenv("GRAFANA_CLOUD_TOKEN", "tok")
+	t.Setenv("GRAFANA_CLOUD_TOKEN", cloudToken)
 	t.Setenv("GRAFANA_CLOUD_API_URL", gcom)
 	t.Setenv("GRAFANA_CLOUD_STACK", "test")
 }
@@ -381,7 +385,7 @@ func TestUpsert(t *testing.T) {
 		{name: "one map", calls: sent(), check: func(t *testing.T, out string, _ error) {
 			t.Helper()
 			e.asJSON(t, "main.js.map")
-			assert.Equal(t, "Bearer 123:tok", e.got.Header.Get("Authorization"))
+			assert.Equal(t, "Bearer 123:"+cloudToken, e.got.Header.Get("Authorization"))
 			assert.JSONEq(t, okMap, string(e.body))
 			assert.Equal(t, int64(len(okMap)), e.got.ContentLength)
 			assert.Equal(t, "grafana GET /apis/iam.grafana.app/v0alpha1/whoami", e.seen[0])
@@ -460,7 +464,7 @@ func TestUpsertDirectories(t *testing.T) {
 				assert.Contains(t, out, "✔ Uploaded 2 source maps for release v1 a/b to project Checkout API (ID 314)\n")
 				assert.Contains(t, out, "vendor.js.map")
 				assert.NotContains(t, out, "skipped")
-				assert.Contains(t, e.stderr.String(), "⚠ skipped 2 files that are not source maps: "+filepath.FromSlash("web/._app.js.map")+", "+filepath.FromSlash("web/notes.txt")+"\n")
+				assert.Contains(t, e.stderr.String(), "warn: skipped 2 files that are not source maps: "+filepath.FromSlash("web/._app.js.map")+", "+filepath.FromSlash("web/notes.txt")+"\n")
 			}},
 		{name: "links in a directory are skipped, not followed", files: []string{"dist"}, calls: sent(),
 			write: map[string]string{"dist/app.js.map": appMap, "linked.js.map": vendorMap, "vendor/vendor.js.map": vendorMap},
@@ -484,8 +488,8 @@ func TestUpsertDirectories(t *testing.T) {
 			check: func(t *testing.T, out string, _ error) {
 				t.Helper()
 				assert.NotContains(t, out, "skipped")
-				assert.Contains(t, e.stderr.String(), "⚠ skipped 1 file that is not a source map: "+filepath.FromSlash("dist/notes.txt")+"\n")
-				assert.Contains(t, e.stderr.String(), "⚠ skipped 1 link, since links are not followed: "+filepath.FromSlash("dist/linked.js.map")+"\n")
+				assert.Contains(t, e.stderr.String(), "warn: skipped 1 file that is not a source map: "+filepath.FromSlash("dist/notes.txt")+"\n")
+				assert.Contains(t, e.stderr.String(), "warn: skipped 1 link, since links are not followed: "+filepath.FromSlash("dist/linked.js.map")+"\n")
 			}},
 		{name: "a broken link in a directory is skipped", files: []string{"dist"}, calls: sent(),
 			write: map[string]string{"dist/app.js.map": appMap},
@@ -572,12 +576,15 @@ func TestUpsertRefused(t *testing.T) {
 				out := rendered(t, err)
 				assert.Contains(t, out, gcxerrors.SummaryAuthorizationFailed)
 				assert.Contains(t, out, "Use a Cloud token with the sourcemaps:write scope for stack 123")
+				assert.NotContains(t, out, cloudToken)
 			}},
 		{name: "an expired token names the stack and scope", files: []string{"expired.js.map"}, write: upload("expired.js.map"), calls: sent(),
 			exit: gcxerrors.ExitAuthFailure, err: "The upload host refused the source maps for stack 123 (HTTP 401): token expired",
 			check: func(t *testing.T, _ string, err error) {
 				t.Helper()
-				assert.Contains(t, rendered(t, err), "Use a Cloud token with the sourcemaps:write scope for stack 123")
+				out := rendered(t, err)
+				assert.Contains(t, out, "Use a Cloud token with the sourcemaps:write scope for stack 123")
+				assert.NotContains(t, out, cloudToken)
 			}},
 		{name: "an upload 404", files: []string{"gone.js.map"}, write: upload("gone.js.map"), calls: sent(),
 			exit: gcxerrors.ExitGeneralError, err: gcxerrors.SummaryResourceNotFound},
@@ -667,7 +674,7 @@ func TestUpsertUploadURL(t *testing.T) {
 	cfg := configFor(t, dir, srv.URL)
 	cloudEnv(t, srv.URL)
 
-	const notEnabled = gcxerrors.SummaryEndpointNotAvailable + "\nError Tracking isn't enabled for this stack, so source maps cannot be uploaded.\nAsk your Grafana Labs account team to enable it."
+	const notEnabled = gcxerrors.SummaryEndpointNotAvailable + "\nThis Grafana deployment has no source map upload service set up, so source maps cannot be uploaded.\nAsk your Grafana administrator or Grafana Labs account team to set it up."
 	const refused = "the project's upload address is not an https URL without a query, fragment or user info (http only for localhost)"
 	for _, tc := range []struct {
 		field, want string
@@ -871,6 +878,18 @@ func TestSourcemapsList(t *testing.T) {
 	const two = `{"sourcemaps":[{"release":"v1.2.3","file":"main.js.map","uploadedAt":"2026-11-17T10:00:00Z"},{"release":"v1.2.2","file":"main.js.map","uploadedAt":"2026-11-16T10:00:00Z"}]}`
 	f.reply(route, 200, two)
 	none := func(f *fakeET) { f.reply(route, 200, `{"sourcemaps":[]}`) }
+	pages := func(f *fakeET) {
+		f.handle(route, func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Query().Get("cursor") {
+			case "":
+				_, _ = io.WriteString(w, `{"sourcemaps":[{"release":"v1","file":"a.js.map"}],"nextCursor":"c2"}`)
+			case "c2":
+				_, _ = io.WriteString(w, `{"sourcemaps":[{"release":"v1","file":"b.js.map"}],"nextCursor":"c3"}`)
+			default:
+				_, _ = io.WriteString(w, `{"sourcemaps":[{"release":"v1","file":"c.js.map"}]}`)
+			}
+		})
+	}
 	noStderr := func(t *testing.T, _ string, _ error, _ []etCall) {
 		t.Helper()
 		assert.Empty(t, f.stderr.String())
@@ -881,14 +900,27 @@ func TestSourcemapsList(t *testing.T) {
 			check: noStderr},
 		{name: "a table", args: []string{"sourcemaps", "list", "--project", "314", "-o", "table"}, calls: []string{route},
 			has: []string{"RELEASE", "FILE", "v1.2.3", "v1.2.2", "main.js.map"}},
-		{name: "one release", args: []string{"sourcemaps", "list", "--project", "314", "--release", "v1.2.2", "-o", "json"}, calls: []string{route}, query: map[string][]string{},
+		{name: "one release is asked of the server", setup: func(f *fakeET) {
+			f.reply(route, 200, `{"sourcemaps":[{"release":"v1.2.2","file":"main.js.map","uploadedAt":"2026-11-16T10:00:00Z"}]}`)
+		}, args: []string{"sourcemaps", "list", "--project", "314", "--release", "v1.2.2", "-o", "json"}, calls: []string{route}, query: url.Values{"release": {"v1.2.2"}},
 			json: `{"items":[{"release":"v1.2.2","file":"main.js.map","uploadedAt":"2026-11-16T10:00:00Z"}]}`},
-		{name: "--release filters before --limit", args: []string{"sourcemaps", "list", "--project", "314", "--release", "v1.2.2", "--limit", "1", "-o", "json"},
-			calls: []string{route}, json: `{"items":[{"release":"v1.2.2","file":"main.js.map","uploadedAt":"2026-11-16T10:00:00Z"}]}`},
-		{name: "a release without maps says how to upload them", args: []string{"sourcemaps", "list", "--project", "314", "--release", "v9", "-o", "json"},
+		{name: "pages are followed to the end", setup: pages, args: []string{"sourcemaps", "list", "--project", "314", "--release", "v1", "--limit", "0", "-o", "json"},
+			calls: []string{route, route, route}, json: `{"items":[{"release":"v1","file":"a.js.map","uploadedAt":""},{"release":"v1","file":"b.js.map","uploadedAt":""},{"release":"v1","file":"c.js.map","uploadedAt":""}]}`,
+			check: func(t *testing.T, _ string, _ error, calls []etCall) {
+				t.Helper()
+				require.Len(t, calls, 3)
+				assert.Equal(t, url.Values{"release": {"v1"}}, calls[0].Query)
+				assert.Equal(t, url.Values{"release": {"v1"}, "cursor": {"c2"}}, calls[1].Query)
+				assert.Equal(t, url.Values{"release": {"v1"}, "cursor": {"c3"}}, calls[2].Query)
+			}},
+		{name: "--limit stops paging early and claims no total", setup: pages, args: []string{"sourcemaps", "list", "--project", "314", "--release", "v1", "--limit", "1", "--jq", ".list_meta | [.truncated, .returned, .total]", "-o", "json"},
+			calls: []string{route}, json: `[true,1,null]`},
+		{name: "a page cut off at --limit says so", args: []string{"sourcemaps", "list", "--project", "314", "--limit", "1", "--jq", ".list_meta | [.truncated, .returned, .total]", "-o", "json"},
+			calls: []string{route}, json: `[true,1,null]`},
+		{name: "a release without maps says how to upload them", setup: none, args: []string{"sourcemaps", "list", "--project", "314", "--release", "v9", "-o", "json"},
 			calls: []string{route}, json: `{"items":[]}`,
 			stderr: "hint: No source maps for release v9 in project 314; upload them: gcx error-tracking sourcemaps upsert --project 314 --release v9 -f <dir>"},
-		{name: "a release with a space is quoted in the hint", args: []string{"sourcemaps", "list", "--project", "314", "--release", "v9 beta", "-o", "json"},
+		{name: "a release with a space is quoted in the hint", setup: none, args: []string{"sourcemaps", "list", "--project", "314", "--release", "v9 beta", "-o", "json"},
 			calls: []string{route}, json: `{"items":[]}`,
 			stderr: "upload them: " + shellWithDir("gcx", "error-tracking", "sourcemaps", "upsert", "--project", "314", "--release", "v9 beta", "-f") + "\n",
 			check: func(t *testing.T, _ string, _ error, _ []etCall) {
@@ -898,30 +930,6 @@ func TestSourcemapsList(t *testing.T) {
 				assert.NotContains(t, f.stderr.String(), "'<dir>'", "a placeholder stays bare")
 			}},
 		{name: "an empty release", args: []string{"sourcemaps", "list", "--project", "314", "--release", " "}, exit: gcxerrors.ExitUsageError},
-		{name: "a list cut off at --limit says so", args: []string{"sourcemaps", "list", "--project", "314", "--limit", "1", "--jq", ".list_meta | [.truncated, .returned, .total]", "-o", "json"},
-			calls: []string{route}, json: `[true,1,2]`},
-		{name: "a list at the API's 1,000 cap says so", setup: func(f *fakeET) {
-			f.reply(route, 200, `{"sourcemaps":[`+strings.Repeat(`{"release":"v1","file":"a.js.map"},`, 999)+`{"release":"v1","file":"a.js.map"}]}`)
-		}, args: []string{"sourcemaps", "list", "--project", "314", "--limit", "0", "--jq", ".list_meta", "-o", "json"},
-			calls: []string{route}, json: `{"truncated":true,"returned":1000,"cap":1000}`},
-		{name: "a release with no map among the API's 1,000 names the cap, not a --limit cut", setup: func(f *fakeET) {
-			f.reply(route, 200, `{"sourcemaps":[`+strings.Repeat(`{"release":"v1","file":"a.js.map"},`, 999)+`{"release":"v1","file":"a.js.map"}]}`)
-		}, args: []string{"sourcemaps", "list", "--project", "314", "--release", "v9"}, calls: []string{route},
-			stderr: "hint: No source maps for release v9 among the newest 1,000 the API returns in project 314; upload them: gcx error-tracking sourcemaps upsert --project 314 --release v9 -f <dir>",
-			check: func(t *testing.T, _ string, _ error, _ []etCall) {
-				t.Helper()
-				assert.NotContains(t, f.stderr.String(), "showing first")
-				assert.Equal(t, 1, strings.Count(f.stderr.String(), "hint:"), f.stderr.String())
-			}},
-		{name: "a release found among the API's 1,000 says older maps are not listed", setup: func(f *fakeET) {
-			f.reply(route, 200, `{"sourcemaps":[`+strings.Repeat(`{"release":"v1","file":"a.js.map"},`, 999)+`{"release":"v2","file":"b.js.map"}]}`)
-		}, args: []string{"sourcemaps", "list", "--project", "314", "--release", "v2", "-o", "json"}, calls: []string{route},
-			json:   `{"items":[{"release":"v2","file":"b.js.map","uploadedAt":""}],"list_meta":{"truncated":true,"returned":1,"cap":1000}}`,
-			stderr: "hint: The API returns only the newest 1,000 source maps of project 314; older ones are not listed",
-			check: func(t *testing.T, _ string, _ error, _ []etCall) {
-				t.Helper()
-				assert.NotContains(t, f.stderr.String(), "showing first")
-			}},
 		{name: "a negative limit", args: []string{"sourcemaps", "list", "--project", "314", "--limit", "-1"}, exit: gcxerrors.ExitUsageError,
 			err: "invalid --limit -1: must be >= 0"},
 		{name: "none says how to upload some", setup: none,
@@ -940,5 +948,50 @@ func TestSourcemapsList(t *testing.T) {
 				assert.JSONEq(t, `{"class":"hint","summary":"No source maps for release v9 in project 314; upload them","command":"gcx error-tracking sourcemaps upsert --project 314 --release v9 -f <dir>"}`, f.stderr.String())
 			}},
 		{name: "a bad project", args: []string{"sourcemaps", "list", "--project", "0"}, exit: gcxerrors.ExitUsageError},
+	})
+}
+
+func TestSourcemapsDelete(t *testing.T) {
+	t.Setenv("GCX_AUTO_APPROVE", "")
+	os.Unsetenv("GCX_AUTO_APPROVE")
+
+	f := newFakeET(t)
+	const route = "DELETE projects/314/sourcemaps"
+	f.reply("GET projects/314", 200, `{"id":314,"name":"Checkout API","stats":{"dailyEvents":[]}}`)
+	f.reply(route, 200, `{"deleted":3}`)
+	del := func(args ...string) []string {
+		return append([]string{"sourcemaps", "delete", "--project", "314"}, args...)
+	}
+	mutation := func(changed bool, rest string) string {
+		return `{"type":"gcx.mutation","schema_version":"1","action":"deleted","changed":` + strconv.FormatBool(changed) +
+			`,"target":{"kind":"SourceMap","namespace":"stacks-123"},"project":{"id":314}` + rest + `}`
+	}
+	f.runCases(t, []cliCase{
+		{name: "a release with --force", args: del("--release", "web@1.2/3 +b&x=y", "--force", "-o", "json"),
+			calls: []string{route}, query: url.Values{"release": {"web@1.2/3 +b&x=y"}},
+			json: mutation(true, `,"release":"web@1.2/3 +b&x=y","deleted":3`)},
+		{name: "one file of a release", setup: func(f *fakeET) { f.reply(route, 200, `{"deleted":1}`) },
+			args:  del("--release", "v1", "--file", "main.3f2a1c.js.map", "--force"),
+			calls: []string{route}, query: url.Values{"release": {"v1"}, "file": {"main.3f2a1c.js.map"}},
+			has: []string{"Deleted 1 source map of release v1 from project 314"}},
+		{name: "nothing matched is a success that says so", setup: func(f *fakeET) { f.reply(route, 200, `{"deleted":0}`) },
+			args: del("--release", "v9", "--force", "-o", "json"), calls: []string{route},
+			json:   mutation(false, `,"release":"v9","deleted":0`),
+			stderr: "No source map matched, so nothing was deleted; see the project's maps: gcx error-tracking sourcemaps list --project 314\n"},
+		{name: "a declined prompt deletes nothing", stdin: "n\n", args: del("--release", "v1", "--file", "main.js.map", "-o", "json"),
+			calls: []string{"GET projects/314"}, exit: gcxerrors.ExitCancelled,
+			stderr: "Delete source map main.js.map of release v1 in Error Tracking project Checkout API (ID 314)?"},
+		{name: "agent mode refuses without --force", setup: asAgent, args: del("--release", "v1", "-o", "json"),
+			exit: gcxerrors.ExitUsageError, err: "destructive operation in agent mode: use --force to proceed"},
+		{name: "a --file with a directory", args: del("--release", "v1", "--file", "assets/main.js.map", "--force"),
+			exit: gcxerrors.ExitUsageError, err: "--file assets/main.js.map: a file name, without a directory"},
+		{name: "an empty --release is refused before any call", args: del("--release", " ", "--force"),
+			exit: gcxerrors.ExitUsageError, err: "--release must not be empty"},
+		{name: "an empty --file does not widen to the release", args: del("--release", "v1", "--file", " ", "--force"),
+			exit: gcxerrors.ExitUsageError, err: "--file must not be empty"},
+		{name: "a 400 shows the server's message", setup: func(f *fakeET) {
+			f.reply(route, http.StatusBadRequest, `{"error":{"code":"invalid_request","message":"release must not be empty"}}`)
+		}, args: del("--release", "v1", "--force"), calls: []string{route},
+			exit: gcxerrors.ExitGeneralError, err: "release must not be empty (HTTP 400)"},
 	})
 }

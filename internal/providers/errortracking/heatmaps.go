@@ -104,7 +104,19 @@ type heatmapRef struct {
 }
 
 func (r *heatmapRef) validate(cmd *cobra.Command) error {
-	r.use = cmd.CommandPath() + " {id}"
+	// et quotes the whole command for the caller's shell; the ID slot is
+	// shell-safe, so it survives quoting and pick fills it in.
+	args := slices.Concat(strings.Fields(cmd.CommandPath())[2:], []string{idSlot})
+	cmd.Flags().VisitAll(func(f *pflag.Flag) {
+		switch {
+		case f.Annotations[cobra.BashCompOneRequiredFlag] == nil:
+		case f.Changed:
+			args = append(args, "--"+f.Name, f.Value.String())
+		default:
+			args = append(args, "--"+f.Name, "<"+f.Name+">")
+		}
+	})
+	r.use = strings.NewReplacer("'"+idSlot+"'", "{id}", idSlot, "{id}").Replace(et(args...))
 	return r.parse(cmd, "<heatmap>", "heatmap")
 }
 
@@ -156,10 +168,14 @@ func (n *projectNames) shown(ids []int64) string {
 	return cmdio.OrDash(strings.Join(s, ", "))
 }
 
-func (c *client) projectNamesOrIDs(cmd *cobra.Command, heatmaps ...heatmap) projectNames {
+func (c *client) projectNamesOrIDs(cmd *cobra.Command, io *cmdio.Options, heatmaps ...heatmap) projectNames {
 	names, err := c.projectNames(cmd.Context(), heatmaps...)
 	if err != nil {
-		cmdio.EmitWarn(cmd.ErrOrStderr(), "could not read project names; showing project IDs: "+printable(err.Error()))
+		msg := "could not read project names; showing project IDs: " + printable(err.Error())
+		if io.OutputFormat == cmdio.FormatTable {
+			msg += " (-o wide lists the IDs of heatmaps with many projects)"
+		}
+		cmdio.EmitWarn(cmd.ErrOrStderr(), msg)
 		return projectNames{}
 	}
 	return names
@@ -223,7 +239,7 @@ their IDs and when each heatmap was created and updated.`,
 			if err != nil {
 				return err
 			}
-			opts.names = c.projectNamesOrIDs(cmd, heatmaps...)
+			opts.names = c.projectNamesOrIDs(cmd, &opts.IO, heatmaps...)
 			items := make([]heatmapObject, len(heatmaps))
 			for i, h := range heatmaps {
 				items[i] = wrap(c, "Heatmap", h)
@@ -291,7 +307,7 @@ list. heatmaps report shows its counts.`,
 			if err != nil {
 				return err
 			}
-			opts.names = c.projectNamesOrIDs(cmd, h)
+			opts.names = c.projectNamesOrIDs(cmd, &opts.IO, h)
 			return opts.IO.Encode(cmd.OutOrStdout(), wrap(c, "Heatmap", h))
 		},
 		Annotations: map[string]string{agent.AnnotationTokenCost: "small", agent.AnnotationLLMHint: "<heatmap> --json spec.projectIds,spec.windowDays"},
@@ -556,7 +572,8 @@ func newHeatmapsDeleteCommand(loader *providers.ConfigLoader) *cobra.Command {
 name-ID.
 
 gcx asks first; --force or GCX_AUTO_APPROVE skips the question, agent mode
-refuses without one of them, and declining exits 5. ` + noDryRun,
+refuses without one of them, and declining exits 5. With an ID, --force or
+GCX_AUTO_APPROVE still reads the heatmap first, to show its name. ` + noDryRun,
 		Example: `  # Delete after a prompt.
   gcx error-tracking heatmaps delete 3
 
@@ -585,7 +602,7 @@ refuses without one of them, and declining exits 5. ` + noDryRun,
 				shown = heatmap{ID: id, Name: opts.Heatmap.name}.shown()
 			}
 			if !force || opts.Heatmap.name == "" {
-				h, err := c.getHeatmap(cmd.Context(), id)
+				h, err := c.getHeatmap(ctx, id)
 				if err != nil {
 					return err
 				}
@@ -921,8 +938,8 @@ func newHeatmapsBreakdownCommand(loader *providers.ConfigLoader) *cobra.Command 
 heatmap's projects, most events first. --value is the VALUE column of heatmaps
 report ("" for events without custom fields). Without a window flag it uses
 the heatmap's own window, ending yesterday (UTC), which costs one heatmaps
-get; to match one cell, pass its bucket as --from and the next bucket as
---to.`,
+get; to match one cell, pass its bucket from -o json as --from and the next
+bucket as --to.`,
 		Example: `  # Which projects sent region=eu events over the heatmap's window.
   gcx error-tracking heatmaps breakdown 3 --value eu
 
@@ -965,7 +982,7 @@ get; to match one cell, pass its bucket as --from and the next bucket as
 			}
 			return nil
 		},
-		Annotations: map[string]string{agent.AnnotationTokenCost: "medium", agent.AnnotationLLMHint: "<heatmap> --value <value>"},
+		Annotations: map[string]string{agent.AnnotationTokenCost: "small", agent.AnnotationLLMHint: "<heatmap> --value <value>"},
 	}
 	opts.setup(cmd.Flags())
 	return cmd

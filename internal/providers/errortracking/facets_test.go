@@ -82,18 +82,17 @@ func TestFacetsEmptyAndUsage(t *testing.T) {
 		[]string{"users", "list", "--project", ""},
 		[]string{"users", "list", "--project", "314", "--search", ""},
 		[]string{"fields", "list-values", "browser", "--project", "314", "--prefix", ""},
-		[]string{"projects", "list", "--name", " "},
 	))
 }
 
 func TestUsersList(t *testing.T) {
 	f := newFakeET(t)
 	const route = "GET projects/314/users"
-	f.reply(route, 200, `{"users":[{"uid":"u1","name":"Alex","login":"alex"},{"uid":"u2","name":"Alexis","login":"alexis"}],"page":1,"perPage":100,"totalCount":3}`)
+	f.reply(route, 200, `{"users":[{"uid":"u1","name":"Alex","login":"alex","email":"alex@example.com"},{"uid":"u2","name":"Alexis","login":"alexis"}],"page":1,"perPage":100,"totalCount":3}`)
 
 	f.runCases(t, []cliCase{
 		{name: "one request with the search", args: []string{"users", "list", "--project", "314", "--search", "alex", "-o", "json"},
-			calls: []string{route}, query: map[string][]string{"page": {"1"}, "limit": {"51"}, "query": {"alex"}}, json: `{"items":[
+			calls: []string{route}, query: map[string][]string{"page": {"1"}, "limit": {"51"}, "query": {"alex"}}, hasNot: []string{"alex@example.com"}, json: `{"items":[
 				{"uid":"u1","name":"Alex","login":"alex","avatarUrl":""},
 				{"uid":"u2","name":"Alexis","login":"alexis","avatarUrl":""}]}`},
 		{name: "the table leads with the UID", args: []string{"users", "list", "--project", "314", "-o", "table"},
@@ -116,7 +115,7 @@ func TestUsersList(t *testing.T) {
 				withArgv(f.t, "gcx", "error-tracking", "users", "list", "--project", "314", "--limit", "60")
 				f.reply(route, 200, `{"users":[`+strings.TrimSuffix(strings.Repeat(`{"uid":"u","name":"A","login":"a"},`, 61), ",")+`],"totalCount":150}`)
 			}, calls: []string{route}, json: `[null, true]`},
-		{name: "a cut at 100 says to narrow with --search", args: []string{"users", "list", "--project", "314", "--limit", "100", "-o", "json"},
+		{name: "a cut at 100 says it is a safety cap", args: []string{"users", "list", "--project", "314", "--limit", "100", "-o", "json"},
 			setup: func(f *fakeET) {
 				f.reply(route, 200, `{"users":[`+strings.TrimSuffix(strings.Repeat(`{"uid":"u","name":"A","login":"a"},`, 100), ",")+`],"totalCount":150}`)
 			}, calls: []string{route}, stderr: "showing first 100 (safety cap). Refine filters to narrow the result set"},
@@ -136,16 +135,25 @@ func TestUsersList(t *testing.T) {
 
 func TestAPIRefusalsNameTheInput(t *testing.T) {
 	f := newFakeET(t)
-	f.reply("GET projects/314/customFields/values", http.StatusBadRequest, `{"error":{"code":"bad_request","message":"key is required and must be a custom field key"}}`)
+	f.reply("GET projects/314/customFields/values", http.StatusBadRequest, `{"error":{"code":"invalid_request","message":"key is required and must be a custom field key"}}`)
 	f.reply("GET projects/314/errors/42", 200, `{"id":42,"projectName":"Checkout API","status":"unresolved","history":[]}`)
-	f.reply("PATCH projects/314/errors/42", http.StatusBadRequest, `{"error":{"code":"bad_request","message":"Users are not counted on this deployment, so a users condition can never be met."}}`)
+	f.reply("PATCH projects/314/errors/42", http.StatusBadRequest, `{"error":{"code":"invalid_request","message":"Users are not counted on this deployment, so a users condition can never be met."}}`)
+	f.reply("GET projects/314/errors/42/assignees", 200, `{"assignees":[]}`)
+	f.reply("PUT projects/314/errors/42/assignees/u9", http.StatusBadRequest, `{"error":{"code":"invalid_request","message":"assignee must be an active user of this organization"}}`)
 	f.runCases(t, []cliCase{
-		{name: "a bad custom field key points at the keys", args: []string{"fields", "list-values", "no pe", "--project", "314"},
+		{name: "a refused assignee shows the server message and points at the users", args: []string{"errors", "assignees", "add", "42", "u9", "--project", "314"},
+			calls: []string{"GET projects/314/errors/42", "GET projects/314/errors/42/assignees", "PUT projects/314/errors/42/assignees/u9"}, exit: gcxerrors.ExitGeneralError,
+			err: "assignee must be an active user of this organization (HTTP 400)",
+			check: func(t *testing.T, _ string, err error, _ []etCall) {
+				t.Helper()
+				assert.Contains(t, rendered(t, err), "Find a user's UID: gcx error-tracking users list --project 314")
+			}},
+		{name: "a refused custom field lookup shows the server message and points at the keys", args: []string{"fields", "list-values", "no pe", "--project", "314"},
 			calls: []string{"GET projects/314/customFields/values"}, exit: gcxerrors.ExitGeneralError,
 			err: "key is required and must be a custom field key (HTTP 400)",
 			check: func(t *testing.T, _ string, err error, _ []etCall) {
 				t.Helper()
-				assert.Contains(t, rendered(t, err), "<key> is a KEY from: gcx error-tracking fields list --project 314")
+				assert.Contains(t, rendered(t, err), "See the keys: gcx error-tracking fields list --project 314")
 			}},
 		{name: "an unsupported --more-users names the flag and the other conditions", args: []string{"errors", "update", "42", "--project", "314", "--status", "ignored", "--more-users", "3"},
 			calls: []string{"GET projects/314/errors/42", "PATCH projects/314/errors/42"}, exit: gcxerrors.ExitGeneralError,
