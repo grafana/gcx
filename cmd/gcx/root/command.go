@@ -296,7 +296,7 @@ func newCommand(version string, pp []providers.Provider) *cobra.Command {
 	// Note: Provider adapter factories are registered by providers.Register()
 	// in each provider's init(), which consumes Provider.TypedRegistrations()
 	// (no separate adapter.Register() calls exist outside it — see
-	// ARCHITECTURE.md § Rules, "Registration is atomic"). The discovery.Registry picks
+	// ARCHITECTURE.md § Rules, "Register each provider atomically through providers.Register()"). The discovery.Registry picks
 	// them up via adapter.RegisterAll() when resource commands create a
 	// registry instance.
 

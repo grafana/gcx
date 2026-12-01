@@ -42,7 +42,7 @@ func newClient(cmd *cobra.Command, loader *providers.ConfigLoader) (*assistantmc
 
 // newCRUDAndClient builds the shared TypedCRUD[MCPServer] the create/update/
 // delete commands route their data access through (ARCHITECTURE.md § Rules,
-// "Provider CRUD for an adapter-backed resource goes through its adapter"),
+// "Route dedicated provider CRUD through the adapter's TypedCRUD[T]"),
 // plus the raw client retained only for the non-CRUD OAuth validate/initiate
 // step.
 // Both share one resolved config so no extra round trip is spent.

@@ -41,7 +41,7 @@ var registrations []Registration
 // Register adds an adapter registration to the global registry.
 // It is invoked by providers.Register() for each entry returned by
 // Provider.TypedRegistrations() — provider code must not call it directly
-// (ARCHITECTURE.md § Rules, "Registration is atomic").
+// (ARCHITECTURE.md § Rules, "Register each provider atomically through providers.Register()").
 func Register(reg Registration) {
 	resources.RegisterGroupAliases(reg.Descriptor.GroupVersionKind(), reg.GroupAliases)
 	registrations = append(registrations, reg)

@@ -17,7 +17,7 @@ Create `internal/query/{kind}/` with `client.go` and `types.go`. Add a
 shared one, its formatter and codecs already exist (see Step 3).
 
 **Start with the shared transport — it is the default, not an optimisation.**
-AGENTS.md Key Conventions: a client that calls Grafana's unified datasource query
+ARCHITECTURE.md § Rules: a client that calls Grafana's unified datasource query
 API (`/apis/query.grafana.app/.../query`, with the `/api/ds/query` fallback) must
 reuse `internal/query/grafanaquery` for the HTTP transport (POST + fallback +
 response-size limiting) and `internal/query/dataframe` for the data-frame wire

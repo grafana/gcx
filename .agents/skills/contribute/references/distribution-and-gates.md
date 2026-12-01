@@ -133,8 +133,7 @@ Notes:
   deciding what to format.
 - If a tool is unavailable locally (Docker for the docs build, for instance),
   report that gate as SKIPPED with the reason — never as green. CI covers it.
-- The authoritative checklists live in AGENTS.md (Mandatory Pre-Commit /
-  Pull Request). This is the command form, not a replacement.
+- The authoritative checklists live in AGENTS.md (Mandatory Checklists). This is the command form, not a replacement.
 
 ## When CI fails
 
