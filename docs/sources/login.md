@@ -9,7 +9,7 @@ description: Create or re-authenticate a gcx context with gcx login, and trouble
 keywords:
   - gcx
   - Grafana CLI
-weight: 5
+weight: 7
 ---
 
 # Log in to gcx
@@ -338,7 +338,7 @@ Scope the access policy to what you manage. `stacks:read` is the required baseli
 | `stacks:delete` | Deleting stacks (`gcx cloud stacks delete`) |
 | `set:alloy-data-write`, `metrics:read` | Instrumentation Hub setup (`gcx instrumentation setup`) — for the token you add to the Helm command it prints, not the `gcx` Cloud credential |
 
-`gcx fleet` and `gcx instrumentation` need no scope here. Fleet Management reaches its API through the `grafana-collector-app` plugin proxy on your stack, so your Grafana login alone is enough. See [RFC 024](https://github.com/grafana/gcx/blob/main/docs/rfcs/024-fleet-via-collector-app-proxy.md).
+`gcx fleet` and `gcx instrumentation` need no scope here. Fleet Management reaches its API through the `grafana-collector-app` plugin proxy on your stack, so your Grafana login alone is enough. See the [Fleet via collector-app proxy RFC](https://github.com/grafana/gcx/tree/main/docs/rfcs).
 
 The Cloud Access Policy token is for Grafana Cloud product APIs (GCOM stack management, Synthetic Monitoring, k6). IRM, SLO, and signal queries (`gcx metrics`, `gcx logs`, `gcx traces`, `gcx profiles`) authenticate with your Grafana token (OAuth or service account), not this token. For the Grafana roles and plugin permissions each product needs, see [Roles and permissions](../permissions/). When in doubt, start narrow and widen the policy as commands report missing-scope errors — the token can be re-scoped without re-running `gcx login`.
 
@@ -583,4 +583,4 @@ Each entry pairs the error you see with what it means and how to fix it.
 - [`gcx login` flag reference](../cli-reference/#gcx-login) — exhaustive list of flags and options.
 - [Keychain credential storage](../keychain/) — credential storage rules and keychain error procedures.
 - [Configuration, clients, and transport](https://github.com/grafana/gcx/blob/main/docs/architecture/config-and-clients.md) — how contexts are stored, merged, and turned into authenticated requests.
-- [RFC 028: Login + config consolidation](https://github.com/grafana/gcx/blob/main/docs/rfcs/028-login-config-consolidation.md) — historical rationale.
+- [Engineering RFCs](https://github.com/grafana/gcx/tree/main/docs/rfcs) — historical design rationale (including login and configuration consolidation).
