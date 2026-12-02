@@ -9,7 +9,7 @@ Run `gcx dev lint list-rules` to list the rules bundled with your installed vers
 
 ## Custom rules
 
-Custom rules are loaded via `gcx dev lint --rules <path>`. They run inside a
+Custom rules are loaded via `gcx dev lint run --rules <path>`. They run inside a
 restricted OPA capabilities sandbox. The following built-in
 OPA functions are **not available** in custom rules:
 

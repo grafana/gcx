@@ -109,7 +109,7 @@ First, identify which Grafana instance you'll test against:
 
 ```bash
 # List available contexts
-gcx config get-contexts
+gcx config list-contexts
 
 # Switch to the context for testing (e.g., dev, staging)
 gcx config use-context <context-name>

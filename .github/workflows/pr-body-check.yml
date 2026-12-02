@@ -1,0 +1,38 @@
+name: PR body
+
+# Checks that the PR description follows .github/pull_request_template.md.
+#
+# Needs no secrets and only reads the repository, so it also runs for fork PRs.
+# `edited` re-runs it when the author fixes the description.
+on:
+  pull_request:
+    types: [opened, edited, synchronize, ready_for_review]
+
+permissions:
+  contents: read
+
+jobs:
+  pr-body:
+    name: PR body follows template
+    # Dependency-update bots and release PRs do not use the template.
+    if: |
+      github.event.pull_request.user.type != 'Bot' &&
+      !startsWith(github.event.pull_request.title, 'chore(release)')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6.4.0
+        with:
+          go-version-file: go.mod
+
+      - name: Check PR body against the template
+        # The PR body is attacker-controlled text: it reaches the tool through
+        # an environment variable and is never interpolated into the script.
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: go run ./scripts/check-pr-body
