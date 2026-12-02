@@ -28,9 +28,9 @@ fallback from the new endpoint to the old one when a request fails.
 
 ## Migrate a caller
 
-1. Add a literal `LIMIT` and a finite upper bound to any variable-length path.
-   The server applies its language allowlist and query budgets; inspect the
-   returned `CYPHER_*` code if it refuses a query.
+1. Add a literal `LIMIT` and an upper bound of at most 5 hops to any
+   variable-length path. The server applies its language allowlist and query
+   budgets. Inspect the returned `CYPHER_*` code if it refuses a query.
 2. Use `kg graph query` and update the output parser together. Remove `--page`
    and `--insights-only`; neither flag exists on the new command.
 3. Compare results for the same explicit `--from`/`--to` window before switching

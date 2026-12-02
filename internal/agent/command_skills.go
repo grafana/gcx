@@ -18,6 +18,7 @@ var commandSkills = map[string][]string{
 	"gcx slo":                  {"slo-manage", "slo-investigate", "slo-optimize", "slo-check-status"},
 	"gcx synthetic-monitoring": {"synth-manage-checks", "synth-investigate-check", "synth-check-status"},
 	"gcx alert":                {"investigate-alert"},
+	"gcx error-tracking":       {"error-tracking"},
 	// Empty override: ruler config management is not what investigate-alert
 	// covers, so suppress the inherited footer on the ruler subtree.
 	"gcx alert ruler": {},

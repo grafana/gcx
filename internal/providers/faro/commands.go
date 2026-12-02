@@ -257,7 +257,10 @@ label.
 
 Create and update send spec.settings. Set geolocationLevel to continent,
 country, subdivision, city, or network. Set geolocationCountryDenylist to ISO
-country codes, such as [DE], to skip enrichment for those sessions.`,
+country codes, such as [DE], to skip enrichment for those sessions.
+
+The file may be a single manifest or the one-element list that
+"gcx frontend apps get -o yaml" prints.`,
 		Example: `  # Create an app from a YAML file.
   gcx frontend apps create -f app.yaml
 
@@ -347,7 +350,10 @@ The API cannot rename an app, so spec.name must match the stored name exactly. O
 spec.corsOrigins or spec.extraLogLabels to keep the stored list; an empty list
 or map clears it. Omit spec.runtime to keep the stored runtime; an empty
 runtime is invalid. The API ignores changes to spec.appType. Omitted settings
-keep their stored values; an empty geolocationCountryDenylist clears it.`,
+keep their stored values; an empty geolocationCountryDenylist clears it.
+
+The file may be a single manifest or the one-element list that
+"gcx frontend apps get -o yaml" prints.`,
 		Example: `  # Update an app using its slug-id.
   gcx frontend apps update my-web-app-42 -f app.yaml`,
 		Args: cobra.ExactArgs(1),
@@ -485,10 +491,24 @@ func readAppFromFile(file string, stdin io.Reader) (*FaroApp, error) {
 	}
 
 	yamlCodec := format.NewYAMLCodec()
-	var obj unstructured.Unstructured
-	if err := yamlCodec.Decode(reader, &obj); err != nil {
+	var raw any
+	if err := yamlCodec.Decode(reader, &raw); err != nil {
 		return nil, fmt.Errorf("failed to parse input: %w", err)
 	}
+
+	// `get -o yaml|json` emits a one-element list; accept that shape so the
+	// output can be edited and passed back to create/update.
+	if items, isList := raw.([]any); isList {
+		if len(items) != 1 {
+			return nil, fmt.Errorf("manifest list must hold exactly one app, got %d", len(items))
+		}
+		raw = items[0]
+	}
+	manifest, ok := raw.(map[string]any)
+	if !ok {
+		return nil, errors.New("manifest must be an object or a list with one object")
+	}
+	obj := unstructured.Unstructured{Object: manifest}
 
 	specRaw, ok := obj.Object["spec"]
 	if !ok {
