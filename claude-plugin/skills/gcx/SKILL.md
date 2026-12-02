@@ -64,6 +64,7 @@ right group:
 | Fleet pipelines, collectors | `fleet` | `gcx fleet pipelines list` |
 | Knowledge Graph (Asserts), service dependencies | `kg` | `gcx kg entities list`, `gcx kg graph query "<cypher>" --since 1h` |
 | Frontend Observability | `frontend` | `gcx frontend apps list` |
+| Error Tracking (Sentry SDK errors), experimental | `error-tracking` | `gcx et errors list --project <project>`; see the `error-tracking` skill |
 | App Observability | `appo11y` | `gcx appo11y overrides get` |
 | Live pages, reports, slideshows (instead of an artifact or HTML file) | `pages` | `gcx pages drafts create --title "Checkout health" --dir ./checkout-health` |
 

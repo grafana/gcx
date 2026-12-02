@@ -266,7 +266,7 @@ func TestHeatmapsReport(t *testing.T) {
 			args: []string{"heatmaps", "report", "3", "--day", "2026-11-16", "-o", "json"}, calls: []string{route}, query: day,
 			check: func(t *testing.T, _ string, _ error, _ []etCall) {
 				t.Helper()
-				assert.Equal(t, "hint: No events on 2026-11-16. Counts can lag a minute or two behind new events; raw-events list shows arrivals at once\n", f.stderr.String())
+				assert.Equal(t, "hint: No events on 2026-11-16. Counts can lag a minute or two behind new events\n", f.stderr.String())
 			}},
 		{name: "50 values are cut at the API cap, in list_meta and in a hint", setup: func(f *fakeET) {
 			cells := make([]string, 0, 50)
@@ -328,6 +328,8 @@ func TestHeatmapsBreakdown(t *testing.T) {
 		}
 	}
 	f.runCases(t, []cliCase{
+		{name: "a renamed heatmap's ID command keeps the --value given", args: []string{"heatmaps", "breakdown", "old-name-3", "--value", "eu"},
+			calls: []string{"GET heatmaps"}, exit: gcxerrors.ExitGeneralError, err: "Use the ID: gcx error-tracking heatmaps breakdown 3 --value eu"},
 		{name: "a fixed window", args: []string{"heatmaps", "breakdown", "3", "--value", "eu",
 			"--from", "2026-11-16T00:00:00Z", "--to", "2026-11-17T00:00:00Z", "-o", "table"},
 			calls: []string{route}, query: fixed, check: func(t *testing.T, out string, _ error, _ []etCall) {
@@ -398,7 +400,7 @@ func TestHeatmapsDelete(t *testing.T) {
 	})
 }
 
-func TestHeatmapsCreateHelpMarksRequiredFlags(t *testing.T) {
+func TestHelpMarksRequiredFlags(t *testing.T) {
 	f := newFakeET(t)
 	f.runCases(t, []cliCase{
 		{name: "create", args: []string{"heatmaps", "create", "--help"}, check: func(t *testing.T, out string, _ error, _ []etCall) {

@@ -75,8 +75,8 @@ items (--json id,message).`,
 
 errors assignees list, add and delete, errors update --reviewed and the
 errors list flags --mine, --assigned and --assignee need a signed-in Grafana
-user (gcx login), as does users list; a service account token is refused
-before the request.`
+user (gcx login), as does users list; a glsa_ service account token is
+refused before the request.`
 
 	root.AddCommand(
 		group("projects", "Manage Error Tracking projects.",
@@ -104,7 +104,7 @@ before the request.`
 			newHeatmapsDeleteCommand(loader), newHeatmapsReportCommand(loader),
 			newHeatmapsBreakdownCommand(loader)),
 		group("sourcemaps", "Manage the JavaScript source maps Error Tracking uses to show source frames.",
-			newUpsertCommand(loader), newSourcemapsListCommand(loader)),
+			newUpsertCommand(loader), newSourcemapsListCommand(loader), newSourcemapsDeleteCommand(loader)),
 	)
 	agent.MarkExperimental(root)
 	return []*cobra.Command{root}

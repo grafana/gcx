@@ -70,7 +70,7 @@ func TestErrorsUpdate(t *testing.T) {
 		{name: "a rate and a users condition", args: update("--status", "ignored", "--rate-events", "50", "--rate-window", "1h", "--more-users", "20", "-o", "json"),
 			calls: []string{get, route}, body: `{"status":"ignored","rateEvents":50,"rateWindowMinutes":60,"moreUsers":20}`},
 		{name: "a 400 about another condition does not blame --more-users", setup: func(f *fakeET) {
-			f.reply(route, http.StatusBadRequest, `{"error":{"code":"bad_request","message":"ignoredUntilAt must be in the future"}}`)
+			f.reply(route, http.StatusBadRequest, `{"error":{"code":"invalid_request","message":"ignoredUntilAt must be in the future"}}`)
 		}, args: update("--status", "ignored", "--until", "7d", "--more-users", "3"), calls: []string{get, route},
 			exit: gcxerrors.ExitGeneralError, err: "ignoredUntilAt must be in the future",
 			check: func(t *testing.T, _ string, err error, _ []etCall) {

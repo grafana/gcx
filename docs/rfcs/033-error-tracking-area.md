@@ -15,7 +15,6 @@ Grafana Error Tracking has no gcx commands. People and agents reach it through `
 **Out of scope:**
 
 - `resources` pipeline support.
-- Deleting source maps.
 
 ## Decision
 
@@ -38,7 +37,7 @@ gcx error-tracking  (alias: gcx et)
 ├── fields        list · list-values <key>
 ├── users         list
 ├── heatmaps      list · get · create · update · delete · report · breakdown
-└── sourcemaps    list · upsert
+└── sourcemaps    list · upsert · delete
 ```
 
 A post-deploy check and a triage:

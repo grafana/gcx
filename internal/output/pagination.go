@@ -106,7 +106,7 @@ func powerShellQuote(s string) string {
 	b.WriteByte('\'')
 	for _, r := range s {
 		b.WriteRune(r)
-		if strings.ContainsRune("'‘’‚‛", r) {
+		if strings.ContainsRune("'\u2018\u2019\u201a\u201b", r) {
 			b.WriteRune(r)
 		}
 	}
