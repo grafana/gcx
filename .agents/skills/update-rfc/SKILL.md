@@ -27,12 +27,10 @@ Code establishes what is implemented, not what was verified or deployed. Do not 
 
 ## Route each divergence
 
-Classify every "implemented differently" or "not implemented" finding as minor or significant using the definition in the RFC conventions, then route it:
+Classify every "implemented differently" or "not implemented" finding as minor or significant and route it according to the [amendment rules](../../../docs/rfcs/README.md#amendments):
 
-| RFC status | Minor | Significant |
-| --- | --- | --- |
-| `open` | Edit the affected RFC section in place. | Edit in place and flag it to the human as a design change that needs review in the PR. |
-| `accepted` | Add one `> **Implementation note:**` line under the status block. | Do not edit the design. Report that a new RFC is needed, and offer `create-rfc` for it. |
+- For an `open` RFC with a significant change, flag it to the human as a design change needing PR review.
+- For an `accepted` RFC with a significant divergence, do not edit the design — report that a new RFC is needed and offer `create-rfc`.
 
 If the implementation changes a pattern other code must follow, propose an update to the owning guide in `ARCHITECTURE.md`, `DESIGN.md`, `docs/architecture/`, or `docs/design/` as well. If the implementation contradicts an agreed product or security requirement, report the discrepancy and ask whether it is an intended design change or a defect; never redefine the requirement to match code.
 

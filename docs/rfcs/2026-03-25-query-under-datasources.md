@@ -1,11 +1,11 @@
 # Move query under datasources with per-kind subcommands
 
 **Created**: 2026-03-19
-**Status**: accepted
+**Status**: open
 **Bead**: none
 **Supersedes**: none
 
-> **Implementation note:** PR [#324](https://github.com/grafana/gcx/pull/324) (`67a8d527`) moved the per-kind subcommands to the top-level signal commands (`gcx metrics`, `gcx logs`, `gcx traces`, `gcx profiles`); the auto-detecting `gcx datasources query` still ships.
+> **Implementation note:** PR [#324](https://github.com/grafana/gcx/pull/324) (`67a8d527`) moved the per-kind subcommands to top-level signal commands (`gcx metrics`, `gcx logs`, `gcx traces`, `gcx profiles`), which is a significant divergence from the original decision; the auto-detecting `gcx datasources query` still ships.
 
 ## Context
 

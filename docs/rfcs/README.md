@@ -40,7 +40,7 @@ When an implementation changes a shared pattern, also update the architecture or
 
 ### Deletion
 
-Delete RFCs that are retired or abandoned rather than keeping them with a terminal status; Git history keeps the record. Remove or repoint every link to a deleted RFC in the same change. Delete an `open` RFC only with the agreement of its author or a maintainer.
+Delete RFCs that are retired, abandoned, or superseded and no longer needed for context rather than keeping dead records; Git history keeps the record. Remove or repoint every link to a deleted RFC in the same change. Delete an `open` RFC only with the agreement of its author or a maintainer.
 
 ## Skills
 
