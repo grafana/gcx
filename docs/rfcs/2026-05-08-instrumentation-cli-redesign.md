@@ -3,7 +3,7 @@
 **Created**: 2026-04-25
 **Last updated**: 2026-04-28
 **Status**: accepted
-**Supersedes**: [Declarative instrumentation setup](2026-04-01-declarative-instrumentation-setup.md)
+**Supersedes**: Declarative instrumentation setup (retired and deleted)
 **Implementation**: PR [#597](https://github.com/grafana/gcx/pull/597)
 
 ## Context
@@ -41,7 +41,7 @@ integration). Design A requires backend changes (true CRUD endpoints,
 resource versions, server-side tombstones) that are not on the immediate
 roadmap; Design B fits the backend as it exists today.
 
-[Declarative instrumentation setup](2026-04-01-declarative-instrumentation-setup.md) staked an earlier position — instrumentation as a declarative-manifest workflow under a `gcx setup` framework with optimistic-locking `apply -f`. PR #531 implemented an evolution of that direction (top-level `gcx instrumentation` with CRD kinds plus push/pull) and the smoke loop demonstrated that the declarative facade does not survive contact with the Set/Get + observed- state backend. [Declarative instrumentation setup](2026-04-01-declarative-instrumentation-setup.md) is superseded by this redesign; the rationale that remained valid (per-namespace/per-workload granularity, agent-friendliness, shared `internal/fleet/` client) is preserved here in non-declarative form.
+The earlier Declarative instrumentation setup RFC staked an earlier position — instrumentation as a declarative-manifest workflow under a `gcx setup` framework with optimistic-locking `apply -f`. PR #531 implemented an evolution of that direction (top-level `gcx instrumentation` with CRD kinds plus push/pull) and the smoke loop demonstrated that the declarative facade does not survive contact with the Set/Get + observed- state backend. That RFC is superseded and retired by this redesign; the rationale that remained valid (per-namespace/per-workload granularity, agent-friendliness, shared `internal/fleet/` client) is preserved here in non-declarative form.
 
 The audiences for this surface are locked from prior brainstorming:
 
@@ -252,7 +252,7 @@ than none, and divides command-discovery effort across two surfaces. When
 the backend supports it, `instrumentation apply -f` re-enters as a single
 addition rather than a coexistence.
 
-**Keep `gcx setup instrumentation` framework from [Declarative instrumentation setup](2026-04-01-declarative-instrumentation-setup.md).** Earlier RFC placed instrumentation under a dedicated `setup` area with declarative manifests and `apply -f`. **Rejected** because (a) the manifest workflow ran into the same backend blockers as Design A, (b) the `setup` area generalization to other products did not materialize, and (c) the audience-A onboarding path is better served by a single top-level `gcx instrumentation setup <cluster>` wizard than by a multi-product framework. [Declarative instrumentation setup](2026-04-01-declarative-instrumentation-setup.md) marked superseded.
+**Keep `gcx setup instrumentation` framework from Declarative instrumentation setup.** Earlier RFC placed instrumentation under a dedicated `setup` area with declarative manifests and `apply -f`. **Rejected** because (a) the manifest workflow ran into the same backend blockers as Design A, (b) the `setup` area generalization to other products did not materialize, and (c) the audience-A onboarding path is better served by a single top-level `gcx instrumentation setup <cluster>` wizard than by a multi-product framework. Declarative instrumentation setup was superseded and retired.
 
 ## Consequences
 
@@ -372,7 +372,7 @@ This section records the empirical correction to the original RFC draft that lan
 ### What did NOT change
 
 - The action-verb command tree, audience locking (A primary, C secondary, B deferred), bare-domain-type output (no K8s envelope), no-GVK registration, tri-state flag semantics, optimistic-lock conflict surfacing, and the `setup` wizard contract are unchanged from the original RFC.
-- Rejected alternatives (Design A, tactical CRUD-with-fixes, hybrid, [Declarative instrumentation setup](2026-04-01-declarative-instrumentation-setup.md) setup framework) remain rejected for the same reasons.
+- Rejected alternatives (Design A, tactical CRUD-with-fixes, hybrid, the retired Declarative instrumentation setup framework) remain rejected for the same reasons.
 
 ## Amendments — 2026-04-30 (post-smoke-test)
 
