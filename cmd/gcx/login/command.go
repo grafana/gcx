@@ -1135,7 +1135,7 @@ func storedGrafanaProxyEndpoint(sourceCtx *config.Context) string {
 // the wire.
 func ParseHeaderFlags(raw []string) (map[string]string, error) {
 	if len(raw) == 0 {
-		return map[string]string{}, nil
+		return nil, nil //nolint:nilnil // no --header flags means no custom headers, not an error.
 	}
 	headers := make(map[string]string, len(raw))
 	for _, spec := range raw {
