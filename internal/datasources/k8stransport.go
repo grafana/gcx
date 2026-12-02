@@ -185,14 +185,15 @@ func (t *k8sTransport) listAll(ctx context.Context) ([]*Datasource, bool, error)
 		g.Go(func() error {
 			status, body, err := t.do(ctx, http.MethodGet, t.collectionPath(pluginID), nil)
 			if err != nil {
-				if ctx.Err() != nil {
-					return ctx.Err()
+				// do reports a status only when a response arrived; a failure
+				// reading its body (such as the size limit) stays fatal.
+				if ctx.Err() != nil || status != 0 {
+					return err
 				}
-				// The group is unreachable, for example because a proxy rejected
-				// the connection. Treat it like a non-200 below.
+				// No response: the group is unreachable, for example because a
+				// proxy rejected the connection. Treat it like a non-200 below.
 				logging.FromContext(ctx).Debug("datasource group unreachable",
 					"plugin", pluginID, "error", err.Error())
-				status = 0
 			}
 			if status != http.StatusOK {
 				// A served group may be inaccessible (403), gone (404), backed by

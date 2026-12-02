@@ -386,6 +386,28 @@ func TestDualUnreachableGroupFallsBackToREST(t *testing.T) {
 	})
 }
 
+// TestDualListTruncatedGroupBodyReturnsError asserts that a group that answers
+// but whose body cannot be read fails the listing rather than falling back.
+func TestDualListTruncatedGroupBodyReturnsError(t *testing.T) {
+	tr := newDualTransport(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/apis":
+			_, _ = w.Write([]byte(twoGroupDiscovery))
+		case nsCollection:
+			_, _ = w.Write([]byte(`{"items":[]}`))
+		case unreachableCollection:
+			w.Header().Set("Content-Length", "100")
+			_, _ = w.Write([]byte(`{"items":`))
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+	}))
+
+	_, err := tr.List(context.Background())
+	require.Error(t, err)
+}
+
 // TestDualListAllUnreachableReturnsError asserts List still fails when every
 // plugin group and the legacy REST fallback are unreachable.
 func TestDualListAllUnreachableReturnsError(t *testing.T) {
