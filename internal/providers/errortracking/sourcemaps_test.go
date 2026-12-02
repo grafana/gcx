@@ -594,6 +594,14 @@ func TestUpsertBundles(t *testing.T) {
 				assert.JSONEq(t, e.mutation(`[`+bundled("app.mjs.map", appMap, appJS)+`,`+entry("style.css.map", okMap)+`,`+bundled("vendor.cjs.map", vendorMap, mainJS)+`]`,
 					nativeList("skipped", "dist/style.css")), out)
 			}},
+		{name: "React Native bundles go up with their maps", files: []string{"rn"}, calls: sent(),
+			write: map[string]string{"rn/index.android.bundle.map": appMap, "rn/index.android.bundle": appJS, "rn/main.jsbundle.map": vendorMap, "rn/main.jsbundle": mainJS},
+			check: func(t *testing.T, out string, _ error) {
+				t.Helper()
+				e.asArchive(t)
+				assert.Equal(t, []tarEntry{{"index.android.bundle.map", appMap}, {"index.android.bundle", appJS}, {"main.jsbundle.map", vendorMap}, {"main.jsbundle", mainJS}}, untgz(t, e.body))
+				assert.JSONEq(t, e.mutation(`[`+bundled("index.android.bundle.map", appMap, appJS)+`,`+bundled("main.jsbundle.map", vendorMap, mainJS)+`]`, ""), out)
+			}},
 		{name: "a map named with -f takes the bundle next to it", files: []string{"dist/app.js.map"}, calls: sent(),
 			write: map[string]string{"dist/app.js.map": appMap, "dist/app.js": appJS, "app.js": "not this one"},
 			check: func(t *testing.T, out string, _ error) {

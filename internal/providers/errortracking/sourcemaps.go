@@ -59,10 +59,15 @@ type mapFile struct {
 	bundle          []byte
 }
 
-// isBundle reports whether a file name is a JavaScript bundle: .js, .mjs or
-// .cjs.
+// isBundle reports whether a file name is a JavaScript bundle. The extensions
+// are the ones sentry-cli uploads: .jsbundle and .bundle are React Native
+// bundles.
 func isBundle(name string) bool {
-	return strings.HasSuffix(name, ".js") || strings.HasSuffix(name, ".mjs") || strings.HasSuffix(name, ".cjs")
+	switch filepath.Ext(name) {
+	case ".js", ".mjs", ".cjs", ".jsbundle", ".bundle":
+		return true
+	}
+	return false
 }
 
 // bundleOf returns the path of the bundle a map belongs to, or "" when the map
@@ -88,7 +93,7 @@ func hasMap(p string) bool {
 func (o *upsertOpts) setup(flags *pflag.FlagSet) {
 	o.Project.setup(flags)
 	flags.StringVar(&o.Release, "release", "", "Release the maps belong to, as the SDK sends it (required)")
-	flags.StringArrayVarP(&o.Files, "filename", "f", nil, "A .map file or a directory of them (repeatable); each map is named after its bundle plus .map, must be JSON with version and mappings, and at most 256 MiB, as is the total. The bundle x.js, x.mjs or x.cjs next to its map goes up with it (required)")
+	flags.StringArrayVarP(&o.Files, "filename", "f", nil, "A .map file or a directory of them (repeatable); each map is named after its bundle plus .map, must be JSON with version and mappings, and at most 256 MiB, as is the total. The bundle next to its map (x.js with x.js.map, and the same for .mjs, .cjs, .jsbundle and .bundle) goes up with it (required)")
 	_ = cobra.MarkFlagRequired(flags, "release")
 	_ = cobra.MarkFlagRequired(flags, "filename")
 	bindText(&o.IO, flags, mutationText{})
@@ -308,7 +313,7 @@ directories (links and other files in them are skipped with a warning); every
 map is checked before anything is sent.
 
 The bundle next to each map goes up with it: main.js with main.js.map, and
-the same for .mjs and .cjs. With
+the same for .mjs, .cjs and the React Native .jsbundle and .bundle. With
 the bundle, frames show method names such as Checkout.pay instead of the
 minified t.pay. With only the map, the file, line and column are still mapped
 and frames keep the names the map alone gives. A bundle without a map next to
