@@ -489,7 +489,8 @@ changes the page's next version.
 
 Without PAGE, download the directory's page into it again, for changes made
 in Grafana, such as by Grafana Assistant: its draft's current version, or the
-published version while it has no draft.`,
+published version while it has no draft. It downloads from the page's own
+stack only, not from copies a push made on other stacks.`,
 		Args: cobra.MaximumNArgs(1),
 		Example: `  gcx pages drafts pull checkout-health-0a1b2c3d4e5f --dir ./checkout-health
   gcx pages drafts pull --dir ./checkout-health`,
@@ -554,10 +555,20 @@ compiles becomes the draft's version, which Grafana shows and snapshot
 captures; a failed build returns the compiler's errors and keeps the
 previous version.
 
-Push changes only your draft. Publish shares it.`,
+Push changes only your draft. Publish shares it.
+
+With the --context of another stack, the first push copies the page there:
+it makes a draft on that stack and writes the directory's files into it.
+Later pushes with that context keep the copy in step with the directory, and
+publish with that context publishes it on that stack. A copy keeps its
+stack's SDK and agent guidance. Datasource UIDs are copied as they are, so
+check that each UID in pages.bindings.json names the intended datasource on
+that stack. gcx writes text files only, so a page with images can't be
+copied.`,
 		Args: cobra.NoArgs,
 		Example: `  gcx pages drafts push --dir ./checkout-health
-  gcx pages drafts push -o json`,
+  gcx pages drafts push -o json
+  gcx pages drafts push --dir ./checkout-health --context staging`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := opts.Validate(); err != nil {
 				return usageError(cmd, err)
@@ -584,7 +595,13 @@ Push changes only your draft. Publish shares it.`,
 					},
 				}
 			}
-			return opts.IO.Encode(cmd.OutOrStdout(), newPushResult(pushed, link.PageID))
+			// The page this push built: the directory's own, or its copy on
+			// this context's stack, which the push may just have made.
+			target, err := client.Stack(link)
+			if err != nil {
+				return err
+			}
+			return opts.IO.Encode(cmd.OutOrStdout(), newPushResult(pushed, target.PageID))
 		},
 	}
 	agent.MarkExperimental(cmd)
@@ -696,6 +713,10 @@ in the image and fails the command.`,
 			if err != nil {
 				return err
 			}
+			target, err := client.Stack(link)
+			if err != nil {
+				return err
+			}
 			shot, data, ext, err := client.Snapshot(cmd.Context(), link, clientpages.ScreenshotOptions{Width: opts.Width, ColorMode: opts.Theme, Clicks: opts.Clicks, ScrollTo: opts.ScrollTo})
 			if err != nil {
 				return err
@@ -703,11 +724,11 @@ in the image and fails the command.`,
 			if err := os.MkdirAll(opts.OutputDir, 0o755); err != nil {
 				return fmt.Errorf("create output directory: %w", err)
 			}
-			file := filepath.Join(opts.OutputDir, clientpages.Slug(link.Project)+"."+ext)
+			file := filepath.Join(opts.OutputDir, clientpages.Slug(target.Project)+"."+ext)
 			if err := os.WriteFile(file, data, 0o600); err != nil {
 				return err
 			}
-			receipt := snapshotReceipt{File: file, URL: client.DraftURL(link.ChatID, link.PageID), ReleaseID: shot.ReleaseID, Candidate: shot.Candidate, Failed: shot.Failed}
+			receipt := snapshotReceipt{File: file, URL: client.DraftURL(target.ChatID, target.PageID), ReleaseID: shot.ReleaseID, Candidate: shot.Candidate, Failed: shot.Failed}
 			if shot.Failed {
 				return gcxerrors.DetailedError{
 					Summary:     "The page failed to render",
@@ -824,20 +845,26 @@ asked for that. It needs a user identity (gcx login), not a service account.`,
 			if err != nil {
 				return err
 			}
-			diff, err := clientpages.Changes(opts.Dir, link)
+			client, err := newClient(cmd, loader)
+			if err != nil {
+				return err
+			}
+			// The draft to publish: the directory's own, or its copy on this
+			// context's stack, which publishes as that stack's page.
+			target, err := client.Stack(link)
+			if err != nil {
+				return err
+			}
+			diff, err := clientpages.Changes(opts.Dir, target)
 			if err != nil {
 				return err
 			}
 			if !diff.Empty() {
 				cmdio.Warning(cmd.ErrOrStderr(), "%d local change(s) are not pushed; publishing the last version that built. Run gcx pages drafts push first to include them.", len(diff.Changed)+len(diff.Deleted))
 			}
-			meta, sharing, err := opts.publication(link)
+			meta, sharing, err := opts.publication(target)
 			if err != nil {
 				return usageError(cmd, err)
-			}
-			client, err := newClient(cmd, loader)
-			if err != nil {
-				return err
 			}
 			entry, err := client.PublishDraft(cmd.Context(), opts.Dir, link, meta, sharing)
 			if err != nil {

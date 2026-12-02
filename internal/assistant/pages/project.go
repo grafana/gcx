@@ -54,6 +54,40 @@ type Link struct {
 	// Publication is the published page this directory updates, once there
 	// is one: the page pulled, or the page publish made.
 	Publication *Publication `json:"publication,omitempty"`
+	// Copies are the directory's page on other stacks, by Grafana URL. The
+	// first push with another stack's context makes a draft there, and later
+	// pushes keep it in step with the directory.
+	Copies map[string]*Link `json:"copies,omitempty"`
+
+	// isCopy marks a Link from Copies. A copy keeps its own stack's SDK and
+	// agent guidance, so its files leave them out.
+	isCopy bool
+}
+
+// on returns the directory's page on the stack at host: the page itself, or
+// its copy there, which is nil when the directory has none yet.
+func (l *Link) on(host string) *Link {
+	if l.Grafana == "" || sameHost(l.Grafana, host) {
+		return l
+	}
+	for stack, link := range l.Copies {
+		if sameHost(stack, host) {
+			link.isCopy = true
+			return link
+		}
+	}
+	return nil
+}
+
+func sameHost(a, b string) bool {
+	return strings.EqualFold(strings.TrimSuffix(a, "/"), strings.TrimSuffix(b, "/"))
+}
+
+// copied reports whether a copy on another stack takes a saved path from the
+// directory: everything but the SDK under packages/ and the agent guidance,
+// which the copy keeps from its own stack.
+func copied(name string) bool {
+	return name != "AGENTS.md" && !strings.HasPrefix(name, "packages/") && !strings.HasPrefix(name, ".agents/")
 }
 
 // HasDraft reports whether the directory has a draft on the stack yet.
@@ -198,6 +232,10 @@ func WriteProject(dir string, link Link, source *Source) (*Link, error) {
 	} else if err != nil {
 		return nil, err
 	}
+	// Downloading the page again leaves its copies on other stacks linked.
+	if link.Copies == nil {
+		link.Copies = previous.Copies
+	}
 
 	link.Files = make(map[string]string, len(names))
 	for _, name := range names {
@@ -229,7 +267,8 @@ func WriteProject(dir string, link Link, source *Source) (*Link, error) {
 	return &link, nil
 }
 
-// Changes compares dir with what link last synced.
+// Changes compares dir with what link last synced. For a copy on another
+// stack, it leaves out the SDK and the agent guidance.
 func Changes(dir string, link *Link) (Diff, error) {
 	var diff Diff
 	root, err := os.OpenRoot(dir)
@@ -256,6 +295,9 @@ func Changes(dir string, link *Link) (Diff, error) {
 		}
 		if !SavedPath(name) {
 			diff.Ignored = append(diff.Ignored, name)
+			return nil
+		}
+		if link.isCopy && !copied(name) {
 			return nil
 		}
 		if !d.Type().IsRegular() {

@@ -91,8 +91,9 @@ type PushResult struct {
 	Ignored []string `json:"ignored,omitempty"`
 	// Errors are the type, build or startup errors of a failed build.
 	Errors string `json:"errors,omitempty"`
-	// DraftCreated reports that this push built the directory's draft from
-	// its published page, the first push after a pull.
+	// DraftCreated reports that this push made a draft: from the directory's
+	// published page, the first push after a pull, or the page's copy on
+	// another stack, the first push with that stack's context.
 	DraftCreated bool `json:"draftCreated,omitempty"`
 }
 
@@ -103,33 +104,77 @@ func (c *Client) Create(ctx context.Context, dir, title, style string) (*LocalPa
 	if err := checkEmpty(dir); err != nil {
 		return nil, err
 	}
-	chatID, err := c.CreateChat(ctx, title)
+	page, err := c.newDraft(ctx, title, style)
 	if err != nil {
 		return nil, err
 	}
+	return c.mirror(ctx, dir, page, nil)
+}
+
+// newDraft starts a draft page from the Pages template in a new
+// conversation and makes its starter build the draft's version.
+func (c *Client) newDraft(ctx context.Context, title, style string) (Page, error) {
+	chatID, err := c.CreateChat(ctx, title)
+	if err != nil {
+		return Page{}, err
+	}
 	if _, err := c.StartSandbox(ctx, chatID); err != nil {
-		return nil, err
+		return Page{}, err
 	}
 	result, err := c.CreatePage(ctx, chatID, Slug(title), title, style)
 	if err != nil {
-		return nil, err
+		return Page{}, err
 	}
 	if result.ExitCode != 0 || len(result.Pages) == 0 {
-		return nil, fmt.Errorf("the sandbox could not create the page: %s", strings.TrimSpace(result.Output+"\n"+result.Error))
+		return Page{}, fmt.Errorf("the sandbox could not create the page: %s", strings.TrimSpace(result.Output+"\n"+result.Error))
 	}
 	page := result.Pages[len(result.Pages)-1]
 	page.ChatID = chatID
 	if page.CandidateID != "" && page.CandidateID != page.ReleaseID {
 		accepted, err := c.Accept(ctx, chatID, page.ID, page.CandidateID)
 		if err != nil {
-			return nil, err
+			return Page{}, err
 		}
 		page = *accepted
 	}
 	if page.ReleaseID == "" {
-		return nil, fmt.Errorf("the starter page did not build: %s", strings.TrimSpace(page.Error+"\n"+result.Output))
+		return Page{}, fmt.Errorf("the starter page did not build: %s", strings.TrimSpace(page.Error+"\n"+result.Output))
 	}
-	return c.mirror(ctx, dir, page, nil)
+	return page, nil
+}
+
+// startCopy makes the directory's page on this client's stack: a draft from
+// the Pages template in a new conversation, linked with the files it starts
+// with, so the push that follows writes the directory's files over them and
+// deletes the template's others. The copy keeps its stack's SDK and agent
+// guidance. Files gcx cannot write fail before anything is created.
+func (c *Client) startCopy(ctx context.Context, dir string, root *Link) (*Link, error) {
+	if _, err := Changes(dir, &Link{Files: map[string]string{}, isCopy: true}); err != nil {
+		return nil, fmt.Errorf("copy the page to %s: %w", c.host, err)
+	}
+	page, err := c.newDraft(ctx, root.Title, "")
+	if err != nil {
+		return nil, err
+	}
+	source, _, err := c.Source(ctx, page.ChatID, page.ID, page.ReleaseID)
+	if err != nil {
+		return nil, err
+	}
+	files := make(map[string]string, len(source.Files))
+	for name, data := range source.Files {
+		if SavedPath(name) && copied(name) {
+			files[name] = digest(data)
+		}
+	}
+	link := &Link{
+		Grafana: c.host, ChatID: page.ChatID, PageID: page.ID, Project: page.ProjectPath,
+		Title: root.Title, ReleaseID: page.ReleaseID, Files: files, isCopy: true,
+	}
+	if root.Copies == nil {
+		root.Copies = map[string]*Link{}
+	}
+	root.Copies[c.host] = link
+	return link, nil
 }
 
 // Pull writes a published page's whole project into dir, which must be
@@ -190,14 +235,14 @@ func (c *Client) writePublished(dir string, published *PublishedSource) (*LocalP
 	return local, nil
 }
 
-// sameStack refuses a directory whose page lives on another stack than the
-// one this client calls: the draft and publication IDs it holds mean nothing
-// there.
-func (c *Client) sameStack(link *Link) error {
-	if link.Grafana == "" || strings.EqualFold(strings.TrimSuffix(link.Grafana, "/"), c.host) {
-		return nil
+// Stack returns the directory's page on this client's stack: the page
+// itself, or its copy there. Until a push copies the page to this stack,
+// there is nothing to snapshot or publish here.
+func (c *Client) Stack(root *Link) (*Link, error) {
+	if link := root.on(c.host); link != nil {
+		return link, nil
 	}
-	return fmt.Errorf("this directory's page is on %s, but the current context is %s; select a context for %s with --context, or if that stack's URL changed, set \"grafana\" in %s to it", link.Grafana, c.host, link.Grafana, LinkFile)
+	return nil, fmt.Errorf("this directory's page is on %s and has no copy on %s yet; push with this context to copy it here", root.Grafana, c.host)
 }
 
 // Refresh downloads the directory's page into it again, for changes made in
@@ -205,8 +250,8 @@ func (c *Client) sameStack(link *Link) error {
 // yet, its published version. It refuses while dir has unpushed changes
 // unless force is set.
 func (c *Client) Refresh(ctx context.Context, dir string, link *Link, force bool) (*LocalPage, error) {
-	if err := c.sameStack(link); err != nil {
-		return nil, err
+	if link.on(c.host) != link {
+		return nil, fmt.Errorf("this directory follows its page on %s, not on %s; pull with a context for %s, then push with this one to update the copy here. If that stack's URL changed, set \"grafana\" in %s to it", link.Grafana, c.host, link.Grafana, LinkFile)
 	}
 	if !force {
 		diff, err := Changes(dir, link)
@@ -300,16 +345,24 @@ func (c *Client) startDraft(ctx context.Context, link *Link) error {
 // and makes a build that compiles the draft's version. A failed build keeps
 // the previous version and reports its errors; the files stay written, so
 // the next push sends only the fix.
-func (c *Client) Push(ctx context.Context, dir string, link *Link) (*PushResult, error) {
-	if err := c.sameStack(link); err != nil {
-		return nil, err
+func (c *Client) Push(ctx context.Context, dir string, root *Link) (*PushResult, error) {
+	save := func() error { return WriteLink(dir, root) }
+	link, madeCopy := root.on(c.host), false
+	if link == nil {
+		var err error
+		if link, err = c.startCopy(ctx, dir, root); err != nil {
+			return nil, err
+		}
+		if err := save(); err != nil {
+			return nil, err
+		}
+		madeCopy = true
 	}
 	diff, err := Changes(dir, link)
 	if err != nil {
 		return nil, err
 	}
-	out := &PushResult{Status: StatusUnchanged, URL: c.DraftURL(link.ChatID, link.PageID), ReleaseID: link.ReleaseID, Written: []string{}, Deleted: []string{}, Ignored: diff.Ignored}
-	save := func() error { return WriteLink(dir, link) }
+	out := &PushResult{Status: StatusUnchanged, URL: c.DraftURL(link.ChatID, link.PageID), ReleaseID: link.ReleaseID, Written: []string{}, Deleted: []string{}, Ignored: diff.Ignored, DraftCreated: madeCopy}
 	if diff.Empty() {
 		if link.PendingCandidate == "" {
 			return out, nil
@@ -420,8 +473,9 @@ func (c *Client) finishPending(ctx context.Context, link *Link) error {
 
 // Snapshot captures the draft's latest build on the server and returns the
 // image's bytes and file extension.
-func (c *Client) Snapshot(ctx context.Context, link *Link, opts ScreenshotOptions) (*Screenshot, []byte, string, error) {
-	if err := c.sameStack(link); err != nil {
+func (c *Client) Snapshot(ctx context.Context, root *Link, opts ScreenshotOptions) (*Screenshot, []byte, string, error) {
+	link, err := c.Stack(root)
+	if err != nil {
 		return nil, nil, "", err
 	}
 	if !link.HasDraft() {
@@ -441,8 +495,9 @@ func (c *Client) Snapshot(ctx context.Context, link *Link, opts ScreenshotOption
 // PublishDraft publishes the draft's version: as the next version of its
 // publication when it has one, with that publication's details unless meta
 // overrides them, or else as a new page with meta.
-func (c *Client) PublishDraft(ctx context.Context, dir string, link *Link, meta Metadata, sharing *Sharing) (*Entry, error) {
-	if err := c.sameStack(link); err != nil {
+func (c *Client) PublishDraft(ctx context.Context, dir string, root *Link, meta Metadata, sharing *Sharing) (*Entry, error) {
+	link, err := c.Stack(root)
+	if err != nil {
 		return nil, err
 	}
 	if !link.HasDraft() {
@@ -468,7 +523,7 @@ func (c *Client) PublishDraft(ctx context.Context, dir string, link *Link, meta 
 		return nil, err
 	}
 	link.Publication = &Publication{ID: entry.ID, Version: entry.Version}
-	return entry, WriteLink(dir, link)
+	return entry, WriteLink(dir, root)
 }
 
 // mergeMetadata keeps a publication's details where meta leaves them empty.
