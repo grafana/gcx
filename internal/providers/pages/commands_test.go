@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -284,6 +286,13 @@ func TestReadNotesFile(t *testing.T) {
 	require.ErrorContains(t, err, "must be a JSON object")
 	_, err = readNotesFile("-", strings.NewReader(`{"intro":3}`))
 	require.ErrorContains(t, err, "must be a JSON object")
+	_, err = readNotesFile("-", strings.NewReader(`null`))
+	require.ErrorContains(t, err, "is null")
+	_, err = readNotesFile("-", strings.NewReader(`{"intro":null}`))
+	require.ErrorContains(t, err, `slide "intro" is null`)
+	empty, err := readNotesFile("-", strings.NewReader(`{}`))
+	require.NoError(t, err)
+	assert.Empty(t, empty)
 	_, err = readNotesFile("-", strings.NewReader(`{"bad id":"x"}`))
 	require.ErrorContains(t, err, "slide ID")
 	_, err = readNotesFile(filepath.Join(t.TempDir(), "missing.json"), nil)
@@ -306,4 +315,80 @@ func TestNotesCommandsNeedADraft(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, clientpages.LinkFile), link, 0o600))
 	_, err = draftLink(dir)
 	require.ErrorContains(t, err, "has no draft yet")
+}
+
+func TestNotesUpdateRefusesNullsBeforeAnyRequest(t *testing.T) {
+	for _, content := range []string{`null`, `{"intro":null}`} {
+		for _, prune := range []bool{false, true} {
+			dir := t.TempDir()
+			file := filepath.Join(dir, "notes.json")
+			require.NoError(t, os.WriteFile(file, []byte(content), 0o600))
+			args := []string{"drafts", "speaker-notes", "update", "--dir", dir, "--file", file}
+			if prune {
+				args = append(args, "--prune")
+			}
+			cmd := Commands()
+			cmd.SetArgs(args)
+			cmd.SetOut(io.Discard)
+			cmd.SetErr(io.Discard)
+			// The directory has no link and the context no stack: the command
+			// must fail on the file before it reads either.
+			var usage *gcxerrors.UsageError
+			require.ErrorAs(t, cmd.Execute(), &usage, "%s prune=%v", content, prune)
+		}
+	}
+}
+
+func TestSendNotesClearsBeforeItSetsAndKeepsEachRequestWithinTheCap(t *testing.T) {
+	send := map[string]string{}
+	for i := 1; i <= 200; i++ {
+		send[fmt.Sprintf("z%03d", i)] = ""
+		send[fmt.Sprintf("a%03d", i)] = "new"
+	}
+	var requests []map[string]string
+	require.NoError(t, sendNotes(context.Background(), func(_ context.Context, part map[string]string) error {
+		requests = append(requests, part)
+		return nil
+	}, send))
+	require.Len(t, requests, 2)
+	for id, text := range requests[0] {
+		assert.Empty(t, text, "the first request only clears: %s", id)
+		assert.Equal(t, byte('z'), id[0])
+	}
+	assert.Len(t, requests[0], clientpages.MaxNoteSlides)
+	for id, text := range requests[1] {
+		assert.Equal(t, "new", text)
+		assert.Equal(t, byte('a'), id[0])
+	}
+	assert.Len(t, requests[1], clientpages.MaxNoteSlides)
+}
+
+func TestSendNotesSendsNothingWithoutChanges(t *testing.T) {
+	require.NoError(t, sendNotes(context.Background(), func(context.Context, map[string]string) error {
+		t.Fatal("no request expected")
+		return nil
+	}, map[string]string{}))
+}
+
+func TestSendNotesReportsWhatLandedBeforeAFailure(t *testing.T) {
+	send := map[string]string{}
+	for i := 1; i <= 200; i++ {
+		send[fmt.Sprintf("z%03d", i)] = ""
+	}
+	send["intro"] = "Welcome"
+	calls := 0
+	err := sendNotes(context.Background(), func(context.Context, map[string]string) error {
+		calls++
+		if calls == 2 {
+			return errors.New("503 unavailable")
+		}
+		return nil
+	}, send)
+	require.ErrorContains(t, err, "partial write: 200 of 201 slides were written")
+	require.ErrorContains(t, err, "z001, z002")
+	require.ErrorContains(t, err, "503 unavailable")
+
+	// A first request that fails reports the bare error: nothing landed.
+	err = sendNotes(context.Background(), func(context.Context, map[string]string) error { return errors.New("boom") }, send)
+	require.EqualError(t, err, "boom")
 }

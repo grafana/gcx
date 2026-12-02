@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -143,9 +144,21 @@ func readNotesFile(name string, stdin io.Reader) (map[string]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	notes := map[string]string{}
-	if err := json.Unmarshal(data, &notes); err != nil {
+	// A null decodes to an empty map or a nil entry, which would read as a
+	// request to change nothing or to clear a slide; refuse both.
+	var raw map[string]*string
+	if err := json.Unmarshal(data, &raw); err != nil {
 		return nil, fmt.Errorf("%s must be a JSON object of slide ID to note text, such as {\"intro\": \"Welcome\"}: %w", name, err)
+	}
+	if raw == nil {
+		return nil, fmt.Errorf("%s is null; it must be a JSON object of slide ID to note text, such as {\"intro\": \"Welcome\"}", name)
+	}
+	notes := make(map[string]string, len(raw))
+	for id, text := range raw {
+		if text == nil {
+			return nil, fmt.Errorf("%s: the note for slide %q is null; use a string, or \"\" to clear the slide's notes", name, id)
+		}
+		notes[id] = *text
 	}
 	if err := clientpages.ValidateSpeakerNotes(notes); err != nil {
 		return nil, fmt.Errorf("%s: %w", name, err)
@@ -257,7 +270,10 @@ to 64 letters, digits, underscores, dots or hyphens.`,
 				return err
 			}
 			change := planNotes(current, file, opts.Prune)
-			if err := sendNotes(cmd, client, link, change.send); err != nil {
+			write := func(ctx context.Context, part map[string]string) error {
+				return client.SetSpeakerNotes(ctx, link.ChatID, link.PageID, part)
+			}
+			if err := sendNotes(cmd.Context(), write, change.send); err != nil {
 				return err
 			}
 			return opts.IO.Encode(cmd.OutOrStdout(), newNotesUpdateResult(link.PageID, change))
@@ -268,22 +284,36 @@ to 64 letters, digits, underscores, dots or hyphens.`,
 	return cmd
 }
 
-// sendNotes writes the changed slides, at most a request's worth at a time;
-// it sends nothing when no note changes.
-func sendNotes(cmd *cobra.Command, client *clientpages.Client, link *clientpages.Link, send map[string]string) error {
-	ids := make([]string, 0, len(send))
-	for id := range send {
-		ids = append(ids, id)
+// sendNotes writes the changed slides in requests of at most a request's
+// worth, clearing slides before setting any, so a page never holds more than
+// its cap of slides with notes in between (a prune that swaps 200 old slides
+// for 200 new ones). It sends nothing when no note changes. When a request
+// fails after earlier ones landed, the error names the slides already written.
+func sendNotes(ctx context.Context, write func(context.Context, map[string]string) error, send map[string]string) error {
+	var clears, sets []string
+	for id, text := range send {
+		if text == "" {
+			clears = append(clears, id)
+		} else {
+			sets = append(sets, id)
+		}
 	}
-	slices.Sort(ids)
+	slices.Sort(clears)
+	slices.Sort(sets)
+	ids := slices.Concat(clears, sets)
+	var landed []string
 	for batch := range slices.Chunk(ids, clientpages.MaxNoteSlides) {
 		part := make(map[string]string, len(batch))
 		for _, id := range batch {
 			part[id] = send[id]
 		}
-		if err := client.SetSpeakerNotes(cmd.Context(), link.ChatID, link.PageID, part); err != nil {
-			return err
+		if err := write(ctx, part); err != nil {
+			if len(landed) == 0 {
+				return err
+			}
+			return fmt.Errorf("partial write: %d of %d slides were written before this request failed (written: %s; the rest are not): %w", len(landed), len(ids), strings.Join(landed, ", "), err)
 		}
+		landed = append(landed, batch...)
 	}
 	return nil
 }
