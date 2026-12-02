@@ -127,6 +127,7 @@ func (f *fakeAssistant) build() map[string]any {
 	return map[string]any{"output": "", "exitCode": 0, "pages": []any{f.page(candidate, "")}, "projects": []any{map[string]any{"uid": pageID, "directory": project, "status": "compiled"}}}
 }
 
+//nolint:gocyclo // A fake server routing every Assistant route in one function.
 func (f *fakeAssistant) serve(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

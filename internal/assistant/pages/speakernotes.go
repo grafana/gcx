@@ -15,7 +15,7 @@ const (
 	MaxNoteLength = 4000
 )
 
-var slideIDPattern = regexp.MustCompile(`^[\w.-]{1,64}$`) //nolint:gochecknoglobals // Compiled once; the Pages API's slide ID format.
+var slideIDPattern = regexp.MustCompile(`^[\w.-]{1,64}$`)
 
 // ValidateSpeakerNotes checks notes against the limits the Pages API
 // enforces, so a request fails before it is sent, naming the slide.

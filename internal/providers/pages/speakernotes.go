@@ -168,10 +168,10 @@ type notesChange struct {
 func planNotes(current, file map[string]string, prune bool) notesChange {
 	change := notesChange{Set: []string{}, Cleared: []string{}, Unchanged: []string{}, send: map[string]string{}}
 	for id, text := range file {
-		switch {
-		case text == current[id]:
+		switch text {
+		case current[id]:
 			change.Unchanged = append(change.Unchanged, id)
-		case text == "":
+		case "":
 			change.Cleared = append(change.Cleared, id)
 			change.send[id] = ""
 		default:
