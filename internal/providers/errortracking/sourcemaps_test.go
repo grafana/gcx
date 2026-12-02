@@ -585,6 +585,15 @@ func TestUpsertBundles(t *testing.T) {
 				assert.Contains(t, out, strconv.Itoa(len(mainJS))+" B")
 				assert.Empty(t, e.stderr.String())
 			}},
+		{name: "module bundles go up with their maps", files: []string{"dist"}, calls: sent(),
+			write: map[string]string{"dist/app.mjs.map": appMap, "dist/app.mjs": appJS, "dist/vendor.cjs.map": vendorMap, "dist/vendor.cjs": mainJS, "dist/style.css.map": okMap, "dist/style.css": "a{}"},
+			check: func(t *testing.T, out string, _ error) {
+				t.Helper()
+				e.asArchive(t)
+				assert.Equal(t, []tarEntry{{"app.mjs.map", appMap}, {"app.mjs", appJS}, {"style.css.map", okMap}, {"vendor.cjs.map", vendorMap}, {"vendor.cjs", mainJS}}, untgz(t, e.body))
+				assert.JSONEq(t, e.mutation(`[`+bundled("app.mjs.map", appMap, appJS)+`,`+entry("style.css.map", okMap)+`,`+bundled("vendor.cjs.map", vendorMap, mainJS)+`]`,
+					nativeList("skipped", "dist/style.css")), out)
+			}},
 		{name: "a map named with -f takes the bundle next to it", files: []string{"dist/app.js.map"}, calls: sent(),
 			write: map[string]string{"dist/app.js.map": appMap, "dist/app.js": appJS, "app.js": "not this one"},
 			check: func(t *testing.T, out string, _ error) {

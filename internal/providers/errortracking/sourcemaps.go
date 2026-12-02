@@ -59,20 +59,26 @@ type mapFile struct {
 	bundle          []byte
 }
 
+// isBundle reports whether a file name is a JavaScript bundle: .js, .mjs or
+// .cjs.
+func isBundle(name string) bool {
+	return strings.HasSuffix(name, ".js") || strings.HasSuffix(name, ".mjs") || strings.HasSuffix(name, ".cjs")
+}
+
 // bundleOf returns the path of the bundle a map belongs to, or "" when the map
-// is not named after a .js file.
+// is not named after a bundle.
 func bundleOf(mapPath string) string {
-	js := strings.TrimSuffix(mapPath, ".map")
-	if !strings.HasSuffix(js, ".js") {
+	js, ok := strings.CutSuffix(mapPath, ".map")
+	if !ok || !isBundle(js) {
 		return ""
 	}
 	return js
 }
 
-// hasMap reports whether a .js file in a directory walk is sent with its map,
-// so it is not reported as skipped.
+// hasMap reports whether a bundle in a directory walk is sent with its map, so
+// it is not reported as skipped.
 func hasMap(p string) bool {
-	if !strings.HasSuffix(p, ".js") {
+	if !isBundle(p) {
 		return false
 	}
 	info, err := os.Lstat(p + ".map")
@@ -82,7 +88,7 @@ func hasMap(p string) bool {
 func (o *upsertOpts) setup(flags *pflag.FlagSet) {
 	o.Project.setup(flags)
 	flags.StringVar(&o.Release, "release", "", "Release the maps belong to, as the SDK sends it (required)")
-	flags.StringArrayVarP(&o.Files, "filename", "f", nil, "A .map file or a directory of them (repeatable); each map is named after its bundle plus .map, must be JSON with version and mappings, and at most 256 MiB, as is the total. The bundle x.js next to x.js.map goes up with it (required)")
+	flags.StringArrayVarP(&o.Files, "filename", "f", nil, "A .map file or a directory of them (repeatable); each map is named after its bundle plus .map, must be JSON with version and mappings, and at most 256 MiB, as is the total. The bundle x.js, x.mjs or x.cjs next to its map goes up with it (required)")
 	_ = cobra.MarkFlagRequired(flags, "release")
 	_ = cobra.MarkFlagRequired(flags, "filename")
 	bindText(&o.IO, flags, mutationText{})
@@ -301,11 +307,12 @@ replacing maps with the same name in that release. -f takes .map files and
 directories (links and other files in them are skipped with a warning); every
 map is checked before anything is sent.
 
-The bundle next to each map goes up with it: main.js with main.js.map. With
+The bundle next to each map goes up with it: main.js with main.js.map, and
+the same for .mjs and .cjs. With
 the bundle, frames show method names such as Checkout.pay instead of the
 minified t.pay. With only the map, the file, line and column are still mapped
-and frames keep the names the map alone gives. A .js file without a map next
-to it is not sent, and a bundle that would pass the 256 MiB limit is left out
+and frames keep the names the map alone gives. A bundle without a map next to
+it is not sent, and a bundle that would pass the 256 MiB limit is left out
 with a warning while its map still goes up.
 
 The upload uses a Cloud token with the sourcemaps:write scope
