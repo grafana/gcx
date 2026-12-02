@@ -226,3 +226,16 @@ func TestPullValidatesForceAgainstPage(t *testing.T) {
 	require.ErrorContains(t, opts.Validate(true), "--force applies only when refreshing")
 	require.NoError(t, opts.Validate(false))
 }
+
+func TestPullSaysWhenItWroteTheTextSourceOnly(t *testing.T) {
+	local := &clientpages.LocalPage{Title: "Checkout health", Dir: "checkout-health", Files: 3, Omitted: []string{"assets/logo.png"}}
+	var whole bytes.Buffer
+	require.NoError(t, renderLocalPage(&whole, local))
+	assert.NotContains(t, whole.String(), "text source only")
+
+	local.TextOnly = true
+	var text bytes.Buffer
+	require.NoError(t, renderLocalPage(&text, local))
+	assert.Contains(t, text.String(), "Left out 1 file(s): assets/logo.png")
+	assert.Contains(t, text.String(), "its stylesheets and the SDK under packages/ stay on the stack")
+}

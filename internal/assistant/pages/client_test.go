@@ -381,6 +381,7 @@ func TestPullOnlyReadsThePublishedPage(t *testing.T) {
 	assert.Equal(t, &pages.Publication{ID: "pub-1", Version: 3}, local.Publication)
 	assert.Equal(t, "https://example.grafana.net/a/grafana-assistant-app/pages/pub-1", local.URL, "with no draft, the URL is the published page")
 	assert.Equal(t, []string{"AGENTS.md"}, local.Omitted)
+	assert.False(t, local.TextOnly)
 	for name, want := range publishedProject() {
 		got, err := os.ReadFile(filepath.Join(dir, name))
 		require.NoError(t, err)
@@ -477,6 +478,7 @@ func TestPullWritesTheTextSourceWhenTheDownloadIsRefused(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, []string{"GET /page-catalog/pub-1/source", "GET /page-catalog/pub-1/content"}, f.requests)
 			assert.Equal(t, []string{"assets/logo.png"}, local.Omitted, "what the text read leaves out is named")
+			assert.True(t, local.TextOnly, "and that its stylesheets and SDK are not in the directory")
 			assert.FileExists(t, filepath.Join(dir, "src/App.tsx"))
 			assert.NoFileExists(t, filepath.Join(dir, "src/App.css"))
 		})

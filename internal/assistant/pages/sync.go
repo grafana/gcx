@@ -73,6 +73,11 @@ type LocalPage struct {
 	// the stack gives a draft instead, or for a reader or an older Grafana
 	// Assistant, the files of a pulled page it does not return as text.
 	Omitted []string `json:"omitted,omitempty"`
+	// TextOnly reports a pulled page whose whole project the Grafana
+	// Assistant wouldn't download. The directory holds its text source only:
+	// its stylesheets and the SDK under packages/, which Omitted does not
+	// name, stay on the stack, and a push keeps them.
+	TextOnly bool `json:"textOnly,omitempty"`
 }
 
 // PushResult reports a push.
@@ -168,7 +173,7 @@ func (c *Client) published(ctx context.Context, ref string) (*PublishedSource, e
 	for name, text := range content.Files {
 		files[name] = []byte(text)
 	}
-	return &PublishedSource{Page: content.Page, Source: Source{Version: 1, Files: files}, OmittedFiles: content.OmittedFiles}, nil
+	return &PublishedSource{Page: content.Page, Source: Source{Version: 1, Files: files}, OmittedFiles: content.OmittedFiles, textOnly: true}, nil
 }
 
 // writePublished writes a published page's project into dir.
@@ -181,7 +186,7 @@ func (c *Client) writePublished(dir string, published *PublishedSource) (*LocalP
 		return nil, err
 	}
 	local := c.local(dir, link)
-	local.Omitted = published.OmittedFiles
+	local.Omitted, local.TextOnly = published.OmittedFiles, published.textOnly
 	return local, nil
 }
 
@@ -192,7 +197,7 @@ func (c *Client) sameStack(link *Link) error {
 	if link.Grafana == "" || strings.EqualFold(strings.TrimSuffix(link.Grafana, "/"), c.host) {
 		return nil
 	}
-	return fmt.Errorf("this directory's page is on %s, but the current context is %s; select a context for %s with --context", link.Grafana, c.host, link.Grafana)
+	return fmt.Errorf("this directory's page is on %s, but the current context is %s; select a context for %s with --context, or if that stack's URL changed, set \"grafana\" in %s to it", link.Grafana, c.host, link.Grafana, LinkFile)
 }
 
 // Refresh downloads the directory's page into it again, for changes made in

@@ -114,6 +114,9 @@ type PublishedSource struct {
 	// OmittedFiles is the saved agent guidance the Assistant left out:
 	// another person may have written it, and a draft gets the stack's.
 	OmittedFiles []string `json:"omittedFiles,omitempty"`
+
+	// textOnly marks the page's text source standing in for its project.
+	textOnly bool
 }
 
 // Page is a draft page in a conversation.

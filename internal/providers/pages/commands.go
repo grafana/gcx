@@ -443,6 +443,9 @@ func renderLocalPage(w io.Writer, value any) error {
 	if len(d.Omitted) > 0 {
 		fmt.Fprintf(w, "Left out %d file(s): %s\n", len(d.Omitted), strings.Join(d.Omitted, ", "))
 	}
+	if d.TextOnly {
+		fmt.Fprintln(w, "Wrote the page's text source only: its stylesheets and the SDK under packages/ stay on the stack, and push keeps them. The whole project needs permission to create pages, on a Grafana Assistant that offers its download.")
+	}
 	if d.ChatID == "" {
 		fmt.Fprintf(w, "\nNo draft yet: the first gcx pages drafts push --dir %s builds one from this page.\n", d.Dir)
 		return nil

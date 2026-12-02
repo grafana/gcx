@@ -100,7 +100,9 @@ details, not the page.
 **2. Read the project's docs, then find the data.** Read
 `packages/pages-sdk/README.md`, `packages/pages-sdk/docs/queries.md` and
 `.agents/skills/page-design/SKILL.md`, then the topic docs each part of the page
-needs; they match the SDK the page builds with. There is no `node_modules`
+needs; they match the SDK the page builds with. A pulled page has none of
+them: work from the SDK's types under `packages/pages-sdk/src/` and the page's
+own code instead. There is no `node_modules`
 locally, so rely on those docs for props, and on `push` to type-check. Test
 each query before you bind it:
 
