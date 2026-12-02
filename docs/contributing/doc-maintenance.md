@@ -8,7 +8,6 @@ Update documentation when a change affects what readers need to know. Explain be
 - `docs/contributing/` — contributor process and reference guides (not part of the website build).
 - `docs/architecture/` and `docs/design/` — the mechanics behind the rules in `ARCHITECTURE.md` and `DESIGN.md`.
 - `.agents/skills/` — procedural agent workflows (interviews, step order, verification loops, review reports). Skills link to `#anchors` in `docs/` rather than restating contracts.
-- `docs/reference/` — retiring. Do not add documents there; user-facing files move to `docs/sources/` and contributor files move to `docs/contributing/`.
 
 ## What belongs in a doc (the three-part test)
 
