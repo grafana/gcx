@@ -45,7 +45,7 @@ is_valid_unit(unit) if {
 	startswith(unit, concat("", [kind, ":"]))
 }
 
-custom_unit_kinds := {"prefix", "suffix", "time", "si", "count", "currency"}
+custom_unit_kinds := {"prefix", "suffix", "time", "si", "count", "currency", "bool"}
 
 # See https://github.com/grafana/grafana/blob/d0d707895333ddbfbfe4208f8fc8bf65bf0e86e6/packages/grafana-data/src/valueFormats/categories.ts
 valid_units := {

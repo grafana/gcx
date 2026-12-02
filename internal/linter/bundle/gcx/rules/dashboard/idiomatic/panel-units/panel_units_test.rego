@@ -202,6 +202,7 @@ test_dashboard_v1_with_custom_units if {
 			_test_v1_panel("prefix:~"),
 			_test_v1_panel("time:YYYY"),
 			_test_v1_panel("currency:CHF"),
+			_test_v1_panel("bool:yes/no"),
 		]},
 	}
 
