@@ -69,10 +69,15 @@ type LocalPage struct {
 	// PublishedURL where it opens.
 	Publication  *Publication `json:"publication,omitempty"`
 	PublishedURL string       `json:"publishedUrl,omitempty"`
-	// Omitted are files the download left out: for a pulled page, the
-	// binary or large files the catalog does not return as text; for a copy
-	// of another person's page, their saved agent guidance.
+	// Omitted are files the download left out: saved agent guidance, which
+	// the stack gives a draft instead, or for a reader or an older Grafana
+	// Assistant, the files of a pulled page it does not return as text.
 	Omitted []string `json:"omitted,omitempty"`
+	// TextOnly reports a pulled page whose whole project the Grafana
+	// Assistant wouldn't download. The directory holds its text source only:
+	// its stylesheets and the SDK under packages/, which Omitted does not
+	// name, stay on the stack, and a push keeps them.
+	TextOnly bool `json:"textOnly,omitempty"`
 }
 
 // PushResult reports a push.
@@ -127,46 +132,72 @@ func (c *Client) Create(ctx context.Context, dir, title, style string) (*LocalPa
 	return c.mirror(ctx, dir, page, nil)
 }
 
-// Pull writes a published page's source into dir, which must be missing or
-// empty; an empty dir is a folder named after the page. It only reads: the
-// catalog returns the page's text source, without the SDK under packages/
-// and its stylesheets, which the stack keeps. The first push makes a draft
-// from the page, and publishing it makes the page's next version.
+// Pull writes a published page's whole project into dir, which must be
+// missing or empty; an empty dir is a folder named after the page. It only
+// reads. The first push makes a draft from the page, and publishing it makes
+// the page's next version.
 func (c *Client) Pull(ctx context.Context, dir, ref string) (*LocalPage, error) {
 	if dir != "" {
 		if err := checkEmpty(dir); err != nil {
 			return nil, err
 		}
 	}
-	content, err := c.Content(ctx, ref, true)
+	published, err := c.published(ctx, ref)
 	if err != nil {
 		return nil, err
 	}
 	if dir == "" {
-		dir = Slug(content.Page.Title)
+		dir = Slug(published.Page.Title)
 		if err := checkEmpty(dir); err != nil {
 			return nil, err
 		}
 	}
-	return c.writePublished(dir, content)
+	return c.writePublished(dir, published)
 }
 
-// writePublished writes a published page's text source into dir.
-func (c *Client) writePublished(dir string, content *Content) (*LocalPage, error) {
+// published downloads a published page's whole project. When the Assistant
+// won't, because it predates the download or the caller can't create pages,
+// the page's text source stands in, as a reader sees it: without the SDK, the
+// stylesheets, binary files and what does not fit one read. The stack keeps
+// them for a draft, so pushing still works.
+func (c *Client) published(ctx context.Context, ref string) (*PublishedSource, error) {
+	published, err := c.PublishedSource(ctx, ref)
+	if !errors.Is(err, errNoDownload) {
+		return published, err
+	}
+	content, err := c.Content(ctx, ref, true)
+	if err != nil {
+		return nil, err
+	}
 	files := make(map[string][]byte, len(content.Files))
 	for name, text := range content.Files {
 		files[name] = []byte(text)
 	}
+	return &PublishedSource{Page: content.Page, Source: Source{Version: 1, Files: files}, OmittedFiles: content.OmittedFiles, textOnly: true}, nil
+}
+
+// writePublished writes a published page's project into dir.
+func (c *Client) writePublished(dir string, published *PublishedSource) (*LocalPage, error) {
 	link, err := WriteProject(dir, Link{
-		Grafana: c.host, Title: content.Page.Title,
-		Publication: &Publication{ID: content.Page.ID, Version: content.Page.Version},
-	}, &Source{Version: 1, Files: files})
+		Grafana: c.host, Title: published.Page.Title,
+		Publication: &Publication{ID: published.Page.ID, Version: published.Page.Version},
+	}, &published.Source)
 	if err != nil {
 		return nil, err
 	}
 	local := c.local(dir, link)
-	local.Omitted = content.OmittedFiles
+	local.Omitted, local.TextOnly = published.OmittedFiles, published.textOnly
 	return local, nil
+}
+
+// sameStack refuses a directory whose page lives on another stack than the
+// one this client calls: the draft and publication IDs it holds mean nothing
+// there.
+func (c *Client) sameStack(link *Link) error {
+	if link.Grafana == "" || strings.EqualFold(strings.TrimSuffix(link.Grafana, "/"), c.host) {
+		return nil
+	}
+	return fmt.Errorf("this directory's page is on %s, but the current context is %s; select a context for %s with --context, or if that stack's URL changed, set \"grafana\" in %s to it", link.Grafana, c.host, link.Grafana, LinkFile)
 }
 
 // Refresh downloads the directory's page into it again, for changes made in
@@ -174,6 +205,9 @@ func (c *Client) writePublished(dir string, content *Content) (*LocalPage, error
 // yet, its published version. It refuses while dir has unpushed changes
 // unless force is set.
 func (c *Client) Refresh(ctx context.Context, dir string, link *Link, force bool) (*LocalPage, error) {
+	if err := c.sameStack(link); err != nil {
+		return nil, err
+	}
 	if !force {
 		diff, err := Changes(dir, link)
 		if err != nil {
@@ -184,11 +218,11 @@ func (c *Client) Refresh(ctx context.Context, dir string, link *Link, force bool
 		}
 	}
 	if !link.HasDraft() {
-		content, err := c.Content(ctx, link.Publication.ID, true)
+		published, err := c.published(ctx, link.Publication.ID)
 		if err != nil {
 			return nil, err
 		}
-		return c.writePublished(dir, content)
+		return c.writePublished(dir, published)
 	}
 	pages, err := c.Pages(ctx, link.ChatID)
 	if err != nil {
@@ -267,6 +301,9 @@ func (c *Client) startDraft(ctx context.Context, link *Link) error {
 // the previous version and reports its errors; the files stay written, so
 // the next push sends only the fix.
 func (c *Client) Push(ctx context.Context, dir string, link *Link) (*PushResult, error) {
+	if err := c.sameStack(link); err != nil {
+		return nil, err
+	}
 	diff, err := Changes(dir, link)
 	if err != nil {
 		return nil, err
@@ -384,6 +421,9 @@ func (c *Client) finishPending(ctx context.Context, link *Link) error {
 // Snapshot captures the draft's latest build on the server and returns the
 // image's bytes and file extension.
 func (c *Client) Snapshot(ctx context.Context, link *Link, opts ScreenshotOptions) (*Screenshot, []byte, string, error) {
+	if err := c.sameStack(link); err != nil {
+		return nil, nil, "", err
+	}
 	if !link.HasDraft() {
 		return nil, nil, "", errNoDraft
 	}
@@ -402,6 +442,9 @@ func (c *Client) Snapshot(ctx context.Context, link *Link, opts ScreenshotOption
 // publication when it has one, with that publication's details unless meta
 // overrides them, or else as a new page with meta.
 func (c *Client) PublishDraft(ctx context.Context, dir string, link *Link, meta Metadata, sharing *Sharing) (*Entry, error) {
+	if err := c.sameStack(link); err != nil {
+		return nil, err
+	}
 	if !link.HasDraft() {
 		return nil, errNoDraft
 	}

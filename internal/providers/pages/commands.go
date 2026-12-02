@@ -443,6 +443,9 @@ func renderLocalPage(w io.Writer, value any) error {
 	if len(d.Omitted) > 0 {
 		fmt.Fprintf(w, "Left out %d file(s): %s\n", len(d.Omitted), strings.Join(d.Omitted, ", "))
 	}
+	if d.TextOnly {
+		fmt.Fprintln(w, "Wrote the page's text source only: its stylesheets and the SDK under packages/ stay on the stack, and push keeps them. The whole project needs permission to create pages, on a Grafana Assistant that offers its download.")
+	}
 	if d.ChatID == "" {
 		fmt.Fprintf(w, "\nNo draft yet: the first gcx pages drafts push --dir %s builds one from this page.\n", d.Dir)
 		return nil
@@ -475,11 +478,14 @@ func newPullCommand(loader *providers.ConfigLoader) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "pull [PAGE]",
 		Short: "Pull a Grafana Page's source into a local directory.",
-		Long: `With PAGE (an ID or link), write a published page's source into a new
-directory: pages.bindings.json, page.json and src/, as text. It only reads;
-the SDK under packages/ and the stylesheets stay on the stack. The first push
-from the directory builds a draft from the page, and publishing that draft
-makes your changes the page's next version.
+		Long: `With PAGE (an ID or link), write a published page's whole project into a
+new directory: page.json, pages.bindings.json, src/ with its styles, the SDK
+under packages/ and the page's assets. Saved agent guidance stays on the
+stack. It only reads. The whole project needs permission to create pages;
+without it, or with a service account token, pull writes the page's source
+text as a reader sees it and lists what it left out. The first push from the
+directory builds a draft from the page, and publishing that draft makes your
+changes the page's next version.
 
 Without PAGE, download the directory's page into it again, for changes made
 in Grafana, such as by Grafana Assistant: its draft's current version, or the

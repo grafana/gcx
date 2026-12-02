@@ -85,21 +85,24 @@ gcx pages drafts pull <page-id-or-url> --dir ./checkout-health-copy
 
 `create` opens a private draft in a new conversation, builds the starter and
 writes the whole project, with `.gcx-page.json` linking it to the draft; keep
-that file. `pull` only reads: it writes a published page's source (find the
-page with `gcx pages catalog list --section mine`) as text, without the SDK
-under `packages/` and the stylesheets, which stay on the stack; don't recreate
-them. The first `push` from that directory builds a draft from the page, and
-publishing the draft makes your changes the page's next version. After that
-push, `gcx pages drafts pull --dir <dir>` downloads the draft's whole project;
-it also refreshes a draft that changed in Grafana. A copy of another person's page
-leaves out their `AGENTS.md`, skills and SDK Markdown docs, listed under
-`omitted`. Don't copy a page with `gcx resources pull` and `push`: its `Page`
-objects hold only the catalog details, not the page.
+that file. `pull` only reads: it writes a published page's whole project (find
+the page with `gcx pages catalog list --section mine`), styles, SDK and images
+included. The first `push` from that directory builds a draft from the page,
+and publishing the draft makes your changes the page's next version.
+`gcx pages drafts pull --dir <dir>` refreshes a directory whose draft changed in
+Grafana. A pulled page leaves out its saved `AGENTS.md`, skills and SDK
+Markdown docs, listed under `omitted`. Without permission to create pages, or
+with a service account, `pull` writes only the text a reader sees and lists
+the rest under `omitted`. Don't copy a page with
+`gcx resources pull` and `push`: its `Page` objects hold only the catalog
+details, not the page.
 
 **2. Read the project's docs, then find the data.** Read
 `packages/pages-sdk/README.md`, `packages/pages-sdk/docs/queries.md` and
 `.agents/skills/page-design/SKILL.md`, then the topic docs each part of the page
-needs; they match the SDK the page builds with. There is no `node_modules`
+needs; they match the SDK the page builds with. A pulled page has none of
+them: work from the SDK's types under `packages/pages-sdk/src/` and the page's
+own code instead. There is no `node_modules`
 locally, so rely on those docs for props, and on `push` to type-check. Test
 each query before you bind it:
 
@@ -230,6 +233,7 @@ their controls when `usePageContext().presentationExport` is true.
 | `is at version N, and this draft was pulled at version M` | Someone published since you pulled | Pull into a new directory, reapply, push, publish |
 | `need a user identity` (401) | Publishing with a service account | Ask the user to publish, or to run `gcx login` |
 | `cannot be pushed: gcx writes text files` | A binary or large file | Use SVG, shrink it, or drop it |
+| `this directory's page is on X, but the current context is Y` | The directory belongs to another stack | Run the command with `--context` for that stack |
 
 Data symptoms, such as zeros while loading or empty panels, are in
 [references/data.md](references/data.md#symptoms-and-causes).
