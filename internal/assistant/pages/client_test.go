@@ -494,38 +494,85 @@ func TestPullFailsWhenTheAssistantRefusesGcx(t *testing.T) {
 	assert.Equal(t, []string{"GET /page-catalog/pub-1/source"}, f.requests, "a refusal of gcx is not a reader's")
 }
 
-func TestCommandsRefuseADirectoryOfAnotherStack(t *testing.T) {
-	f, client := newFake(t)
+// A directory pulled from one stack and pushed with another stack's context
+// makes a copy of the page there, which later pushes keep in step.
+func TestPushToAnotherStackCopiesThePage(t *testing.T) {
+	prod, client := newFake(t)
 	dir := filepath.Join(t.TempDir(), "page")
 	_, err := client.Pull(context.Background(), dir, "pub-1")
 	require.NoError(t, err)
-	write(t, dir, "src/App.tsx", "export const App = () => 'faster';\n")
-	other := f.client("https://other.grafana.net")
-	pulled := len(f.requests)
+	staging, _ := newFake(t)
+	other := staging.client("https://staging.grafana.net")
+	pulled := len(prod.requests)
 
-	operations := map[string]func(*pages.Link) error{
-		"push": func(link *pages.Link) error {
-			_, err := other.Push(context.Background(), dir, link)
-			return err
-		},
-		"refresh": func(link *pages.Link) error {
-			_, err := other.Refresh(context.Background(), dir, link, true)
-			return err
-		},
-		"snapshot": func(link *pages.Link) error {
-			_, _, _, err := other.Snapshot(context.Background(), link, pages.ScreenshotOptions{})
-			return err
-		},
-		"publish": func(link *pages.Link) error {
-			_, err := other.PublishDraft(context.Background(), dir, link, pages.Metadata{}, nil)
-			return err
-		},
-	}
-	for name, run := range operations {
-		err := run(mustLink(t, dir))
-		require.ErrorContains(t, err, "this directory's page is on https://example.grafana.net, but the current context is https://other.grafana.net", name)
-	}
-	assert.Len(t, f.requests, pulled, "the other stack is not called with this stack's IDs")
+	_, err = other.Push(context.Background(), dir, mustLink(t, dir))
+	require.ErrorContains(t, err, "assets/logo.png cannot be pushed")
+	assert.Empty(t, staging.requests, "a file gcx cannot write fails before the copy is made")
+
+	require.NoError(t, os.Remove(filepath.Join(dir, "assets/logo.png")))
+	result, err := other.Push(context.Background(), dir, mustLink(t, dir))
+	require.NoError(t, err)
+	assert.Equal(t, pages.StatusBuilt, result.Status)
+	assert.True(t, result.DraftCreated)
+	assert.Equal(t, "https://staging.grafana.net/a/grafana-assistant-app/pages/new/"+chatID+"?page="+pageID, result.URL)
+	assert.Equal(t, []string{"page.json", "src/App.css"}, result.Written, "the files that differ from the template")
+	assert.Equal(t, []string{"src/main.tsx"}, result.Deleted, "the template's files the page doesn't have")
+	root := "/workspace/pages/" + project + "/"
+	assert.Equal(t, []byte("# Pages SDK\n"), staging.files[root+"packages/pages-sdk/README.md"], "the copy keeps its stack's SDK")
+	assert.NotContains(t, staging.files, root+"packages/pages-sdk/src/index.ts")
+	assert.JSONEq(t, `{"apiVersion":"grafana.ai/v0alpha1","kind":"Page","metadata":{"name":"Checkout health","uid":"`+pageID+`"}}`, string(staging.files[root+"page.json"]))
+	assert.Len(t, prod.requests, pulled, "the page's own stack is not called")
+	link := mustLink(t, dir)
+	assert.False(t, link.HasDraft(), "the directory's own page is unchanged")
+	require.Contains(t, link.Copies, "https://staging.grafana.net")
+	assert.True(t, link.Copies["https://staging.grafana.net"].HasDraft())
+
+	write(t, dir, "src/App.css", "h1 { color: teal; }\n")
+	staging.writes = nil
+	result, err = other.Push(context.Background(), dir, mustLink(t, dir))
+	require.NoError(t, err)
+	assert.False(t, result.DraftCreated)
+	assert.Equal(t, []string{"src/App.css"}, staging.writes, "a later push sends only what changed")
+
+	entry, err := other.PublishDraft(context.Background(), dir, mustLink(t, dir), pages.Metadata{Title: "Checkout health", Category: "report", FolderUID: "ops"}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, "00000000-0000-0000-0000-000000000000", staging.publish["id"], "a new page on that stack")
+	link = mustLink(t, dir)
+	assert.Equal(t, &pages.Publication{ID: entry.ID, Version: entry.Version}, link.Copies["https://staging.grafana.net"].Publication)
+	assert.Equal(t, &pages.Publication{ID: "pub-1", Version: 3}, link.Publication)
+
+	_, err = client.Refresh(context.Background(), dir, link, true)
+	require.NoError(t, err)
+	assert.Contains(t, mustLink(t, dir).Copies, "https://staging.grafana.net", "downloading the page again keeps its copies")
+}
+
+func TestOnlyThePagesOwnStackRefreshesIt(t *testing.T) {
+	_, client := newFake(t)
+	dir := filepath.Join(t.TempDir(), "page")
+	_, err := client.Pull(context.Background(), dir, "pub-1")
+	require.NoError(t, err)
+	staging, _ := newFake(t)
+
+	_, err = staging.client("https://staging.grafana.net").Refresh(context.Background(), dir, mustLink(t, dir), false)
+	require.ErrorContains(t, err, "this directory follows its page on https://example.grafana.net")
+	assert.Empty(t, staging.requests)
+}
+
+func TestAStackWithoutACopyHasNothingToPublish(t *testing.T) {
+	_, client := newFake(t)
+	dir := filepath.Join(t.TempDir(), "page")
+	_, err := client.Pull(context.Background(), dir, "pub-1")
+	require.NoError(t, err)
+	staging, _ := newFake(t)
+	other := staging.client("https://staging.grafana.net")
+
+	shot, data, _, err := other.Snapshot(context.Background(), mustLink(t, dir), pages.ScreenshotOptions{})
+	require.ErrorContains(t, err, "has no copy on https://staging.grafana.net yet; push with this context")
+	assert.Nil(t, shot)
+	assert.Empty(t, data)
+	_, err = other.PublishDraft(context.Background(), dir, mustLink(t, dir), pages.Metadata{}, nil)
+	require.ErrorContains(t, err, "has no copy on https://staging.grafana.net yet")
+	assert.Empty(t, staging.requests)
 }
 
 func TestPullNamesTheDirectoryAfterThePage(t *testing.T) {

@@ -95,7 +95,11 @@ Markdown docs, listed under `omitted`. Without permission to create pages, or
 with a service account, `pull` writes only the text a reader sees and lists
 the rest under `omitted`. Don't copy a page with
 `gcx resources pull` and `push`: its `Page` objects hold only the catalog
-details, not the page.
+details, not the page. To copy a page to another stack, push its directory
+with that stack's `--context`: the first push makes a draft there, later pushes
+update it, and `publish` with that context publishes it on that stack.
+Datasource UIDs are copied as they are, and gcx can't copy PNG or other binary
+files.
 
 **2. Read the project's docs, then find the data.** Read
 `packages/pages-sdk/README.md`, `packages/pages-sdk/docs/queries.md` and
@@ -233,7 +237,8 @@ their controls when `usePageContext().presentationExport` is true.
 | `is at version N, and this draft was pulled at version M` | Someone published since you pulled | Pull into a new directory, reapply, push, publish |
 | `need a user identity` (401) | Publishing with a service account | Ask the user to publish, or to run `gcx login` |
 | `cannot be pushed: gcx writes text files` | A binary or large file | Use SVG, shrink it, or drop it |
-| `this directory's page is on X, but the current context is Y` | The directory belongs to another stack | Run the command with `--context` for that stack |
+| `has no copy on X yet` | Snapshot or publish on a stack the page wasn't copied to | Push with that `--context` first, which copies the page there |
+| `this directory follows its page on X` | `pull --dir` with a stack that holds a copy | Pull with the page's own stack, then push to the copy |
 
 Data symptoms, such as zeros while loading or empty panels, are in
 [references/data.md](references/data.md#symptoms-and-causes).

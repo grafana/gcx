@@ -127,12 +127,30 @@ Publishing uses the draft's last successful build, not your local files. If the 
 
 A page you pulled, or published before, keeps its folder and sharing, and earlier versions stay in its history. To change its folder or sharing, use Grafana, then publish without `--folder`, `--unlisted`, or `--link-sharing`.
 
+## Copy a page to another stack
+
+Copy a page to another stack, for example from production to a test stack, by pushing its directory with the other stack's context:
+
+```shell
+gcx pages drafts pull PAGE --dir ./checkout-health --context production
+gcx pages drafts push --dir ./checkout-health --context staging
+gcx pages drafts publish --dir ./checkout-health --context staging --folder FOLDER_UID
+```
+
+The first push with another stack's context makes a draft there and writes the directory's files into it. The copy keeps that stack's Pages SDK and agent guidance. `.gcx-page.json` records the copy, so later pushes with that context send only the files you changed, and `publish` with that context publishes the copy as that stack's page.
+
+To keep the stacks in step, edit the directory, then push and publish with each context. Download changes made in Grafana with the page's own stack, the one you pulled it from or created it on; `pull --dir` with another stack's context refuses.
+
+Datasource UIDs are copied as they are. Check that each `datasourceUid` in `pages.bindings.json`, and any UID in the page's code, names the intended datasource on the other stack. A page whose datasources have the same UIDs on both stacks stays in step without changes.
+
+gcx writes text files only, so it can't copy a page with images such as PNG files. Use SVG instead.
+
 ## Use Pages with coding agents
 
 The `grafana-pages` agent skill explains the page project, the SDK, query bindings, and how pages run, and asks agents to build a Page instead of an artifact or a standalone HTML file when your stack has Pages. To install it, refer to [Use gcx with agents](../../use-gcx-with-agents/).
 
 ## Limits
 
-- `push` writes text files of up to 120 KiB. Use SVG for images you add.
+- `push` writes text files of up to 120 KiB. Use SVG for images you add, and for images in a page you copy to another stack.
 - Pages build with the packages in the project's `package.json`; gcx can't install others.
 - A page runs in an isolated frame without network access. Its data comes from its queries, which run as each viewer.
