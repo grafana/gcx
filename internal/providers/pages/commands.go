@@ -475,11 +475,12 @@ func newPullCommand(loader *providers.ConfigLoader) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "pull [PAGE]",
 		Short: "Pull a Grafana Page's source into a local directory.",
-		Long: `With PAGE (an ID or link), write a published page's source into a new
-directory: pages.bindings.json, page.json and src/, as text. It only reads;
-the SDK under packages/ and the stylesheets stay on the stack. The first push
-from the directory builds a draft from the page, and publishing that draft
-makes your changes the page's next version.
+		Long: `With PAGE (an ID or link), write a published page's whole project into a
+new directory: page.json, pages.bindings.json, src/ with its styles, the SDK
+under packages/ and the page's assets. Saved agent guidance stays on the
+stack. It only reads. The first push from the directory builds a draft from
+the page, and publishing that draft makes your changes the page's next
+version.
 
 Without PAGE, download the directory's page into it again, for changes made
 in Grafana, such as by Grafana Assistant: its draft's current version, or the

@@ -41,6 +41,10 @@ type fakeAssistant struct {
 	catalog  pages.Entry
 	refuse   string
 	omitted  []string
+	// url is the fake's address, for a client of another stack.
+	url string
+	// noDownload makes it an Assistant without the whole-project download.
+	noDownload bool
 	// candidate is the build waiting to become the release.
 	candidate string
 	// acceptFailures, skipWrites and writeError inject failures.
@@ -60,9 +64,27 @@ func newFake(t *testing.T) (*fakeAssistant, *pages.Client) {
 	f := &fakeAssistant{t: t, catalog: pages.Entry{ID: "pub-1", Title: "Checkout health", Category: "report", FolderUID: "ops", Version: 3, Tags: []string{"checkout"}}}
 	server := httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(server.Close)
-	baseClient, err := assistanthttp.NewClient(config.NamespacedRESTConfig{Config: rest.Config{Host: server.URL}, Namespace: "stacks-1"})
-	require.NoError(t, err)
-	return f, pages.NewClient(baseClient, "https://example.grafana.net")
+	f.url = server.URL
+	return f, f.client("https://example.grafana.net")
+}
+
+// client calls the fake as the stack at host.
+func (f *fakeAssistant) client(host string) *pages.Client {
+	baseClient, err := assistanthttp.NewClient(config.NamespacedRESTConfig{Config: rest.Config{Host: f.url}, Namespace: "stacks-1"})
+	require.NoError(f.t, err)
+	return pages.NewClient(baseClient, host)
+}
+
+// publishedProject is the whole project of the fake's published page.
+func publishedProject() map[string][]byte {
+	return map[string][]byte{
+		"page.json":                       []byte(`{"apiVersion":"grafana.ai/v0alpha1","kind":"Page","metadata":{"name":"Checkout health","uid":"pub-uid"}}`),
+		"pages.bindings.json":             []byte("{}\n"),
+		"src/App.tsx":                     []byte("export const App = () => null;\n"),
+		"src/App.css":                     []byte("h1 { color: rebeccapurple; }\n"),
+		"packages/pages-sdk/src/index.ts": []byte("export {};\n"),
+		"assets/logo.png":                 []byte("\x89PNG\x00"),
+	}
 }
 
 func (f *fakeAssistant) respond(w http.ResponseWriter, data any) {
@@ -132,6 +154,12 @@ func (f *fakeAssistant) serve(w http.ResponseWriter, r *http.Request) {
 		f.respond(w, map[string]any{"releaseId": f.release, "image": "data:image/png;base64," + base64.StdEncoding.EncodeToString([]byte("\x89PNG"))})
 	case r.Method == http.MethodGet && path == "/page-catalog/pub-1":
 		f.respond(w, map[string]any{"page": f.catalog})
+	case r.Method == http.MethodGet && path == "/page-catalog/pub-1/source":
+		if f.noDownload {
+			http.NotFound(w, r)
+			return
+		}
+		f.respond(w, map[string]any{"page": f.catalog, "source": map[string]any{"version": 1, "files": publishedProject()}, "omittedFiles": []string{"AGENTS.md"}})
 	case r.Method == http.MethodGet && path == "/page-catalog/pub-1/content":
 		assert.Equal(f.t, "true", r.URL.Query().Get("source"))
 		f.respond(w, map[string]any{"page": f.catalog, "queries": []any{}, "files": map[string]string{
@@ -340,12 +368,16 @@ func TestPullOnlyReadsThePublishedPage(t *testing.T) {
 
 	local, err := client.Pull(context.Background(), dir, "pub-1")
 	require.NoError(t, err)
-	assert.Equal(t, []string{"GET /page-catalog/pub-1/content"}, f.requests, "pull makes no conversation and no draft")
+	assert.Equal(t, []string{"GET /page-catalog/pub-1/source"}, f.requests, "pull makes no conversation and no draft")
 	assert.Empty(t, local.ChatID)
 	assert.Equal(t, &pages.Publication{ID: "pub-1", Version: 3}, local.Publication)
 	assert.Equal(t, "https://example.grafana.net/a/grafana-assistant-app/pages/pub-1", local.URL, "with no draft, the URL is the published page")
-	assert.Equal(t, []string{"assets/logo.png"}, local.Omitted)
-	assert.FileExists(t, filepath.Join(dir, "src/App.tsx"))
+	assert.Equal(t, []string{"AGENTS.md"}, local.Omitted)
+	for name, want := range publishedProject() {
+		got, err := os.ReadFile(filepath.Join(dir, name))
+		require.NoError(t, err)
+		assert.Equal(t, want, got, "%s: the whole project, with styles, the SDK and binary assets", name)
+	}
 	link := mustLink(t, dir)
 	assert.False(t, link.HasDraft())
 
@@ -417,7 +449,54 @@ func TestRefreshOfAPulledPageReadsItAgain(t *testing.T) {
 	local, err := client.Refresh(context.Background(), dir, mustLink(t, dir), false)
 	require.NoError(t, err)
 	assert.Equal(t, "pub-1", local.Publication.ID)
-	assert.Equal(t, []string{"GET /page-catalog/pub-1/content", "GET /page-catalog/pub-1/content"}, f.requests)
+	assert.Equal(t, []string{"GET /page-catalog/pub-1/source", "GET /page-catalog/pub-1/source"}, f.requests)
+}
+
+func TestPullFromAnOlderAssistantWritesTheTextSource(t *testing.T) {
+	f, client := newFake(t)
+	f.noDownload = true
+	dir := filepath.Join(t.TempDir(), "page")
+
+	local, err := client.Pull(context.Background(), dir, "pub-1")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"GET /page-catalog/pub-1/source", "GET /page-catalog/pub-1/content"}, f.requests)
+	assert.Equal(t, []string{"assets/logo.png"}, local.Omitted, "what the text read leaves out is named")
+	assert.FileExists(t, filepath.Join(dir, "src/App.tsx"))
+	assert.NoFileExists(t, filepath.Join(dir, "src/App.css"))
+}
+
+func TestCommandsRefuseADirectoryOfAnotherStack(t *testing.T) {
+	f, client := newFake(t)
+	dir := filepath.Join(t.TempDir(), "page")
+	_, err := client.Pull(context.Background(), dir, "pub-1")
+	require.NoError(t, err)
+	write(t, dir, "src/App.tsx", "export const App = () => 'faster';\n")
+	other := f.client("https://other.grafana.net")
+	pulled := len(f.requests)
+
+	operations := map[string]func(*pages.Link) error{
+		"push": func(link *pages.Link) error {
+			_, err := other.Push(context.Background(), dir, link)
+			return err
+		},
+		"refresh": func(link *pages.Link) error {
+			_, err := other.Refresh(context.Background(), dir, link, true)
+			return err
+		},
+		"snapshot": func(link *pages.Link) error {
+			_, _, _, err := other.Snapshot(context.Background(), link, pages.ScreenshotOptions{})
+			return err
+		},
+		"publish": func(link *pages.Link) error {
+			_, err := other.PublishDraft(context.Background(), dir, link, pages.Metadata{}, nil)
+			return err
+		},
+	}
+	for name, run := range operations {
+		err := run(mustLink(t, dir))
+		require.ErrorContains(t, err, "this directory's page is on https://example.grafana.net, but the current context is https://other.grafana.net", name)
+	}
+	assert.Len(t, f.requests, pulled, "the other stack is not called with this stack's IDs")
 }
 
 func TestPullNamesTheDirectoryAfterThePage(t *testing.T) {
