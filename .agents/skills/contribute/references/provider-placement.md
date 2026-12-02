@@ -14,7 +14,7 @@ First check whether the existing command surface covers the operation. For a new
 | Product operation without a manifest contract | Contribute a domain command using the appropriate product client. |
 | Datasource query by kind | Use the [datasource extension contract](../../../../docs/architecture/extensions.md#datasource-kinds-and-query-command-mounting). |
 
-The [product vision](../../../../VISION.md) preserves both access paths for adapter-backed resources. The [output contract](../../../../DESIGN.md) requires structured CRUD results to agree across those paths.
+The [product vision](../../../../VISION.md) preserves both access paths for adapter-backed resources. The [output contract](../../../../DESIGN.md) requires structured CRUD results to agree across those paths. For where provider-specific docs live and when a provider warrants markdown at all, follow [provider vs. core placement](../../../../docs/contributing/doc-maintenance.md#provider-vs-core-placement).
 
 ## Auth Decision Matrix
 

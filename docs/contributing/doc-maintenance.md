@@ -5,9 +5,19 @@ Update documentation when a change affects what readers need to know. Explain be
 ## Where documentation lives
 
 - `docs/sources/` — public documentation for people using gcx, published to the Grafana website by `mise run docs`.
-- `docs/contributing/` — contributor process and reference guides (not part of the website build).
+- `docs/contributing/` — contributor process and cross-product reference guides (not part of the website build).
 - `docs/architecture/` and `docs/design/` — the mechanics behind the rules in `ARCHITECTURE.md` and `DESIGN.md`.
+- `docs/providers/<provider>/` — on-demand internal docs for a single provider (and a single `docs/providers/datasources/` for datasource kinds). Create a directory only when a provider has a commitment the code cannot make; never pre-seed empty directories and never place `README.md` files under `cmd/` or `internal/`.
 - `.agents/skills/` — procedural agent workflows (interviews, step order, verification loops, review reports). Skills link to `#anchors` in `docs/` rather than restating contracts.
+
+## Provider vs. core placement
+
+Architecture docs describe **patterns and shared contracts**, not individual providers. Keep provider-specific notes out of core docs:
+
+- **Core (`docs/architecture/`, `docs/design/`, `docs/contributing/`):** rules, contracts, or cross-product tables (such as [Grafana Cloud API tiers](../contributing/grafana-cloud-api-tiers.md)) that apply across providers and have no single product-team owner.
+- **Provider internal (`docs/providers/<provider>/*.md`):** created on demand only for a commitment the code cannot express — a deprecation window, API tier or entitlement requirement, auth peculiarity, or known gap with no fix date. Prefer runtime help text or structured command output over markdown whenever code can carry it.
+- **Provider public (`docs/sources/resources/<page>.md` or `docs/sources/<provider>/*.md`):** user-facing product guides published to the Grafana website.
+- **Ownership:** whenever you add a product doc, add a matching line in `.github/CODEOWNERS` with `@grafana/grafana-gcx` and the owning product team (and `@grafana/docs-ai` for anything under `/docs/sources/`, since the last matching pattern wins).
 
 ## What belongs in a doc (the three-part test)
 
