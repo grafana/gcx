@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -141,6 +143,7 @@ func TestInvalidFlagsAreUsageErrors(t *testing.T) {
 		{"drafts", "publish", "--folder", "ops", "--unlisted"},
 		{"drafts", "pull", "page-1", "--force"},
 		{"catalog", "get", "page-1", "-o", "xml"},
+		{"drafts", "speaker-notes", "update"},
 	} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			cmd := Commands()
@@ -238,4 +241,69 @@ func TestPullSaysWhenItWroteTheTextSourceOnly(t *testing.T) {
 	require.NoError(t, renderLocalPage(&text, local))
 	assert.Contains(t, text.String(), "Left out 1 file(s): assets/logo.png")
 	assert.Contains(t, text.String(), "its stylesheets and the SDK under packages/ stay on the stack")
+}
+
+func TestPlanNotes(t *testing.T) {
+	current := map[string]string{"intro": "Welcome", "demo": "Show it", "old": "Remove me", "blank": ""}
+	file := map[string]string{"intro": "Welcome", "demo": "Show the graph", "outro": "Thanks", "gone": "", "blank": ""}
+
+	change := planNotes(current, file, false)
+	assert.Equal(t, []string{"demo", "outro"}, change.Set)
+	assert.Equal(t, []string{}, change.Cleared, "a slide left out keeps its notes, and clearing an empty note changes nothing")
+	assert.Equal(t, []string{"blank", "gone", "intro"}, change.Unchanged)
+	assert.Equal(t, map[string]string{"demo": "Show the graph", "outro": "Thanks"}, change.send)
+
+	file["intro"] = ""
+	pruned := planNotes(current, file, true)
+	assert.Equal(t, []string{"demo", "outro"}, pruned.Set)
+	assert.Equal(t, []string{"intro", "old"}, pruned.Cleared, "intro is cleared by the file, old by --prune")
+	assert.Equal(t, map[string]string{"demo": "Show the graph", "outro": "Thanks", "intro": "", "old": ""}, pruned.send)
+}
+
+func TestNotesUpdateUsesTheSharedResult(t *testing.T) {
+	result := newNotesUpdateResult("draft-1", planNotes(map[string]string{"a": "1"}, map[string]string{"a": "1", "b": "2"}, false))
+	got, err := json.Marshal(result)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"type":"gcx.mutation","schema_version":"1","action":"updated","target":{"kind":"Page","id":"draft-1"},"changed":true,
+		"set":["b"],"cleared":[],"unchanged":["a"]}`, string(got))
+
+	unchanged := newNotesUpdateResult("draft-1", planNotes(map[string]string{"a": "1"}, map[string]string{"a": "1"}, false))
+	var out bytes.Buffer
+	require.NoError(t, renderNotesUpdate(&out, unchanged))
+	assert.Contains(t, out.String(), "Nothing to change")
+	require.NoError(t, renderNotesUpdate(&out, result))
+	assert.Contains(t, out.String(), "1 set, 0 cleared, 1 unchanged")
+}
+
+func TestReadNotesFile(t *testing.T) {
+	notes, err := readNotesFile("-", strings.NewReader(`{"intro":"Welcome"}`))
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"intro": "Welcome"}, notes)
+
+	_, err = readNotesFile("-", strings.NewReader(`["intro"]`))
+	require.ErrorContains(t, err, "must be a JSON object")
+	_, err = readNotesFile("-", strings.NewReader(`{"intro":3}`))
+	require.ErrorContains(t, err, "must be a JSON object")
+	_, err = readNotesFile("-", strings.NewReader(`{"bad id":"x"}`))
+	require.ErrorContains(t, err, "slide ID")
+	_, err = readNotesFile(filepath.Join(t.TempDir(), "missing.json"), nil)
+	require.Error(t, err)
+}
+
+func TestRenderNotes(t *testing.T) {
+	var out bytes.Buffer
+	require.NoError(t, renderNotes(&out, notesResult{Notes: map[string]string{"b": "Two\n", "a": "One"}}))
+	assert.Equal(t, "Speaker notes for 2 slide(s):\n\n[a]\nOne\n\n[b]\nTwo\n", out.String())
+	out.Reset()
+	require.NoError(t, renderNotes(&out, notesResult{}))
+	assert.Equal(t, "No speaker notes.\n", out.String())
+}
+
+func TestNotesCommandsNeedADraft(t *testing.T) {
+	dir := t.TempDir()
+	link, err := json.Marshal(clientpages.Link{Grafana: "https://example.grafana.net", Title: "Q3", Files: map[string]string{}, Publication: &clientpages.Publication{ID: "pub-1", Version: 1}})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, clientpages.LinkFile), link, 0o600))
+	_, err = draftLink(dir)
+	require.ErrorContains(t, err, "has no draft yet")
 }

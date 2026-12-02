@@ -74,13 +74,14 @@ func newDraftsCommand(loader *providers.ConfigLoader) *cobra.Command {
 		Short: "Write, build and publish Grafana Pages from a local directory.",
 		Long: `A draft is a private copy of a page that you write in a local directory
 and the stack builds. Create one from the template, or pull a published
-page; push to build it, snapshot to see it, and publish it to share it.`,
+page; push to build it, snapshot to see it, and publish it to share it. A slide
+deck's presenter notes travel separately, with speaker-notes.`,
 		Example: `  gcx pages drafts create --title "Checkout health" --dir ./checkout-health
   gcx pages drafts pull checkout-health-0a1b2c3d4e5f --dir ./checkout-health-copy
   gcx pages drafts push --dir ./checkout-health`,
 	}
 	agent.MarkExperimental(cmd)
-	cmd.AddCommand(newCreateCommand(loader), newPullCommand(loader), newPushCommand(loader), newSnapshotCommand(loader), newPublishCommand(loader))
+	cmd.AddCommand(newCreateCommand(loader), newPullCommand(loader), newPushCommand(loader), newSnapshotCommand(loader), newPublishCommand(loader), newSpeakerNotesCommand(loader))
 	return cmd
 }
 
@@ -278,13 +279,15 @@ func renderList(w io.Writer, value any) error {
 }
 
 type getOpts struct {
-	IO     cmdio.Options
-	Source bool
+	IO           cmdio.Options
+	Source       bool
+	SpeakerNotes bool
 }
 
 func (o *getOpts) setup(flags *pflag.FlagSet) {
 	bindIO(&o.IO, flags, renderContent)
 	flags.BoolVar(&o.Source, "source", false, "Include the page's source text (bindings and src/, without the SDK)")
+	flags.BoolVar(&o.SpeakerNotes, "speaker-notes", false, "Include the page's presenter notes, by slide ID")
 }
 
 func (o *getOpts) Validate() error { return o.IO.Validate() }
@@ -294,10 +297,11 @@ func newGetCommand(loader *providers.ConfigLoader) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "get PAGE",
 		Short: "Get a published Grafana Page and its queries.",
-		Long:  "Read a published page by ID or link: its details, its named queries (the bindings it runs as each viewer) and, with --source, its source text. To change the page, pull it into a directory instead.",
+		Long:  "Read a published page by ID or link: its details, its named queries (the bindings it runs as each viewer) and, with --source, its source text and, with --speaker-notes, its presenter notes by slide. To change the page, pull it into a directory instead.",
 		Args:  cobra.ExactArgs(1),
 		Example: `  gcx pages catalog get checkout-health-0a1b2c3d4e5f
-  gcx pages catalog get https://example.grafana.net/a/grafana-assistant-app/pages/checkout-health-0a1b2c3d4e5f --source -o json`,
+  gcx pages catalog get https://example.grafana.net/a/grafana-assistant-app/pages/checkout-health-0a1b2c3d4e5f --source -o json
+  gcx pages catalog get q3-review-0a1b2c3d4e5f --speaker-notes`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := opts.Validate(); err != nil {
 				return usageError(cmd, err)
@@ -306,7 +310,7 @@ func newGetCommand(loader *providers.ConfigLoader) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			content, err := client.Content(cmd.Context(), args[0], opts.Source)
+			content, err := client.Content(cmd.Context(), args[0], clientpages.ContentOptions{Source: opts.Source, SpeakerNotes: opts.SpeakerNotes})
 			if err != nil {
 				return err
 			}
@@ -342,6 +346,10 @@ func renderContent(w io.Writer, value any) error {
 		}
 		slices.Sort(names)
 		fmt.Fprintf(w, "\nSource files (%d): %s\n", len(names), strings.Join(names, ", "))
+	}
+	if len(c.SpeakerNotes) > 0 {
+		fmt.Fprintf(w, "\nSpeaker notes (%d slides):\n", len(c.SpeakerNotes))
+		writeNotes(w, c.SpeakerNotes)
 	}
 	return nil
 }

@@ -104,6 +104,16 @@ type Content struct {
 	Queries      []Query           `json:"queries"`
 	Files        map[string]string `json:"files,omitempty"`
 	OmittedFiles []string          `json:"omittedFiles,omitempty"`
+	// SpeakerNotes maps slide IDs to presenter notes, when asked for.
+	SpeakerNotes map[string]string `json:"speakerNotes,omitempty"`
+}
+
+// ContentOptions choose what a content read adds to the page and its queries.
+type ContentOptions struct {
+	// Source adds the page's source text, without the SDK.
+	Source bool
+	// SpeakerNotes adds the page's presenter notes by slide.
+	SpeakerNotes bool
 }
 
 // PublishedSource is a published page's whole project, with the catalog
@@ -294,12 +304,18 @@ func (c *Client) Get(ctx context.Context, ref string) (*Entry, error) {
 	return &out.Page, nil
 }
 
-// Content returns a published page with its named queries, and its source
-// text without the SDK when source is set.
-func (c *Client) Content(ctx context.Context, ref string, source bool) (*Content, error) {
+// Content returns a published page with its named queries, and what opts add.
+func (c *Client) Content(ctx context.Context, ref string, opts ContentOptions) (*Content, error) {
 	path := catalogPath + "/" + url.PathEscape(ref) + "/content"
-	if source {
-		path += "?source=true"
+	q := url.Values{}
+	if opts.Source {
+		q.Set("source", "true")
+	}
+	if opts.SpeakerNotes {
+		q.Set("speakerNotes", "true")
+	}
+	if len(q) > 0 {
+		path += "?" + q.Encode()
 	}
 	var out Content
 	if err := c.do(ctx, http.MethodGet, path, nil, &out, "read page"); err != nil {
@@ -442,6 +458,28 @@ func (c *Client) Source(ctx context.Context, chatID, pageID, releaseID string) (
 		return nil, nil, err
 	}
 	return &out.Source, out.OmittedFiles, nil
+}
+
+// SpeakerNotes returns a draft page's presenter notes by slide ID. The
+// published page shares the draft's notes.
+func (c *Client) SpeakerNotes(ctx context.Context, chatID, pageID string) (map[string]string, error) {
+	var out struct {
+		Notes map[string]string `json:"notes"`
+	}
+	if err := c.do(ctx, http.MethodGet, c.draftPath(chatID, pageID)+"/speaker-notes", nil, &out, "read speaker notes"); err != nil {
+		return nil, err
+	}
+	if out.Notes == nil {
+		out.Notes = map[string]string{}
+	}
+	return out.Notes, nil
+}
+
+// SetSpeakerNotes writes presenter notes for the slides it names in one
+// request: slides left out keep their notes, and "" clears one. notes must
+// pass ValidateSpeakerNotes.
+func (c *Client) SetSpeakerNotes(ctx context.Context, chatID, pageID string, notes map[string]string) error {
+	return c.do(ctx, http.MethodPut, c.draftPath(chatID, pageID)+"/speaker-notes", map[string]any{"notes": notes}, nil, "write speaker notes")
 }
 
 // Screenshot captures a draft page's latest build on the server.

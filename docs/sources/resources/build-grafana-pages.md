@@ -145,6 +145,28 @@ Datasource UIDs are copied as they are. Check that each `datasourceUid` in `page
 
 gcx writes text files only, so it can't copy a page with images such as PNG files. Use SVG instead.
 
+## Write a deck's presenter notes
+
+A slide deck's presenter notes aren't part of its source, so `push` and `pull` don't carry them. Write them with `speaker-notes`. The draft and its published page share one set of notes, so a change shows in the page's presenter view straight away, without a publish.
+
+Put the notes in a JSON file that maps slide IDs to text:
+
+```json
+{
+  "intro": "Welcome everyone. Say who you are.",
+  "demo": "Open the checkout dashboard. Pause on the latency panel."
+}
+```
+
+```shell
+gcx pages drafts speaker-notes update --dir ./q3-review --file notes.json
+gcx pages drafts speaker-notes get --dir ./q3-review
+```
+
+Slides the file leaves out keep their notes, and an empty string clears a slide's notes. Add `--prune` to clear the notes of every slide the file leaves out. The result lists the slides it `set`, `cleared` and left `unchanged`. A page holds notes for at most 200 slides, 4,000 characters each, and a slide ID is 1 to 64 letters, digits, underscores, dots, or hyphens. If someone else edits the notes in Grafana meanwhile, whoever saves last wins.
+
+The directory needs a draft: for a page you pulled, run `push` first. To read the notes of a published page, use `gcx pages catalog get PAGE --speaker-notes`.
+
 ## Use Pages with coding agents
 
 The `grafana-pages` agent skill explains the page project, the SDK, query bindings, and how pages run, and asks agents to build a Page instead of an artifact or a standalone HTML file when your stack has Pages. To install it, refer to [Use gcx with agents](../../use-gcx-with-agents/).
