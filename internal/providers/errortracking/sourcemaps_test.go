@@ -546,6 +546,108 @@ func TestUpsertDirectories(t *testing.T) {
 	})
 }
 
+// bundled is entry for a map sent with its bundle.
+func bundled(file, body, bundle string) string {
+	return strings.TrimSuffix(entry(file, body), "}") + `,"bundleSize":` + strconv.Itoa(len(bundle)) + `}`
+}
+
+func TestUpsertBundles(t *testing.T) {
+	e := newUpsertEnv(t)
+	const (
+		mainJS = "var t={pay(){}};t.pay();"
+		appJS  = "function a(){}a();"
+	)
+	e.runCases(t, []upsertCase{
+		{name: "a map with its bundle next to it goes up as one archive with both", calls: sent(),
+			write: map[string]string{"main.js": mainJS},
+			check: func(t *testing.T, out string, _ error) {
+				t.Helper()
+				e.asArchive(t)
+				assert.Equal(t, []tarEntry{{"main.js.map", okMap}, {"main.js", mainJS}}, untgz(t, e.body))
+				assert.JSONEq(t, e.mutation(`[`+bundled("main.js.map", okMap, mainJS)+`]`, ""), out)
+				assert.Empty(t, e.stderr.String())
+			}},
+		{name: "a directory sends each bundle with its map, and a bundle without a map is skipped", files: []string{"dist"}, calls: sent(),
+			write: map[string]string{"dist/app.js.map": appMap, "dist/app.js": appJS, "dist/._app.js": "x", "dist/lone.js": "x", "dist/vendor.js.map": vendorMap},
+			check: func(t *testing.T, out string, _ error) {
+				t.Helper()
+				e.asArchive(t)
+				assert.Equal(t, []tarEntry{{"app.js.map", appMap}, {"app.js", appJS}, {"vendor.js.map", vendorMap}}, untgz(t, e.body))
+				assert.JSONEq(t, e.mutation(`[`+bundled("app.js.map", appMap, appJS)+`,`+entry("vendor.js.map", vendorMap)+`]`,
+					nativeList("skipped", "dist/._app.js", "dist/lone.js")), out)
+			}},
+		{name: "text shows the bundle size", format: "text", calls: sent(),
+			write: map[string]string{"main.js": mainJS},
+			check: func(t *testing.T, out string, _ error) {
+				t.Helper()
+				assert.Contains(t, out, "✔ Uploaded 1 source map for release v1 a/b to project Checkout API (ID 314)\n")
+				assert.Contains(t, out, "BUNDLE SIZE")
+				assert.Contains(t, out, strconv.Itoa(len(mainJS))+" B")
+				assert.Empty(t, e.stderr.String())
+			}},
+		{name: "a map named with -f takes the bundle next to it", files: []string{"dist/app.js.map"}, calls: sent(),
+			write: map[string]string{"dist/app.js.map": appMap, "dist/app.js": appJS, "app.js": "not this one"},
+			check: func(t *testing.T, out string, _ error) {
+				t.Helper()
+				e.asArchive(t)
+				assert.Equal(t, []tarEntry{{"app.js.map", appMap}, {"app.js", appJS}}, untgz(t, e.body))
+				assert.JSONEq(t, e.mutation(`[`+bundled("app.js.map", appMap, appJS)+`]`, ""), out)
+			}},
+		{name: "an empty bundle is not sent", calls: sent(),
+			write: map[string]string{"main.js": ""},
+			check: func(t *testing.T, out string, _ error) {
+				t.Helper()
+				e.asJSON(t, "main.js.map")
+				assert.JSONEq(t, okMap, string(e.body))
+				assert.JSONEq(t, e.mutation(`[`+entry("main.js.map", okMap)+`]`, ""), out)
+			}},
+		{name: "a linked bundle is not followed", calls: sent(),
+			write: map[string]string{"real.js": mainJS},
+			setup: func(t *testing.T) {
+				t.Helper()
+				symlink(t, "real.js", "main.js")
+			},
+			check: func(t *testing.T, out string, _ error) {
+				t.Helper()
+				e.asJSON(t, "main.js.map")
+				assert.JSONEq(t, e.mutation(`[`+entry("main.js.map", okMap)+`]`, `,"skippedLinks":["main.js"]`), out)
+			}},
+		{name: "a bundle over the limit is left out and its map still goes up", format: "text", calls: sent(),
+			setup: func(t *testing.T) {
+				t.Helper()
+				sparse(t, "main.js", 256<<20)
+			},
+			check: func(t *testing.T, out string, _ error) {
+				t.Helper()
+				e.asJSON(t, "main.js.map")
+				assert.JSONEq(t, okMap, string(e.body))
+				assert.Contains(t, out, "✔ Uploaded 1 source map")
+				assert.Contains(t, e.stderr.String(), "warn: skipped 1 bundle that would pass the 256 MiB limit; the maps went up without them: main.js\n")
+			}},
+		{name: "a bundle never takes the room a later map needs", files: []string{"main.js.map", "vendor.js.map"}, calls: sent(),
+			write: map[string]string{"vendor.js.map": vendorMap},
+			setup: func(t *testing.T) {
+				t.Helper()
+				sparse(t, "main.js", 256<<20-int64(len(okMap)))
+			},
+			check: func(t *testing.T, out string, _ error) {
+				t.Helper()
+				e.asArchive(t)
+				assert.Equal(t, []tarEntry{{"main.js.map", okMap}, {"vendor.js.map", vendorMap}}, untgz(t, e.body))
+				assert.JSONEq(t, e.mutation(`[`+entry("main.js.map", okMap)+`,`+entry("vendor.js.map", vendorMap)+`]`, `,"skippedBundles":["main.js"]`), out)
+			}},
+		{name: "json lists a bundle left out over the limit", calls: sent(),
+			setup: func(t *testing.T) {
+				t.Helper()
+				sparse(t, "main.js", 256<<20)
+			},
+			check: func(t *testing.T, out string, _ error) {
+				t.Helper()
+				assert.JSONEq(t, e.mutation(`[`+entry("main.js.map", okMap)+`]`, `,"skippedBundles":["main.js"]`), out)
+			}},
+	})
+}
+
 func TestUpsertRefused(t *testing.T) {
 	e := newUpsertEnv(t)
 	upload := func(file string) map[string]string { return map[string]string{file: okMap} }

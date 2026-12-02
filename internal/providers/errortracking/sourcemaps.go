@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -45,18 +46,43 @@ type upsertOpts struct {
 	maps    []mapFile
 	skipped []string
 	links   []string
+	big     []string
 	total   int64
 }
 
+// mapFile is one map to upload, with the bundle next to it when there is one.
+// The bundle lets the upload service recover method names, such as
+// Checkout.pay for t.pay; a map alone still maps the file, line and column.
 type mapFile struct {
 	path, name, abs string
 	data            []byte
+	bundle          []byte
+}
+
+// bundleOf returns the path of the bundle a map belongs to, or "" when the map
+// is not named after a .js file.
+func bundleOf(mapPath string) string {
+	js := strings.TrimSuffix(mapPath, ".map")
+	if !strings.HasSuffix(js, ".js") {
+		return ""
+	}
+	return js
+}
+
+// hasMap reports whether a .js file in a directory walk is sent with its map,
+// so it is not reported as skipped.
+func hasMap(p string) bool {
+	if !strings.HasSuffix(p, ".js") {
+		return false
+	}
+	info, err := os.Lstat(p + ".map")
+	return err == nil && info.Mode().IsRegular()
 }
 
 func (o *upsertOpts) setup(flags *pflag.FlagSet) {
 	o.Project.setup(flags)
 	flags.StringVar(&o.Release, "release", "", "Release the maps belong to, as the SDK sends it (required)")
-	flags.StringArrayVarP(&o.Files, "filename", "f", nil, "A .map file or a directory of them (repeatable); each map is named after its bundle plus .map, must be JSON with version and mappings, and at most 256 MiB, as is the total (required)")
+	flags.StringArrayVarP(&o.Files, "filename", "f", nil, "A .map file or a directory of them (repeatable); each map is named after its bundle plus .map, must be JSON with version and mappings, and at most 256 MiB, as is the total. The bundle x.js next to x.js.map goes up with it (required)")
 	_ = cobra.MarkFlagRequired(flags, "release")
 	_ = cobra.MarkFlagRequired(flags, "filename")
 	bindText(&o.IO, flags, mutationText{})
@@ -114,6 +140,13 @@ func (o *upsertOpts) collect(cmd *cobra.Command) error {
 	if len(o.maps) == 0 {
 		return usage(cmd, "no source maps to upload: every -f input was skipped")
 	}
+	for i := range o.maps {
+		bundle, err := o.bundle(o.maps[i].path)
+		if err != nil {
+			return err
+		}
+		o.maps[i].bundle = bundle
+	}
 	return nil
 }
 
@@ -130,6 +163,9 @@ func (o *upsertOpts) walk(cmd *cobra.Command, root string) error {
 		info, err := d.Info()
 		if err != nil {
 			return err
+		}
+		if info.Mode().IsRegular() && !isAppleDouble(p) && hasMap(p) {
+			return nil
 		}
 		if !info.Mode().IsRegular() || isAppleDouble(p) || !strings.HasSuffix(p, ".map") {
 			o.skipped = append(o.skipped, p)
@@ -184,6 +220,40 @@ func (o *upsertOpts) add(cmd *cobra.Command, p string, info fs.FileInfo) error {
 	return nil
 }
 
+// bundle reads the .js file next to a map. A missing, empty or linked bundle
+// is not sent, and the map goes up alone, as before. A bundle that would pass
+// the size limit is not sent either, so it never fails an upload of maps
+// that fit.
+func (o *upsertOpts) bundle(mapPath string) ([]byte, error) {
+	p := bundleOf(mapPath)
+	if p == "" {
+		return nil, nil
+	}
+	info, err := os.Lstat(p)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil, nil
+	case err != nil:
+		return nil, err
+	case info.Mode()&fs.ModeSymlink != 0:
+		if !slices.Contains(o.links, p) {
+			o.links = append(o.links, p)
+		}
+		return nil, nil
+	case !info.Mode().IsRegular() || info.Size() == 0:
+		return nil, nil
+	case info.Size() > maxUploadSize || o.total+info.Size() > maxUploadSize:
+		o.big = append(o.big, p)
+		return nil, nil
+	}
+	data, err := os.ReadFile(p)
+	if err != nil {
+		return nil, err
+	}
+	o.total += int64(len(data))
+	return data, nil
+}
+
 // notNull records whether a JSON value is present and not null without keeping
 // a copy of it, since a source map's mappings are most of the file.
 type notNull bool
@@ -216,7 +286,7 @@ func mapProblem(data []byte) string {
 func (o *upsertOpts) uploaded() []uploadedMap {
 	files := make([]uploadedMap, len(o.maps))
 	for i, m := range o.maps {
-		files[i] = uploadedMap{File: m.name, Bundle: strings.TrimSuffix(m.name, ".map"), Size: int64(len(m.data))}
+		files[i] = uploadedMap{File: m.name, Bundle: strings.TrimSuffix(m.name, ".map"), Size: int64(len(m.data)), BundleSize: int64(len(m.bundle))}
 	}
 	return files
 }
@@ -229,13 +299,22 @@ func newUpsertCommand(loader *providers.ConfigLoader) *cobra.Command {
 		Long: `Upload the source maps of one release to an Error Tracking project,
 replacing maps with the same name in that release. -f takes .map files and
 directories (links and other files in them are skipped with a warning); every
-map is checked before anything is sent. The upload uses a Cloud token with the
-sourcemaps:write scope (cloud.<name>.token or GRAFANA_CLOUD_TOKEN), plus
+map is checked before anything is sent.
+
+The bundle next to each map goes up with it: main.js with main.js.map. With
+the bundle, frames show method names such as Checkout.pay instead of the
+minified t.pay. With only the map, the file, line and column are still mapped
+and frames keep the names the map alone gives. A .js file without a map next
+to it is not sent, and a bundle that would pass the 256 MiB limit is left out
+with a warning while its map still goes up.
+
+The upload uses a Cloud token with the sourcemaps:write scope
+(cloud.<name>.token or GRAFANA_CLOUD_TOKEN), plus
 stacks:read to look up the stack and confirm its address. The upload host must
 share the Grafana server's registrable domain, which a custom domain normally
 does not. For Frontend Observability apps, use gcx frontend apps
 apply-sourcemap. ` + noDryRun,
-		Example: `  # Upload every map in a build directory.
+		Example: `  # Upload every map in a build directory, with the bundle next to each.
   gcx error-tracking sourcemaps upsert --project 314 --release v1.2.3 -f dist/
 
   # Upload several maps.
@@ -293,7 +372,7 @@ apply-sourcemap. ` + noDryRun,
 			}
 			m := sourceMapMutation{mutationBase: c.mutation("uploaded", "SourceMap", 0, true)}
 			m.Release = opts.Release
-			m.Files, m.Skipped, m.SkippedLinks, m.Host = opts.uploaded(), opts.skipped, opts.links, host
+			m.Files, m.Skipped, m.SkippedLinks, m.SkippedBundles, m.Host = opts.uploaded(), opts.skipped, opts.links, opts.big, host
 			noun := "source maps"
 			if len(m.Files) == 1 {
 				noun = "source map"
@@ -319,6 +398,14 @@ apply-sourcemap. ` + noDryRun,
 				}
 				cmdio.EmitWarn(cmd.ErrOrStderr(), fmt.Sprintf("skipped %d %s, since links are not followed: %s", len(m.SkippedLinks), links, printable(joinShort(m.SkippedLinks))))
 			}
+			if len(m.SkippedBundles) > 0 {
+				bundles := "bundles"
+				if len(m.SkippedBundles) == 1 {
+					bundles = "bundle"
+				}
+				cmdio.EmitWarn(cmd.ErrOrStderr(), fmt.Sprintf("skipped %d %s that would pass the 256 MiB limit; the maps went up without them: %s",
+					len(m.SkippedBundles), bundles, printable(joinShort(m.SkippedBundles))))
+			}
 			return nil
 		},
 		Annotations: map[string]string{agent.AnnotationTokenCost: "small", agent.AnnotationLLMHint: "--project 314 --release <release> -f <dir> -o json"},
@@ -332,6 +419,12 @@ func uploadTable() cmdio.Table[uploadedMap] {
 		{Header: "FILE", Content: func(m uploadedMap) string { return m.File }},
 		{Header: "BUNDLE", Content: func(m uploadedMap) string { return m.Bundle }},
 		{Header: "SIZE", Content: func(m uploadedMap) string { return humanize.IBytes(uint64(max(m.Size, 0))) }},
+		{Header: "BUNDLE SIZE", Content: func(m uploadedMap) string {
+			if m.BundleSize <= 0 {
+				return "-"
+			}
+			return humanize.IBytes(uint64(m.BundleSize))
+		}},
 	}}
 }
 
@@ -449,7 +542,7 @@ func isLoopback(host string) bool {
 }
 
 func (o *upsertOpts) payload(endpoint string) (string, io.Reader, string, error) {
-	if len(o.maps) == 1 {
+	if len(o.maps) == 1 && o.maps[0].bundle == nil {
 		m := o.maps[0]
 		return endpoint + "?file=" + url.QueryEscape(m.name), bytes.NewReader(m.data), "application/json", nil
 	}
@@ -464,11 +557,21 @@ func pack(maps []mapFile) ([]byte, error) {
 	var buf bytes.Buffer
 	zw := gzip.NewWriter(&buf)
 	tw := tar.NewWriter(zw)
+	add := func(name string, data []byte) error {
+		if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: name, Mode: 0o644, Size: int64(len(data))}); err != nil {
+			return err
+		}
+		_, err := tw.Write(data)
+		return err
+	}
 	for _, m := range maps {
-		if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: m.name, Mode: 0o644, Size: int64(len(m.data))}); err != nil {
+		if err := add(m.name, m.data); err != nil {
 			return nil, err
 		}
-		if _, err := tw.Write(m.data); err != nil {
+		if m.bundle == nil {
+			continue
+		}
+		if err := add(strings.TrimSuffix(m.name, ".map"), m.bundle); err != nil {
 			return nil, err
 		}
 	}
