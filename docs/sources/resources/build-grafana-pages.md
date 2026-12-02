@@ -99,6 +99,8 @@ gcx pages drafts pull PAGE --dir ./checkout-health-copy
 
 Replace `PAGE` with the page's ID or link. The directory must be new or empty. `pull` only reads: it writes the page's whole project, including its styles, the Pages SDK under `packages/`, and its images. It leaves out the page's saved agent guidance and the SDK's Markdown docs, which another person may have written, and lists them under `omitted` in JSON or YAML output. The stack builds a draft with the template's guidance.
 
+Downloading the whole project needs permission to create pages. Without it, or with a service account token, `pull` writes only the page's source text, as a reader sees it, and lists the files it left out under `omitted`.
+
 Edit the files, then push. The first push builds a draft from the page and sends only the files you changed; it refuses if someone published a newer version since you pulled. Check the draft as before. Publishing it makes your changes the page's next version.
 
 If the draft changes in Grafana, for example when you ask Grafana Assistant to change it, download it again before you edit:

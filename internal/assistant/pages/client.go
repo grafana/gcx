@@ -53,9 +53,11 @@ var (
 	ErrRefused = errors.New("this Grafana Assistant does not accept gcx's Pages commands yet")
 	// ErrUnavailable reports a stack without Pages.
 	ErrUnavailable = errors.New("grafana Pages is not enabled on this stack")
-	// errNoDownload reports an Assistant that cannot download a published
-	// page's whole project yet.
-	errNoDownload = errors.New("this Grafana Assistant cannot download a published page's whole project")
+	// errNoDownload reports that the Assistant won't download a published
+	// page's whole project: it predates the download, or the caller is a
+	// reader or a service account, since the download needs a person who can
+	// create pages.
+	errNoDownload = errors.New("the Grafana Assistant can't download this page's whole project for you")
 )
 
 // Entry is a published page as the catalog lists it.
@@ -309,12 +311,13 @@ func (c *Client) Content(ctx context.Context, ref string, source bool) (*Content
 
 // PublishedSource downloads a published page's whole project: page.json,
 // pages.bindings.json, src/ with its styles, the SDK under packages/ and its
-// assets, without saved agent guidance. An Assistant without the download
-// returns errNoDownload.
+// assets, without saved agent guidance. It needs a person who can create
+// pages. An Assistant without the download, or one that refuses it to this
+// caller, returns errNoDownload.
 func (c *Client) PublishedSource(ctx context.Context, ref string) (*PublishedSource, error) {
 	var out PublishedSource
 	err := c.do(ctx, http.MethodGet, catalogPath+"/"+url.PathEscape(ref)+"/source", nil, &out, "download page")
-	if routeMissing(err) {
+	if routeMissing(err) || downloadDenied(err) {
 		return nil, fmt.Errorf("%w (%w)", errNoDownload, err)
 	}
 	if err != nil {
@@ -536,6 +539,15 @@ func (c *Client) do(ctx context.Context, method, path string, req, out any, op s
 func routeMissing(err error) bool {
 	var status *gcxerrors.HTTPStatusError
 	return errors.As(err, &status) && status.Status == http.StatusNotFound && !strings.Contains(status.ServerMessage, `"name"`)
+}
+
+// downloadDenied reports a download the Assistant refuses this caller: a
+// service account (401) or a person who can't create pages (403). A
+// refusal of gcx itself is not one.
+func downloadDenied(err error) bool {
+	var status *gcxerrors.HTTPStatusError
+	return !errors.Is(err, ErrRefused) && errors.As(err, &status) &&
+		(status.Status == http.StatusUnauthorized || status.Status == http.StatusForbidden)
 }
 
 // classify adds recovery advice to the API errors a caller can act on.

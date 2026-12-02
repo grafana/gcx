@@ -478,9 +478,11 @@ func newPullCommand(loader *providers.ConfigLoader) *cobra.Command {
 		Long: `With PAGE (an ID or link), write a published page's whole project into a
 new directory: page.json, pages.bindings.json, src/ with its styles, the SDK
 under packages/ and the page's assets. Saved agent guidance stays on the
-stack. It only reads. The first push from the directory builds a draft from
-the page, and publishing that draft makes your changes the page's next
-version.
+stack. It only reads. The whole project needs permission to create pages;
+without it, or with a service account token, pull writes the page's source
+text as a reader sees it and lists what it left out. The first push from the
+directory builds a draft from the page, and publishing that draft makes your
+changes the page's next version.
 
 Without PAGE, download the directory's page into it again, for changes made
 in Grafana, such as by Grafana Assistant: its draft's current version, or the

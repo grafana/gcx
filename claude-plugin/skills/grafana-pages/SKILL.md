@@ -91,7 +91,9 @@ included. The first `push` from that directory builds a draft from the page,
 and publishing the draft makes your changes the page's next version.
 `gcx pages drafts pull --dir <dir>` refreshes a directory whose draft changed in
 Grafana. A pulled page leaves out its saved `AGENTS.md`, skills and SDK
-Markdown docs, listed under `omitted`. Don't copy a page with
+Markdown docs, listed under `omitted`. Without permission to create pages, or
+with a service account, `pull` writes only the text a reader sees and lists
+the rest under `omitted`. Don't copy a page with
 `gcx resources pull` and `push`: its `Page` objects hold only the catalog
 details, not the page.
 

@@ -45,6 +45,9 @@ type fakeAssistant struct {
 	url string
 	// noDownload makes it an Assistant without the whole-project download.
 	noDownload bool
+	// downloadStatus refuses the download with this status, as the Assistant
+	// refuses a reader (403) or a service account (401).
+	downloadStatus int
 	// candidate is the build waiting to become the release.
 	candidate string
 	// acceptFailures, skipWrites and writeError inject failures.
@@ -157,6 +160,11 @@ func (f *fakeAssistant) serve(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodGet && path == "/page-catalog/pub-1/source":
 		if f.noDownload {
 			http.NotFound(w, r)
+			return
+		}
+		if f.downloadStatus != 0 {
+			w.WriteHeader(f.downloadStatus)
+			_, _ = w.Write([]byte(`{"name":"FORBIDDEN","message":"Denied"}`))
 			return
 		}
 		f.respond(w, map[string]any{"page": f.catalog, "source": map[string]any{"version": 1, "files": publishedProject()}, "omittedFiles": []string{"AGENTS.md"}})
@@ -452,17 +460,36 @@ func TestRefreshOfAPulledPageReadsItAgain(t *testing.T) {
 	assert.Equal(t, []string{"GET /page-catalog/pub-1/source", "GET /page-catalog/pub-1/source"}, f.requests)
 }
 
-func TestPullFromAnOlderAssistantWritesTheTextSource(t *testing.T) {
-	f, client := newFake(t)
-	f.noDownload = true
-	dir := filepath.Join(t.TempDir(), "page")
+// When the Assistant won't download the whole project, pull writes the text
+// a reader sees, and names what it left out.
+func TestPullWritesTheTextSourceWhenTheDownloadIsRefused(t *testing.T) {
+	for name, refuse := range map[string]func(*fakeAssistant){
+		"an older Assistant":              func(f *fakeAssistant) { f.noDownload = true },
+		"a reader who can't create pages": func(f *fakeAssistant) { f.downloadStatus = http.StatusForbidden },
+		"a service account":               func(f *fakeAssistant) { f.downloadStatus = http.StatusUnauthorized },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, client := newFake(t)
+			refuse(f)
+			dir := filepath.Join(t.TempDir(), "page")
 
-	local, err := client.Pull(context.Background(), dir, "pub-1")
-	require.NoError(t, err)
-	assert.Equal(t, []string{"GET /page-catalog/pub-1/source", "GET /page-catalog/pub-1/content"}, f.requests)
-	assert.Equal(t, []string{"assets/logo.png"}, local.Omitted, "what the text read leaves out is named")
-	assert.FileExists(t, filepath.Join(dir, "src/App.tsx"))
-	assert.NoFileExists(t, filepath.Join(dir, "src/App.css"))
+			local, err := client.Pull(context.Background(), dir, "pub-1")
+			require.NoError(t, err)
+			assert.Equal(t, []string{"GET /page-catalog/pub-1/source", "GET /page-catalog/pub-1/content"}, f.requests)
+			assert.Equal(t, []string{"assets/logo.png"}, local.Omitted, "what the text read leaves out is named")
+			assert.FileExists(t, filepath.Join(dir, "src/App.tsx"))
+			assert.NoFileExists(t, filepath.Join(dir, "src/App.css"))
+		})
+	}
+}
+
+func TestPullFailsWhenTheAssistantRefusesGcx(t *testing.T) {
+	f, client := newFake(t)
+	f.refuse = `{"name":"FORBIDDEN","message":"Pages can't be used through gcx's generic API commands. Use gcx pages, or open Pages in Grafana."}`
+
+	_, err := client.Pull(context.Background(), filepath.Join(t.TempDir(), "page"), "pub-1")
+	require.ErrorIs(t, err, pages.ErrRefused)
+	assert.Equal(t, []string{"GET /page-catalog/pub-1/source"}, f.requests, "a refusal of gcx is not a reader's")
 }
 
 func TestCommandsRefuseADirectoryOfAnotherStack(t *testing.T) {

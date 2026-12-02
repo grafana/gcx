@@ -70,8 +70,8 @@ type LocalPage struct {
 	Publication  *Publication `json:"publication,omitempty"`
 	PublishedURL string       `json:"publishedUrl,omitempty"`
 	// Omitted are files the download left out: saved agent guidance, which
-	// the stack gives a draft instead, or from an older Grafana Assistant,
-	// the files of a pulled page it does not return as text.
+	// the stack gives a draft instead, or for a reader or an older Grafana
+	// Assistant, the files of a pulled page it does not return as text.
 	Omitted []string `json:"omitted,omitempty"`
 }
 
@@ -150,10 +150,11 @@ func (c *Client) Pull(ctx context.Context, dir, ref string) (*LocalPage, error) 
 	return c.writePublished(dir, published)
 }
 
-// published downloads a published page's whole project. An older Grafana
-// Assistant cannot, so its text source stands in, which leaves out the SDK,
-// the stylesheets, binary files and what does not fit one read. The stack
-// keeps them for a draft, so pushing still works.
+// published downloads a published page's whole project. When the Assistant
+// won't, because it predates the download or the caller can't create pages,
+// the page's text source stands in, as a reader sees it: without the SDK, the
+// stylesheets, binary files and what does not fit one read. The stack keeps
+// them for a draft, so pushing still works.
 func (c *Client) published(ctx context.Context, ref string) (*PublishedSource, error) {
 	published, err := c.PublishedSource(ctx, ref)
 	if !errors.Is(err, errNoDownload) {
