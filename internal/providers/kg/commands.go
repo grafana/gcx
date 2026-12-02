@@ -1377,10 +1377,9 @@ func runSuppressionsDryRun(cmd *cobra.Command, ioOpts *cmdio.Options, client *Cl
 // absent from the file are ignored — `upsert` never deletes — so surfacing
 // them would only add noise.
 //
-// managedBy is compared like any other field. The backend builds the stored entry
-// from the request, where an absent managedBy is null, and replaces the entry of
-// the same name (asserts-adi: DisabledAlertConfigController.putDisabledAlertConfig,
-// DisabledAlertConfigs.upsert), so a file that omits it clears a "terraform" owner.
+// managedBy is compared like any other field: an upsert replaces the stored entry
+// of the same name with the request as sent, so a file that omits managedBy
+// clears a "terraform" owner.
 func buildSuppressionsDryRunResult(remote, local *Suppressions) (SuppressionsDryRunResult, error) {
 	remoteByName := make(map[string]Suppression, len(remote.DisabledAlertConfigs))
 	for _, s := range remote.DisabledAlertConfigs {

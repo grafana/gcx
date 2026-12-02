@@ -573,23 +573,56 @@ func TestSuppressionsUpsert_DryRun_RemoteOnlyIgnored(t *testing.T) {
 	assert.False(t, writeHit, "dry-run must not write")
 }
 
-// managedBy is sent on upsert and stored as given, so dry-run must report a
-// file that drops it as a modify, and one that keeps it as no change.
+// managedBy is sent on upsert and stored as given, so dry-run must treat it like
+// any other field: every managedBy difference is a change shown in the diff.
 func TestSuppressionsUpsert_DryRun_ManagedBy(t *testing.T) {
-	remote := kg.Suppressions{DisabledAlertConfigs: []kg.Suppression{
-		{Name: "my-suppression", MatchLabels: map[string]string{"alertname": "ErrorRatioBreach"}, ManagedBy: "terraform"},
-	}}
+	entry := func(managedBy string) kg.Suppression {
+		return kg.Suppression{Name: "my-suppression", MatchLabels: map[string]string{"alertname": "ErrorRatioBreach"}, ManagedBy: managedBy}
+	}
 	tests := []struct {
 		name        string
+		remote      []kg.Suppression
 		input       string
-		wantChanged bool
+		wantChanges []kg.SuppressionChange
+		wantDiffHas []string
 	}{
-		{name: "file omits managedBy", input: localSuppressionYAML, wantChanged: true},
-		{name: "file keeps managedBy", input: localSuppressionYAML + "    managedBy: terraform\n", wantChanged: false},
+		{
+			name:        "file omits remote managedBy",
+			remote:      []kg.Suppression{entry("terraform")},
+			input:       localSuppressionYAML,
+			wantChanges: []kg.SuppressionChange{{Name: "my-suppression", Action: "modify"}},
+			wantDiffHas: []string{"-      managedBy: terraform"},
+		},
+		{
+			name:   "file keeps remote managedBy",
+			remote: []kg.Suppression{entry("terraform")},
+			input:  localSuppressionYAML + "    managedBy: terraform\n",
+		},
+		{
+			name:        "file adds managedBy the remote lacks",
+			remote:      []kg.Suppression{entry("")},
+			input:       localSuppressionYAML + "    managedBy: terraform\n",
+			wantChanges: []kg.SuppressionChange{{Name: "my-suppression", Action: "modify"}},
+			wantDiffHas: []string{"+      managedBy: terraform"},
+		},
+		{
+			name:        "file and remote managedBy differ",
+			remote:      []kg.Suppression{entry("terraform")},
+			input:       localSuppressionYAML + "    managedBy: ui\n",
+			wantChanges: []kg.SuppressionChange{{Name: "my-suppression", Action: "modify"}},
+			wantDiffHas: []string{"-      managedBy: terraform", "+      managedBy: ui"},
+		},
+		{
+			name:        "added entry carries managedBy",
+			input:       localSuppressionYAML + "    managedBy: terraform\n",
+			wantChanges: []kg.SuppressionChange{{Name: "my-suppression", Action: "add"}},
+			wantDiffHas: []string{"+      managedBy: terraform"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			writeHit := false
+			remote := kg.Suppressions{DisabledAlertConfigs: tt.remote}
 			server := httptest.NewServer(suppressionsDryRunHandler(t, http.StatusOK, "", remote, &writeHit))
 			defer server.Close()
 
@@ -607,13 +640,15 @@ func TestSuppressionsUpsert_DryRun_ManagedBy(t *testing.T) {
 			var got kg.SuppressionsDryRunResult
 			require.NoError(t, json.Unmarshal(stdout.Bytes(), &got))
 			assert.True(t, got.Valid)
-			assert.Equal(t, tt.wantChanged, got.Changed)
-			if tt.wantChanged {
-				assert.Equal(t, []kg.SuppressionChange{{Name: "my-suppression", Action: "modify"}}, got.Changes)
-				assert.Contains(t, got.Diff, "-      managedBy: terraform")
-			} else {
+			assert.Equal(t, len(tt.wantChanges) > 0, got.Changed)
+			if len(tt.wantChanges) == 0 {
 				assert.Empty(t, got.Changes)
 				assert.Empty(t, got.Diff)
+			} else {
+				assert.Equal(t, tt.wantChanges, got.Changes)
+			}
+			for _, line := range tt.wantDiffHas {
+				assert.Contains(t, got.Diff, line)
 			}
 			assert.False(t, writeHit, "dry-run must not write")
 		})
