@@ -88,9 +88,9 @@ func mutationTestDesc() resources.Descriptor {
 }
 
 // writeTestManifest writes a valid JSON dashboard manifest and returns its path.
-func writeTestManifest(t *testing.T, name string) string {
+func writeTestManifest(t *testing.T) string {
 	t.Helper()
-	manifest := `{"apiVersion":"dashboard.grafana.app/v1","kind":"Dashboard","metadata":{"name":"` + name + `"},"spec":{"title":"Test"}}`
+	manifest := `{"apiVersion":"dashboard.grafana.app/v1","kind":"Dashboard","metadata":{"name":"my-dash"},"spec":{"title":"Test"}}`
 	path := filepath.Join(t.TempDir(), "dashboard.json")
 	if err := os.WriteFile(path, []byte(manifest), 0o600); err != nil {
 		t.Fatalf("write manifest: %v", err)
@@ -184,7 +184,7 @@ func TestMutationCommands_HumanDefaultByteIdentical(t *testing.T) {
 			fc := &fakeMutationClient{}
 			cmd := buildCommand(tt.verb, fc)
 
-			stdout, _, err := runMutationCmd(t, cmd, tt.args(writeTestManifest(t, "my-dash")), "")
+			stdout, _, err := runMutationCmd(t, cmd, tt.args(writeTestManifest(t)), "")
 			if err != nil {
 				t.Fatalf("Execute() = %v", err)
 			}
@@ -231,7 +231,7 @@ func TestMutationCommands_AgentModeSingleJSONDoc(t *testing.T) {
 			fc := &fakeMutationClient{}
 			cmd := buildCommand(tt.verb, fc)
 
-			stdout, _, err := runMutationCmd(t, cmd, tt.args(writeTestManifest(t, "my-dash")), "")
+			stdout, _, err := runMutationCmd(t, cmd, tt.args(writeTestManifest(t)), "")
 			if err != nil {
 				t.Fatalf("Execute() = %v", err)
 			}
@@ -295,7 +295,7 @@ func TestMutationCommands_ExplicitFormatOverride(t *testing.T) {
 			fc := &fakeMutationClient{}
 			cmd := buildCommand(tt.verb, fc)
 
-			manifest := writeTestManifest(t, "my-dash")
+			manifest := writeTestManifest(t)
 			args := make([]string, 0, 4)
 			switch tt.verb {
 			case "create":
@@ -418,7 +418,7 @@ func TestCreateCommand_GrantsCreatorPermissions(t *testing.T) {
 
 	fc := &fakeMutationClient{}
 	cmd := buildCommand("create", fc)
-	if _, _, err := runMutationCmd(t, cmd, []string{"-f", writeTestManifest(t, "my-dash")}, ""); err != nil {
+	if _, _, err := runMutationCmd(t, cmd, []string{"-f", writeTestManifest(t)}, ""); err != nil {
 		t.Fatalf("Execute() = %v", err)
 	}
 	if got := fc.createdObj.GetAnnotations()["grafana.app/grant-permissions"]; got != "default" {
