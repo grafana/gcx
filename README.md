@@ -420,7 +420,7 @@ gcx resources push -p ./resources
 
 Updates preserve the existing `kubectl` manager identity, including identities from `grafanactl` and older `gcx` releases. New resources use the stable identity `gcx`. Refer to [manager metadata](docs/architecture/resource-model.md#manager-metadata).
 
-> **`gcx resources push` and `pull` vs Git Sync:** [Git Sync](https://grafana.com/docs/grafana/latest/as-code/observability-as-code/git-sync/) provides bi-directional sync between your git repo and Grafana for dashboards. `gcx resources push` and `gcx resources pull` enables users to create their own as-code resource synchronisation workflows. `gcx resources push` and `gcx resources pull` also works with all resources available in `gcx resources get`, not just dashboards.
+> **`gcx resources push` and `pull` vs Git Sync:** [Git Sync](https://grafana.com/docs/grafana/latest/as-code/observability-as-code/git-sync/) provides bi-directional sync between your git repo and Grafana for dashboards. `gcx resources push` and `gcx resources pull` enable users to create their own as-code resource synchronisation workflows. `gcx resources push` and `gcx resources pull` also work with all resources available in `gcx resources get`, not just dashboards.
 
 ### CI/CD
 

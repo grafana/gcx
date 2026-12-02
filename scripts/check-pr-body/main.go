@@ -28,7 +28,9 @@ import (
 
 const sectionPrefix = "### "
 
-var htmlCommentRe = regexp.MustCompile(`(?s)<!--.*?-->`)
+// htmlCommentRe matches a closed comment, or an unclosed one through the end of
+// the input, so a forgotten "-->" cannot turn placeholder text into content.
+var htmlCommentRe = regexp.MustCompile(`(?s)<!--(?:.*?-->|.*$)`)
 
 // section is a "### Heading" and the text under it, up to the next heading.
 type section struct {
@@ -37,7 +39,8 @@ type section struct {
 }
 
 // parseSections splits markdown into its level-3 sections after removing HTML
-// comments. Text before the first "### " line is dropped. A heading of any
+// comments. Lines inside fenced code blocks are section content: a "### Why"
+// or "# comment" inside a fence is neither a heading nor a section end. Text before the first "### " line is dropped. A heading of any
 // other level ends the current section.
 func parseSections(markdown string) []section {
 	markdown = htmlCommentRe.ReplaceAllString(markdown, "")
@@ -51,8 +54,21 @@ func parseSections(markdown string) []section {
 		}
 		cur, body = nil, nil
 	}
+	var fence string // the opening fence marker, "" outside a fence
 	for line := range strings.SplitSeq(strings.ReplaceAll(markdown, "\r\n", "\n"), "\n") {
 		trimmed := strings.TrimSpace(line)
+		if fence != "" {
+			if strings.HasPrefix(trimmed, fence) {
+				fence = ""
+			}
+			body = append(body, line)
+			continue
+		}
+		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
+			fence = trimmed[:3]
+			body = append(body, line)
+			continue
+		}
 		switch {
 		case strings.HasPrefix(trimmed, sectionPrefix):
 			flush()

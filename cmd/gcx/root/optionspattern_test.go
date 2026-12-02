@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -17,11 +18,12 @@ import (
 // command has an `opts` struct, a `setup(flags)` method that binds its flags,
 // a `Validate()` method, and a constructor that wires them together.
 //
-// This ratchet checks the one part of that shape that is crisp at the AST
-// level: a leaf command constructor must wire an options struct by calling its
-// `setup` method. Validate() is deliberately not required: a command with no
-// cross-flag rules can have nothing to validate, and demanding an empty method
-// would only produce noise.
+// This ratchet checks the crisp AST-level part of that shape: a leaf command
+// constructor must not bind flags inline on the command (cmd.Flags().StringVar,
+// cmd.PersistentFlags().Bool, ...); flags are bound by an options-struct method
+// (`setup`, `setup*`, `bindFlags`, `BindFlags`). Constructors that bind no flags
+// at all are fine: a flagless command needs no empty setup. Validate() is not
+// required either.
 //
 // A "leaf command constructor" is a top-level function or method returning
 // *cobra.Command whose body contains a cobra.Command literal with a RunE or Run
@@ -35,7 +37,7 @@ const nonOptionsPatternFixture = "testdata/non_options_pattern_commands.json"
 
 // optionsPatternRoots are the repo-relative trees whose command files are scanned.
 func optionsPatternRoots() []string {
-	return []string{"cmd/gcx", "internal/providers"}
+	return []string{"cmd/gcx", "internal/providers", "internal/datasources", "internal/assistant", "internal/signals"}
 }
 
 func TestConsistency_NoNewNonOptionsPatternCommands(t *testing.T) {
@@ -74,7 +76,7 @@ func TestConsistency_NoNewNonOptionsPatternCommands(t *testing.T) {
 			}
 			for _, c := range leafCommandConstructors(file) {
 				scanned[rel+":"+c.name] = true
-				if !c.usesSetup {
+				if c.inlineFlags {
 					judged[rel+":"+c.name] = true
 				}
 			}
@@ -102,7 +104,7 @@ func TestConsistency_NoNewNonOptionsPatternCommands(t *testing.T) {
 	slices.Sort(added)
 	slices.Sort(stale)
 	for _, id := range added {
-		t.Errorf("%s builds a leaf command without an options struct: declare an opts type with a setup(flags *pflag.FlagSet) method and wire it in the constructor (CONTRIBUTING.md § Rules and code conventions). Do not add it to %s.", id, nonOptionsPatternFixture)
+		t.Errorf("%s binds flags inline on the command (cmd.Flags().*/PersistentFlags().*) instead of in an options-struct method: declare an opts type with a setup(flags *pflag.FlagSet) method, bind every flag there, and wire it in the constructor (CONTRIBUTING.md § Rules and code conventions). Do not add it to %s.", id, nonOptionsPatternFixture)
 	}
 	for _, id := range stale {
 		t.Errorf("%s entry %q no longer violates the options pattern (or no longer exists). Remove it from the fixture.", nonOptionsPatternFixture, id)
@@ -137,7 +139,52 @@ func newBadCmd() *cobra.Command {
 	return cmd
 }
 
-// non-compliant method with a Run handler.
+// compliant: bindFlags / BindFlags options methods.
+func newBindCmd() *cobra.Command {
+	opts := &goodOpts{}
+	cmd := &cobra.Command{Use: "bind", RunE: func(*cobra.Command, []string) error { return nil }}
+	opts.bindFlags(cmd.Flags())
+	return cmd
+}
+
+func newBindExportedCmd() *cobra.Command {
+	opts := &goodOpts{}
+	cmd := &cobra.Command{Use: "bind", RunE: func(*cobra.Command, []string) error { return nil }}
+	opts.BindFlags(cmd.Flags())
+	return cmd
+}
+
+// compliant: flagless leaf command.
+func newFlaglessCmd() *cobra.Command {
+	return &cobra.Command{Use: "flagless", RunE: func(*cobra.Command, []string) error { return nil }}
+}
+
+// non-compliant: an ioOpts.setup helper does not excuse inline flags.
+func newMixedCmd() *cobra.Command {
+	ioOpts := &goodOpts{}
+	var extra string
+	cmd := &cobra.Command{Use: "mixed", RunE: func(*cobra.Command, []string) error { return nil }}
+	ioOpts.setup(cmd.Flags())
+	cmd.Flags().StringVar(&extra, "extra", "", "")
+	return cmd
+}
+
+// non-compliant: persistent flags bound inline.
+func newPersistentCmd() *cobra.Command {
+	cmd := &cobra.Command{Use: "p", Run: func(*cobra.Command, []string) {}}
+	cmd.PersistentFlags().String("x", "", "")
+	return cmd
+}
+
+// compliant: Flags() used for lookup only, not binding.
+func newLookupCmd() *cobra.Command {
+	opts := &goodOpts{}
+	cmd := &cobra.Command{Use: "l", Run: func(c *cobra.Command, _ []string) { _ = c.Flags().Changed("x") }}
+	opts.setupExtra(cmd.Flags())
+	return cmd
+}
+
+// flagless method with a Run handler.
 func (s *svc) runCmd() *cobra.Command {
 	return &cobra.Command{Use: "run", Run: func(*cobra.Command, []string) {}}
 }
@@ -157,27 +204,46 @@ func helper() string { return "" }
 	}
 	got := map[string]bool{}
 	for _, c := range leafCommandConstructors(file) {
-		got[c.name] = c.usesSetup
+		got[c.name] = c.inlineFlags
 	}
-	want := map[string]bool{"newGoodCmd": true, "newBadCmd": false, "svc.runCmd": false}
+	want := map[string]bool{
+		"newGoodCmd": false, "newBadCmd": true, "newBindCmd": false, "newBindExportedCmd": false,
+		"newFlaglessCmd": false, "newMixedCmd": true, "newPersistentCmd": true, "newLookupCmd": false,
+		"svc.runCmd": false,
+	}
 	if len(got) != len(want) {
 		t.Fatalf("got constructors %v, want %v", got, want)
 	}
-	for name, wantSetup := range want {
-		if g, ok := got[name]; !ok || g != wantSetup {
-			t.Errorf("constructor %s: usesSetup=%v (found=%v), want %v", name, g, ok, wantSetup)
+	for name, wantInline := range want {
+		if g, ok := got[name]; !ok || g != wantInline {
+			t.Errorf("constructor %s: inlineFlags=%v (found=%v), want %v", name, g, ok, wantInline)
 		}
 	}
 }
 
 type leafConstructor struct {
-	name      string // funcName or Recv.funcName
-	usesSetup bool   // body calls a .setup(...) method
+	name        string // funcName or Recv.funcName
+	inlineFlags bool   // body binds flags directly on a command's Flags()/PersistentFlags()
+}
+
+// flagBindingRe matches pflag.FlagSet methods that define a flag.
+var flagBindingRe = regexp.MustCompile(`^(Var|VarP|(String|Bool|Int|Int8|Int16|Int32|Int64|Uint|Uint8|Uint16|Uint32|Uint64|Float32|Float64|Duration|Count|IP|IPNet|IPMask|BytesHex|BytesBase64|StringSlice|StringArray|StringToString|StringToInt|StringToInt64|IntSlice|Int32Slice|Int64Slice|UintSlice|Float32Slice|Float64Slice|BoolSlice|DurationSlice|IPSlice)(Var|P|VarP)?)$`)
+
+// isFlagSetCall reports whether expr is a call of Flags() or PersistentFlags().
+func isFlagSetCall(expr ast.Expr) bool {
+	call, ok := expr.(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	return ok && (sel.Sel.Name == "Flags" || sel.Sel.Name == "PersistentFlags")
 }
 
 // leafCommandConstructors returns every top-level function or method in file
 // that returns *cobra.Command and builds a cobra.Command literal with a RunE
-// or Run handler, noting whether it calls an options struct's setup method.
+// or Run handler, noting whether it binds flags inline on the command.
+// Options-struct methods (setup, setup*, bindFlags, BindFlags) receive the
+// FlagSet as an argument, so they never count as inline binding.
 func leafCommandConstructors(file *ast.File) []leafConstructor {
 	var out []leafConstructor
 	for _, decl := range file.Decls {
@@ -185,7 +251,7 @@ func leafCommandConstructors(file *ast.File) []leafConstructor {
 		if !ok || fd.Body == nil || !returnsCobraCommandPtr(fd) {
 			continue
 		}
-		var leaf, setup bool
+		var leaf, inline bool
 		ast.Inspect(fd.Body, func(n ast.Node) bool {
 			switch x := n.(type) {
 			case *ast.CompositeLit:
@@ -193,8 +259,8 @@ func leafCommandConstructors(file *ast.File) []leafConstructor {
 					leaf = true
 				}
 			case *ast.CallExpr:
-				if sel, ok := x.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "setup" {
-					setup = true
+				if sel, ok := x.Fun.(*ast.SelectorExpr); ok && isFlagSetCall(sel.X) && flagBindingRe.MatchString(sel.Sel.Name) {
+					inline = true
 				}
 			}
 			return true
@@ -212,7 +278,7 @@ func leafCommandConstructors(file *ast.File) []leafConstructor {
 				name = id.Name + "." + name
 			}
 		}
-		out = append(out, leafConstructor{name: name, usesSetup: setup})
+		out = append(out, leafConstructor{name: name, inlineFlags: inline})
 	}
 	return out
 }

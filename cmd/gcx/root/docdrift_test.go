@@ -42,7 +42,8 @@ func trackedMarkdown(t *testing.T) []string {
 	}
 	var files []string
 	for rel := range strings.SplitSeq(strings.TrimRight(string(out), "\x00"), "\x00") {
-		if rel == "" || rel == cliReferencePath {
+		// CLAUDE.md is a symlink to AGENTS.md; scanning both reports every finding twice
+		if rel == "" || rel == cliReferencePath || rel == "CLAUDE.md" {
 			continue
 		}
 		// a tracked file deleted in the working tree is a pending removal
@@ -68,17 +69,22 @@ func inLinkScope(rel string) bool {
 	}
 }
 
+// isReleaseText reports the historical or generated release text, which
+// records files and commands from past releases and so cannot be held to
+// today's tree.
+func isReleaseText(rel string) bool { return rel == "CHANGELOG.md" || rel == ".release-notes.md" }
+
 // inPathScope: root *.md and docs/**/*.md except the RFCs, which describe
 // proposals and history by design and legitimately name files that never
-// existed or no longer do.
+// existed or no longer do, and the release text (CHANGELOG.md, .release-notes.md).
 func inPathScope(rel string) bool {
-	return (isRootMarkdown(rel) || strings.HasPrefix(rel, "docs/")) && !strings.HasPrefix(rel, "docs/rfcs/")
+	return (isRootMarkdown(rel) || strings.HasPrefix(rel, "docs/")) &&
+		!strings.HasPrefix(rel, "docs/rfcs/") && !isReleaseText(rel)
 }
 
-// inCommandScope: same files as inPathScope, minus CHANGELOG.md, which records
-// commands that existed in past releases and so cannot be held to today's tree.
+// inCommandScope: same files as inPathScope. Release text is excluded there too.
 func inCommandScope(rel string) bool {
-	return inPathScope(rel) && rel != "CHANGELOG.md"
+	return inPathScope(rel)
 }
 
 func readTracked(t *testing.T, rel string) string {
@@ -94,13 +100,14 @@ func readTracked(t *testing.T, rel string) string {
 // Markdown scanning helpers
 // ---------------------------------------------------------------------------
 
-// proseLines returns the lines of content that are outside fenced code blocks
-// (as 1-based line numbers); fence lines themselves are dropped.
+// proseLine is a line outside any fenced code block with its 1-based line number.
 type proseLine struct {
 	n    int
 	text string
 }
 
+// proseLines returns the lines of content that are outside fenced code blocks;
+// fence lines themselves are dropped.
 func proseLines(content string) []proseLine {
 	var out []proseLine
 	var fence string // the opening fence marker, "" when outside a fence
@@ -387,11 +394,22 @@ func docIntentionalPaths() []docPathAllowance {
 	return []docPathAllowance{}
 }
 
-// pathSpanSuppressed reports spans that are not literal file references, by
-// class rather than by instance:
+// fileExtensions returns the extensions that mark a span as a file, not a Go symbol.
+func fileExtensions() []string {
+	return []string{".md", ".go", ".yaml", ".yml", ".json", ".sh", ".rego", ".txt", ".toml", ".html", ".js", ".ts", ".sql"}
+}
+
+func hasFileExtension(last string) bool {
+	return slices.ContainsFunc(fileExtensions(), func(ext string) bool { return strings.HasSuffix(last, ext) })
+}
+
+// pathToCheck maps a backticked span to the path to stat, suppressing spans
+// that are not literal file references, by class rather than by instance:
 //   - templates and globs: <placeholder>, {a,b}, *, ..., NNN, $VAR
 //   - Go symbol references such as internal/output.ListMeta, where the part
 //     before the first dot in the last segment is an existing directory
+//     (never when the last segment ends in a file extension, so a missing
+//     docs/design.md is not excused by an existing docs/design/)
 //   - file:line and file#Lnn suffixes are stripped before the lookup
 //
 // It returns the path to stat, or "" when the span is suppressed.
@@ -405,7 +423,7 @@ func pathToCheck(root, span string) string {
 		return ""
 	}
 	dir, last := path.Split(span)
-	if goSymbolRe.MatchString(last) {
+	if goSymbolRe.MatchString(last) && !hasFileExtension(last) {
 		stem, _, _ := strings.Cut(last, ".")
 		pkg := dir + stem
 		if st, err := os.Stat(filepath.Join(root, filepath.FromSlash(pkg))); err == nil && st.IsDir() {
@@ -637,6 +655,8 @@ func TestDocBacktickPathCheck(t *testing.T) {
 	root := writeDocFixture(t, map[string]string{
 		"internal/output/x.go": "package output\n",
 		"docs/a.md":            "# A\n",
+		"docs/design/x.md":     "# X\n",
+		"cmd/gcx/root/x.go":    "package root\n",
 	})
 	check := func(content string, allow []docPathAllowance) []string {
 		return backtickPathProblems(root, "docs/b.md", content, allow, map[docPathAllowance]bool{})
@@ -648,6 +668,10 @@ func TestDocBacktickPathCheck(t *testing.T) {
 		content := "`internal/output/x.go` `internal/output.ListMeta` `internal/output/x.go:12` `docs/a.md#L3` " +
 			"`internal/<provider>/x.go` `cmd/gcx/{a,b}` `internal/*/x.go` `docs/rfcs/NNN-x.md` `internal/...` `gcx internal/gone`\n"
 		requireClean(t, check(content, nil))
+	})
+	t.Run("missing file named like an existing directory fails", func(t *testing.T) {
+		requireProblem(t, check("See `docs/design.md`.\n", nil), "`docs/design.md` does not exist")
+		requireProblem(t, check("See `cmd/gcx/root.go`.\n", nil), "`cmd/gcx/root.go` does not exist")
 	})
 	t.Run("allowance suppresses and is tracked", func(t *testing.T) {
 		a := docPathAllowance{"docs/b.md", "internal/gone/file.go"}
@@ -689,7 +713,8 @@ func TestDocScopes(t *testing.T) {
 		link, paths, cmds bool
 	}{
 		{"README.md", true, true, true},
-		{"CHANGELOG.md", true, true, false},
+		{"CHANGELOG.md", true, false, false},
+		{".release-notes.md", true, false, false},
 		{"docs/design/output.md", true, true, true},
 		{"docs/rfcs/001-x.md", true, false, false},
 		{"docs/sources/guide.md", false, true, true},
