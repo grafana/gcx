@@ -22,15 +22,79 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"regexp"
 	"strings"
 )
 
 const sectionPrefix = "### "
 
-// htmlCommentRe matches a closed comment, or an unclosed one through the end of
-// the input, so a forgotten "-->" cannot turn placeholder text into content.
-var htmlCommentRe = regexp.MustCompile(`(?s)<!--(?:.*?-->|.*$)`)
+// stripHTMLComments removes HTML comments, including an unclosed one through the
+// end of the input, so a forgotten "-->" cannot turn placeholder text into
+// content. A "<!--" inside a fenced code block or an inline code span is code,
+// not a comment, and is kept.
+func stripHTMLComments(s string) string {
+	var out strings.Builder
+	var fence string // opening fence marker, "" outside a fence
+	inComment := false
+	for len(s) > 0 {
+		line, rest, found := strings.Cut(s, "\n")
+		s = rest
+		if !inComment {
+			trimmed := strings.TrimSpace(line)
+			if fence != "" {
+				if strings.HasPrefix(trimmed, fence) {
+					fence = ""
+				}
+				writeLine(&out, line, found)
+				continue
+			}
+			if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
+				fence = trimmed[:3]
+				writeLine(&out, line, found)
+				continue
+			}
+		}
+		for i := 0; i < len(line); {
+			switch {
+			case inComment:
+				end := strings.Index(line[i:], "-->")
+				if end < 0 {
+					i = len(line)
+				} else {
+					i += end + 3
+					inComment = false
+				}
+			case line[i] == '`':
+				n := 1
+				for i+n < len(line) && line[i+n] == '`' {
+					n++
+				}
+				ticks := line[i : i+n]
+				if end := strings.Index(line[i+n:], ticks); end >= 0 {
+					n += end + len(ticks)
+				}
+				out.WriteString(line[i : i+n])
+				i += n
+			case strings.HasPrefix(line[i:], "<!--"):
+				inComment = true
+				i += 4
+			default:
+				out.WriteByte(line[i])
+				i++
+			}
+		}
+		if found && !inComment {
+			out.WriteByte('\n')
+		}
+	}
+	return out.String()
+}
+
+func writeLine(out *strings.Builder, line string, nl bool) {
+	out.WriteString(line)
+	if nl {
+		out.WriteByte('\n')
+	}
+}
 
 // section is a "### Heading" and the text under it, up to the next heading.
 type section struct {
@@ -43,7 +107,7 @@ type section struct {
 // or "# comment" inside a fence is neither a heading nor a section end. Text before the first "### " line is dropped. A heading of any
 // other level ends the current section.
 func parseSections(markdown string) []section {
-	markdown = htmlCommentRe.ReplaceAllString(markdown, "")
+	markdown = stripHTMLComments(markdown)
 	var sections []section
 	var cur *section
 	var body []string

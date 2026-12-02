@@ -154,6 +154,45 @@ func newBindExportedCmd() *cobra.Command {
 	return cmd
 }
 
+// non-compliant: flags bound through a local holding cmd.Flags().
+func newLocalCmd() *cobra.Command {
+	var name string
+	cmd := &cobra.Command{Use: "local", RunE: func(*cobra.Command, []string) error { return nil }}
+	f := cmd.Flags()
+	f.StringVar(&name, "name", "", "")
+	return cmd
+}
+
+// non-compliant: persistent flag set held in a var declaration.
+func newLocalVarCmd() *cobra.Command {
+	cmd := &cobra.Command{Use: "lv", Run: func(*cobra.Command, []string) {}}
+	var pf = cmd.PersistentFlags()
+	pf.Bool("x", false, "")
+	return cmd
+}
+
+// non-compliant: AddFlag / AddFlagSet bind flags too.
+func newAddFlagCmd() *cobra.Command {
+	cmd := &cobra.Command{Use: "af", Run: func(*cobra.Command, []string) {}}
+	cmd.Flags().AddFlag(nil)
+	return cmd
+}
+
+func newAddFlagSetCmd() *cobra.Command {
+	cmd := &cobra.Command{Use: "afs", Run: func(*cobra.Command, []string) {}}
+	cmd.Flags().AddFlagSet(nil)
+	return cmd
+}
+
+// compliant: local flag set passed to an options method only.
+func newLocalOKCmd() *cobra.Command {
+	opts := &goodOpts{}
+	cmd := &cobra.Command{Use: "lok", Run: func(*cobra.Command, []string) {}}
+	f := cmd.Flags()
+	opts.setup(f)
+	return cmd
+}
+
 // compliant: flagless leaf command.
 func newFlaglessCmd() *cobra.Command {
 	return &cobra.Command{Use: "flagless", RunE: func(*cobra.Command, []string) error { return nil }}
@@ -209,7 +248,8 @@ func helper() string { return "" }
 	want := map[string]bool{
 		"newGoodCmd": false, "newBadCmd": true, "newBindCmd": false, "newBindExportedCmd": false,
 		"newFlaglessCmd": false, "newMixedCmd": true, "newPersistentCmd": true, "newLookupCmd": false,
-		"svc.runCmd": false,
+		"svc.runCmd": false, "newLocalCmd": true, "newLocalVarCmd": true, "newAddFlagCmd": true,
+		"newAddFlagSetCmd": true, "newLocalOKCmd": false,
 	}
 	if len(got) != len(want) {
 		t.Fatalf("got constructors %v, want %v", got, want)
@@ -227,7 +267,7 @@ type leafConstructor struct {
 }
 
 // flagBindingRe matches pflag.FlagSet methods that define a flag.
-var flagBindingRe = regexp.MustCompile(`^(Var|VarP|(String|Bool|Int|Int8|Int16|Int32|Int64|Uint|Uint8|Uint16|Uint32|Uint64|Float32|Float64|Duration|Count|IP|IPNet|IPMask|BytesHex|BytesBase64|StringSlice|StringArray|StringToString|StringToInt|StringToInt64|IntSlice|Int32Slice|Int64Slice|UintSlice|Float32Slice|Float64Slice|BoolSlice|DurationSlice|IPSlice)(Var|P|VarP)?)$`)
+var flagBindingRe = regexp.MustCompile(`^(AddFlag|AddFlagSet|Var|VarP|(String|Bool|Int|Int8|Int16|Int32|Int64|Uint|Uint8|Uint16|Uint32|Uint64|Float32|Float64|Duration|Count|IP|IPNet|IPMask|BytesHex|BytesBase64|StringSlice|StringArray|StringToString|StringToInt|StringToInt64|IntSlice|Int32Slice|Int64Slice|UintSlice|Float32Slice|Float64Slice|BoolSlice|DurationSlice|IPSlice)(Var|P|VarP)?)$`)
 
 // isFlagSetCall reports whether expr is a call of Flags() or PersistentFlags().
 func isFlagSetCall(expr ast.Expr) bool {
@@ -237,6 +277,44 @@ func isFlagSetCall(expr ast.Expr) bool {
 	}
 	sel, ok := call.Fun.(*ast.SelectorExpr)
 	return ok && (sel.Sel.Name == "Flags" || sel.Sel.Name == "PersistentFlags")
+}
+
+// flagSetLocals returns the names of local variables assigned from Flags() or
+// PersistentFlags() in body, so `f := cmd.Flags(); f.StringVar(...)` is judged
+// like the inline form.
+func flagSetLocals(body *ast.BlockStmt) map[string]bool {
+	locals := map[string]bool{}
+	ast.Inspect(body, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.AssignStmt:
+			if len(x.Lhs) == len(x.Rhs) {
+				for i, rhs := range x.Rhs {
+					if id, ok := x.Lhs[i].(*ast.Ident); ok && isFlagSetCall(rhs) {
+						locals[id.Name] = true
+					}
+				}
+			}
+		case *ast.ValueSpec:
+			if len(x.Names) == len(x.Values) {
+				for i, v := range x.Values {
+					if isFlagSetCall(v) {
+						locals[x.Names[i].Name] = true
+					}
+				}
+			}
+		}
+		return true
+	})
+	return locals
+}
+
+// isFlagSetExpr reports whether expr is a Flags()/PersistentFlags() call or a
+// local variable holding one.
+func isFlagSetExpr(expr ast.Expr, locals map[string]bool) bool {
+	if id, ok := expr.(*ast.Ident); ok {
+		return locals[id.Name]
+	}
+	return isFlagSetCall(expr)
 }
 
 // leafCommandConstructors returns every top-level function or method in file
@@ -252,6 +330,7 @@ func leafCommandConstructors(file *ast.File) []leafConstructor {
 			continue
 		}
 		var leaf, inline bool
+		flagSets := flagSetLocals(fd.Body)
 		ast.Inspect(fd.Body, func(n ast.Node) bool {
 			switch x := n.(type) {
 			case *ast.CompositeLit:
@@ -259,7 +338,7 @@ func leafCommandConstructors(file *ast.File) []leafConstructor {
 					leaf = true
 				}
 			case *ast.CallExpr:
-				if sel, ok := x.Fun.(*ast.SelectorExpr); ok && isFlagSetCall(sel.X) && flagBindingRe.MatchString(sel.Sel.Name) {
+				if sel, ok := x.Fun.(*ast.SelectorExpr); ok && isFlagSetExpr(sel.X, flagSets) && flagBindingRe.MatchString(sel.Sel.Name) {
 					inline = true
 				}
 			}

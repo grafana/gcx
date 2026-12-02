@@ -81,6 +81,9 @@ func TestCheck(t *testing.T) {
 		{name: "heading inside a code fence does not count", body: "### What\n\nx\n\n```\n### Why\n\nfake\n```\n\n### PR checklist\n\n- [ ] a\n", want: []string{`missing section "Why"`}},
 		{name: "hash line in a fence does not end the section", body: "### What\n\n```sh\n# comment\n```\n\n### Why\n\nx\n\n### PR checklist\n\n- [ ] a\n"},
 		{name: "unclosed comment is stripped to the end", body: "### What\n\nx\n\n### Why\n\n<!-- forgot to close\nreal-looking text\n\n### PR checklist\n\n- [ ] a\n", want: []string{`section "Why" is empty`, `missing section "PR checklist"`}},
+		{name: "comment opener in inline code is not a comment", body: "### What\n\nstrips HTML comments (including unclosed `<!--`)\n\n### Why\n\ny\n\n### How it was tested\n\nz\n\n### PR checklist\n\n- [ ] a\n"},
+		{name: "comment opener in a code fence is not a comment", body: "### What\n\n```html\n<!-- example\n```\n\n### Why\n\ny\n\n### PR checklist\n\n- [ ] a\n"},
+		{name: "real comment after inline code is still stripped", body: "### What\n\n`x` <!-- gone\n\n### Why\n\ny\n\n### PR checklist\n\n- [ ] a\n", want: []string{`missing section "Why"`, `missing section "PR checklist"`}},
 		{name: "emptied checklist", body: "### What\n\nx\n\n### Why\n\ny\n\n### PR checklist\n\n<!-- Please complete -->\n", want: []string{`section "PR checklist" is empty`}},
 		{name: "unrelated body", body: "Fixes the bug.", want: []string{`missing section "What"`, `missing section "Why"`, `missing section "PR checklist"`}},
 	}

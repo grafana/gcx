@@ -82,11 +82,6 @@ func inPathScope(rel string) bool {
 		!strings.HasPrefix(rel, "docs/rfcs/") && !isReleaseText(rel)
 }
 
-// inCommandScope: same files as inPathScope. Release text is excluded there too.
-func inCommandScope(rel string) bool {
-	return inPathScope(rel)
-}
-
 func readTracked(t *testing.T, rel string) string {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join(docRepoRoot(), rel))
@@ -382,18 +377,6 @@ var (
 	lineSuffixRe   = regexp.MustCompile(`(?::\d+(?:-\d+)?|#L\d+(?:-L\d+)?)$`)
 )
 
-// docPathAllowance is an intentional reference to a path that is not on disk.
-type docPathAllowance struct {
-	file string // repo-relative markdown file
-	path string // the backticked text
-}
-
-// docIntentionalPaths lists backticked repo paths that are deliberately not on
-// disk. These are permanent allowances scoped to one file, not drift.
-func docIntentionalPaths() []docPathAllowance {
-	return []docPathAllowance{}
-}
-
 // fileExtensions returns the extensions that mark a span as a file, not a Go symbol.
 func fileExtensions() []string {
 	return []string{".md", ".go", ".yaml", ".yml", ".json", ".sh", ".rego", ".txt", ".toml", ".html", ".js", ".ts", ".sql"}
@@ -434,9 +417,8 @@ func pathToCheck(root, span string) string {
 }
 
 // backtickPathProblems reports backticked repo-root-relative paths in prose
-// that do not exist under root and are not suppressed or allowed. The matched
-// allowances are recorded in used so the caller can detect stale entries.
-func backtickPathProblems(root, rel, content string, allow []docPathAllowance, used map[docPathAllowance]bool) []string {
+// that do not exist under root.
+func backtickPathProblems(root, rel, content string) []string {
 	var problems []string
 	for _, pl := range proseLines(content) {
 		spans, _ := codeSpans(pl.text)
@@ -449,10 +431,6 @@ func backtickPathProblems(root, rel, content string, allow []docPathAllowance, u
 			if missing == "" {
 				continue
 			}
-			if a := (docPathAllowance{rel, span}); slices.Contains(allow, a) {
-				used[a] = true
-				continue
-			}
 			problems = append(problems, fmt.Sprintf("%s:%d: backticked path `%s` does not exist", rel, pl.n, span))
 		}
 	}
@@ -460,19 +438,12 @@ func backtickPathProblems(root, rel, content string, allow []docPathAllowance, u
 }
 
 func TestDocsBacktickedPathsExist(t *testing.T) {
-	allow := docIntentionalPaths()
-	used := map[docPathAllowance]bool{}
 	for _, rel := range trackedMarkdown(t) {
 		if !inPathScope(rel) {
 			continue
 		}
-		for _, p := range backtickPathProblems(docRepoRoot(), rel, readTracked(t, rel), allow, used) {
+		for _, p := range backtickPathProblems(docRepoRoot(), rel, readTracked(t, rel)) {
 			t.Error(p)
-		}
-	}
-	for _, a := range allow {
-		if !used[a] {
-			t.Errorf("docIntentionalPaths entry {%s, %s} is stale: the path now exists or is no longer mentioned; remove it", a.file, a.path)
 		}
 	}
 }
@@ -534,7 +505,7 @@ func TestDocsGcxInvocationsMatchCommandTree(t *testing.T) {
 	used := map[driftAllowance]bool{}
 	total := 0
 	for _, rel := range trackedMarkdown(t) {
-		if !inCommandScope(rel) {
+		if !inPathScope(rel) {
 			continue
 		}
 		content := readTracked(t, rel)
@@ -658,31 +629,23 @@ func TestDocBacktickPathCheck(t *testing.T) {
 		"docs/design/x.md":     "# X\n",
 		"cmd/gcx/root/x.go":    "package root\n",
 	})
-	check := func(content string, allow []docPathAllowance) []string {
-		return backtickPathProblems(root, "docs/b.md", content, allow, map[docPathAllowance]bool{})
+	check := func(content string) []string {
+		return backtickPathProblems(root, "docs/b.md", content)
 	}
 	t.Run("missing path fails", func(t *testing.T) {
-		requireProblem(t, check("See `internal/gone/file.go`.\n", nil), "`internal/gone/file.go` does not exist")
+		requireProblem(t, check("See `internal/gone/file.go`.\n"), "`internal/gone/file.go` does not exist")
 	})
 	t.Run("existing, symbol, template and line-suffixed paths pass", func(t *testing.T) {
 		content := "`internal/output/x.go` `internal/output.ListMeta` `internal/output/x.go:12` `docs/a.md#L3` " +
 			"`internal/<provider>/x.go` `cmd/gcx/{a,b}` `internal/*/x.go` `docs/rfcs/NNN-x.md` `internal/...` `gcx internal/gone`\n"
-		requireClean(t, check(content, nil))
+		requireClean(t, check(content))
 	})
 	t.Run("missing file named like an existing directory fails", func(t *testing.T) {
-		requireProblem(t, check("See `docs/design.md`.\n", nil), "`docs/design.md` does not exist")
-		requireProblem(t, check("See `cmd/gcx/root.go`.\n", nil), "`cmd/gcx/root.go` does not exist")
-	})
-	t.Run("allowance suppresses and is tracked", func(t *testing.T) {
-		a := docPathAllowance{"docs/b.md", "internal/gone/file.go"}
-		used := map[docPathAllowance]bool{}
-		requireClean(t, backtickPathProblems(root, "docs/b.md", "`internal/gone/file.go`\n", []docPathAllowance{a}, used))
-		if !used[a] {
-			t.Error("allowance use was not recorded")
-		}
+		requireProblem(t, check("See `docs/design.md`.\n"), "`docs/design.md` does not exist")
+		requireProblem(t, check("See `cmd/gcx/root.go`.\n"), "`cmd/gcx/root.go` does not exist")
 	})
 	t.Run("fenced paths are ignored", func(t *testing.T) {
-		requireClean(t, check("```\n`internal/gone/file.go`\n```\n", nil))
+		requireClean(t, check("```\n`internal/gone/file.go`\n```\n"))
 	})
 }
 
@@ -709,26 +672,23 @@ func TestDocInvocationCheck(t *testing.T) {
 
 func TestDocScopes(t *testing.T) {
 	for _, tt := range []struct {
-		rel               string
-		link, paths, cmds bool
+		rel         string
+		link, paths bool
 	}{
-		{"README.md", true, true, true},
-		{"CHANGELOG.md", true, false, false},
-		{".release-notes.md", true, false, false},
-		{"docs/design/output.md", true, true, true},
-		{"docs/rfcs/001-x.md", true, false, false},
-		{"docs/sources/guide.md", false, true, true},
-		{".agents/skills/x/SKILL.md", true, false, false},
-		{"claude-plugin/README.md", false, false, false},
+		{"README.md", true, true},
+		{"CHANGELOG.md", true, false},
+		{".release-notes.md", true, false},
+		{"docs/design/output.md", true, true},
+		{"docs/rfcs/001-x.md", true, false},
+		{"docs/sources/guide.md", false, true},
+		{".agents/skills/x/SKILL.md", true, false},
+		{"claude-plugin/README.md", false, false},
 	} {
 		if got := inLinkScope(tt.rel); got != tt.link {
 			t.Errorf("inLinkScope(%s) = %v, want %v", tt.rel, got, tt.link)
 		}
 		if got := inPathScope(tt.rel); got != tt.paths {
 			t.Errorf("inPathScope(%s) = %v, want %v", tt.rel, got, tt.paths)
-		}
-		if got := inCommandScope(tt.rel); got != tt.cmds {
-			t.Errorf("inCommandScope(%s) = %v, want %v", tt.rel, got, tt.cmds)
 		}
 	}
 }
