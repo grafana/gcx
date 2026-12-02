@@ -94,6 +94,7 @@
 
 /docs/sources/resources/manage-assistant-watchers* @grafana/grafana-gcx @grafana/grafana-assistant-loop
 /docs/sources/resources/manage-change-review-checks* @grafana/grafana-gcx @grafana/grafana-assistant-loop
+/docs/sources/resources/link-github-account* @grafana/grafana-gcx @grafana/grafana-assistant-loop
 /docs/sources/resources/build-grafana-pages* @grafana/grafana-gcx @grafana/grafana-assistant-loop
 /claude-plugin/skills/grafana-pages/ @grafana/grafana-gcx @grafana/grafana-assistant-loop
 /claude-plugin/skills/error-tracking/ @grafana/grafana-gcx @grafana/error-tracking

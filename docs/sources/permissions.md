@@ -202,6 +202,7 @@ To learn more about roles and permissions for Frontend Observability, refer to [
 | View investigations started automatically by alerts or Grafana Incident Response and Management (IRM) webhooks | `grafana-assistant-app.investigations.system:read` (Assistant System Investigation Viewer role) |
 | View organization-wide Assistant usage and limits (`gcx assistant usage get`) | `grafana-assistant-app.usage:read` (included in the Assistant Admin role and Admin basic role) |
 | View change review checks, their pull requests, and review statistics (`gcx assistant change-review checks list`, `get`, `list-pull-requests`, and `gcx assistant change-review stats`) | `grafana-assistant-app.github:read` (Assistant Coding User role, included in all basic roles) |
+| Link, check, or unlink your GitHub account (`gcx assistant github-account link`, `status`, `unlink`) | `grafana-assistant-app.chats:access` or `grafana-assistant-app.github:write`, through your own Grafana sign-in. Service account tokens can't link an account |
 | Create, update, or delete change review checks (`gcx assistant change-review checks create`, `update`, `delete`) | `grafana-assistant-app.github:read` and `grafana-assistant-app.github:write`, because each change reads the current checks before saving (Assistant Coding Admin or Assistant Admin role, included in the Admin basic role) |
 
 #### Troubleshoot Assistant permission errors
