@@ -38,3 +38,39 @@ func TestHeadersTransportAddsHeaders(t *testing.T) {
 	defer resp.Body.Close()
 	assert.Equal(t, "secret", got)
 }
+
+// Host scoping keeps a gateway credential on the hosts the caller trusts: a
+// request bound for any other authority goes through RoundTrip without the
+// headers. This is what stops a cross-host redirect from leaking X-Auth-Token
+// to the redirect target.
+func TestHeadersTransportScopesHeadersToAllowedHosts(t *testing.T) {
+	var allowedGot, otherGot string
+	allowed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		allowedGot = r.Header.Get("X-Auth-Token")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer allowed.Close()
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		otherGot = r.Header.Get("X-Auth-Token")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer other.Close()
+
+	allowedURL, err := url.Parse(allowed.URL)
+	require.NoError(t, err)
+	client := &http.Client{Transport: &httputils.HeadersTransport{
+		Base:    http.DefaultTransport,
+		Headers: map[string]string{"X-Auth-Token": "secret"},
+		Hosts:   []string{allowedURL.Host},
+	}}
+	for _, target := range []string{allowed.URL, other.URL} {
+		u, err := url.Parse(target)
+		require.NoError(t, err)
+		req := &http.Request{Method: http.MethodGet, URL: u}
+		resp, err := client.Do(req)
+		require.NoError(t, err)
+		resp.Body.Close()
+	}
+	assert.Equal(t, "secret", allowedGot)
+	assert.Empty(t, otherGot, "host outside Hosts must not receive the header")
+}

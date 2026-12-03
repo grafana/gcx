@@ -3,6 +3,9 @@ package login
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"testing"
 
 	"github.com/grafana/gcx/internal/auth"
@@ -205,4 +208,37 @@ func TestMergeGrafanaAuthBindsSameNamedStackWithoutReplacingSettings(t *testing.
 	assert.Equal(t, []string{"folders.folder.grafana.app"}, cfg.Stacks["prod"].Resources.AssumeServerDryRun)
 	assert.EqualValues(t, 42, cfg.Stacks["prod"].Grafana.OrgID)
 	assert.Equal(t, "fresh-token", cfg.Stacks["prod"].Grafana.APIToken)
+}
+
+// The login probe client must scope configured gateway headers to the probed
+// host, so a cross-host redirect (which Go's default policy forwards custom
+// headers across, unlike Authorization/Cookie) never carries them.
+func TestTLSawareClientScopesHeadersToServerHost(t *testing.T) {
+	var otherGot string
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		otherGot = r.Header.Get("X-Auth-Token")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer other.Close()
+
+	var serverGot string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		serverGot = r.Header.Get("X-Auth-Token")
+		http.Redirect(w, r, other.URL+r.URL.Path, http.StatusFound)
+	}))
+	defer server.Close()
+
+	serverURL, err := url.Parse(server.URL)
+	require.NoError(t, err)
+	client, err := tlsAwareClient(t.Context(), nil, map[string]string{"X-Auth-Token": "secret"}, []string{serverURL.Host})
+	require.NoError(t, err)
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL, nil)
+	require.NoError(t, err)
+	resp, err := client.Do(req)
+	require.NoError(t, err)
+	resp.Body.Close()
+
+	assert.Equal(t, "secret", serverGot, "server must receive the configured header")
+	assert.Empty(t, otherGot, "redirect target must not receive the configured header")
 }

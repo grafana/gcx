@@ -646,6 +646,69 @@ func TestGrafanaServerMutationInvalidatesBoundSMToken(t *testing.T) {
 	require.NoError(t, Write(context.Background(), ExplicitConfigFile(path), loaded))
 }
 
+func TestGrafanaServerMutationClearsGatewayHeaders(t *testing.T) {
+	store := newBoundTestStore()
+	useBoundTestStore(t, store)
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	cfg := boundStackTestConfig("https://old-grafana.invalid", "old-token")
+	cfg.Stacks["default"].Grafana.Headers = map[string]string{"X-Gateway-Token": "secret"}
+	require.NoError(t, Write(context.Background(), ExplicitConfigFile(path), cfg))
+
+	loaded, err := Load(t.Context(), ExplicitConfigFile(path))
+	require.NoError(t, err)
+	assert.Equal(t, "secret", loaded.Stacks["default"].Grafana.Headers["X-Gateway-Token"])
+
+	finish := loaded.PrepareSecretPathMutation("stacks.default.grafana.server")
+	loaded.Stacks["default"].Grafana.Server = "https://new-grafana.invalid"
+	require.NoError(t, finish())
+	assert.Empty(t, loaded.Stacks["default"].Grafana.Headers,
+		"a server change must not keep sending old gateway headers to the new host")
+	assert.Empty(t, loaded.Stacks["default"].Grafana.APIToken)
+	require.NoError(t, Write(t.Context(), ExplicitConfigFile(path), loaded))
+
+	raw, readErr := os.ReadFile(path)
+	require.NoError(t, readErr)
+	assert.NotContains(t, string(raw), "secret",
+		"cleared headers must not round-trip back to disk")
+}
+
+func TestGrafanaServerChangeKeepsHeadersWhenDestinationUnchanged(t *testing.T) {
+	store := newBoundTestStore()
+	useBoundTestStore(t, store)
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	cfg := boundStackTestConfig("https://example.invalid/", "token")
+	cfg.Stacks["default"].Grafana.Headers = map[string]string{"X-Gateway-Token": "secret"}
+	require.NoError(t, Write(t.Context(), ExplicitConfigFile(path), cfg))
+
+	loaded, err := Load(t.Context(), ExplicitConfigFile(path))
+	require.NoError(t, err)
+	finish := loaded.PrepareSecretPathMutation("stacks.default.grafana.server")
+	// A normalization-equivalent edit (trailing slash) is a no-op destination
+	// change and must not clear credentials or headers.
+	loaded.Stacks["default"].Grafana.Server = "https://example.invalid"
+	require.NoError(t, finish())
+	assert.Equal(t, map[string]string{"X-Gateway-Token": "secret"}, loaded.Stacks["default"].Grafana.Headers)
+	assert.Equal(t, "token", loaded.Stacks["default"].Grafana.APIToken)
+}
+
+func TestGrafanaUserMutationKeepsGatewayHeaders(t *testing.T) {
+	store := newBoundTestStore()
+	useBoundTestStore(t, store)
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	cfg := boundStackTestConfig("https://example.invalid", "")
+	cfg.Stacks["default"].Grafana.User = "old-user"
+	cfg.Stacks["default"].Grafana.Headers = map[string]string{"X-Gateway-Token": "secret"}
+	require.NoError(t, Write(t.Context(), ExplicitConfigFile(path), cfg))
+
+	loaded, err := Load(t.Context(), ExplicitConfigFile(path))
+	require.NoError(t, err)
+	finish := loaded.PrepareSecretPathMutation("stacks.default.grafana.user")
+	loaded.Stacks["default"].Grafana.User = "new-user"
+	require.NoError(t, finish())
+	assert.Equal(t, map[string]string{"X-Gateway-Token": "secret"}, loaded.Stacks["default"].Grafana.Headers,
+		"headers are gateway credentials, not user-scoped: a user change must keep them")
+}
+
 func TestGrafanaTLSObjectUnsetClearsPlaintextCredentialsWhenKeychainUnavailable(t *testing.T) {
 	store := newBoundTestStore()
 	store.getErr = credentials.ErrUnavailable

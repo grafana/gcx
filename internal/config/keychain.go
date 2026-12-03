@@ -676,6 +676,12 @@ type secretPathImpact struct {
 	owner             string
 	secretField       credentials.Field
 	destinationFields []credentials.Field
+	// clearHeaders invalidates GrafanaConfig.Headers alongside the destination
+	// fields. Headers can carry gateway credentials, so a server, proxy, or TLS
+	// change must not keep sending them to the new authority. Not a
+	// credentials.Field because headers are a plaintext map, not a keychain
+	// field.
+	clearHeaders bool
 }
 
 func parseSecretPathImpact(path string) secretPathImpact {
@@ -697,6 +703,7 @@ func parseSecretPathImpact(path string) secretPathImpact {
 					credentials.FieldOAuthRefreshToken,
 					credentials.FieldSMToken,
 				}
+				impact.clearHeaders = true
 				return impact
 			}
 			if parts[3] == "user" {
@@ -712,6 +719,7 @@ func parseSecretPathImpact(path string) secretPathImpact {
 				credentials.FieldOAuthRefreshToken,
 				credentials.FieldSMToken,
 			}
+			impact.clearHeaders = true
 			return impact
 		case len(parts) == 5 && parts[2] == "providers" && parts[3] == "synth" && parts[4] == "sm-token":
 			impact.secretField = credentials.FieldSMToken
@@ -743,8 +751,8 @@ func parseSecretPathImpact(path string) secretPathImpact {
 // before config set/unset mutates it. The returned completion callback must be
 // invoked only after the editor mutation succeeds. Normalization-equivalent
 // destination edits are no-ops; actual destination changes clear only that
-// owner's affected credentials and schedule old generations for post-rename
-// deletion.
+// owner's affected credentials — including Grafana gateway headers — and
+// schedule old generations for post-rename deletion.
 func (cfg *Config) PrepareSecretPathMutation(path string) func() error {
 	impact := parseSecretPathImpact(path)
 	if impact.owner == "" {
@@ -784,6 +792,7 @@ func (cfg *Config) PrepareSecretPathMutation(path string) func() error {
 				return err
 			}
 		}
+		destinationChanged := false
 		for _, owner := range cfg.secretOwners() {
 			if owner.key != impact.owner {
 				continue
@@ -792,10 +801,16 @@ func (cfg *Config) PrepareSecretPathMutation(path string) func() error {
 				if before[field] == owner.binding(field) {
 					continue
 				}
+				destinationChanged = true
 				if ref, ok := owner.ref(field); ok {
 					ref.set("")
 				}
 				cfg.MarkSecretMutation(impact.owner, field)
+			}
+			if impact.clearHeaders && destinationChanged {
+				if stack := cfg.Stacks[strings.TrimPrefix(impact.owner, "stack:")]; stack != nil && stack.Grafana != nil {
+					stack.Grafana.Headers = nil
+				}
 			}
 			return nil
 		}
