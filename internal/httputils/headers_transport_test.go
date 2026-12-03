@@ -23,10 +23,7 @@ func TestHeadersTransportAddsHeaders(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client := &http.Client{Transport: &httputils.HeadersTransport{
-		Base:    http.DefaultTransport,
-		Headers: map[string]string{"X-Auth-Token": "secret"},
-	}}
+	client := &http.Client{Transport: httputils.WithHeaders(http.DefaultTransport, map[string]string{"X-Auth-Token": "secret"}, server.URL)}
 	serverURL, err := url.Parse(server.URL)
 	require.NoError(t, err)
 	req := &http.Request{
@@ -37,4 +34,50 @@ func TestHeadersTransportAddsHeaders(t *testing.T) {
 	require.NoError(t, err)
 	defer resp.Body.Close()
 	assert.Equal(t, "secret", got)
+}
+
+func TestHeadersTransportRedirectsRespectOrigin(t *testing.T) {
+	foreign := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Empty(t, r.Header.Get("X-Gateway"))
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer foreign.Close()
+
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "fake-secret", r.Header.Get("X-Gateway"))
+		switch r.URL.Path {
+		case "/":
+			http.Redirect(w, r, "/same-origin", http.StatusFound)
+		case "/same-origin":
+			http.Redirect(w, r, foreign.URL, http.StatusFound)
+		}
+	}))
+	defer origin.Close()
+
+	client := &http.Client{Transport: httputils.WithHeaders(http.DefaultTransport,
+		map[string]string{"X-Gateway": "fake-secret"}, origin.URL)}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, origin.URL, nil)
+	require.NoError(t, err)
+	resp, err := client.Do(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	assert.Equal(t, http.StatusNoContent, resp.StatusCode)
+	assert.Empty(t, req.Header.Get("X-Gateway"))
+}
+
+func TestHeadersTransportDoesNotSendOnSchemeDowngrade(t *testing.T) {
+	httpTarget := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Empty(t, r.Header.Get("X-Gateway"))
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer httpTarget.Close()
+
+	client := &http.Client{Transport: httputils.WithHeaders(http.DefaultTransport,
+		map[string]string{"X-Gateway": "fake-secret"}, "https"+httpTarget.URL[len("http"):])}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, httpTarget.URL, nil)
+	require.NoError(t, err)
+	resp, err := client.Do(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	assert.Equal(t, http.StatusNoContent, resp.StatusCode)
 }

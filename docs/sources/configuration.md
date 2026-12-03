@@ -77,6 +77,20 @@ Depending on your authentication method, also set one of the following:
 - If you use a [Grafana service account](https://grafana.com/docs/grafana/latest/administration/service-accounts/) (recommended), set a [token](../cli-reference#environment-variables).
 - If you use basic authentication, set a [username](../cli-reference#grafana_user) and a [password](../cli-reference#grafana_password).
 
+If your Grafana gateway requires additional credentials, set `GRAFANA_HEADERS`
+to comma-separated `Name=Value` pairs, for example
+`GRAFANA_HEADERS='X-Auth-Token=example,X-Tenant=team-a'`. A blank variable
+leaves the saved headers in effect. Values may contain equals signs. Commas
+separate pairs, and duplicate header names are rejected regardless of case.
+
+Environment values override matching names in `grafana.headers` for the
+selected destination. During login, explicit `--header` flags take precedence.
+These headers are scoped to the configured Grafana origin, or the configured
+proxy origin for proxied OAuth requests. Redirects to a different scheme, host,
+or port omit these headers.
+The environment values stay in memory, including during `config view --raw`
+and login write-back. HTTP payload logging is disabled while the variable is nonblank.
+
 After you configure authentication, you can start using `gcx`.
 
 If you want to persist this configuration, [create a context](#define-contexts-to-use-different-instances).

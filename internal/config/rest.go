@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -411,56 +410,6 @@ func parseRFC3339OrZero(s string) time.Time {
 	return t
 }
 
-// headersTransport adds configured headers to requests bound for one of the
-// Grafana hosts (the Grafana server, and the OAuth proxy endpoint that fronts
-// it). It is host-scoped so a gateway credential never leaks to unrelated
-// hosts that share this rest.Config (e.g. Cloud product endpoints built with
-// rest.HTTPClientFor). It clones the request before mutating headers because
-// RoundTrip may run concurrently and the caller may reuse the request after
-// this transport returns.
-type headersTransport struct {
-	Base    http.RoundTripper
-	Headers map[string]string
-	Hosts   []string // lowercase hostnames allowed to receive the headers
-}
-
-func (t *headersTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	if len(t.Headers) == 0 || !t.hostsContains(strings.ToLower(req.URL.Host)) {
-		return t.Base.RoundTrip(req)
-	}
-	r := req.Clone(req.Context())
-	for name, value := range t.Headers {
-		r.Header.Set(name, value)
-	}
-	return t.Base.RoundTrip(r)
-}
-
-func (t *headersTransport) hostsContains(host string) bool {
-	return slices.Contains(t.Hosts, host)
-}
-
-// headerHosts returns the lowercase authorities (host[:port]) the configured
-// headers may be sent to: the Grafana server and, in OAuth proxy mode, the
-// proxy endpoint that fronts the same server (both proxied and token-refresh
-// requests reach it). The port is part of the match so a same-hostname
-// different-port endpoint never receives the credential. Deduplicated.
-func headerHosts(cfg GrafanaConfig) []string {
-	var hosts []string
-	for _, raw := range []string{cfg.Server, cfg.ProxyEndpoint} {
-		if raw == "" {
-			continue
-		}
-		parsed, err := url.Parse(raw)
-		if err != nil {
-			continue
-		}
-		if host := strings.ToLower(parsed.Host); host != "" {
-			hosts = append(hosts, host)
-		}
-	}
-	return slices.Compact(hosts)
-}
-
 // NewNamespacedRESTConfig creates a new namespaced REST config.
 func NewNamespacedRESTConfig(ctx context.Context, cfg Context) (NamespacedRESTConfig, error) {
 	if cfg.Grafana == nil {
@@ -478,7 +427,7 @@ func NewNamespacedRESTConfig(ctx context.Context, cfg Context) (NamespacedRESTCo
 
 	// Fail closed on malformed headers at every client build, not only where
 	// strict config validation runs.
-	if err := ValidateHeaders(selectedGrafana.Headers, cfg.Name); err != nil {
+	if err := ValidateHeaders(selectedGrafana.RequestHeaders(), cfg.Name); err != nil {
 		return NamespacedRESTConfig{}, err
 	}
 
@@ -543,10 +492,6 @@ func NewNamespacedRESTConfig(ctx context.Context, cfg Context) (NamespacedRESTCo
 			bindingStack = &StackConfig{Grafana: cfg.Grafana}
 		}
 		oauthCredentialBinding = stackOwner(cfg.stackName(), bindingStack).binding(credentials.FieldOAuthRefreshToken)
-		rcfg.WrapTransport = func(rt http.RoundTripper) http.RoundTripper {
-			oauthTransport.Base = rt
-			return oauthTransport
-		}
 	case grafanaAuthToken:
 		rcfg.BearerToken = cfg.Grafana.APIToken
 	case grafanaAuthBasic:
@@ -557,31 +502,27 @@ func NewNamespacedRESTConfig(ctx context.Context, cfg Context) (NamespacedRESTCo
 	// Wrap transport with debug logging so `-vvv` shows every HTTP request.
 	// When --insecure-log-http-payload is set, also add full request/response body dumps.
 	// Outermost layer: retry for rate limiting (429) and transient errors.
-	prevWrap := rcfg.WrapTransport
+	var destination string
+	if rcfg.Host != "" {
+		// Match the effective URL even for legacy host:port configurations.
+		if baseURL, _, err := rest.DefaultServerUrlFor(&rcfg); err == nil {
+			destination = baseURL.String()
+		}
+	}
 	payloadLogging := httputils.PayloadLogging(ctx)
 	rcfg.WrapTransport = func(rt http.RoundTripper) http.RoundTripper {
 		rt = httputils.WireTransport(rt)
 		// Innermost layer: dump the bytes that reach the wire, after every
-		// outer layer added its headers. The OAuth bearer token comes from
-		// prevWrap below, so a dump placed further out would not show it.
+		// outer layer added its headers and scoped the configured credentials.
 		if payloadLogging {
 			rt = &httputils.RequestResponseLoggingRoundTripper{DecoratedTransport: rt}
 		}
-		// Configured headers are applied here — inside the OAuth transport's
-		// base chain, so auth.RefreshTransport's internally built refresh POST
-		// also carries them, and above the payload dump so `-vvv` shows them
-		// on the wire. Host-scoping keeps the credential from leaking to
-		// unrelated hosts reachable through this same rest.Config. len == 0
-		// keeps the known chain shape intact for header-less configs.
-		if len(selectedGrafana.Headers) > 0 {
-			rt = &headersTransport{
-				Base:    rt,
-				Headers: selectedGrafana.Headers,
-				Hosts:   headerHosts(selectedGrafana),
-			}
-		}
-		if prevWrap != nil {
-			rt = prevWrap(rt)
+		// Use only the selected Grafana route. In OAuth mode the refresh
+		// request shares the proxy origin and traverses this same base chain.
+		rt = httputils.WithHeaders(rt, selectedGrafana.RequestHeaders(), destination)
+		if oauthTransport != nil {
+			oauthTransport.Base = rt
+			rt = oauthTransport
 		}
 		rt = &httputils.LoggingRoundTripper{Base: rt}
 		rt = &retry.Transport{Base: rt}

@@ -106,7 +106,7 @@ func TestPreAuthProbeSuppressesStaleClientIdentityForNonMTLSIntent(t *testing.T)
 				t.Errorf("client identity kept = %v, want %v", identityKept, tc.wantIdentityKept)
 			}
 
-			client, err := tlsAwareClient(t.Context(), selectedTLS, nil)
+			client, err := tlsAwareClient(t.Context(), selectedTLS, nil, "")
 			if err != nil {
 				t.Fatalf("tlsAwareClient() error = %v", err)
 			}

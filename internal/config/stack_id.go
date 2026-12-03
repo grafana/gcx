@@ -165,7 +165,7 @@ func discoverStackIDWhoami(ctx context.Context, cfg GrafanaConfig, mode grafanaA
 		base = strings.TrimSuffix(cfg.ProxyEndpoint, "/") + "/api/cli/v1/proxy"
 	}
 
-	client, err := newDiscoveryHTTPClient(cfg)
+	client, err := newDiscoveryHTTPClient(cfg, base)
 	if err != nil {
 		return 0, err
 	}
@@ -184,13 +184,6 @@ func discoverStackIDWhoami(ctx context.Context, cfg GrafanaConfig, mode grafanaA
 		req.SetBasicAuth(cfg.User, cfg.Password)
 	case grafanaAuthMTLS, grafanaAuthUnknown:
 		// Client certificate (if any) is carried by the TLS config.
-	}
-
-	// The whoami request targets the Grafana server itself (or the OAuth proxy
-	// endpoint that fronts it), so configured headers apply here too,
-	// host-scoping by construction.
-	for name, value := range cfg.Headers {
-		req.Header.Set(name, value)
 	}
 
 	resp, err := doDiscoveryRequest(client, req)
@@ -237,7 +230,7 @@ func DiscoverStackID(ctx context.Context, cfg GrafanaConfig) (int64, error) {
 		return 0, err
 	}
 
-	client, err := newDiscoveryHTTPClient(cfg)
+	client, err := newDiscoveryHTTPClient(cfg, cfg.Server)
 	if err != nil {
 		return 0, err
 	}
@@ -245,13 +238,6 @@ func DiscoverStackID(ctx context.Context, cfg GrafanaConfig) (int64, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, bootdataURL.String(), nil)
 	if err != nil {
 		return 0, err
-	}
-
-	// The bootdata request targets the Grafana server itself, so configured
-	// headers (e.g. behind a gateway that requires one) apply here too,
-	// host-scoping by construction.
-	for name, value := range cfg.Headers {
-		req.Header.Set(name, value)
 	}
 
 	resp, err := doDiscoveryRequest(client, req)
@@ -337,7 +323,7 @@ func buildBootdataURL(server string) (*url.URL, error) {
 	return parsed, nil
 }
 
-func newDiscoveryHTTPClient(cfg GrafanaConfig) (*http.Client, error) {
+func newDiscoveryHTTPClient(cfg GrafanaConfig, destination string) (*http.Client, error) {
 	// No retry: discovery is optional (callers fall back to the org
 	// namespace) and runs on most commands, so it must fail fast.
 	opts := httputils.ClientOpts{Timeout: 5 * time.Second, DisableRetry: true}
@@ -349,5 +335,10 @@ func newDiscoveryHTTPClient(cfg GrafanaConfig) (*http.Client, error) {
 		opts.TLSConfig = tlsCfg
 	}
 
-	return httputils.NewClient(opts), nil
+	if err := ValidateHeaders(cfg.RequestHeaders(), ""); err != nil {
+		return nil, err
+	}
+	client := httputils.NewClient(opts)
+	client.Transport = httputils.WithHeaders(client.Transport, cfg.RequestHeaders(), destination)
+	return client, nil
 }

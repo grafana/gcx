@@ -814,6 +814,10 @@ type GrafanaConfig struct {
 	// Useful when Grafana sits behind a gateway that requires a custom header.
 	Headers map[string]string `datapolicy:"secret" json:"headers,omitempty" yaml:"headers,omitempty"`
 
+	// Comma-separated Name=Value gateway headers. Names are case-insensitive.
+	// Values override matching saved Grafana headers for this invocation only.
+	runtimeHeaders map[string]string `env:"GRAFANA_HEADERS"`
+
 	// PathfinderInstalled caches that the Pathfinder plugin was detected as
 	// installed and enabled on this server during `gcx login`. Once true, later
 	// logins skip the detection probe and the one-time guide hint. In practice
@@ -882,7 +886,7 @@ func (grafana GrafanaConfig) validateWithAuthSelection(ctx context.Context, cont
 		}
 	}
 
-	if err := ValidateHeaders(grafana.Headers, contextName); err != nil {
+	if err := ValidateHeaders(grafana.RequestHeaders(), contextName); err != nil {
 		return err
 	}
 
@@ -899,52 +903,12 @@ func (grafana GrafanaConfig) validateWithAuthSelection(ctx context.Context, cont
 	return nil
 }
 
-// ValidateHeaders rejects header names or values that would be malformed on
-// the wire: empty names, or CR/LF characters that would enable header
-// injection. Called at every load boundary that can build a network client,
-// so malformed headers fail closed instead of reaching the transport.
-func ValidateHeaders(headers map[string]string, contextName string) error {
-	if len(headers) == 0 {
-		return nil
-	}
-	for name, value := range headers {
-		if name == "" {
-			return ValidationError{
-				Path:    fmt.Sprintf("$.stacks.'%s'.grafana.headers", contextName),
-				Message: "header names must not be empty",
-				Suggestions: []string{
-					"Remove the empty header name from stacks.<name>.grafana.headers",
-				},
-			}
-		}
-		if strings.EqualFold(name, "Authorization") {
-			return ValidationError{
-				Path:    fmt.Sprintf("$.stacks.'%s'.grafana.headers", contextName),
-				Message: "Authorization header must not be set in headers",
-				Suggestions: []string{
-					"Remove the Authorization header from stacks.<name>.grafana.headers",
-					"Configure authentication with the dedicated grafana fields (token, oauth-token, or user/password)",
-				},
-			}
-		}
-		if strings.ContainsAny(name, "\r\n") || strings.ContainsAny(value, "\r\n") {
-			return ValidationError{
-				Path:    fmt.Sprintf("$.stacks.'%s'.grafana.headers", contextName),
-				Message: fmt.Sprintf("header %q must not contain newline characters", name),
-				Suggestions: []string{
-					"Remove newline characters from header names and values in stacks.<name>.grafana.headers",
-				},
-			}
-		}
-	}
-	return nil
-}
-
 func (grafana GrafanaConfig) IsEmpty() bool {
 	if len(grafana.Headers) != 0 {
 		return false
 	}
 	grafana.Headers = nil
+	grafana.runtimeHeaders = nil
 	return reflect.DeepEqual(grafana, GrafanaConfig{})
 }
 

@@ -40,6 +40,18 @@ func CleanupAfterEnvParse(ctx *Context) {
 // override, PrepareForEnvParse, parseEnvTags, and CleanupAfterEnvParse into a
 // single call.
 func ParseEnvIntoContext(ctx *Context) error {
+	return parseEnvIntoContext(ctx, true)
+}
+
+// ParseLoginEnvIntoContext applies the ordinary overrides except gateway
+// headers. Login resolves those separately against its actual server and
+// explicit --header inputs before making requests.
+func ParseLoginEnvIntoContext(ctx *Context) error {
+	return parseEnvIntoContext(ctx, false)
+}
+
+func parseEnvIntoContext(ctx *Context, applyHeaders bool) error {
+	storedGrafana := ctx.Grafana
 	detachStackRuntimeView(ctx)
 	ctx.runtimeSecretOverrides = map[credentials.Field]bool{}
 	for envKey, field := range map[string]credentials.Field{
@@ -57,6 +69,9 @@ func ParseEnvIntoContext(ctx *Context) error {
 	if err := parseEnvTags(ctx); err != nil {
 		return err
 	}
+	if err := applyGrafanaHeaderEnvironment(ctx, storedGrafana, applyHeaders); err != nil {
+		return err
+	}
 	CleanupAfterEnvParse(ctx)
 	clearRuntimeCredentialRejections(ctx)
 	if ctx.StackEntry != nil {
@@ -68,6 +83,31 @@ func ParseEnvIntoContext(ctx *Context) error {
 	}
 	if slug, ok := os.LookupEnv("GRAFANA_CLOUD_STACK"); ok {
 		ctx.envStackSlug = slug
+	}
+	return nil
+}
+
+func applyGrafanaHeaderEnvironment(ctx *Context, stored *GrafanaConfig, applyHeaders bool) error {
+	ctx.Grafana.runtimeHeaders = nil
+	var envHeaders map[string]string
+	if applyHeaders {
+		var err error
+		envHeaders, err = GrafanaHeadersFromEnv()
+		if err != nil {
+			return err
+		}
+	}
+	if len(envHeaders) > 0 && ctx.StackFromAutoLocal() {
+		return fmt.Errorf("%s cannot be used with an auto-discovered repository stack; select its config explicitly with --config", GrafanaHeadersEnvVar)
+	}
+
+	if !GrafanaHeaderDestinationsMatch(stored, ctx.Grafana) {
+		// Dropping the detached map also prevents later runtime overlays
+		// from reusing saved credentials after the destination has changed.
+		ctx.Grafana.Headers = nil
+	}
+	if len(envHeaders) > 0 {
+		ctx.Grafana.runtimeHeaders = MergeGrafanaHeaders(ctx.Grafana.Headers, envHeaders)
 	}
 	return nil
 }
@@ -127,6 +167,7 @@ func cloneRuntimeGrafana(source *GrafanaConfig) *GrafanaConfig {
 	}
 	detached := *source
 	detached.TLS = source.TLS.clone()
+	detached.Headers = maps.Clone(source.Headers)
 	return &detached
 }
 
@@ -178,6 +219,9 @@ func walkStruct(sv reflect.Value) error {
 	st := sv.Type()
 	for i := range st.NumField() {
 		field := st.Field(i)
+		if !field.IsExported() {
+			continue
+		}
 		fv := sv.Field(i)
 
 		// Follow non-nil struct pointers into nested structs.
@@ -229,7 +273,7 @@ func IsBlankCredentialEnvironmentOverride(envKey, value string) bool {
 
 func isCredentialEnvironmentVariable(envKey string) bool {
 	switch envKey {
-	case "GRAFANA_TOKEN", "GRAFANA_PASSWORD", "GRAFANA_CLOUD_TOKEN", "GRAFANA_PROVIDER_SYNTH_SM_TOKEN":
+	case "GRAFANA_TOKEN", "GRAFANA_PASSWORD", "GRAFANA_CLOUD_TOKEN", "GRAFANA_PROVIDER_SYNTH_SM_TOKEN", GrafanaHeadersEnvVar:
 		return true
 	default:
 		return false

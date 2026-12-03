@@ -89,6 +89,7 @@ func isolatedLoginEnv(t *testing.T) {
 	t.Setenv("GCX_CONFIG", "")
 	t.Setenv("GCX_DISCOVERY_CACHE_DIR", t.TempDir())
 	t.Setenv("GRAFANA_TOKEN", "")
+	t.Setenv(config.GrafanaHeadersEnvVar, "")
 	t.Setenv("GRAFANA_CLOUD_TOKEN", "")
 	t.Setenv("GRAFANA_PASSWORD", "")
 	t.Setenv("GRAFANA_USER", "")
@@ -229,4 +230,81 @@ current-context: local
 	require.NoError(t, err)
 	assert.Empty(t, cfg.Contexts["local"].Grafana.Headers, "old gateway credentials must not stay attached to the re-pointed context")
 	assert.Equal(t, strings.TrimSuffix(serverB.URL, "/"), cfg.Contexts["local"].Grafana.Server)
+}
+
+func TestLoginEnvironmentHeadersStayOutOfYAML(t *testing.T) {
+	const fakeEnvSecret = "fake-environment-credential"
+	for _, tc := range []struct {
+		name, env, want string
+		stored          bool
+		flags           []string
+	}{
+		{name: "new login", env: "x-auth-token=" + fakeEnvSecret, want: fakeEnvSecret},
+		{name: "reauthentication", env: "x-auth-token=" + fakeEnvSecret, want: fakeEnvSecret, stored: true},
+		{name: "explicit flag wins", env: "unusable-lower-priority", want: "explicit-fake",
+			stored: true, flags: []string{"--header", "x-auth-token=explicit-fake"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			isolatedLoginEnv(t)
+			t.Setenv(config.GrafanaHeadersEnvVar, tc.env)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if r.Header.Get("X-Auth-Token") != tc.want ||
+					(tc.stored && len(tc.flags) == 0 && r.Header.Get("X-Keep") != "saved") {
+					http.Error(w, "missing expected gateway headers", http.StatusForbidden)
+					return
+				}
+				switch r.URL.Path {
+				case "/api/health":
+					_, _ = w.Write([]byte(`{"version":"12.0.0"}`))
+				case "/api", "/apis":
+					_, _ = w.Write([]byte(`{"kind":"APIGroupList","apiVersion":"v1","groups":[]}`))
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			if tc.stored {
+				require.NoError(t, os.WriteFile(path, []byte(`version: 1
+current-context: local
+contexts:
+  local: {stack: local}
+stacks:
+  local:
+    grafana:
+      server: `+server.URL+`
+      org-id: 1
+      headers:
+        X-Auth-Token: saved
+        X-Keep: saved
+`), 0600))
+			}
+
+			cmd := login.Command()
+			cmd.SilenceUsage, cmd.SilenceErrors = true, true
+			var output bytes.Buffer
+			cmd.SetOut(&output)
+			cmd.SetErr(&output)
+			cmd.SetArgs(append([]string{"local", "--config", path, "--server", server.URL,
+				"--token", "glsa_fake", "--yes", "-o", "json"}, tc.flags...))
+			require.NoError(t, cmd.ExecuteContext(t.Context()))
+			assert.NotContains(t, output.String(), fakeEnvSecret)
+
+			raw, err := os.ReadFile(path)
+			require.NoError(t, err)
+			assert.NotContains(t, string(raw), fakeEnvSecret)
+			cfg, err := config.Load(t.Context(), config.ExplicitConfigFile(path))
+			require.NoError(t, err)
+			saved := cfg.Contexts["local"].Grafana.Headers
+			switch {
+			case len(tc.flags) > 0:
+				assert.Equal(t, map[string]string{"x-auth-token": "explicit-fake"}, saved)
+			case tc.stored:
+				assert.Equal(t, map[string]string{"X-Auth-Token": "saved", "X-Keep": "saved"}, saved)
+			default:
+				assert.Empty(t, saved)
+			}
+		})
+	}
 }

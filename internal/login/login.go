@@ -141,14 +141,11 @@ type Inputs struct {
 	PreserveStoredTLS bool
 	StoredTLS         *config.TLS
 
-	// Headers are additional HTTP headers sent with every request this login
-	// makes to the Grafana server (target detection, health, REST discovery,
-	// basic auth, OAuth token refresh). The CLI resolves them from explicit
-	// --header flags, falling back to the stored grafana.headers block on
-	// re-auth of an existing context — and never carrying stored headers to a
-	// different server, since they are a credential for one gateway. The
-	// browser OAuth page itself cannot receive headers.
-	Headers map[string]string
+	// Headers come from explicit flags or the unchanged stored destination.
+	// EnvHeaders overlays them at runtime and is never persisted.
+	Headers           map[string]string
+	HeadersFromStored bool
+	EnvHeaders        map[string]string
 	// PreserveStoredProxyEndpoint is the proxy equivalent for an ephemeral
 	// GRAFANA_PROXY_ENDPOINT override. RuntimeProxyEndpoint is the effective
 	// override and StoredProxyEndpoint is the durable value. Bearer logins fail
@@ -498,7 +495,9 @@ func Run(ctx context.Context, opts *Options) (Result, error) {
 		if validateFn == nil {
 			validateFn = Validate
 		}
-		v, err := validateFn(ctx, *opts, restCfg)
+		validationOpts := *opts
+		validationOpts.Headers = tempCtx.Grafana.RequestHeaders()
+		v, err := validateFn(ctx, validationOpts, restCfg)
 		var capErr *GCOMStackError
 		switch {
 		case err == nil:
@@ -679,7 +678,7 @@ func detectTarget(ctx context.Context, opts Options) (Target, error) {
 	if opts.DetectFn != nil {
 		return opts.DetectFn(ctx, opts.Server)
 	}
-	client, err := tlsAwareClient(ctx, preAuthTLS(opts), opts.Headers)
+	client, err := tlsAwareClient(ctx, preAuthTLS(opts), config.MergeGrafanaHeaders(opts.Headers, opts.EnvHeaders), opts.Server)
 	if err != nil {
 		return TargetUnknown, fmt.Errorf("TLS configuration: %w", err)
 	}
@@ -701,13 +700,8 @@ func preAuthTLS(opts Options) *config.TLS {
 	return opts.TLS
 }
 
-// tlsAwareClient returns a TLS-aware *http.Client when tlsCfg is non-nil and
-// non-empty, or a default client otherwise. Configured headers, when any, are
-// attached to every request the client makes. Used by the login flow for
-// target detection and connectivity validation against mTLS servers. The
-// returned client is only ever pointed at the Grafana server, so headers need
-// no host scoping here.
-func tlsAwareClient(ctx context.Context, tlsCfg *config.TLS, headers map[string]string) (*http.Client, error) {
+// tlsAwareClient builds the login probe client with origin-scoped headers.
+func tlsAwareClient(ctx context.Context, tlsCfg *config.TLS, headers map[string]string, destination string) (*http.Client, error) {
 	var client *http.Client
 	if tlsCfg == nil || tlsCfg.IsEmpty() {
 		client = httputils.NewDefaultClient(ctx)
@@ -718,9 +712,7 @@ func tlsAwareClient(ctx context.Context, tlsCfg *config.TLS, headers map[string]
 		}
 		client = httputils.NewDefaultClientWithTLS(ctx, stdTLS)
 	}
-	if len(headers) > 0 {
-		client.Transport = &httputils.HeadersTransport{Base: client.Transport, Headers: headers}
-	}
+	client.Transport = httputils.WithHeaders(client.Transport, headers, destination)
 	return client, nil
 }
 
@@ -745,7 +737,6 @@ func resolveGrafanaAuth(ctx context.Context, opts Options, target Target) (strin
 		ProxyEndpoint: opts.RuntimeProxyEndpoint,
 		OrgID:         int64(opts.OrgID),
 		TLS:           opts.TLS,
-		Headers:       opts.Headers,
 	}
 
 	var method string
@@ -839,6 +830,14 @@ func resolveGrafanaAuth(ctx context.Context, opts Options, target Target) (strin
 	default:
 		return "", nil, &ErrNeedInput{Fields: []string{"grafana-auth"}}
 	}
+
+	storedHeaders := opts.Headers
+	if opts.HeadersFromStored && !config.GrafanaHeaderDestinationsMatch(
+		&config.GrafanaConfig{Server: opts.Server, ProxyEndpoint: opts.StoredProxyEndpoint}, grafanaCfg,
+	) {
+		storedHeaders = nil
+	}
+	grafanaCfg.Headers = config.MergeGrafanaHeaders(storedHeaders, opts.EnvHeaders)
 
 	// Default OrgID=1 for fresh on-prem logins. Without this, validateNamespace
 	// runs stack discovery (whoami, then /bootdata), which fails on OSS Grafana and
@@ -1097,6 +1096,17 @@ func persistContext(ctx context.Context, opts Options, contextName string, tempC
 				Choices: []string{"yes", "no"},
 			}
 		}
+	}
+
+	if len(opts.EnvHeaders) > 0 && tempCtx.Grafana != nil {
+		// Strip the runtime overlay on a copy. Preserve the headers from the
+		// freshly read owner only when the saved destination still matches.
+		durable := *tempCtx.Grafana
+		durable.Headers = nil
+		if existing != nil && config.GrafanaHeaderDestinationsMatch(existing.Grafana, &durable) {
+			durable.Headers = existing.Grafana.Headers
+		}
+		tempCtx.Grafana = &durable
 	}
 
 	// Re-auth mode: preserve existing context fields, update only auth.

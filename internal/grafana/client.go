@@ -84,27 +84,22 @@ func getJSON(ctx context.Context, cfgCtx *config.Context, path string, out any) 
 		return err
 	}
 	req.Header.Set("Accept", "application/json")
+	if cfgCtx.Grafana.OrgID != 0 {
+		req.Header.Set(orgIDHeader, strconv.FormatInt(cfgCtx.Grafana.OrgID, 10))
+	}
+	headers := cfgCtx.Grafana.RequestHeaders()
+	if err := config.ValidateHeaders(headers, cfgCtx.Name); err != nil {
+		return err
+	}
+	client := httputils.NewDefaultClientWithTLS(ctx, stdTLS)
+	client.Transport = httputils.WithHeaders(client.Transport, headers, cfgCtx.Grafana.Server)
 	switch authMethod {
 	case "basic":
 		req.SetBasicAuth(cfgCtx.Grafana.User, cfgCtx.Grafana.Password)
 	case "token":
 		req.Header.Set("Authorization", "Bearer "+cfgCtx.Grafana.APIToken)
 	}
-	if cfgCtx.Grafana.OrgID != 0 {
-		req.Header.Set(orgIDHeader, strconv.FormatInt(cfgCtx.Grafana.OrgID, 10))
-	}
-	// Attach the configured gateway headers to every request: the values are
-	// validated at config load (or login's --header parsing), and every
-	// getJSON call targets the configured Grafana server, so headers need no
-	// host scoping here. Custom values may override the default client's
-	// User-Agent; that matches the REST headersTransport behavior.
-	for name, value := range cfgCtx.Grafana.Headers {
-		req.Header.Set(name, value)
-	}
-
-	// The CLI client sets the User-Agent and carries the
-	// --insecure-log-http-payload logging transport when enabled.
-	resp, err := httputils.NewDefaultClientWithTLS(ctx, stdTLS).Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return err
 	}
