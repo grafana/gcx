@@ -2,7 +2,6 @@ package graph
 
 import (
 	"errors"
-	"fmt"
 	"maps"
 	"slices"
 	"strconv"
@@ -83,12 +82,13 @@ func FromSQLResponse(resp *querysql.QueryResponse) (*ChartData, error) {
 			seriesLabels["__name__"] = resp.Columns[idx].Name
 			name := formatMetricName(seriesLabels)
 
-			// The name is unique per value column and label values, so it
-			// doubles as the grouping key.
-			pos, ok := seriesByKey[name]
+			// Two value columns can share a name, as in a JOIN, so the key
+			// also holds the column's index.
+			key := strconv.Itoa(idx) + "\x00" + name
+			pos, ok := seriesByKey[key]
 			if !ok {
 				pos = len(data.Series)
-				seriesByKey[name] = pos
+				seriesByKey[key] = pos
 				delete(seriesLabels, "__name__")
 				data.Series = append(data.Series, Series{Name: name, Labels: seriesLabels})
 			}
@@ -104,43 +104,31 @@ func FromSQLResponse(resp *querysql.QueryResponse) (*ChartData, error) {
 	return data, nil
 }
 
-// sqlTime reads a time cell. Grafana encodes time fields as millisecond
-// epochs; some plugins send them as numeric strings.
+// sqlTime reads a time cell. querysql.ParseResponse decodes cells as JSON
+// values: Grafana encodes a time field as millisecond epochs, and a converter
+// that rewrites time cells writes RFC3339 strings.
 func sqlTime(v any) (time.Time, bool) {
 	switch ts := v.(type) {
 	case float64:
 		return time.UnixMilli(int64(ts)).UTC(), true
-	case int64:
-		return time.UnixMilli(ts).UTC(), true
 	case string:
-		ms, err := strconv.ParseInt(ts, 10, 64)
+		t, err := time.Parse(time.RFC3339Nano, ts)
 		if err != nil {
 			return time.Time{}, false
 		}
-		return time.UnixMilli(ms).UTC(), true
+		return t.UTC(), true
 	default:
 		return time.Time{}, false
 	}
 }
 
 func sqlNumber(v any) (float64, bool) {
-	switch n := v.(type) {
-	case float64:
-		return n, true
-	case int64:
-		return float64(n), true
-	default:
-		return 0, false
-	}
+	n, ok := v.(float64)
+	return n, ok
 }
 
+// sqlLabel reads a cell of a string column, which decodes to a string or nil.
 func sqlLabel(v any) string {
-	switch s := v.(type) {
-	case nil:
-		return ""
-	case string:
-		return s
-	default:
-		return fmt.Sprint(s)
-	}
+	s, _ := v.(string)
+	return s
 }

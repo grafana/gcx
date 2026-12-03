@@ -373,12 +373,14 @@ Two ways out, cheapest first:
    `internal/query/sql`'s response gets you the table and wide codecs for free.
    Verify the fit first: `internal/query/sql/parse.go` takes `Frames[0]` **only**,
    so reuse it for genuinely SQL/`sqlds`-backed one-frame results and not for any
-   query that returns one frame per series. It also gets you the graph codec:
+   query that returns one frame per series. It can also get you the graph codec:
    `graph.FromSQLResponse` charts the first `time` column against each `number`
-   column and splits series by `string` columns, so pass
-   `shared.Setup(flags, true)` like the athena and clickhouse query commands do.
-   Results without a time or numeric column fail with an error that says what to
-   select.
+   column and splits series by `string` columns. Pass `shared.Setup(flags, true)`,
+   like the athena and clickhouse query commands do, only while your time
+   column still carries the frame's epoch milliseconds or RFC3339 strings and
+   the chart genuinely renders; otherwise keep `graph` off with
+   `shared.Setup(flags, false)`. Results without a time or numeric column fail
+   with an error that says what to select.
 2. **Add an arm to every codec your type can actually reach** — table and wide
    always, plus graph when a graph-enabled path can return your type.
 

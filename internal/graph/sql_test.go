@@ -92,15 +92,30 @@ func TestFromSQLResponse(t *testing.T) {
 			},
 		},
 		{
-			name: "only the first time column is the x axis and numeric-string times parse",
+			name: "only the first time column is the x axis and RFC3339 times parse",
 			resp: &querysql.QueryResponse{
 				Columns: []querysql.Column{{Name: "hour", Type: "time"}, {Name: "updated", Type: "time"}, {Name: "users", Type: "number"}},
 				Rows: [][]any{
-					{"1747000000000", float64(sqlT2), float64(3)},
+					{"2025-05-11T21:46:40Z", float64(sqlT2), float64(3)},
+					{"not a time", float64(sqlT2), float64(4)},
 				},
 			},
 			want: []graph.Series{
 				{Name: "users", Labels: map[string]string{}, Points: sqlPoints(sqlT0, 3)},
+			},
+		},
+		{
+			name: "value columns that share a name stay apart",
+			resp: &querysql.QueryResponse{
+				Columns: []querysql.Column{{Name: "hour", Type: "time"}, {Name: "count", Type: "number"}, {Name: "count", Type: "number"}},
+				Rows: [][]any{
+					{float64(sqlT0), float64(1), float64(10)},
+					{float64(sqlT1), float64(2), float64(20)},
+				},
+			},
+			want: []graph.Series{
+				{Name: "count", Labels: map[string]string{}, Points: sqlPoints(sqlT0, 1, sqlT1, 2)},
+				{Name: "count", Labels: map[string]string{}, Points: sqlPoints(sqlT0, 10, sqlT1, 20)},
 			},
 		},
 		{
