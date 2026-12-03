@@ -674,7 +674,7 @@ func TestUpsertBundles(t *testing.T) {
 				assert.Contains(t, out, "✔ Uploaded 4 source maps")
 				assert.Equal(t, "warn: main.js.map: no main.js found, so no method names\nwarn: vendor.mjs.map: no vendor.mjs found, so no method names\n", e.stderr.String())
 			}},
-		{name: "a linked bundle gets the link warning only", format: "text", calls: sent(),
+		{name: "a linked bundle next to its map goes up with it", format: "text", calls: sent(),
 			write: map[string]string{"real.js": mainJS},
 			setup: func(t *testing.T) {
 				t.Helper()
@@ -682,7 +682,9 @@ func TestUpsertBundles(t *testing.T) {
 			},
 			check: func(t *testing.T, _ string, _ error) {
 				t.Helper()
-				assert.Equal(t, "warn: skipped 1 link, since links are not followed: main.js\n", e.stderr.String())
+				e.asArchive(t)
+				assert.Equal(t, []tarEntry{{"main.js.map", okMap}, {"main.js", mainJS}}, untgz(t, e.body))
+				assert.Empty(t, e.stderr.String())
 			}},
 		{name: "an empty bundle is not sent", calls: sent(),
 			write: map[string]string{"main.js": ""},
@@ -692,16 +694,29 @@ func TestUpsertBundles(t *testing.T) {
 				assert.JSONEq(t, okMap, string(e.body))
 				assert.JSONEq(t, e.mutation(`[`+entry("main.js.map", okMap)+`]`, ""), out)
 			}},
-		{name: "a linked bundle is not followed", calls: sent(),
-			write: map[string]string{"real.js": mainJS},
+		{name: "a linked bundle in a directory pairs with a map in another", files: []string{"maps", "js"}, calls: sent(),
+			write: map[string]string{"maps/app.js.map": appMap, "real.js": appJS},
 			setup: func(t *testing.T) {
 				t.Helper()
-				symlink(t, "real.js", "main.js")
+				require.NoError(t, os.Mkdir("js", 0o700))
+				symlink(t, filepath.Join("..", "real.js"), filepath.Join("js", "app.js"))
 			},
 			check: func(t *testing.T, out string, _ error) {
 				t.Helper()
-				e.asJSON(t, "main.js.map")
-				assert.JSONEq(t, e.mutation(`[`+entry("main.js.map", okMap)+`]`, `,"skippedLinks":["main.js"]`), out)
+				e.asArchive(t)
+				assert.Equal(t, []tarEntry{{"app.js.map", appMap}, {"app.js", appJS}}, untgz(t, e.body))
+				assert.JSONEq(t, e.mutation(`[`+bundled("app.js.map", appMap, appJS)+`]`, ""), out)
+			}},
+		{name: "a broken bundle link in a directory is skipped as a link", files: []string{"dist"}, calls: sent(),
+			write: map[string]string{"dist/app.js.map": appMap},
+			setup: func(t *testing.T) {
+				t.Helper()
+				symlink(t, "nowhere.js", filepath.Join("dist", "app.js"))
+			},
+			check: func(t *testing.T, out string, _ error) {
+				t.Helper()
+				e.asJSON(t, "app.js.map")
+				assert.JSONEq(t, e.mutation(`[`+entry("app.js.map", appMap)+`]`, nativeList("skippedLinks", "dist/app.js")), out)
 			}},
 		{name: "a bundle over the limit is left out and its map still goes up", format: "text", calls: sent(),
 			setup: func(t *testing.T) {

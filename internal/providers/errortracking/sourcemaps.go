@@ -165,11 +165,17 @@ func (o *upsertOpts) walk(cmd *cobra.Command, root string) error {
 		if err != nil || d.IsDir() {
 			return err
 		}
-		if d.Type()&fs.ModeSymlink != 0 {
-			o.links = append(o.links, p)
-			return nil
-		}
 		info, err := d.Info()
+		if d.Type()&fs.ModeSymlink != 0 {
+			if !isBundle(p) {
+				o.links = append(o.links, p)
+				return nil
+			}
+			if info, err = os.Stat(p); errors.Is(err, fs.ErrNotExist) {
+				o.links = append(o.links, p)
+				return nil
+			}
+		}
 		if err != nil {
 			return err
 		}
@@ -288,16 +294,12 @@ func (o *upsertOpts) sibling(p string) error {
 	if p == "" {
 		return nil
 	}
-	info, err := os.Lstat(p)
+	info, err := os.Stat(p)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		return nil
 	case err != nil:
 		return err
-	case info.Mode()&fs.ModeSymlink != 0:
-		if !slices.Contains(o.links, p) {
-			o.links = append(o.links, p)
-		}
 	case info.Mode().IsRegular() && info.Size() > 0:
 		o.bundles = append(o.bundles, p)
 	}
@@ -367,8 +369,9 @@ func newUpsertCommand(loader *providers.ConfigLoader) *cobra.Command {
 		Short: "Upload the source maps of one release.",
 		Long: `Upload the source maps of one release to an Error Tracking project,
 replacing maps with the same name in that release. -f takes .map files,
-bundles and directories (links and other files in them are skipped with a
-warning); every map is checked before anything is sent.
+bundles and directories (links to anything but a bundle, and other files in
+them, are skipped with a warning); every map is checked before anything is
+sent.
 
 Each map's bundle goes up with it: main.js with main.js.map, and the same for
 .mjs, .cjs and the React Native .jsbundle and .bundle. gcx pairs them by file
