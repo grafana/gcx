@@ -551,7 +551,8 @@ func newPushCommand(loader *providers.ConfigLoader) *cobra.Command {
 		Short: "Build a Grafana Page from its local project.",
 		Long: `Write the files that changed in a page's project directory into its
 sandbox on the stack, which type-checks and builds the page. The first push
-from a pulled directory builds a draft from its page. A build that
+from a pulled directory builds a draft from its page; when the copy fails,
+gcx archives the draft's new conversation. A build that
 compiles becomes the draft's version, which Grafana shows and snapshot
 captures; a failed build returns the compiler's errors and keeps the
 previous version.

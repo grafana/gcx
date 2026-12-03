@@ -533,7 +533,8 @@ func (c *Client) pageRequest(ctx context.Context, method, path string, req any, 
 }
 
 // do sends one request with the Pages client header and decodes the data of
-// the {"data": …} envelope into out.
+// the {"data": …} envelope into out. A nil out reads no response body, so an
+// empty or 204 answer succeeds too.
 func (c *Client) do(ctx context.Context, method, path string, req, out any, op string) error {
 	var body io.Reader
 	if req != nil {
@@ -548,8 +549,14 @@ func (c *Client) do(ctx context.Context, method, path string, req, out any, op s
 		return fmt.Errorf("%s: %w", op, err)
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNoContent && out == nil {
+		return nil
+	}
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
 		return classify(fmt.Errorf("%s: %w", op, assistanthttp.HandleErrorResponse(resp)))
+	}
+	if out == nil {
+		return nil
 	}
 	envelope := struct {
 		Data any `json:"data"`

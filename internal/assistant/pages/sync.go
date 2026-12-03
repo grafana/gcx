@@ -99,7 +99,8 @@ type PushResult struct {
 
 // Create starts a draft page from the Pages template in a new conversation,
 // builds it, and mirrors its project into dir, which must be missing or
-// empty.
+// empty. When the mirror fails, no directory links the draft, so it archives
+// the conversation.
 func (c *Client) Create(ctx context.Context, dir, title, style string) (*LocalPage, error) {
 	if err := checkEmpty(dir); err != nil {
 		return nil, err
@@ -108,12 +109,17 @@ func (c *Client) Create(ctx context.Context, dir, title, style string) (*LocalPa
 	if err != nil {
 		return nil, err
 	}
-	return c.mirror(ctx, dir, page, nil)
+	local, err := c.mirror(ctx, dir, page, nil)
+	if err != nil {
+		return nil, c.archiveFailed(ctx, page.ChatID, err)
+	}
+	return local, nil
 }
 
 // newDraft starts a draft page from the Pages template in a new
 // conversation and makes its starter build the draft's version. When that
-// fails, it archives the conversation.
+// fails, it archives the conversation. A caller that fails after newDraft
+// returns, before a directory links the draft, archives it too.
 func (c *Client) newDraft(ctx context.Context, title, style string) (Page, error) {
 	chatID, err := c.CreateChat(ctx, title)
 	if err != nil {
@@ -169,7 +175,9 @@ func (c *Client) startCopy(ctx context.Context, dir string, root *Link) (*Link, 
 	}
 	source, _, err := c.Source(ctx, page.ChatID, page.ID, page.ReleaseID)
 	if err != nil {
-		return nil, err
+		// The link doesn't name the copy yet, so the next push would open
+		// another conversation.
+		return nil, c.archiveFailed(ctx, page.ChatID, err)
 	}
 	files := make(map[string]string, len(source.Files))
 	for name, data := range source.Files {
