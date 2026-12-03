@@ -65,7 +65,7 @@ type capabilityMeta struct {
 // Resource[T].NewClient result (an `any`) against the capability interfaces
 // above and wires the corresponding TypedCRUD[T] Fn fields. This is the only
 // place in the codebase that performs a capability-interface assertion — see
-// docs/architecture/patterns.md §16 "Sanctioned Exception" for the ruling
+// docs/architecture/extensions.md, "Provider commands and resource registrations", for the ruling
 // that permits it. Unimplemented capabilities return errors.ErrUnsupported
 // (or the unverified dry-run path for Validator). Get explicitly disables
 // TypedCRUD's list fallback when the client does not implement Getter.

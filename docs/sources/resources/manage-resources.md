@@ -189,6 +189,15 @@ Resources are pulled and pushed from the `./resources` directory by default.
 Configure this path with the `--path`/`-p` flags.
 {{< /admonition >}}
 
+### Keep references valid across environments
+
+`gcx` moves the resource envelope between environments: it removes server-managed fields on pull and sets the target namespace on push. It does not rewrite what a resource refers to. A dashboard that names a datasource UID that does not exist in the target environment pushes successfully and then fails to load its panels.
+
+To keep references valid:
+
+- Give each datasource the same UID in every environment.
+- Select datasources in dashboards through a datasource template variable instead of a fixed UID.
+
 ## Name pulled files by title
 
 By default, `gcx resources pull` names each file after the resource's `metadata.name`, which is usually a generated UID such as `adkg9x2`. These names are hard to recognize when you browse a directory or review a Git diff.
@@ -205,7 +214,7 @@ For example, a dashboard titled `Ventas Overview` is saved as `ventas-overview.j
 
 `gcx` converts the title to lowercase letters, digits, and hyphens, and limits it to 100 characters. If a resource has no usable title, `gcx` uses its `metadata.name` instead.
 
-If two resources produce the same filename, for example two dashboards titled `Overview`, `gcx` appends each resource's `metadata.name` to keep them apart, such as `overview-adkg9x2.json` and `overview-b71fq0m.json`. `gcx` never overwrites a file that belongs to a different resource. For the complete rules, refer to the [file naming rules](https://github.com/grafana/gcx/blob/main/docs/design/naming.md#92-file-naming).
+If two resources produce the same filename, for example two dashboards titled `Overview`, `gcx` appends each resource's `metadata.name` to keep them apart, such as `overview-adkg9x2.json` and `overview-b71fq0m.json`. `gcx` never overwrites a file that belongs to a different resource.
 
 ### Remove stale files before you push
 

@@ -667,7 +667,7 @@ func TestChecksTestSourceFlags(t *testing.T) {
 		_, _, err := runChecks(t, srv.URL, false, "", "test", "5594", "-f", manifest)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "mutually exclusive")
-		// A usage error maps to exit 2 (docs/design/exit-codes.md).
+		// A usage error maps to exit 2 (docs/design/errors.md#map-the-outcome-to-an-exit-code).
 		var usageErr *gcxerrors.UsageError
 		require.ErrorAs(t, err, &usageErr)
 

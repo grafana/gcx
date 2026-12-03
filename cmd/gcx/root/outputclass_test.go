@@ -23,7 +23,7 @@ import (
 //	prose       — the data itself is prose (help text); exempt
 //	raw         — byte passthrough from a backend; exempt
 //
-// Contract reference: docs/design/agent-mode.md.
+// Contract reference: docs/design/output.md#declare-the-output-protocol.
 //
 //nolint:gochecknoglobals // constant-like lookup table for test validation
 var validOutputClasses = map[string]bool{

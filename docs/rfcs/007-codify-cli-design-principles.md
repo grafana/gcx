@@ -60,8 +60,7 @@ Every command serves both humans and agents. Agent mode switches defaults
 (JSON output, no color, no truncation) but does not change available
 functionality. Explicit flags always override agent mode defaults.
 
-See [agent-mode.md](../design/agent-mode.md) for
-agent mode detection, behavior changes, and opt-out mechanisms.
+See [format selection](../design/output.md#select-a-format-for-this-invocation) for agent detection and explicit overrides.
 
 - **All output goes through the codec system.** No command writes unstructured
   prose as its primary output. CRUD data commands output resources. CRUD

@@ -154,7 +154,7 @@ tree, err := access.Client.Get(ctx, access.Descriptor, name, metav1.GetOptions{}
 
 The native client would reuse `dynamic.NamespacedClient`, preserving manifests, metadata, and concurrency tokens. The legacy compatibility client would translate supported operations and responses into that resource contract, including integration-specific secret handling. It would not retry a failed operation through a second backend.
 
-Suitable REST-only resources would use the [existing provider framework](../reference/provider-guide.md), including `adapter.Resource[T]`, `TypedCRUD`, and `providers.BindGrafanaResource`. They would retain their existing adapter registration path. Native bindings would not create duplicate adapter registrations or generated schemas around native objects. Provider composition could use `adapter.NewProvider` where useful.
+Suitable REST-only resources would use the [existing provider framework](../architecture/extensions.md), including `adapter.Resource[T]`, `TypedCRUD`, and `providers.BindGrafanaResource`. They would retain their existing adapter registration path. Native bindings would not create duplicate adapter registrations or generated schemas around native objects. Provider composition could use `adapter.NewProvider` where useful.
 
 ### API coverage
 
@@ -252,7 +252,7 @@ provenance, and Grafana 12.x runtime remain unit/recording-test coverage.
 
 **Dashboards provider.** The [dashboards provider](017-dashboards-provider-design.md) uses the same native resource model and dynamic client machinery for dedicated commands and `gcx resources`, so users can mix imperative and declarative workflows without meeting different identities or manifest formats. This RFC applies that model to alerting and proposes a shared binding for both command surfaces.
 
-**Declarative provider framework.** REST-only resources already use `adapter.Resource[T]`, `TypedCRUD` and `providers.BindGrafanaResource`, as described in the [provider guide](../reference/provider-guide.md) and the [declarative provider architecture](026-declarative-resource-front-door.md). Suitable alerting resources keep that path instead of gaining a new one.
+**Declarative provider framework.** REST-only resources already use `adapter.Resource[T]`, `TypedCRUD` and `providers.BindGrafanaResource`, as described in the [extension guide](../architecture/extensions.md) and the [declarative provider architecture](026-declarative-resource-front-door.md). Suitable alerting resources keep that path instead of gaining a new one.
 
 ## Unresolved questions
 

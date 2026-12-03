@@ -456,8 +456,7 @@ func newAlertGroupListCommand(loader OnCallConfigLoader) *cobra.Command {
 			}
 
 			// Truncation hint: the standardized shape shared by all list
-			// commands (see docs/design/output.md § List Truncation
-			// Contract), emitted only when the metadata says the page is
+			// commands (see docs/design/output.md#shape-and-bound-structured-results), emitted only when the metadata says the page is
 			// partial. Replaces the bespoke D2-round-14 doubled-limit hint —
 			// the shared helper suggests the same doubled limit for a
 			// user-bounded page and renders the argv-derived continuation
@@ -825,9 +824,7 @@ type alertGroupPageInfo struct {
 // pagination ends at or before the limit, and always at limit == 0. Nothing
 // is silenced here; each caller decides how to surface the page info. The
 // list command emits list_meta plus stderr hints; resolveBulkTargets
-// discards it, so a bounded bulk-by-filter sweep is still silent. See the
-// open disclosure decision in docs/design/output.md § 15.7
-// (IRM bulk-by-filter mutations).
+// discards it, so a bounded bulk-by-filter sweep is still silent.
 func listAlertGroupsRaw(ctx context.Context, c *OnCallClient, filters alertGroupListFilters, limit int) ([]json.RawMessage, alertGroupPageInfo, error) {
 	params := url.Values{}
 	if w := filters.StartedAt; w != nil {
@@ -1063,7 +1060,7 @@ type alertGroupGetRichOpts struct {
 func (o *alertGroupGetRichOpts) setup(flags *pflag.FlagSet) {
 	// Register the table codec so `get` renders the same
 	// single-row layout as `list` and call DefaultFormat("table") — uniform
-	// with the CRUD-data-command default model in CONSTITUTION/DESIGN.
+	// with the CRUD-data-command default model in DESIGN.md.
 	// The codec.Encode method accepts a single `alertGroupEnvelope` value as
 	// well as the list envelope shapes (see alertGroupTableCodec.Encode).
 	o.IO.RegisterCustomCodec("table", &alertGroupTableCodec{})
@@ -1075,7 +1072,7 @@ func (o *alertGroupGetRichOpts) setup(flags *pflag.FlagSet) {
 	flags.BoolVar(&o.IncludeRaw, "include-raw", false, "Include the unprocessed Alertmanager-shape payload under status.raw (hidden by default; the curated status.{target,links,...} blocks are the promoted view of the same data)")
 }
 
-// Validate is a stub to satisfy the CONSTITUTION-required
+// Validate is a stub to satisfy the CONTRIBUTING.md options-pattern
 // opts/setup/Validate/constructor quartet. The flag set has no cross-field
 // invariants beyond what opts.IO.Validate() already enforces.
 func (o *alertGroupGetRichOpts) Validate() error { return nil }
@@ -1152,7 +1149,7 @@ func (o *alertGroupListAlertsOpts) setup(flags *pflag.FlagSet) {
 	flags.BoolVar(&o.History, "history", false, "Opt out of collapse: emit every stored Alert as its own row with status.occurrences=1 (default behaviour collapses re-fires by alert label set)")
 }
 
-// Validate is a stub to satisfy the CONSTITUTION-required
+// Validate is a stub to satisfy the CONTRIBUTING.md options-pattern
 // opts/setup/Validate/constructor quartet. The flag set has no cross-field
 // invariants beyond what opts.IO.Validate() already enforces.
 func (o *alertGroupListAlertsOpts) Validate() error { return nil }
@@ -1756,7 +1753,7 @@ type alertGroupItemsEnvelope struct {
 	Items []alertGroupEnvelope `json:"items" yaml:"items"`
 	// ListMeta is attached only when the output is a truncated page, so
 	// agents cannot mistake a page for the complete set. Reserved key —
-	// see docs/design/output.md § List Truncation Contract.
+	// see docs/design/output.md#shape-and-bound-structured-results.
 	ListMeta *cmdio.ListMeta `json:"list_meta,omitempty" yaml:"list_meta,omitempty"`
 }
 

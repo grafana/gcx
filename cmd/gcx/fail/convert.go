@@ -214,7 +214,7 @@ func convertConfigErrors(err error) (*gcxerrors.DetailedError, bool) {
 		var ctxErr *config.ContextNotFoundError
 		if errors.As(err, &ctxErr) && len(ctxErr.Available) > 0 {
 			// Keep the suggestion a command the user can run (see
-			// docs/design/errors.md 4.2), and cap the inline list so a large
+			// docs/design/errors.md#write-an-actionable-diagnostic), and cap the inline list so a large
 			// config does not emit one very long line on every failure.
 			const maxListed = 5
 			listed := ctxErr.Available

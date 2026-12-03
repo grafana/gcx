@@ -91,11 +91,7 @@ The canonical surface stays `gcx synthetic-monitoring checks|probes …`. No new
   token is resolvable. Pure-OAuth contexts with no `cloud.token` still cannot
   mint one via `register/install`; for them, only the prod libsonnet diff (a
   separate `deployment_tools` change, out of scope here) closes the gap.
-- Synth was the first provider to legitimately use **both** `rest.HTTPClientFor`
-  (proxy, `cfg.Host`) and `httputils.NewDefaultClient` (direct, external domain).
-  This is a documented carve-out to the CONSTITUTION "external APIs use httputils"
-  invariant; both usages remain consistent with that rule's `cfg.Host`-vs-external
-  logic. Adaptive Metrics rules now follows the same split; see CONSTITUTION.md.
+- Synth was the first provider to use both `rest.HTTPClientFor` for the Grafana proxy and `httputils.NewDefaultClient` for the external API. Adaptive Metrics rules use the same split. See [Transport and runtime boundaries](../../ARCHITECTURE.md#transport-and-runtime-boundaries).
 - `register/install` token acquisition stays on the direct/fallback path; it is
   not proxied (only `register/save` and `register/viewer-token` are).
 

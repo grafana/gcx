@@ -119,7 +119,7 @@ func TestErrorToDetailedError_ContextNotFoundListsAvailable(t *testing.T) {
 	require.NotNil(t, got)
 	assert.Equal(t, "Invalid configuration", got.Summary)
 	require.NotEmpty(t, got.Suggestions)
-	// The first suggestion is a runnable command (docs/design/errors.md 4.2).
+	// The first suggestion is a runnable command (docs/design/errors.md#write-an-actionable-diagnostic).
 	assert.Equal(t,
 		"Use one of the configured contexts (auth, default, dev), for example: gcx config use-context auth",
 		got.Suggestions[0])

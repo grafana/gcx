@@ -248,7 +248,7 @@ Two limits are worth stating plainly:
 ### Agent identity
 
 Agent identity uses the fixed labels in the
-[agent environment reference](https://github.com/grafana/gcx/blob/main/docs/design/environment-variables.md#supported-harness-names).
+[agent environment reference](../use-gcx-with-agents/#override-agent-mode-detection).
 The `GCX_AGENT_NAME` override supports harnesses without a native marker.
 The shared `AI_AGENT` variable also accepts supported names.
 The bare `AGENT` variable is accepted only when its value is `goose`.

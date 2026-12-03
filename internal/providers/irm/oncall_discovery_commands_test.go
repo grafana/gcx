@@ -174,7 +174,7 @@ func TestDiscoveryNounGroupIsNotRunnable(t *testing.T) {
 }
 
 // TestDiscoveryCompoundHasFullHelp holds the compound commands to the help
-// text contract in docs/design/help-text.md: a Long of 2 sentences or more,
+// text contract in docs/design/command-naming.md#write-command-help: a Long of 2 sentences or more,
 // and 3 examples or more.
 func TestDiscoveryCompoundHasFullHelp(t *testing.T) {
 	for _, tt := range discoveryCases() {

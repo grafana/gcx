@@ -181,11 +181,11 @@ gcx login
 
 `login` creates or re-authenticates a context. It auto-detects whether the server is Grafana Cloud (`*.grafana.net`) or on-premise and adjusts the prompt accordingly. 
 
-Refer to [Authentication](/docs/sources/authentication) for the available paths and options to authenticate.
+Refer to [Authentication](docs/sources/authentication.md) for the available paths and options to authenticate.
 
 ## Use with your AI agent
 
-`gcx` is compatible with any AI agent. Agent mode uses known identity signals, including Codex and Gemini CLI. For tools without a native signal, set `GCX_AGENT_NAME` to a supported label. Refer to [agent detection and harness names](docs/design/environment-variables.md#agent-mode-variables) for details.
+`gcx` is compatible with any AI agent. Agent mode uses known identity signals, including Codex and Gemini CLI. For tools without a native signal, set `GCX_AGENT_NAME` to a supported label. Refer to [agent detection and harness names](docs/sources/use-gcx-with-agents.md#override-agent-mode-detection) for details.
 
 If you're contributing a new Grafana domain capability to `gcx`, ask your coding agent to use [`contribute`](.agents/skills/contribute/SKILL.md) before choosing a command, provider, or data source path.
 
@@ -459,7 +459,7 @@ jobs:
 - `--dry-run` on `push` and `delete` to preview changes
 - `--on-error abort|fail|ignore` to control error behavior
 - `-o json` or `-o yaml` for machine-parseable output
-- `--jq '<expr>' -o agents` for [jq with compact output and spilling](docs/design/output.md#16-jq-transformation)
+- `--jq '<expr>' -o agents` for [jq with compact output and spilling](docs/design/output.md#shape-and-bound-structured-results)
 
 ### Provisioning and UI updates
 

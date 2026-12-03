@@ -55,8 +55,8 @@ func NewClient(cfg config.NamespacedRESTConfig) (*Client, error) {
 // newClientFromDeps builds the SLO definitions client used by the
 // declarative adapter.Resource[Slo] registration (see resource_adapter.go).
 // Unlike NewClient, it reuses the pre-built ClientDeps.HTTP directly and
-// constructs no transport of its own (see docs/architecture/patterns.md §
-// Provider ConfigLoader).
+// constructs no transport of its own (see docs/architecture/extensions.md,
+// "Command configuration").
 func newClientFromDeps(deps adapter.ClientDeps) *Client {
 	return &Client{
 		restConfig: config.NamespacedRESTConfig{

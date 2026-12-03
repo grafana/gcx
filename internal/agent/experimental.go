@@ -3,7 +3,7 @@ package agent
 import "github.com/spf13/cobra"
 
 // ExperimentalPreamble opens the long description of every experimental
-// command (docs/design/experimental-commands.md).
+// command (docs/design/command-naming.md#mark-experimental-commands-before-release).
 const ExperimentalPreamble = "This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions."
 
 // MarkExperimental marks cmd and every command under it experimental: the

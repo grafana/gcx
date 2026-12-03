@@ -4,170 +4,68 @@
 
 ## Quick Start
 
-**gcx** is a unified CLI for managing Grafana resources. It operates in two tiers: (1) a **K8s resource tier** that uses Grafana 12+'s Kubernetes-compatible API via `k8s.io/client-go` for dashboards, folders, and other K8s-native resources, and (2) a **Cloud provider tier** with pluggable providers for Grafana Cloud products (SLO, Synthetic Monitoring, IRM, Fleet Management, etc.) that use product-specific REST APIs. Built in Go, it uses Cobra for CLI structure.
+**gcx** is a Go CLI framework for Grafana. Core and provider commands share configuration, transport, and output conventions. Providers can also expose typed resources to the generic manifest pipeline. Datasource kinds have a separate query extension contract.
+
+Build and test commands live in [CONTRIBUTING.md § Development environment](CONTRIBUTING.md#development-environment) (`mise run gate` for fast local checks without Docker; `mise run all` for the full pre-PR gate including Docker and docs). Test tasks and the release-reference generator pin `GCX_AGENT_MODE=false` automatically.
 
 ## Documentation Map
 
-| File | Purpose |
-|------|---------|
-| [VISION.md](VISION.md) | Goals, product surface, roadmap themes, release timeline |
-| [CONSTITUTION.md](CONSTITUTION.md) | Invariants — things that cannot change without explicit human approval |
-| [ARCHITECTURE.md](ARCHITECTURE.md) | System boundaries, extension points, and pipeline diagrams |
-| [DESIGN.md](DESIGN.md) | CLI UX design: command grammar, output model, exit codes |
-| [CONTRIBUTING.md](CONTRIBUTING.md) | Dev setup, testing environment, contribution workflow |
-| [docs/architecture/](docs/architecture/) | Deep-dive architecture docs (patterns, resource model, CLI layer, data flows, …) |
-| [docs/design/](docs/design/) | Prescriptive UX implementation rules (output, errors, agent mode, naming, …) |
-| [docs/rfcs/](docs/rfcs/README.md) | Engineering proposals, design tradeoffs, and open questions |
-| [docs/reference/](docs/reference/) | Handwritten provider guides and contributor references |
+| Task or topic | Read first | Deep dive |
+| --- | --- | --- |
+| **Product fit** | [VISION.md](VISION.md) | — |
+| **Architecture & rules** | [ARCHITECTURE.md](ARCHITECTURE.md) | [extensions](docs/architecture/extensions.md), [resource-model](docs/architecture/resource-model.md), [config-and-clients](docs/architecture/config-and-clients.md) |
+| **CLI & agent UX rules** | [DESIGN.md](DESIGN.md) | [command-naming](docs/design/command-naming.md), [safety](docs/design/safety.md), [output](docs/design/output.md), [errors](docs/design/errors.md) |
+| **Contribution workflow & code conventions** | [CONTRIBUTING.md](CONTRIBUTING.md) | [doc-maintenance](docs/contributing/doc-maintenance.md), [grafana-cloud-api-tiers](docs/contributing/grafana-cloud-api-tiers.md), [provider-discovery-guide](docs/contributing/provider-discovery-guide.md) |
+| **Adding a provider or capability** | [`contribute`](.agents/skills/contribute/SKILL.md) | [extensions](docs/architecture/extensions.md), [command-naming](docs/design/command-naming.md) |
+| **Adding a signal or datasource query** | [ARCHITECTURE.md § Datasource extensions](ARCHITECTURE.md#datasource-extensions-and-queries) | [extensions](docs/architecture/extensions.md#datasource-kinds-and-query-command-mounting), [`datasource-implementation`](.agents/skills/contribute/references/datasource-implementation.md) |
+| **Creating, reviewing, or updating an RFC** | [docs/rfcs/README.md](docs/rfcs/README.md) | [`create-rfc`](.agents/skills/create-rfc/SKILL.md), [`review-rfc`](.agents/skills/review-rfc/SKILL.md), [`update-rfc`](.agents/skills/update-rfc/SKILL.md) |
+| **Reviewing someone else's PR** | [`review-pr`](.agents/skills/review-pr/SKILL.md) | [Compliance Hierarchy](#compliance-hierarchy) |
+| **Releasing a version** | [`release`](.agents/skills/release/SKILL.md) | [CONTRIBUTING.md § Releasing](CONTRIBUTING.md#releasing-gcx) |
+| **Public user docs & product tour** | [README.md](README.md) | [docs/sources/](docs/sources/) (`docs/reference/` is retiring; add nothing new there) |
 
-## Architecture at a Glance
-
-Two tiers: **K8s resource tier** (dashboards, folders via `/apis`) and **Cloud provider tier** (SLO, SM, IRM, etc. via product REST APIs). See [ARCHITECTURE.md](ARCHITECTURE.md) for pipeline diagrams and extension pipelines.
-
-## Key Conventions
-
-> Authoritative source: [CONSTITUTION.md](CONSTITUTION.md) (invariants) and [DESIGN.md](DESIGN.md) (UX rules). This is the quick-reference summary.
-
-- **Options pattern**: Every command uses `opts struct` + `setup(flags)` + `Validate()` + constructor
-- **Processor pipeline**: `Processor.Process(*Resource) error` — composable transformations for push/pull
-- **errgroup concurrency**: Bounded parallelism (default 10) for all batch I/O operations
-- **Folder-before-dashboard**: Push pipeline does topological sort — folders pushed level-by-level before other resources
-- **Config = kubectl kubeconfig**: Named contexts with server/auth/namespace, env var overrides
-- **Format-agnostic data fetching**: Commands fetch all data regardless of `--output` format; codecs control display, not data acquisition (see Pattern 13 in `docs/architecture/patterns.md`)
-- **PromQL via promql-builder**: Use `github.com/grafana/promql-builder/go/promql` for PromQL construction, not string formatting (see Pattern 14 in `docs/architecture/patterns.md`)
-- **Datasource query reuse**: Datasource clients that call Grafana's unified datasource query API (`/apis/query.grafana.app/.../query`, with `/api/ds/query` fallback) should reuse `internal/query/grafanaquery` for HTTP transport and `internal/query/dataframe` for Grafana data frame wire types. Do not duplicate POST/fallback/response-limit logic or `GrafanaQueryResponse`/`DataFrame` structs in each datasource package.
-- **Explore links are required on query commands**: Every query-class datasource leaf command must build a Grafana Explore URL in `internal/datasources/{kind}/explore.go` and expose it via `--share-link`/`--open` through `dsquery.ExploreLinkOpts` + `dsquery.EncodeAndHandleExplore`. See [Step 1c: Explore link](.agents/skills/contribute/references/datasource-implementation.md#step-1c-explore-link-required) for the rules.
-- **Agent skill placement follows its audience**: Portable workflows for people using gcx live under `claude-plugin/skills/`; repository-only contributor workflows live under `.agents/skills/`. `.claude/skills` is a relative symlink to that canonical tree; edit the source files rather than creating copies. Distributable gcx skills belong in the embedded `claude-plugin/skills/` bundle. `mise run validate-skills` checks that Git tracks `.claude/skills` as a symlink to exactly `../.agents/skills`. Both skill trees are gated: `TestSkillsGcxInvocationsMatchCommandTree` (`cmd/gcx/root/skillsdrift_test.go`) validates every `gcx` invocation in `claude-plugin/skills/` **and** repo-local `.agents/skills/` against the real command tree, failing CI on unknown commands or flags, and `mise run validate-skills` parses the front matter of both.
-
-- **Skill lifecycle metadata lives in `claude-plugin/skills-catalog.yaml`**: Register every bundled skill as active or deprecated and append its name to `internal/skills/testdata/shipped_skills.txt`. This snapshot is append-only. When removing content, retain the catalog entry as retired indefinitely so old installations remain removable; `TestBundledCatalog` checks retention against the snapshot. See [skill lifecycle](claude-plugin/README.md#skill-lifecycle).
-- **wasip1 variants**: gcx is also built for `GOOS=wasip1` to run embedded in a WebAssembly sandbox. A `*_wasip1.go` file paired with a `//go:build !wasip1` file replaces a host-only piece: there are no outbound sockets (HTTP goes to the host via `httputils.WireTransport`), no terminal UIs, and `gcx dev` and `instrumentation check/explain/list-explanations` are left out. When you change a function with a wasip1 variant, change both; `mise run vet:wasip1` (part of `gate`) compiles the packages that build without third-party stubs. The full wasip1 build lives in `experimental/sandbox` (`build.sh`, checked by the Sandbox CI job): when a dependency change breaks it, fix the stubs in `experimental/sandbox/patches/`. `build.sh` also builds `gcx-preinit.wasm`, a snapshot taken after package init: anything a package `init` reads from the environment or host is the snapshot's, not the command's, so reload new such reads in `cmd/gcx/preinit_wasip1.go` (see "Pre-initialized module" in `experimental/sandbox/README.md`).
-
-## Essential Commands
-
-```bash
-mise run build       # Build to bin/gcx
-mise run tests       # Run all tests with race detection
-mise run lint        # Run golangci-lint
-mise run gate        # lint + tests + build (no docs) — fast pre-push gate for code changes
-mise run all         # lint + tests + build + docker:build + docs
-mise run docs        # Build Grafana website docs (requires Docker)
-```
-
-**Without mise**: replace with direct Go commands — `go build -buildvcs=false -o bin/gcx ./cmd/gcx/` and `go test ./...`. Always build to `bin/gcx`. Lint runs in Go **module mode** (`golangci-lint`'s `modules-download-mode: readonly`), so no `vendor/` directory is needed locally — the module cache (`go mod download`, run automatically on worktree entry) is sufficient.
-
-> **Agent environments**: the test tasks and release-reference generator pin `GCX_AGENT_MODE=false` themselves. Normal docs builds validate `docs/sources` without regenerating the released CLI reference.
-
-## Testing
-
-Prefer table-driven tests. See existing `_test.go` files for patterns.
-
-## Source navigation
-
-Start with [project structure](docs/architecture/project-structure.md) for module boundaries. Browse `cmd/gcx/` for command wiring and `internal/` for implementation; use `bin/gcx help-tree` for the current command surface.
-
-## What to Read Before You Start
-
-| Task | Read first | Then |
-|------|-----------|------|
-| **Adding a new command** | [docs/design/command-naming.md](docs/design/command-naming.md) (verb + placement), [DESIGN.md](DESIGN.md) (grammar, output model) | [docs/design/](docs/design/) for implementation rules, [ARCHITECTURE.md](ARCHITECTURE.md) § CLI layer |
-| **Adding a new provider** | [ARCHITECTURE.md](ARCHITECTURE.md) § Provider System | [docs/reference/provider-guide.md](docs/reference/provider-guide.md), [docs/design/provider-checklist.md](docs/design/provider-checklist.md) |
-| **Adding a signal provider command** | [ARCHITECTURE.md](ARCHITECTURE.md) § Signal Providers | Existing signal provider code for the SharedOpts pattern |
-| **Modifying resource handling** | [ARCHITECTURE.md](ARCHITECTURE.md) § Resources Pipeline | [docs/architecture/resource-model.md](docs/architecture/resource-model.md), [docs/architecture/data-flows.md](docs/architecture/data-flows.md) |
-| **Changing config or auth** | [ARCHITECTURE.md](ARCHITECTURE.md) § Configuration + § Auth | [docs/architecture/config-system.md](docs/architecture/config-system.md), [docs/architecture/client-api-layer.md](docs/architecture/client-api-layer.md) |
-| **Fixing a bug** | [ARCHITECTURE.md](ARCHITECTURE.md) for the relevant subsystem | Jump directly to the deep-dive doc for that domain |
-| **Creating or revising an RFC** | [RFC conventions](docs/rfcs/README.md), repo-local [create-rfc](.agents/skills/create-rfc/SKILL.md) | Use [update-rfc](.agents/skills/update-rfc/SKILL.md) when explicitly asked to reconcile verified implementation evidence |
-| **Reviewing an RFC** | Repo-local [review-rfc](.agents/skills/review-rfc/SKILL.md), the originating request and [RFC conventions](docs/rfcs/README.md) | Check claims, scope, repository rules, consistency and unresolved questions before sharing or acceptance |
-| **Planning work before implementation** | Repo-local [`contribute`](.agents/skills/contribute/SKILL.md) and the [contribution workflow](CONTRIBUTING.md#contributing-code) | Load the proposal or RFC specialist only when the selected route needs it; keep restricted research outside the checkout |
-| **Planning a new feature** | [VISION.md](VISION.md) (does it belong?), [CONSTITUTION.md](CONSTITUTION.md) (can we build it within the rules?) | [DESIGN.md](DESIGN.md) for UX, [ARCHITECTURE.md](ARCHITECTURE.md) for structure |
-| **Adding, extending, or reviewing a gcx capability (domain teams)** | Repo-local [`contribute`](.agents/skills/contribute/SKILL.md) — necessity, placement, readiness, contract, implementation references, and self-review | [docs/design/command-naming.md](docs/design/command-naming.md), [docs/reference/provider-guide.md](docs/reference/provider-guide.md) |
-| **Reviewing someone else's PR** | The repo-local [`review-pr`](.agents/skills/review-pr/SKILL.md) skill — report shape, over-engineering rubric, lock-in ranking | [Compliance Hierarchy](#compliance-hierarchy) below — check all 4 levels in order |
+Use `bin/gcx help-tree` for the current command surface, `cmd/gcx/` for command wiring, and `internal/` for implementation.
 
 ## Compliance Hierarchy
 
-Check work against these docs during planning, design, and implementation — in order of strictness.
+Check work against these documents in order during planning, implementation, and pre-flight:
 
 | # | Doc | Strictness | What to check | If violated |
-|---|-----|-----------|---------------|-------------|
-| 1 | [CONSTITUTION.md](CONSTITUTION.md) | **Hard invariant** — violation is a bug | Architecture invariants, dependency rules, provider registration, CLI grammar, typed resource requirements | Stop. Fix before proceeding. Violation requires explicit human approval to waive. |
-| 2 | [VISION.md](VISION.md) | **Strategic alignment** — violation is wasted work | Does this belong in gcx? Does it align with dual-purpose design, core beliefs, product surface? | Pause. Confirm direction with a human before investing more effort. |
-| 3 | [DESIGN.md](DESIGN.md) | **UX rules** — violation is a UX defect | Output model, exit codes, safety patterns, taste rules in [docs/design/](docs/design/) | Fix. New code must comply. |
-| 4 | [ARCHITECTURE.md](ARCHITECTURE.md) | **Structural guidance** — violation is tech debt | Pipeline placement, package boundaries, patterns in [docs/architecture/](docs/architecture/README.md) | Prefer compliance. Deviation is acceptable with rationale (document in commit or RFC). |
+| --- | --- | --- | --- | --- |
+| 1 | [VISION.md](VISION.md) | **Product fit** — wasted work | Does this belong in gcx? Does it serve the core beliefs? | Pause; confirm direction with a human. |
+| 2 | [ARCHITECTURE.md § Rules](ARCHITECTURE.md#rules) and [DESIGN.md](DESIGN.md) | **Rules** — bug | Layering, pipeline, provider registration, transport, command grammar, output contract, exit codes, safety | Fix. Existing violations are tracked debt, not precedent. Waivers need maintainer approval in the PR. |
+| 3 | [CONTRIBUTING.md § Rules and code conventions](CONTRIBUTING.md#rules-and-code-conventions) | **Code conventions** — review defect | Options pattern, tests, dependencies, linter suppressions, commit titles | Fix. |
+| 4 | [docs/design/](docs/design/) | **Design mechanics** — UX defect | Command naming and discovery, safety, output protocols, errors | Fix. New code must comply. |
+| 5 | [docs/architecture/](docs/architecture/) | **Architecture mechanics** | Extensions, resource model, configuration and clients | Prefer compliance; document deviations in the PR or an RFC. |
 
-**When to check:**
-- **Planning/design**: Check VISION (2) and CONSTITUTION (1) — are we building the right thing, and can we build it within the rules?
-- **Implementation**: Check DESIGN (3) and ARCHITECTURE (4) — does the code follow UX rules and structural patterns?
-- **Pre-flight** (below): Final sweep across all four before pushing.
+## Agent-Specific Conventions
 
-## Releasing
+The project's architecture, design, and Go conventions live in the documents above. These rules apply specifically to agent skills and workflows:
 
-Release steps live in the `release` skill ([.agents/skills/release/SKILL.md](.agents/skills/release/SKILL.md)) — invoke it when tagging a release.
+- **Skill placement follows the audience.** Portable user workflows live in `claude-plugin/skills/` (embedded in the binary); repo-only contributor workflows live in `.agents/skills/`.
+- **`.claude/skills` is a Git-tracked relative symlink to `../.agents/skills`.** Edit files in `.agents/skills/`; never replace the symlink with a copy. `mise run validate-skills` checks the link and front matter.
+- **Skills only reference commands and flags that exist.** CI validates every `gcx` invocation in both skill trees against the real command tree.
+- **Bundled skills are registered for their whole lifecycle.** Register each in `claude-plugin/skills-catalog.yaml` and append to `internal/skills/testdata/shipped_skills.txt`. Never delete a retired name from either file (see [skill lifecycle](claude-plugin/README.md#skill-lifecycle)).
 
-## Mandatory Pull Request Checklist
+## Mandatory Checklists
 
-You MUST run this checklist when creating a PR or updating an existing PR with new work (addressing PR reviews or fixing bugs). This is distinct from the Mandatory Pre-Commit Checklist below — `mise run all` in step 3 subsumes the individual pre-commit steps; do not substitute the pre-commit checklist here.
+### Before every commit
 
-1. **Compliance check** — verify changes against the [compliance hierarchy](#compliance-hierarchy) above. CONSTITUTION and DESIGN violations must be fixed. VISION misalignment must be flagged. ARCHITECTURE deviations must be documented.
-2. **Sync with base branch**
-   ```bash
-   git fetch origin main && git rebase origin/main
-   ```
-3. **Quality gates pass** (Docker is required for the Grafana docs build):
-   ```bash
-   GCX_AGENT_MODE=false mise run all
-   ```
-4. **Doc maintenance gate** — follow [documentation maintenance](docs/reference/doc-maintenance.md). Update guidance affected by changed behavior, architectural boundaries, or contributor workflows; do not mirror package lists or proposal inventories.
-5. **Push**
-   ```bash
-   git push
-   git status   # must show "up to date with origin"
-   ```
-   Work is not done until push succeeds. If it fails, resolve and retry.
+1. `gofmt -w <touched-go-files>`
+2. `mise run lint` and `go test ./...`
+3. Leave `docs/sources/cli-reference.md` untouched in command PRs (`mise run tag` refreshes it on release; test generator changes with `go test ./scripts/...`).
+4. `mise run docs` (Docker required) and `git status` (no unstaged surprises).
 
-## Mandatory Pre-Commit Checklist
+### Before opening or updating a PR
 
-Run this checklist **before every commit** (not only before PR/push):
+1. **Compliance check** across all 5 levels of the [Compliance Hierarchy](#compliance-hierarchy).
+2. **Sync with base:** `git fetch origin main && git rebase origin/main`.
+3. **Full gate:** `mise run all` (subsumes the pre-commit checks; requires Docker).
+4. **Docs gate:** follow [doc-maintenance.md](docs/contributing/doc-maintenance.md).
+5. **PR body & title:** use [Conventional Commits](CONTRIBUTING.md#rules-and-code-conventions) and the [PR template](.github/pull_request_template.md) (`### What`, `### Why`, `### How it was tested`, `### PR checklist` in that order, every item answered).
+6. **Push:** `git push` and verify `git status` shows up to date with origin.
 
-1. **Format touched files**
-   ```bash
-   gofmt -w <touched-go-files>
-   ```
-2. **Lint passes**
-   ```bash
-   mise run lint
-   ```
-3. **Targeted tests pass** for changed packages
-   ```bash
-   go test ./path/to/changed/package/...
-   ```
-4. **Full test suite passes**
-   ```bash
-   go test ./...
-   ```
-5. **Released reference stays separate** — do not regenerate `docs/sources/cli-reference.md`
-   in command PRs. `mise run tag` refreshes references in the release changelog PR;
-   use `mise run docs:refresh` for standalone updates to the latest stable release.
-   Test generator changes with `go test ./scripts/...`.
-6. **Docs build succeeds** (Docker required; CI preserves the `Documentation` check)
-   ```bash
-   mise run docs
-   ```
-7. **No unstaged surprises**
-   ```bash
-   git status
-   ```
+## GitHub Issues & Security
 
-## GitHub Issues
+Always anonymize system-specific details in GitHub issues, comments, and snippets (`<my-context>`, `<stack>`, `https://example-<region>.grafana.net`, `12345`, `grafanacloud-<stack>-prom`; never include tokens or credentials).
 
-When creating or commenting on GitHub issues, **always anonymize system-specific details**. Replace real values with placeholders:
-
-- Stack names / context names → `<my-context>`, `<stack>`
-- URLs with stack or region identifiers → `https://example-<region>.grafana.net`
-- Hosted IDs, stack IDs, org IDs → `12345`, `99999`
-- Datasource names with stack slugs → `grafanacloud-<stack>-prom`
-- API tokens, credentials → never include, even partially
-
-This applies to issue bodies, comments, and code snippets embedded in issues.
-
-## Security
-
-Report security vulnerabilities through [Grafana's security issue reporting page](https://grafana.com/legal/report-a-security-issue/). Keep vulnerability reports private; do not file them as GitHub issues in this repository. Ordinary security-related engineering work, such as hardening and dependency maintenance, follows the normal issue workflow.
+Report security vulnerabilities privately via [Grafana's security reporting page](https://grafana.com/legal/report-a-security-issue/), never as public GitHub issues.

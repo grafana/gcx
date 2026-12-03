@@ -11,7 +11,7 @@ import (
 // The marker and preamble are written as literal prose at each call site, or
 // added to a whole subtree by agent.MarkExperimental; these tests are what keep
 // the wording, the placement, and the agent.stability annotation in agreement.
-// See docs/design/experimental-commands.md.
+// See docs/design/command-naming.md#mark-experimental-commands-before-release.
 const (
 	experimentalMarker   = "[experimental]"
 	experimentalPreamble = "This command is experimental. It may be removed, or its subcommands, " +

@@ -75,8 +75,7 @@ base URL for the selected stack. It does not print a token.
 
 ### Boundaries and authentication
 
-The `cmd/` packages parse arguments and format results. Domain code in
-`internal/` calls the relevant Grafana API. This follows [the layer rules](../../CONSTITUTION.md#architecture-invariants).
+The `cmd/` packages parse arguments and format results. Domain code in `internal/` calls the relevant Grafana API. This follows the [framework dependency rules](../../ARCHITECTURE.md#the-gcx-framework).
 Organization access commands use the authentication of the selected context.
 SCIM user commands read `--token-file` for each invocation and send that
 token only to the SCIM endpoint for the selected stack. They do not change the
@@ -102,7 +101,7 @@ there is no match or more than one match. `org users remove` removes only the
 selected organization's membership. It leaves the user account and other
 organization memberships intact. It reports each batch failure.
 Destructive commands use `providers.ConfirmDestructive` and accept `--force`.
-They follow [the shared confirmation rules](../design/safety.md#32-the---force-flag-and-providersconfirmdestructive-implemented).
+They follow [the shared confirmation rules](../design/safety.md#choose-required-input-defaults-and-confirmation).
 
 Service account creation and role assignment are separate actions. This keeps
 the state after each action visible. A later setup workflow can combine them
