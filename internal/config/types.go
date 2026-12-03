@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/grafana/gcx/internal/credentials"
+	"golang.org/x/net/http/httpguts"
 )
 
 const (
@@ -900,17 +901,20 @@ func (grafana GrafanaConfig) validateWithAuthSelection(ctx context.Context, cont
 }
 
 // ValidateHeaders rejects header names or values that would be malformed on
-// the wire: empty names, or CR/LF characters that would enable header
-// injection. Called at every load boundary that can build a network client,
+// the wire: names that are not valid HTTP field names (RFC 7230 tokens) or
+// values that contain control characters would fail every request with a
+// "net/http: invalid header field" transport error, so they are rejected here
+// instead. Called at every load boundary that can build a network client,
 // so malformed headers fail closed instead of reaching the transport.
 func ValidateHeaders(headers map[string]string, contextName string) error {
 	if len(headers) == 0 {
 		return nil
 	}
+	path := fmt.Sprintf("$.stacks.'%s'.grafana.headers", contextName)
 	for name, value := range headers {
 		if name == "" {
 			return ValidationError{
-				Path:    fmt.Sprintf("$.stacks.'%s'.grafana.headers", contextName),
+				Path:    path,
 				Message: "header names must not be empty",
 				Suggestions: []string{
 					"Remove the empty header name from stacks.<name>.grafana.headers",
@@ -919,7 +923,7 @@ func ValidateHeaders(headers map[string]string, contextName string) error {
 		}
 		if strings.EqualFold(name, "Authorization") {
 			return ValidationError{
-				Path:    fmt.Sprintf("$.stacks.'%s'.grafana.headers", contextName),
+				Path:    path,
 				Message: "Authorization header must not be set in headers",
 				Suggestions: []string{
 					"Remove the Authorization header from stacks.<name>.grafana.headers",
@@ -927,12 +931,21 @@ func ValidateHeaders(headers map[string]string, contextName string) error {
 				},
 			}
 		}
-		if strings.ContainsAny(name, "\r\n") || strings.ContainsAny(value, "\r\n") {
+		if !httpguts.ValidHeaderFieldName(name) {
 			return ValidationError{
-				Path:    fmt.Sprintf("$.stacks.'%s'.grafana.headers", contextName),
-				Message: fmt.Sprintf("header %q must not contain newline characters", name),
+				Path:    path,
+				Message: fmt.Sprintf("header name %q is not a valid HTTP header name", name),
 				Suggestions: []string{
-					"Remove newline characters from header names and values in stacks.<name>.grafana.headers",
+					"Use a valid field name (letters, digits, and !#$%&'*+-.^_`|~) in stacks.<name>.grafana.headers",
+				},
+			}
+		}
+		if !httpguts.ValidHeaderFieldValue(value) {
+			return ValidationError{
+				Path:    path,
+				Message: fmt.Sprintf("header %q has a value containing control characters", name),
+				Suggestions: []string{
+					"Remove control characters (e.g. newlines, NUL) from header values in stacks.<name>.grafana.headers",
 				},
 			}
 		}

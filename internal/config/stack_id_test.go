@@ -95,6 +95,38 @@ func TestDiscoverStackID_TLSSkipVerify(t *testing.T) {
 	assert.Equal(t, int64(678), stackID)
 }
 
+// Configured gateway headers must not follow a cross-host redirect during
+// stack-ID discovery: Go's default redirect policy keeps custom headers on a
+// host change, so they must be attached host-scoped instead of on the request.
+func TestDiscoverStackID_HeadersNotForwardedAcrossHosts(t *testing.T) {
+	var otherGot string
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		otherGot = r.Header.Get("X-Auth-Token")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"settings": map[string]any{"namespace": "stacks-12345"},
+		})
+	}))
+	defer other.Close()
+
+	var serverGot string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		serverGot = r.Header.Get("X-Auth-Token")
+		http.Redirect(w, r, other.URL+r.URL.Path, http.StatusFound)
+	}))
+	defer server.Close()
+
+	cfg := config.GrafanaConfig{
+		Server:  server.URL,
+		Headers: map[string]string{"X-Auth-Token": "secret"},
+	}
+
+	stackID, err := config.DiscoverStackID(t.Context(), cfg)
+	require.NoError(t, err)
+	assert.Equal(t, int64(12345), stackID)
+	assert.Equal(t, "secret", serverGot, "server must receive the configured header")
+	assert.Empty(t, otherGot, "redirect target must not receive the configured header")
+}
+
 const whoamiTestPath = "/apis/iam.grafana.app/v0alpha1/whoami"
 
 // discoveryServer records discovery hits and answers whoami/bootdata with the
