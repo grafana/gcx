@@ -293,7 +293,8 @@ type Suppressions struct {
 }
 
 // UpsertSuppression creates or updates a single suppression without affecting others.
-// It uses the single-item endpoint so the backend performs a read-modify-write upsert.
+// It uses the single-item endpoint: the backend replaces the entry with this name
+// as sent and leaves the others alone.
 func (c *Client) UpsertSuppression(ctx context.Context, s Suppression) error {
 	return c.PostJSON(ctx, suppressionPath, s, nil)
 }
