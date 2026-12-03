@@ -3,6 +3,7 @@ package errortracking
 import (
 	"archive/tar"
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"context"
 	"encoding/json"
@@ -95,14 +96,21 @@ func (o *upsertOpts) Validate(cmd *cobra.Command) error {
 	if err := o.Project.validate(cmd); err != nil {
 		return err
 	}
-	o.Release = strings.TrimSpace(o.Release)
-	if o.Release == "" || o.Release == "." || o.Release == ".." {
-		return usage(cmd, `--release must not be empty, "." or ".."`)
+	if err := validRelease(cmd, &o.Release); err != nil {
+		return err
 	}
 	if err := validIO(cmd, &o.IO); err != nil {
 		return err
 	}
 	return o.collect(cmd)
+}
+
+func validRelease(cmd *cobra.Command, release *string) error {
+	*release = strings.TrimSpace(*release)
+	if *release == "" || *release == "." || *release == ".." {
+		return usage(cmd, `--release must not be empty, "." or ".."`)
+	}
+	return nil
 }
 
 func isAppleDouble(name string) bool {
@@ -371,7 +379,7 @@ t.pay. With only the map, the file, line and column are still mapped and
 frames keep the names the map alone gives; gcx warns for each map whose
 bundle it did not find. A bundle without a map is not sent, and a bundle that
 would pass the 256 MiB limit is left out with a warning while its map still
-goes up.
+goes up. sourcemaps status shows whether the names are ready.
 
 The upload uses a Cloud token with the sourcemaps:write scope
 (cloud.<name>.token or GRAFANA_CLOUD_TOKEN), plus
@@ -400,47 +408,16 @@ apply-sourcemap. ` + noDryRun,
 				return err
 			}
 			ctx := cmd.Context()
-			snapshot, err := loader.LoadDirectProviderSnapshot(ctx, providers.DirectProviderPolicy{
-				ProviderName:    providerName,
-				RejectAutoLocal: true,
-			})
+			c, site, err := uploadSiteFor(cmd, loader, &opts.Project, "uploading source maps")
 			if err != nil {
 				return err
 			}
-			if snapshot.GrafanaConfig == nil {
-				return configError("uploading source maps needs the context's Grafana server to read the project",
-					"gcx config set stacks.<name>.grafana.server <url>")
-			}
-			stackID, token, cloudStack, err := uploadAuth(ctx, cmd.ErrOrStderr(), snapshot)
-			if err != nil {
-				return err
-			}
-			c, err := newClientFor(*snapshot.GrafanaConfig)
-			if err != nil {
-				return err
-			}
-			id, err := opts.Project.resolve(ctx, loader, c)
-			if err != nil {
-				return err
-			}
-			p, err := c.getProject(ctx, id)
-			if err != nil {
-				return err
-			}
-			c.knowProject(id, p.Name)
-			base, host, err := uploadURL(p.SourceMapUploadURL)
-			if err != nil {
-				return err
-			}
-			if err := sameSite(host, snapshot.GrafanaConfig.GrafanaURL, cloudStack); err != nil {
-				return err
-			}
-			if err := upload(ctx, base, stackID, token, opts); err != nil {
+			if err := upload(ctx, site, opts); err != nil {
 				return err
 			}
 			m := sourceMapMutation{mutationBase: c.mutation("uploaded", "SourceMap", 0, true)}
 			m.Release = opts.Release
-			m.Files, m.Skipped, m.SkippedLinks, m.SkippedBundles, m.Host = opts.uploaded(), opts.skipped, opts.links, opts.big, host
+			m.Files, m.Skipped, m.SkippedLinks, m.SkippedBundles, m.Host = opts.uploaded(), opts.skipped, opts.links, opts.big, site.host
 			noun := "source maps"
 			if len(m.Files) == 1 {
 				noun = "source map"
@@ -497,6 +474,95 @@ func uploadTable() cmdio.Table[uploadedMap] {
 			return humanize.IBytes(uint64(m.BundleSize))
 		}},
 	}}
+}
+
+type uploadSite struct {
+	base, host string
+	stackID    int64
+	token      string
+}
+
+func uploadSiteFor(cmd *cobra.Command, loader *providers.ConfigLoader, ref *projectRef, doing string) (*client, uploadSite, error) {
+	ctx := cmd.Context()
+	snapshot, err := loader.LoadDirectProviderSnapshot(ctx, providers.DirectProviderPolicy{
+		ProviderName:    providerName,
+		RejectAutoLocal: true,
+	})
+	if err != nil {
+		return nil, uploadSite{}, err
+	}
+	if snapshot.GrafanaConfig == nil {
+		return nil, uploadSite{}, configError(doing+" needs the context's Grafana server to read the project",
+			"gcx config set stacks.<name>.grafana.server <url>")
+	}
+	stackID, token, cloudStack, err := uploadAuth(ctx, cmd.ErrOrStderr(), snapshot)
+	if err != nil {
+		return nil, uploadSite{}, err
+	}
+	c, err := newClientFor(*snapshot.GrafanaConfig)
+	if err != nil {
+		return nil, uploadSite{}, err
+	}
+	id, err := ref.resolve(ctx, loader, c)
+	if err != nil {
+		return nil, uploadSite{}, err
+	}
+	p, err := c.getProject(ctx, id)
+	if err != nil {
+		return nil, uploadSite{}, err
+	}
+	c.knowProject(id, p.Name)
+	base, host, err := uploadURL(p.SourceMapUploadURL)
+	if err != nil {
+		return nil, uploadSite{}, err
+	}
+	if err := sameSite(host, snapshot.GrafanaConfig.GrafanaURL, cloudStack); err != nil {
+		return nil, uploadSite{}, err
+	}
+	return c, uploadSite{base: base, host: host, stackID: stackID, token: token}, nil
+}
+
+func (s uploadSite) send(ctx context.Context, what, method, endpoint string, body io.Reader, contentType string, timeout time.Duration) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, method, endpoint, body)
+	if err != nil {
+		return nil, err
+	}
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
+	req.Header.Set("Authorization", fmt.Sprintf("Bearer %d:%s", s.stackID, s.token))
+
+	// No payload-logging middleware on purpose: --insecure-log-http-payload
+	// would dump the Cloud token in Authorization and the uploaded maps.
+	resp, err := httputils.NewClient(httputils.ClientOpts{
+		Timeout:       timeout,
+		DisableRetry:  true,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}).Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("error tracking: %s: %w", what, err)
+	}
+	if loc := resp.Header.Get("Location"); resp.StatusCode/100 == 3 && loc != "" {
+		resp.Body.Close()
+		return nil, fmt.Errorf("error tracking: the upload address redirects to %q (HTTP %d)", loc, resp.StatusCode)
+	}
+	return resp, nil
+}
+
+func (s uploadSite) refused(resp *http.Response, err error, what string) error {
+	details := fmt.Sprintf("The upload host refused %s for stack %d (HTTP %d)", what, s.stackID, resp.StatusCode)
+	if status, ok := errors.AsType[*gcxerrors.HTTPStatusError](err); ok && status.ServerMessage != "" {
+		details += ": " + status.ServerMessage
+	}
+	return &gcxerrors.DetailedError{
+		Summary: gcxerrors.SummaryAuthorizationFailed,
+		Details: details,
+		Suggestions: []string{
+			fmt.Sprintf("Use a Cloud token with the sourcemaps:write scope for stack %d", s.stackID),
+			"Check that the context's Grafana server is the stack the token belongs to",
+		},
+		ExitCode: new(gcxerrors.ExitAuthFailure),
+	}
 }
 
 func uploadAuth(ctx context.Context, stderr io.Writer, snapshot providers.DirectProviderSnapshot) (int64, string, bool, error) {
@@ -655,51 +721,22 @@ func pack(maps []mapFile) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-func upload(ctx context.Context, base string, stackID int64, token string, opts *upsertOpts) error {
-	endpoint, body, contentType, err := opts.payload(base + "/" + url.PathEscape(opts.Release))
+func upload(ctx context.Context, site uploadSite, opts *upsertOpts) error {
+	endpoint, body, contentType, err := opts.payload(site.base + "/" + url.PathEscape(opts.Release))
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, body)
+	resp, err := site.send(ctx, "upload source maps", http.MethodPost, endpoint, body, contentType, 5*time.Minute)
 	if err != nil {
 		return err
-	}
-	req.Header.Set("Content-Type", contentType)
-	req.Header.Set("Authorization", fmt.Sprintf("Bearer %d:%s", stackID, token))
-
-	// No payload-logging middleware on purpose: --insecure-log-http-payload
-	// would dump the Cloud token in Authorization and the uploaded maps.
-	resp, err := httputils.NewClient(httputils.ClientOpts{
-		Timeout:       5 * time.Minute,
-		DisableRetry:  true,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}).Do(req)
-	if err != nil {
-		return fmt.Errorf("error tracking: upload source maps: %w", err)
 	}
 	defer resp.Body.Close()
-	if loc := resp.Header.Get("Location"); resp.StatusCode/100 == 3 && loc != "" {
-		return fmt.Errorf("error tracking: the upload address redirects to %q (HTTP %d)", loc, resp.StatusCode)
-	}
 	if resp.StatusCode/100 != 2 {
-		body := errorBody(resp)
-		err := statusError(resp, body)
+		err := statusError(resp, errorBody(resp))
 		if resp.StatusCode != http.StatusUnauthorized && resp.StatusCode != http.StatusForbidden {
 			return err
 		}
-		details := fmt.Sprintf("The upload host refused the source maps for stack %d (HTTP %d)", stackID, resp.StatusCode)
-		if status, ok := errors.AsType[*gcxerrors.HTTPStatusError](err); ok && status.ServerMessage != "" {
-			details += ": " + status.ServerMessage
-		}
-		return &gcxerrors.DetailedError{
-			Summary: gcxerrors.SummaryAuthorizationFailed,
-			Details: details,
-			Suggestions: []string{
-				fmt.Sprintf("Use a Cloud token with the sourcemaps:write scope for stack %d", stackID),
-				"Check that the context's Grafana server is the stack the token belongs to",
-			},
-			ExitCode: new(gcxerrors.ExitAuthFailure),
-		}
+		return site.refused(resp, err, "the source maps")
 	}
 	return nil
 }
@@ -820,6 +857,110 @@ has no source map upload service.`,
 			return nil
 		},
 		Annotations: map[string]string{agent.AnnotationTokenCost: "medium", agent.AnnotationLLMHint: "--project 314 --release v1.2.3 --json release,file"},
+	}
+	opts.setup(cmd.Flags())
+	return cmd
+}
+
+type nameStatus struct {
+	File   string `json:"file"`
+	Names  string `json:"names"`
+	Reason string `json:"reason,omitempty"`
+}
+
+type sourcemapsStatusOpts struct {
+	IO      cmdio.Options
+	Project projectRef
+	Release string
+}
+
+func (o *sourcemapsStatusOpts) setup(flags *pflag.FlagSet) {
+	o.Project.setup(flags)
+	flags.StringVar(&o.Release, "release", "", "Release whose maps to check, as the SDK sends it (required)")
+	_ = cobra.MarkFlagRequired(flags, "release")
+	bindListTable(&o.IO, flags, cmdio.Table[nameStatus]{Columns: []cmdio.Column[nameStatus]{
+		{Header: "FILE", Content: func(n nameStatus) string { return n.File }},
+		{Header: "NAMES", Content: func(n nameStatus) string { return n.Names }},
+		{Header: "REASON", Content: func(n nameStatus) string { return cmp.Or(n.Reason, "-") }},
+	}})
+}
+
+func (o *sourcemapsStatusOpts) Validate(cmd *cobra.Command) error {
+	if err := o.Project.validate(cmd); err != nil {
+		return err
+	}
+	if err := validRelease(cmd, &o.Release); err != nil {
+		return err
+	}
+	return validIO(cmd, &o.IO)
+}
+
+func newSourcemapsStatusCommand(loader *providers.ConfigLoader) *cobra.Command {
+	opts := &sourcemapsStatusOpts{}
+	cmd := &cobra.Command{
+		Use:   "status",
+		Short: "Show whether the source maps of one release have method names.",
+		Long: `Show, for each source map of one release, whether Error Tracking has the
+method names from its bundle, such as Checkout.pay for the minified t.pay:
+waiting (the bundle is queued), ready, failed (with the reason, such as a
+bundle that does not parse) or none (no names, usually because no bundle went
+up with the map). A ready map can also carry the reason a newer bundle failed;
+the names from the earlier bundle stay. It asks the upload host with the same
+Cloud token as upsert, which needs the sourcemaps:write scope.`,
+		Example: `  # The method names of a release's maps.
+  gcx error-tracking sourcemaps status --project 314 --release v1.2.3
+
+  # Right after an upload in CI.
+  gcx et sourcemaps status --project checkout-api --release "$RELEASE"
+
+  # As an agent: the maps whose names failed, and why.
+  gcx error-tracking sourcemaps status --project 314 --release v1.2.3 -o json --jq '.items[] | select(.names == "failed")'`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := opts.Validate(cmd); err != nil {
+				return err
+			}
+			ctx := cmd.Context()
+			c, site, err := uploadSiteFor(cmd, loader, &opts.Project, "checking method names")
+			if err != nil {
+				return err
+			}
+			resp, err := site.send(ctx, "read the method names status", http.MethodGet, site.base+"/"+url.PathEscape(opts.Release), nil, "", time.Minute)
+			if err != nil {
+				return err
+			}
+			defer resp.Body.Close()
+			switch resp.StatusCode {
+			case http.StatusOK:
+			case http.StatusUnauthorized, http.StatusForbidden:
+				return site.refused(resp, statusError(resp, errorBody(resp)), "the status request")
+			case http.StatusNotFound:
+				return &gcxerrors.DetailedError{
+					Summary:     gcxerrors.SummaryResourceNotFound,
+					Details:     fmt.Sprintf("Error Tracking has no source maps for release %s in %s", printable(opts.Release), c.projectShown()),
+					Suggestions: []string{"See the project's maps and their releases: " + et("sourcemaps", "list", "--project", projectOf(cmd))},
+				}
+			case http.StatusMethodNotAllowed:
+				return &gcxerrors.DetailedError{
+					Summary: gcxerrors.SummaryEndpointNotAvailable,
+					Details: "This project's source map upload service does not report method names yet.",
+				}
+			default:
+				return statusError(resp, errorBody(resp))
+			}
+			data, err := httputils.ReadResponseBody(resp.Body, httputils.DefaultResponseLimit)
+			if err != nil {
+				return fmt.Errorf("error tracking: read the method names status: %w", err)
+			}
+			var out struct {
+				Files []nameStatus `json:"files"`
+			}
+			if err := json.Unmarshal(data, &out); err != nil {
+				return fmt.Errorf("error tracking: decode the method names status: %w", err)
+			}
+			return encodeList(cmd, c, &opts.IO, out.Files, nil)
+		},
+		Annotations: map[string]string{agent.AnnotationTokenCost: "small", agent.AnnotationLLMHint: "--project 314 --release v1.2.3 -o json"},
 	}
 	opts.setup(cmd.Flags())
 	return cmd

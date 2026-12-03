@@ -391,6 +391,7 @@
  "gcx error-tracking releases status": "finite",
  "gcx error-tracking sourcemaps delete": "finite",
  "gcx error-tracking sourcemaps list": "finite",
+ "gcx error-tracking sourcemaps status": "finite",
  "gcx error-tracking sourcemaps upsert": "finite",
  "gcx error-tracking transactions list": "finite",
  "gcx error-tracking users list": "finite",
