@@ -139,7 +139,7 @@ open it in your browser after the query succeeds.`,
 	}
 
 	cmdio.RegisterCSV(&shared.IO)
-	shared.Setup(cmd.Flags(), false)
+	shared.Setup(cmd.Flags(), true)
 	cmd.Flags().StringVarP(&datasource, "datasource", "d", "", "Datasource UID (required unless datasources.clickhouse is configured)")
 	cmd.Flags().IntVar(&limit, "limit", defaultLimit, "Max rows to return (0 disables enforcement)")
 	share.Setup(cmd.Flags(), "executed query")

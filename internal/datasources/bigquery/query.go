@@ -135,7 +135,7 @@ open it in your browser after the query succeeds.`,
 	}
 
 	cmdio.RegisterCSV(&shared.IO)
-	shared.Setup(cmd.Flags(), false)
+	shared.Setup(cmd.Flags(), true)
 	cmd.Flags().StringVarP(&datasource, "datasource", "d", "", "Datasource UID (required unless datasources.bigquery is configured)")
 	cmd.Flags().IntVar(&limit, "limit", defaultLimit, fmt.Sprintf("Max rows to return; requests above %d are capped, with a warning (0 disables enforcement)", maxLimit))
 	share.Setup(cmd.Flags(), "executed query")
