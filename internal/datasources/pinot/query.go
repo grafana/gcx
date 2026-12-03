@@ -24,7 +24,7 @@ type queryOpts struct {
 
 func (opts *queryOpts) setup(flags *pflag.FlagSet) {
 	cmdio.RegisterCSV(&opts.IO)
-	opts.Setup(flags, false)
+	opts.Setup(flags, true)
 	flags.StringVarP(&opts.Datasource, "datasource", "d", "", "Datasource UID (required unless datasources.pinot is configured)")
 	flags.StringVar(&opts.Table, "table", "", "StarTree table name when the SQL has no extractable FROM (required in that case)")
 	flags.IntVar(&opts.Limit, "limit", pinot.DefaultLimit, pinot.LimitFlagUsage(pinot.MaxLimit))

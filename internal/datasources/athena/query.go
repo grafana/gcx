@@ -141,7 +141,7 @@ open it in your browser after the query succeeds.`,
 	}
 
 	cmdio.RegisterCSV(&shared.IO)
-	shared.Setup(cmd.Flags(), false)
+	shared.Setup(cmd.Flags(), true)
 	cmd.Flags().StringVarP(&datasource, "datasource", "d", "", "Datasource UID (required unless datasources.athena is configured)")
 	cmd.Flags().IntVar(&limit, "limit", defaultLimit, "Max rows to return (0 disables enforcement)")
 	cmd.Flags().StringVar(&region, "region", "", "AWS region override")

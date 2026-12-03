@@ -198,7 +198,7 @@ func (c *queryGraphCodec) Encode(w io.Writer, data any) error {
 	case *opensearch.MetricsResponse:
 		chartData, err = graph.FromOpenSearchResponse(resp)
 	case *querysql.QueryResponse:
-		return errors.New("graph output is not supported for SQL datasource queries; use -o table/json/yaml")
+		chartData, err = graph.FromSQLResponse(resp)
 	case []clickhouse.TableInfo:
 		return errors.New("graph output is not supported for ClickHouse list-tables; use -o table/json/yaml")
 	case []clickhouse.ColumnInfo:

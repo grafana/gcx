@@ -373,14 +373,12 @@ Two ways out, cheapest first:
    `internal/query/sql`'s response gets you the table and wide codecs for free.
    Verify the fit first: `internal/query/sql/parse.go` takes `Frames[0]` **only**,
    so reuse it for genuinely SQL/`sqlds`-backed one-frame results and not for any
-   query that returns one frame per series. It also carries a graph consequence:
-   the graph codec's `*querysql.QueryResponse` arm returns "graph output is not
-   supported for SQL datasource queries", so pass `shared.Setup(flags, false)` and
-   keep `graph` off your `-o` list — athena and clickhouse both do exactly that
-   (`internal/datasources/athena/query.go:130`,
-   `internal/datasources/clickhouse/query.go:128`). Leaving graph enabled
-   advertises a format that fails with an error naming a datasource family the
-   caller never asked about.
+   query that returns one frame per series. It also gets you the graph codec:
+   `graph.FromSQLResponse` charts the first `time` column against each `number`
+   column and splits series by `string` columns, so pass
+   `shared.Setup(flags, true)` like the athena and clickhouse query commands do.
+   Results without a time or numeric column fail with an error that says what to
+   select.
 2. **Add an arm to every codec your type can actually reach** — table and wide
    always, plus graph when a graph-enabled path can return your type.
 
@@ -391,10 +389,10 @@ controls its own `-o` list via `shared.Setup(flags, enableGraph)` — keep that
 `datasources query` is separate and passes `true`
 (`cmd/gcx/datasources/query.go:211`), so if you also add a case to its switch,
 your response type reaches the graph codec no matter what your typed command
-did. Give it an explicit "not supported for {kind}" arm there: that is why
-`*querysql.QueryResponse` has one (`internal/datasources/query/codecs.go:148`)
-even though athena and clickhouse both pass `false`. Without the arm the caller
-gets the generic "invalid data type for graph codec", which names nothing.
+did. Give it an explicit "not supported for {kind}" arm there, as the
+Infinity and BigQuery discovery types have in
+`internal/datasources/query/codecs.go`. Without the arm the caller gets the
+generic "invalid data type for graph codec", which names nothing.
 If your kind is *not* in the generic switch and your typed command disables
 graph, the arm is unreachable — skip it, per self-review T1 check 4.
 
