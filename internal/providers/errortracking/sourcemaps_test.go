@@ -21,6 +21,7 @@ import (
 	"github.com/grafana/gcx/cmd/gcx/root"
 	"github.com/grafana/gcx/internal/agent"
 	"github.com/grafana/gcx/internal/gcxerrors"
+	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"sigs.k8s.io/yaml"
@@ -399,6 +400,9 @@ func (e *upsertEnv) asArchive(t *testing.T) {
 func TestUpsert(t *testing.T) {
 	e := newUpsertEnv(t)
 	one := `[` + entry("main.js.map", okMap) + `]`
+	noBundle := "Uploaded 1 map without its bundle. Stack traces from that bundle show minified method names. " +
+		"Add the bundle to the files passed with -f to see the method names from your source code. To see which map, run: " +
+		cmdio.ShellCommand([]string{"gcx", "error-tracking", "sourcemaps", "status", "--project", "314", "--release", "v1 a/b"})
 	e.runCases(t, []upsertCase{
 		{name: "one map", calls: sent(), check: func(t *testing.T, out string, _ error) {
 			t.Helper()
@@ -408,7 +412,7 @@ func TestUpsert(t *testing.T) {
 			assert.Equal(t, int64(len(okMap)), e.got.ContentLength)
 			assert.Equal(t, "grafana GET /apis/iam.grafana.app/v0alpha1/whoami", e.seen[0])
 			assert.JSONEq(t, e.mutation(one, ""), out)
-			assert.Equal(t, "warn: main.js.map: no main.js found, so no method names\n", e.stderr.String())
+			assert.Equal(t, "warn: "+noBundle+"\n", e.stderr.String())
 		}},
 		{name: "text says what went where", format: "text", calls: sent(), check: func(t *testing.T, out string, _ error) {
 			t.Helper()
@@ -418,7 +422,7 @@ func TestUpsert(t *testing.T) {
 				assert.Contains(t, out, s)
 			}
 			assert.NotContains(t, out, "skipped")
-			assert.Equal(t, "warn: main.js.map: no main.js found, so no method names\n", e.stderr.String())
+			assert.Equal(t, "warn: "+noBundle+"\n", e.stderr.String())
 		}},
 		{name: "several files go up as one archive", files: []string{"a/app.js.map", "vendor.js.map"}, calls: sent(),
 			write: map[string]string{"a/app.js.map": appMap, "vendor.js.map": vendorMap},
@@ -457,7 +461,9 @@ func TestUpsert(t *testing.T) {
 		{name: "agents", format: "none", setup: agentMode, calls: sent(), check: func(t *testing.T, out string, _ error) {
 			t.Helper()
 			assert.JSONEq(t, e.mutation(one, ""), out)
-			assert.JSONEq(t, `{"class":"warning","summary":"main.js.map: no main.js found, so no method names"}`, e.stderr.String())
+			want, err := json.Marshal(map[string]string{"class": "warning", "summary": noBundle})
+			require.NoError(t, err)
+			assert.JSONEq(t, string(want), e.stderr.String())
 		}},
 	})
 }
@@ -671,12 +677,14 @@ func TestUpsertBundles(t *testing.T) {
 			}},
 		usageCase("only bundles", []string{"js"}, map[string]string{"js/app.js": appJS},
 			"no source maps to upload: every -f input was skipped"),
-		{name: "each map without its bundle gets a warning, and a map not named after a bundle does not", format: "text", files: []string{"dist"}, calls: sent(),
+		{name: "one warning counts the maps without their bundles, leaving out a map not named after a bundle", format: "text", files: []string{"dist"}, calls: sent(),
 			write: map[string]string{"dist/app.js.map": appMap, "dist/app.js": appJS, "dist/main.js.map": okMap, "dist/vendor.mjs.map": vendorMap, "dist/style.css.map": okMap},
 			check: func(t *testing.T, out string, _ error) {
 				t.Helper()
 				assert.Contains(t, out, "✔ Uploaded 4 source maps")
-				assert.Equal(t, "warn: main.js.map: no main.js found, so no method names\nwarn: vendor.mjs.map: no vendor.mjs found, so no method names\n", e.stderr.String())
+				assert.Equal(t, "warn: Uploaded 2 maps without their bundles. Stack traces from those bundles show minified method names. "+
+					"Add the bundles to the files passed with -f to see the method names from your source code. To see which maps, run: "+
+					cmdio.ShellCommand([]string{"gcx", "error-tracking", "sourcemaps", "status", "--project", "314", "--release", "v1 a/b"})+"\n", e.stderr.String())
 			}},
 		{name: "a linked bundle next to its map goes up with it", format: "text", calls: sent(),
 			write: map[string]string{"real.js": mainJS},

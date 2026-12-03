@@ -387,8 +387,8 @@ name across all -f files and directories, so the maps and the bundles can be
 in different directories, and also takes the bundle next to a map. With the
 bundle, frames show method names such as Checkout.pay instead of the minified
 t.pay. With only the map, the file, line and column are still mapped and
-frames keep the names the map alone gives; gcx warns for each map whose
-bundle it did not find. A bundle without a map is not sent. A bundle that
+frames keep the names the map alone gives; gcx warns about the maps whose
+bundles it did not find. A bundle without a map is not sent. A bundle that
 would pass the 256 MiB limit, or that shares its file name with another
 bundle, is left out with a warning while its map still goes up. sourcemaps
 status shows whether the names are ready.
@@ -464,8 +464,15 @@ apply-sourcemap. ` + noDryRun,
 				cmdio.EmitWarn(cmd.ErrOrStderr(), fmt.Sprintf("skipped %d bundles that share a file name, so their maps went up without them: %s",
 					len(opts.same), printable(joinShort(opts.same))))
 			}
-			for _, name := range opts.alone {
-				cmdio.EmitWarn(cmd.ErrOrStderr(), fmt.Sprintf("%s: no %s found, so no method names", printable(name), printable(strings.TrimSuffix(name, ".map"))))
+			if n := len(opts.alone); n > 0 {
+				status := cmdio.ShellCommand([]string{"gcx", "error-tracking", "sourcemaps", "status", "--project", c.projectArg(), "--release", opts.Release})
+				warning := fmt.Sprintf("Uploaded %d maps without their bundles. Stack traces from those bundles show minified method names. "+
+					"Add the bundles to the files passed with -f to see the method names from your source code. To see which maps, run: %s", n, status)
+				if n == 1 {
+					warning = "Uploaded 1 map without its bundle. Stack traces from that bundle show minified method names. " +
+						"Add the bundle to the files passed with -f to see the method names from your source code. To see which map, run: " + status
+				}
+				cmdio.EmitWarn(cmd.ErrOrStderr(), printable(warning))
 			}
 			return nil
 		},
