@@ -438,9 +438,6 @@ apply-sourcemap. ` + noDryRun,
 			if err := emit(cmd, &opts.IO, m); err != nil {
 				return err
 			}
-			if opts.IO.OutputFormat != "text" {
-				return nil
-			}
 			if len(m.Skipped) > 0 {
 				files := "files that are not source maps"
 				if len(m.Skipped) == 1 {

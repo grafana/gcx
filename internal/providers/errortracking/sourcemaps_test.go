@@ -408,7 +408,7 @@ func TestUpsert(t *testing.T) {
 			assert.Equal(t, int64(len(okMap)), e.got.ContentLength)
 			assert.Equal(t, "grafana GET /apis/iam.grafana.app/v0alpha1/whoami", e.seen[0])
 			assert.JSONEq(t, e.mutation(one, ""), out)
-			assert.Empty(t, e.stderr.String())
+			assert.Equal(t, "warn: main.js.map: no main.js found, so no method names\n", e.stderr.String())
 		}},
 		{name: "text says what went where", format: "text", calls: sent(), check: func(t *testing.T, out string, _ error) {
 			t.Helper()
@@ -457,7 +457,7 @@ func TestUpsert(t *testing.T) {
 		{name: "agents", format: "none", setup: agentMode, calls: sent(), check: func(t *testing.T, out string, _ error) {
 			t.Helper()
 			assert.JSONEq(t, e.mutation(one, ""), out)
-			assert.Empty(t, e.stderr.String())
+			assert.JSONEq(t, `{"class":"warning","summary":"main.js.map: no main.js found, so no method names"}`, e.stderr.String())
 		}},
 	})
 }
