@@ -44,9 +44,11 @@ type upsertOpts struct {
 	Files   []string
 
 	maps    []mapFile
+	bundles []string
 	skipped []string
 	links   []string
 	big     []string
+	alone   []string
 	total   int64
 }
 
@@ -80,20 +82,10 @@ func bundleOf(mapPath string) string {
 	return js
 }
 
-// hasMap reports whether a bundle in a directory walk is sent with its map, so
-// it is not reported as skipped.
-func hasMap(p string) bool {
-	if !isBundle(p) {
-		return false
-	}
-	info, err := os.Lstat(p + ".map")
-	return err == nil && info.Mode().IsRegular()
-}
-
 func (o *upsertOpts) setup(flags *pflag.FlagSet) {
 	o.Project.setup(flags)
 	flags.StringVar(&o.Release, "release", "", "Release the maps belong to, as the SDK sends it (required)")
-	flags.StringArrayVarP(&o.Files, "filename", "f", nil, "A .map file or a directory of them (repeatable); each map is named after its bundle plus .map, must be JSON with version and mappings, and at most 256 MiB, as is the total. The bundle next to its map (x.js with x.js.map, and the same for .mjs, .cjs, .jsbundle and .bundle) goes up with it (required)")
+	flags.StringArrayVarP(&o.Files, "filename", "f", nil, "A .map file, a bundle, or a directory of them (repeatable); each map is named after its bundle plus .map, must be JSON with version and mappings, and at most 256 MiB, as is the total. Each map's bundle (x.js for x.js.map, and the same for .mjs, .cjs, .jsbundle and .bundle), from any -f input or next to the map, goes up with it (required)")
 	_ = cobra.MarkFlagRequired(flags, "release")
 	_ = cobra.MarkFlagRequired(flags, "filename")
 	bindText(&o.IO, flags, mutationText{})
@@ -139,8 +131,13 @@ func (o *upsertOpts) collect(cmd *cobra.Command) error {
 			err = o.walk(cmd, strings.TrimRight(in, string(filepath.Separator))+string(filepath.Separator))
 		case isAppleDouble(in):
 			o.skipped = append(o.skipped, in)
+		case isBundle(in):
+			if !info.Mode().IsRegular() || info.Size() == 0 {
+				return usage(cmd, fmt.Sprintf("-f %s: not a file, or empty", printable(in)))
+			}
+			o.bundles = append(o.bundles, in)
 		case !strings.HasSuffix(in, ".map"):
-			err = usage(cmd, fmt.Sprintf("-f %s: the file must end in .map or be a directory", printable(in)))
+			err = usage(cmd, fmt.Sprintf("-f %s: the file must be a .map file, a bundle or a directory", printable(in)))
 		default:
 			err = o.add(cmd, in, info)
 		}
@@ -151,14 +148,7 @@ func (o *upsertOpts) collect(cmd *cobra.Command) error {
 	if len(o.maps) == 0 {
 		return usage(cmd, "no source maps to upload: every -f input was skipped")
 	}
-	for i := range o.maps {
-		bundle, err := o.bundle(o.maps[i].path)
-		if err != nil {
-			return err
-		}
-		o.maps[i].bundle = bundle
-	}
-	return nil
+	return o.pair(cmd)
 }
 
 func (o *upsertOpts) walk(cmd *cobra.Command, root string) error {
@@ -175,10 +165,13 @@ func (o *upsertOpts) walk(cmd *cobra.Command, root string) error {
 		if err != nil {
 			return err
 		}
-		if info.Mode().IsRegular() && !isAppleDouble(p) && hasMap(p) {
+		regular := info.Mode().IsRegular() && !isAppleDouble(p)
+		switch {
+		case regular && isBundle(p) && info.Size() > 0:
+			found++
+			o.bundles = append(o.bundles, p)
 			return nil
-		}
-		if !info.Mode().IsRegular() || isAppleDouble(p) || !strings.HasSuffix(p, ".map") {
+		case !regular || !strings.HasSuffix(p, ".map"):
 			o.skipped = append(o.skipped, p)
 			return nil
 		}
@@ -189,7 +182,7 @@ func (o *upsertOpts) walk(cmd *cobra.Command, root string) error {
 		return err
 	}
 	if found == 0 {
-		return usage(cmd, fmt.Sprintf("-f %s: no .map files in the directory", printable(strings.TrimRight(root, string(filepath.Separator)))))
+		return usage(cmd, fmt.Sprintf("-f %s: no .map files or bundles in the directory", printable(strings.TrimRight(root, string(filepath.Separator)))))
 	}
 	return nil
 }
@@ -231,29 +224,86 @@ func (o *upsertOpts) add(cmd *cobra.Command, p string, info fs.FileInfo) error {
 	return nil
 }
 
-// bundle reads the .js file next to a map. A missing, empty or linked bundle
-// is not sent, and the map goes up alone, as before. A bundle that would pass
-// the size limit is not sent either, so it never fails an upload of maps
-// that fit.
-func (o *upsertOpts) bundle(mapPath string) ([]byte, error) {
-	p := bundleOf(mapPath)
+func (o *upsertOpts) pair(cmd *cobra.Command) error {
+	for _, m := range o.maps {
+		if err := o.sibling(bundleOf(m.path)); err != nil {
+			return err
+		}
+	}
+	wanted := map[string]bool{}
+	for _, m := range o.maps {
+		wanted[bundleOf(m.name)] = true
+	}
+	byName, byAbs := map[string]string{}, map[string]bool{}
+	for _, p := range o.bundles {
+		abs, err := filepath.Abs(p)
+		if err != nil {
+			return err
+		}
+		if byAbs[abs] {
+			continue
+		}
+		byAbs[abs] = true
+		name := filepath.Base(p)
+		if !wanted[name] {
+			o.skipped = append(o.skipped, p)
+			continue
+		}
+		if other, ok := byName[name]; ok {
+			return usage(cmd, fmt.Sprintf("-f: %s and %s are both named %s, and the upload names each bundle by its file name", printable(other), printable(p), printable(name)),
+				"Upload them in separate releases, or rename one")
+		}
+		byName[name] = p
+	}
+	for i, m := range o.maps {
+		name := bundleOf(m.name)
+		if name == "" {
+			continue
+		}
+		p, ok := byName[name]
+		if !ok {
+			if !slices.ContainsFunc(o.links, func(l string) bool { return filepath.Base(l) == name }) {
+				o.alone = append(o.alone, m.name)
+			}
+			continue
+		}
+		bundle, err := o.bundle(p)
+		if err != nil {
+			return err
+		}
+		o.maps[i].bundle = bundle
+	}
+	return nil
+}
+
+func (o *upsertOpts) sibling(p string) error {
 	if p == "" {
-		return nil, nil
+		return nil
 	}
 	info, err := os.Lstat(p)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return nil, nil
+		return nil
 	case err != nil:
-		return nil, err
+		return err
 	case info.Mode()&fs.ModeSymlink != 0:
 		if !slices.Contains(o.links, p) {
 			o.links = append(o.links, p)
 		}
-		return nil, nil
-	case !info.Mode().IsRegular() || info.Size() == 0:
-		return nil, nil
-	case info.Size() > maxUploadSize || o.total+info.Size() > maxUploadSize:
+	case info.Mode().IsRegular() && info.Size() > 0:
+		o.bundles = append(o.bundles, p)
+	}
+	return nil
+}
+
+// bundle reads a map's bundle. A bundle that would pass the size limit is not
+// sent, so it never fails an upload of maps that fit.
+func (o *upsertOpts) bundle(p string) ([]byte, error) {
+	info, err := os.Stat(p)
+	if err != nil {
+		return nil, err
+	}
+	if info.Size() > maxUploadSize || o.total+info.Size() > maxUploadSize {
 		o.big = append(o.big, p)
 		return nil, nil
 	}
@@ -308,17 +358,20 @@ func newUpsertCommand(loader *providers.ConfigLoader) *cobra.Command {
 		Use:   "upsert",
 		Short: "Upload the source maps of one release.",
 		Long: `Upload the source maps of one release to an Error Tracking project,
-replacing maps with the same name in that release. -f takes .map files and
-directories (links and other files in them are skipped with a warning); every
-map is checked before anything is sent.
+replacing maps with the same name in that release. -f takes .map files,
+bundles and directories (links and other files in them are skipped with a
+warning); every map is checked before anything is sent.
 
-The bundle next to each map goes up with it: main.js with main.js.map, and
-the same for .mjs, .cjs and the React Native .jsbundle and .bundle. With
-the bundle, frames show method names such as Checkout.pay instead of the
-minified t.pay. With only the map, the file, line and column are still mapped
-and frames keep the names the map alone gives. A bundle without a map next to
-it is not sent, and a bundle that would pass the 256 MiB limit is left out
-with a warning while its map still goes up.
+Each map's bundle goes up with it: main.js with main.js.map, and the same for
+.mjs, .cjs and the React Native .jsbundle and .bundle. gcx pairs them by file
+name across all -f files and directories, so the maps and the bundles can be
+in different directories, and also takes the bundle next to a map. With the
+bundle, frames show method names such as Checkout.pay instead of the minified
+t.pay. With only the map, the file, line and column are still mapped and
+frames keep the names the map alone gives; gcx warns for each map whose
+bundle it did not find. A bundle without a map is not sent, and a bundle that
+would pass the 256 MiB limit is left out with a warning while its map still
+goes up.
 
 The upload uses a Cloud token with the sourcemaps:write scope
 (cloud.<name>.token or GRAFANA_CLOUD_TOKEN), plus
@@ -331,6 +384,9 @@ apply-sourcemap. ` + noDryRun,
 
   # Upload several maps.
   gcx error-tracking sourcemaps upsert --project 314 --release v1.2.3 -f main.3f2a1c.js.map -f vendor.9b1e.js.map
+
+  # Upload maps and bundles that the build writes to different directories.
+  gcx error-tracking sourcemaps upsert --project 314 --release v1.2.3 -f build/maps/ -f build/js/
 
   # Upload from CI with the Cloud token in the environment.
   GRAFANA_CLOUD_TOKEN=<token> \
@@ -417,6 +473,9 @@ apply-sourcemap. ` + noDryRun,
 				}
 				cmdio.EmitWarn(cmd.ErrOrStderr(), fmt.Sprintf("skipped %d %s that would pass the 256 MiB limit; the maps went up without them: %s",
 					len(m.SkippedBundles), bundles, printable(joinShort(m.SkippedBundles))))
+			}
+			for _, name := range opts.alone {
+				cmdio.EmitWarn(cmd.ErrOrStderr(), fmt.Sprintf("%s: no %s found, so no method names", printable(name), printable(strings.TrimSuffix(name, ".map"))))
 			}
 			return nil
 		},
