@@ -50,6 +50,7 @@ type upsertOpts struct {
 	links   []string
 	big     []string
 	alone   []string
+	same    []string
 	total   int64
 }
 
@@ -156,7 +157,7 @@ func (o *upsertOpts) collect(cmd *cobra.Command) error {
 	if len(o.maps) == 0 {
 		return usage(cmd, "no source maps to upload: every -f input was skipped")
 	}
-	return o.pair(cmd)
+	return o.pair()
 }
 
 func (o *upsertOpts) walk(cmd *cobra.Command, root string) error {
@@ -238,7 +239,7 @@ func (o *upsertOpts) add(cmd *cobra.Command, p string, info fs.FileInfo) error {
 	return nil
 }
 
-func (o *upsertOpts) pair(cmd *cobra.Command) error {
+func (o *upsertOpts) pair() error {
 	for _, m := range o.maps {
 		if err := o.sibling(bundleOf(m.path)); err != nil {
 			return err
@@ -248,7 +249,7 @@ func (o *upsertOpts) pair(cmd *cobra.Command) error {
 	for _, m := range o.maps {
 		wanted[bundleOf(m.name)] = true
 	}
-	byName, byAbs := map[string]string{}, map[string]bool{}
+	byName, byAbs, same := map[string]string{}, map[string]bool{}, map[string]bool{}
 	for _, p := range o.bundles {
 		abs, err := filepath.Abs(p)
 		if err != nil {
@@ -264,14 +265,21 @@ func (o *upsertOpts) pair(cmd *cobra.Command) error {
 			continue
 		}
 		if other, ok := byName[name]; ok {
-			return usage(cmd, fmt.Sprintf("-f: %s and %s are both named %s, and the upload names each bundle by its file name", printable(other), printable(p), printable(name)),
-				"Upload them in separate releases, or rename one")
+			if !same[name] {
+				same[name] = true
+				o.same = append(o.same, other)
+			}
+			o.same = append(o.same, p)
+			continue
 		}
 		byName[name] = p
 	}
 	for i, m := range o.maps {
 		name := bundleOf(m.name)
 		if name == "" {
+			continue
+		}
+		if same[name] {
 			continue
 		}
 		p, ok := byName[name]
@@ -380,9 +388,10 @@ in different directories, and also takes the bundle next to a map. With the
 bundle, frames show method names such as Checkout.pay instead of the minified
 t.pay. With only the map, the file, line and column are still mapped and
 frames keep the names the map alone gives; gcx warns for each map whose
-bundle it did not find. A bundle without a map is not sent, and a bundle that
-would pass the 256 MiB limit is left out with a warning while its map still
-goes up. sourcemaps status shows whether the names are ready.
+bundle it did not find. A bundle without a map is not sent. A bundle that
+would pass the 256 MiB limit, or that shares its file name with another
+bundle, is left out with a warning while its map still goes up. sourcemaps
+status shows whether the names are ready.
 
 The upload uses a Cloud token with the sourcemaps:write scope
 (cloud.<name>.token or GRAFANA_CLOUD_TOKEN), plus
@@ -453,6 +462,10 @@ apply-sourcemap. ` + noDryRun,
 				}
 				cmdio.EmitWarn(cmd.ErrOrStderr(), fmt.Sprintf("skipped %d %s that would pass the 256 MiB limit; the maps went up without them: %s",
 					len(m.SkippedBundles), bundles, printable(joinShort(m.SkippedBundles))))
+			}
+			if len(opts.same) > 0 {
+				cmdio.EmitWarn(cmd.ErrOrStderr(), fmt.Sprintf("skipped %d bundles that share a file name, so their maps went up without them: %s",
+					len(opts.same), printable(joinShort(opts.same))))
 			}
 			for _, name := range opts.alone {
 				cmdio.EmitWarn(cmd.ErrOrStderr(), fmt.Sprintf("%s: no %s found, so no method names", printable(name), printable(strings.TrimSuffix(name, ".map"))))

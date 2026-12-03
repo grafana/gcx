@@ -652,12 +652,16 @@ func TestUpsertBundles(t *testing.T) {
 				e.asJSON(t, "main.js.map")
 				assert.JSONEq(t, e.mutation(`[`+entry("main.js.map", okMap)+`]`, `,"skipped":["lone.js"]`), out)
 			}},
-		usageCase("two bundles with the name a map needs", []string{"maps", "a", "b"},
-			map[string]string{"maps/app.js.map": appMap, "a/app.js": appJS, "b/app.js": appJS},
-			"-f: "+filepath.FromSlash("a/app.js")+" and "+filepath.FromSlash("b/app.js")+" are both named app.js, and the upload names each bundle by its file name"),
-		usageCase("a bundle next to its map and another of the same name", []string{"maps/app.js.map", "js"},
-			map[string]string{"maps/app.js.map": appMap, "maps/app.js": appJS, "js/app.js": appJS},
-			"-f: "+filepath.FromSlash("js/app.js")+" and maps/app.js are both named app.js"),
+		{name: "two bundles with the name a map needs are both skipped, and the map goes up without them", format: "text", files: []string{"maps", "a", "b"}, calls: sent(),
+			write: map[string]string{"maps/app.js.map": appMap, "a/app.js": appJS, "b/app.js": appJS},
+			check: func(t *testing.T, out string, _ error) {
+				t.Helper()
+				e.asJSON(t, "app.js.map")
+				assert.JSONEq(t, appMap, string(e.body))
+				assert.Contains(t, out, "✔ Uploaded 1 source map")
+				assert.Equal(t, "warn: skipped 2 bundles that share a file name, so their maps went up without them: "+
+					filepath.FromSlash("a/app.js")+", "+filepath.FromSlash("b/app.js")+"\n", e.stderr.String())
+			}},
 		{name: "two bundles of the same name that no map needs are skipped", files: []string{"main.js.map", "a", "b"}, calls: sent(),
 			write: map[string]string{"a/lone.js": "x", "b/lone.js": "x"},
 			check: func(t *testing.T, out string, _ error) {
