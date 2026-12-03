@@ -377,6 +377,7 @@ func newCreateCommand(loader *providers.ConfigLoader) *cobra.Command {
 stack, build the starter, and write its whole project (page.json,
 pages.bindings.json, src/, and the Pages SDK with its docs under
 packages/pages-sdk/) into a local directory. Edit the files, then push.
+When the draft can't start, gcx archives its new conversation.
 
 The draft is private to you until you publish it. No Assistant turn runs.`,
 		Args: cobra.NoArgs,
