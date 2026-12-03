@@ -58,6 +58,7 @@ type loginOpts struct {
 	OAuthCallbackPort   int
 	OAuthManual         bool
 	OrgID               int
+	Headers             []string
 
 	// signup marks the `gcx signup` command, which shares this pipeline. It
 	// is set by SignupCommand, never by a flag.
@@ -115,6 +116,7 @@ func (opts *loginOpts) setup(flags *pflag.FlagSet) {
 	flags.IntVar(&opts.OAuthCallbackPort, "oauth-callback-port", 0, oauthCallbackPortUsage)
 	flags.BoolVar(&opts.OAuthManual, "oauth-manual", false, oauthManualUsage+". Implies --oauth")
 	flags.IntVar(&opts.OrgID, "org-id", 0, "Grafana organization ID (defaults to 1 for on-prem)")
+	flags.StringArrayVar(&opts.Headers, "header", nil, "Additional HTTP header to send to the Grafana server on every request (repeatable, Name=Value). Useful when Grafana sits behind a gateway. Not sent to the browser OAuth page; if your gateway protects the login page, use --token instead")
 }
 
 // Usage text for the browser OAuth flags that `gcx login` and `gcx signup`
@@ -238,7 +240,8 @@ Auth sources (for non-interactive use):
   gcx login prod --server https://prod.grafana.net --oauth
   gcx login local --server https://grafana.example.com --basic-auth --user admin
   gcx login --yes prod --token glsa_xxx
-  gcx login --yes --server https://localhost:3000 --token glsa_xxx`,
+  gcx login --yes --server https://localhost:3000 --token glsa_xxx
+  gcx login --yes --server https://grafana.example.com --token glsa_xxx --header 'X-Auth-Token=abc123'`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			opts.UserSet = cmd.Flags().Changed("user")
 			opts.Token = strings.TrimSpace(opts.Token)
@@ -271,7 +274,7 @@ func runLogin(cmd *cobra.Command, flags *loginOpts, args []string) error {
 	}
 	if targetIsDeterministic && preflightTarget.Type == "local" &&
 		(flags.OAuth || flags.BasicAuth || credentialProvided(flags.Token, "GRAFANA_TOKEN") ||
-			credentialProvided(flags.CloudToken, "GRAFANA_CLOUD_TOKEN")) {
+			credentialProvided(flags.CloudToken, "GRAFANA_CLOUD_TOKEN") || freshLoginHeaders(flags)) {
 		return autoLocalFreshCredentialError(preflightTarget)
 	}
 	if flags.signup {
@@ -327,7 +330,7 @@ func runLogin(cmd *cobra.Command, flags *loginOpts, args []string) error {
 		target := mutationTarget
 		autoLocalTarget = &target
 		if flags.OAuth || flags.BasicAuth || credentialProvided(flags.Token, "GRAFANA_TOKEN") ||
-			credentialProvided(flags.CloudToken, "GRAFANA_CLOUD_TOKEN") {
+			credentialProvided(flags.CloudToken, "GRAFANA_CLOUD_TOKEN") || freshLoginHeaders(flags) {
 			return autoLocalFreshCredentialError(target)
 		}
 	}
@@ -476,6 +479,30 @@ func runLogin(cmd *cobra.Command, flags *loginOpts, args []string) error {
 		)
 	runtimeDestinationFromEnvironment := runtimeTLSFromEnvironment || runtimeProxyFromEnvironment
 
+	// Keep the environment overlay separate from headers that can be saved.
+	loginHeaders, err := ParseHeaderFlags(flags.Headers)
+	if err != nil {
+		return err
+	}
+	var envHeaders map[string]string
+	var headersFromStored bool
+	if len(loginHeaders) == 0 {
+		envHeaders, err = config.GrafanaHeadersFromEnv()
+		if err != nil {
+			return err
+		}
+		if storedHeaders := storedGrafanaHeaders(persistedSourceCtx); len(storedHeaders) > 0 {
+			if config.GrafanaHeaderDestinationsMatch(persistedSourceCtx.Grafana, &config.GrafanaConfig{
+				Server: flags.Server, ProxyEndpoint: runtimeProxyEndpoint,
+			}) {
+				loginHeaders = storedHeaders
+				headersFromStored = true
+			} else {
+				logging.FromContext(cmd.Context()).Warn("not reusing stored headers for a different Grafana destination")
+			}
+		}
+	}
+
 	cloudAPIURL, cloudOAuthURL, err := cloudLoginEndpoints(flags, persistedSourceCtx, cmd.Flags().Changed("cloud-api-url"))
 	if err != nil {
 		return err
@@ -516,6 +543,9 @@ func runLogin(cmd *cobra.Command, flags *loginOpts, args []string) error {
 			PreserveStoredProxyEndpoint: grafanaProxyEnvironmentOverridePresent(),
 			RuntimeProxyEndpoint:        runtimeProxyEndpoint,
 			StoredProxyEndpoint:         storedProxyEndpoint,
+			Headers:                     loginHeaders,
+			HeadersFromStored:           headersFromStored,
+			EnvHeaders:                  envHeaders,
 		},
 		Hooks: login.Hooks{
 			ConfigSource:               mutationSource,
@@ -1008,6 +1038,7 @@ func loadLoginSourceContext(ctx context.Context, flags *loginOpts, contextName s
 	// target, not whichever context happened to be current in the file.
 	selected := flags.Config
 	selected.Context = resolvedName
+	selected.LoginEnvironment = true
 	cfg, err = selected.LoadConfigTolerant(ctx)
 	if err != nil {
 		return config.Config{}, nil, resolvedName, err
@@ -1099,6 +1130,54 @@ func storedGrafanaProxyEndpoint(sourceCtx *config.Context) string {
 		return ""
 	}
 	return sourceCtx.Grafana.ProxyEndpoint
+}
+
+// ParseHeaderFlags parses the repeatable --header Name=Value flags into a map
+// and validates them with the same rules config headers follow, so login never
+// sends a malformed, injection-capable, or authentication-shadowing header on
+// the wire.
+func ParseHeaderFlags(raw []string) (map[string]string, error) {
+	if len(raw) == 0 {
+		return nil, nil //nolint:nilnil // no --header flags means no custom headers, not an error.
+	}
+	headers := make(map[string]string, len(raw))
+	for _, spec := range raw {
+		name, value, ok := strings.Cut(spec, "=")
+		if !ok {
+			return nil, invalidHeaderFlagError("header must be in Name=Value format")
+		}
+		headers[name] = value
+	}
+	if err := config.ValidateHeaders(headers, ""); err != nil {
+		return nil, invalidHeaderFlagError(err.Error())
+	}
+	return headers, nil
+}
+
+func invalidHeaderFlagError(message string) error {
+	return gcxerrors.DetailedError{
+		Summary: "invalid --header flag",
+		Details: message,
+		Suggestions: []string{
+			"Headers use the Name=Value format, e.g. --header 'X-Auth-Token=abc123'",
+			"Repeat the flag to send more than one header",
+			"The Authorization header is reserved for Grafana authentication",
+		},
+	}
+}
+
+// storedGrafanaHeaders returns the headers saved on the persisted login-target
+// context, or nil when none are set.
+func storedGrafanaHeaders(sourceCtx *config.Context) map[string]string {
+	if sourceCtx == nil || sourceCtx.Grafana == nil {
+		return nil
+	}
+	return sourceCtx.Grafana.Headers
+}
+
+func freshLoginHeaders(flags *loginOpts) bool {
+	return len(flags.Headers) > 0 || !config.IsBlankCredentialEnvironmentOverride(
+		config.GrafanaHeadersEnvVar, os.Getenv(config.GrafanaHeadersEnvVar))
 }
 
 func preflightServerOverride(opts *login.Options, sourceCtx *config.Context, interactive bool) error {

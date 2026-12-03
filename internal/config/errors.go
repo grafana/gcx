@@ -22,6 +22,9 @@ type ValidationError struct {
 	Path            string
 	AnnotatedSource string
 	Suggestions     []string
+
+	// Some validation errors locate fields whose source text holds credentials.
+	omitSourceExcerpt bool
 }
 
 func (e ValidationError) Error() string {

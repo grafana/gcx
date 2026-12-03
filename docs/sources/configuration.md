@@ -77,6 +77,20 @@ Depending on your authentication method, also set one of the following:
 - If you use a [Grafana service account](https://grafana.com/docs/grafana/latest/administration/service-accounts/) (recommended), set a [token](../cli-reference#environment-variables).
 - If you use basic authentication, set a [username](../cli-reference#grafana_user) and a [password](../cli-reference#grafana_password).
 
+If your Grafana gateway requires additional credentials, set `GRAFANA_HEADERS`
+to comma-separated `Name=Value` pairs, for example
+`GRAFANA_HEADERS='X-Auth-Token=example,X-Tenant=team-a'`. A blank variable
+leaves the saved headers in effect. Values may contain equals signs. Commas
+separate pairs, and duplicate header names are rejected regardless of case.
+
+Environment values override matching names in `grafana.headers` for the
+selected destination. During login, explicit `--header` flags take precedence.
+These headers are scoped to the configured Grafana origin, or the configured
+proxy origin for proxied OAuth requests. Redirects to a different scheme, host,
+or port omit these headers.
+The environment values stay in memory, including during `config view --raw`
+and login write-back. HTTP payload logging is disabled while the variable is nonblank.
+
 After you configure authentication, you can start using `gcx`.
 
 If you want to persist this configuration, [create a context](#define-contexts-to-use-different-instances).
@@ -265,6 +279,15 @@ stacks:
       # the plugin is not uninstalled, so the flag is sticky and never cleared
       # automatically. Set automatically by `gcx login`.
       pathfinder-installed: bool
+      # Headers are additional HTTP headers sent with every request to this
+      # Grafana server. Values are redacted in `config view` unless --raw.
+      # Useful when Grafana sits behind a gateway that requires a custom header.
+      # Set them at login time with a repeatable --header Name=Value flag
+      # (`gcx login --header 'X-Auth-Token=abc123'`); on re-login of the same
+      # server the saved headers are reused, and they are never carried to a
+      # different server, since they are a credential for one gateway.
+      headers:
+        X-Auth-Token: string
     # Providers holds per-provider configuration, indexed by provider name.
     # Each provider has a map of string key-value pairs.
     # Secret fields are selectively redacted by providers.RedactSecrets using

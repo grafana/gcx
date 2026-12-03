@@ -1223,9 +1223,13 @@ current-context: default
 // for the next. Simulates two sequential gcx invocations sharing a config file.
 func TestWireTokenPersistence_RoundTripAcrossInvocations(t *testing.T) {
 	withFakeStore(t)
+	const envHeader = "fake-runtime-gateway"
+	const savedHeader = "fake-saved-gateway"
+	t.Setenv(config.GrafanaHeadersEnvVar, "x-gateway="+envHeader)
 	var refreshCalls atomic.Int32
-	var presentedRefresh atomic.Value // string
+	var presentedRefresh, presentedHeader atomic.Value // string
 	presentedRefresh.Store("")
+	presentedHeader.Store("")
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/cli/v1/auth/refresh" {
@@ -1233,6 +1237,7 @@ func TestWireTokenPersistence_RoundTripAcrossInvocations(t *testing.T) {
 			return
 		}
 		refreshCalls.Add(1)
+		presentedHeader.Store(r.Header.Get("X-Gateway"))
 		var body struct {
 			RefreshToken string `json:"refresh_token"`
 		}
@@ -1268,6 +1273,8 @@ stacks:
       oauth-token-expires-at: "2020-01-01T00:00:00Z"
       oauth-refresh-expires-at: "2099-01-01T00:00:00Z"
       stack-id: 1
+      headers:
+        X-Gateway: fake-saved-gateway
 contexts:
   default:
     stack: default
@@ -1275,9 +1282,12 @@ current-context: default
 `)
 
 	runInvocation := func() {
-		cfg, err := config.Load(t.Context(), config.ExplicitConfigFile(file))
+		cfg, err := config.Load(t.Context(), config.ExplicitConfigFile(file), func(cfg *config.Config) error {
+			return config.ParseEnvIntoContext(cfg.Contexts["default"])
+		})
 		require.NoError(t, err)
-		rc, _ := config.NewNamespacedRESTConfig(t.Context(), *cfg.Contexts["default"])
+		rc, err := config.NewNamespacedRESTConfig(t.Context(), *cfg.Contexts["default"])
+		require.NoError(t, err)
 		rc.WireTokenPersistence(
 			t.Context(),
 			config.ExplicitConfigFile(file),
@@ -1295,7 +1305,14 @@ current-context: default
 
 	runInvocation() // refresh with gar_old
 	assert.Equal(t, "gar_old", presentedRefresh.Load())
+	assert.Equal(t, envHeader, presentedHeader.Load())
+	raw, err := os.ReadFile(file)
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), envHeader)
+	assert.Contains(t, string(raw), savedHeader)
 
+	t.Setenv(config.GrafanaHeadersEnvVar, "")
 	runInvocation() // second invocation must present the rotated gar_rotated
 	assert.Equal(t, "gar_rotated", presentedRefresh.Load(), "second invocation must load the rotated refresh token from disk")
+	assert.Equal(t, savedHeader, presentedHeader.Load())
 }

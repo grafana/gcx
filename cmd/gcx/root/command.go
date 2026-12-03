@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path"
+	"slices"
 	"strings"
 	"sync/atomic"
 
@@ -204,8 +205,12 @@ func newCommand(version string, pp []providers.Provider) *cobra.Command {
 			// allows us to increase the logger's verbosity.
 			logLevel.Set(logLevel.Level() - slog.Level(min(verbosity, 3)*4))
 
+			// A gateway can echo a credential in a response or redirect. Keep
+			// ordinary diagnostics available but redact any such log attributes.
+			envHeaders, _ := internalconfig.GrafanaHeadersFromEnv()
 			logHandler := logs.NewHandler(os.Stderr, &logs.Options{
-				Level: logLevel,
+				Level:       logLevel,
+				ReplaceAttr: redactEnvironmentHeaderValues(envHeaders),
 			})
 			logger := logging.NewSLogLogger(logHandler)
 
@@ -228,7 +233,9 @@ func newCommand(version string, pp []providers.Provider) *cobra.Command {
 				ctx = internalconfig.ContextWithName(ctx, contextName)
 			}
 
-			if insecureLogHTTPPayload {
+			if insecureLogHTTPPayload && !internalconfig.IsBlankCredentialEnvironmentOverride(internalconfig.GrafanaHeadersEnvVar, os.Getenv(internalconfig.GrafanaHeadersEnvVar)) {
+				fmt.Fprintln(cmd.ErrOrStderr(), "WARNING: HTTP payload logging is disabled while GRAFANA_HEADERS is set.")
+			} else if insecureLogHTTPPayload {
 				fmt.Fprintln(cmd.ErrOrStderr(), "WARNING: --insecure-log-http-payload is set. Authorization tokens, cookies, OAuth refresh tokens, and request bodies will be written to debug logs when using -vvv. Do not share or ship these logs.")
 				ctx = httputils.WithPayloadLogging(ctx, true)
 			}
@@ -327,4 +334,33 @@ func newCommand(version string, pp []providers.Provider) *cobra.Command {
 	// full command tree. Must run after all commands are registered.
 	agent.ApplyAnnotations(rootCmd)
 	return rootCmd
+}
+
+// redactEnvironmentHeaderValues masks runtime header values in structured logs,
+// including request errors and server-controlled text.
+func redactEnvironmentHeaderValues(headers map[string]string) func([]string, slog.Attr) slog.Attr {
+	values := make([]string, 0, len(headers))
+	for _, value := range headers {
+		if value != "" {
+			values = append(values, value)
+		}
+	}
+	if len(values) == 0 {
+		return nil
+	}
+	slices.SortFunc(values, func(left, right string) int { return len(right) - len(left) })
+	pairs := make([]string, 0, 2*len(values))
+	for _, value := range values {
+		pairs = append(pairs, value, "[REDACTED]")
+	}
+	replacer := strings.NewReplacer(pairs...)
+	return func(_ []string, attr slog.Attr) slog.Attr {
+		if attr.Value.Kind() == slog.KindString || attr.Value.Kind() == slog.KindAny {
+			rendered := attr.Value.String()
+			if redacted := replacer.Replace(rendered); redacted != rendered {
+				attr.Value = slog.StringValue(redacted)
+			}
+		}
+		return attr
+	}
 }

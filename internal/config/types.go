@@ -10,6 +10,7 @@ import (
 	"maps"
 	"net/url"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -808,6 +809,15 @@ type GrafanaConfig struct {
 	// TLS contains TLS-related configuration settings.
 	TLS *TLS `json:"tls,omitempty" yaml:"tls,omitempty"`
 
+	// Headers are additional HTTP headers sent with every request to this
+	// Grafana server. Values are redacted in `config view` unless --raw.
+	// Useful when Grafana sits behind a gateway that requires a custom header.
+	Headers map[string]string `datapolicy:"secret" json:"headers,omitempty" yaml:"headers,omitempty"`
+
+	// Comma-separated Name=Value gateway headers. Names are case-insensitive.
+	// Values override matching saved Grafana headers for this invocation only.
+	runtimeHeaders map[string]string `env:"GRAFANA_HEADERS"`
+
 	// PathfinderInstalled caches that the Pathfinder plugin was detected as
 	// installed and enabled on this server during `gcx login`. Once true, later
 	// logins skip the detection probe and the one-time guide hint. In practice
@@ -876,6 +886,10 @@ func (grafana GrafanaConfig) validateWithAuthSelection(ctx context.Context, cont
 		}
 	}
 
+	if err := ValidateHeaders(grafana.RequestHeaders(), contextName); err != nil {
+		return err
+	}
+
 	if err := grafana.validateSelectedAuth(selection, contextName); err != nil {
 		return err
 	}
@@ -890,7 +904,12 @@ func (grafana GrafanaConfig) validateWithAuthSelection(ctx context.Context, cont
 }
 
 func (grafana GrafanaConfig) IsEmpty() bool {
-	return grafana == GrafanaConfig{}
+	if len(grafana.Headers) != 0 {
+		return false
+	}
+	grafana.Headers = nil
+	grafana.runtimeHeaders = nil
+	return reflect.DeepEqual(grafana, GrafanaConfig{})
 }
 
 // InferredAuthMethod returns the effective authentication method for this config.

@@ -425,6 +425,12 @@ func NewNamespacedRESTConfig(ctx context.Context, cfg Context) (NamespacedRESTCo
 	selectedGrafana := *cfg.Grafana
 	selectedGrafana.TLS = cfg.Grafana.tlsForSelectedAuth(authSelection)
 
+	// Fail closed on malformed headers at every client build, not only where
+	// strict config validation runs.
+	if err := ValidateHeaders(selectedGrafana.RequestHeaders(), cfg.Name); err != nil {
+		return NamespacedRESTConfig{}, err
+	}
+
 	rcfg := rest.Config{
 		UserAgent:       version.UserAgent(),
 		Host:            strings.TrimSuffix(cfg.Grafana.Server, "/"),
@@ -486,10 +492,6 @@ func NewNamespacedRESTConfig(ctx context.Context, cfg Context) (NamespacedRESTCo
 			bindingStack = &StackConfig{Grafana: cfg.Grafana}
 		}
 		oauthCredentialBinding = stackOwner(cfg.stackName(), bindingStack).binding(credentials.FieldOAuthRefreshToken)
-		rcfg.WrapTransport = func(rt http.RoundTripper) http.RoundTripper {
-			oauthTransport.Base = rt
-			return oauthTransport
-		}
 	case grafanaAuthToken:
 		rcfg.BearerToken = cfg.Grafana.APIToken
 	case grafanaAuthBasic:
@@ -500,18 +502,27 @@ func NewNamespacedRESTConfig(ctx context.Context, cfg Context) (NamespacedRESTCo
 	// Wrap transport with debug logging so `-vvv` shows every HTTP request.
 	// When --insecure-log-http-payload is set, also add full request/response body dumps.
 	// Outermost layer: retry for rate limiting (429) and transient errors.
-	prevWrap := rcfg.WrapTransport
+	var destination string
+	if rcfg.Host != "" {
+		// Match the effective URL even for legacy host:port configurations.
+		if baseURL, _, err := rest.DefaultServerUrlFor(&rcfg); err == nil {
+			destination = baseURL.String()
+		}
+	}
 	payloadLogging := httputils.PayloadLogging(ctx)
 	rcfg.WrapTransport = func(rt http.RoundTripper) http.RoundTripper {
 		rt = httputils.WireTransport(rt)
 		// Innermost layer: dump the bytes that reach the wire, after every
-		// outer layer added its headers. The OAuth bearer token comes from
-		// prevWrap below, so a dump placed further out would not show it.
+		// outer layer added its headers and scoped the configured credentials.
 		if payloadLogging {
 			rt = &httputils.RequestResponseLoggingRoundTripper{DecoratedTransport: rt}
 		}
-		if prevWrap != nil {
-			rt = prevWrap(rt)
+		// Use only the selected Grafana route. In OAuth mode the refresh
+		// request shares the proxy origin and traverses this same base chain.
+		rt = httputils.WithHeaders(rt, selectedGrafana.RequestHeaders(), destination)
+		if oauthTransport != nil {
+			oauthTransport.Base = rt
+			rt = oauthTransport
 		}
 		rt = &httputils.LoggingRoundTripper{Base: rt}
 		rt = &retry.Transport{Base: rt}

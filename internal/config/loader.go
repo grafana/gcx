@@ -1669,12 +1669,15 @@ func annotateErrorWithSource(filename string, contents []byte, err error) error 
 
 	validationError := ValidationError{}
 	if errors.As(err, &validationError) {
+		validationError.File = filename
+		if validationError.omitSourceExcerpt {
+			return validationError
+		}
 		path, err := yaml.PathString(validationError.Path)
 		if err != nil {
 			return err
 		}
 
-		validationError.File = filename
 		annotatedSource, err := path.AnnotateSource(contents, true)
 		if err != nil {
 			// Environment-only values have no YAML node to annotate.

@@ -34,6 +34,8 @@ type Options struct {
 	ConfigFile string
 	Context    string
 
+	LoginEnvironment bool // Login resolves gateway headers after selecting its destination.
+
 	mutationResolved bool
 	mutationTarget   config.ConfigSource
 	mutationErr      error
@@ -91,7 +93,11 @@ func (opts *Options) LoadConfigTolerant(ctx context.Context, extraOverrides ...c
 
 			curCtx := cfg.Contexts[cfg.CurrentContext]
 
-			if err := config.ParseEnvIntoContext(curCtx); err != nil {
+			parseEnv := config.ParseEnvIntoContext
+			if opts.LoginEnvironment {
+				parseEnv = config.ParseLoginEnvIntoContext
+			}
+			if err := parseEnv(curCtx); err != nil {
 				return err
 			}
 

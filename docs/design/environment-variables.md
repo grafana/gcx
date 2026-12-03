@@ -30,6 +30,7 @@ stack because its TLS and proxy settings affect the transport.
 |----------|-------|--------|
 | `GRAFANA_SERVER` | context | Grafana server URL |
 | `GRAFANA_TOKEN` | context | API token (this takes precedence over user/pass) |
+| `GRAFANA_HEADERS` | context | Comma-separated gateway headers. Overrides matching saved names for this invocation. |
 | `GRAFANA_USER` | context | Basic auth username |
 | `GRAFANA_PASSWORD` | context | Basic auth password |
 | `GRAFANA_ORG_ID` | context | On-prem org ID (namespace) |
