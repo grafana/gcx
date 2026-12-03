@@ -54,6 +54,17 @@ type fakeAssistant struct {
 	acceptFailures int
 	skipWrites     int
 	writeError     string
+	// neverStarts makes a sandbox that keeps reporting it is not started,
+	// and editError fails copying the published page into a draft.
+	neverStarts bool
+	editError   bool
+	// sourceError fails reading a release's source.
+	sourceError bool
+	// archiveStatus, when set, answers an archive with this status and no
+	// body.
+	archiveStatus int
+	// archived lists the conversations archived.
+	archived []string
 }
 
 const (
@@ -133,6 +144,8 @@ func (f *fakeAssistant) serve(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodPost && path == "/chats":
 		assert.Equal(f.t, "grafana-assistant-app/pages", body["origin"])
 		f.respond(w, map[string]any{"id": chatID})
+	case r.Method == http.MethodPost && path == "/chats/"+chatID:
+		f.archive(w, body)
 	case r.Method == http.MethodPost && path == "/chats/"+chatID+"/sandbox/commands":
 		f.workspace(w, body)
 	case r.Method == http.MethodPost && path == draft+"/accept":
@@ -146,11 +159,7 @@ func (f *fakeAssistant) serve(w http.ResponseWriter, r *http.Request) {
 		f.accepted = append(f.accepted, f.release)
 		f.respond(w, map[string]any{"page": f.page("", "")})
 	case r.Method == http.MethodGet && path == draft+"/releases/"+f.release+"/source":
-		files := map[string][]byte{}
-		for name, data := range f.files {
-			files[strings.TrimPrefix(name, "/workspace/pages/"+project+"/")] = data
-		}
-		f.respond(w, map[string]any{"source": map[string]any{"version": 1, "files": files}, "omittedFiles": f.omitted})
+		f.source(w)
 	case r.Method == http.MethodGet && path == "/chats/"+chatID+"/pages":
 		f.respond(w, map[string]any{"pages": []any{f.page(f.candidate, "")}})
 	case r.Method == http.MethodPost && path == draft+"/screenshot":
@@ -158,16 +167,7 @@ func (f *fakeAssistant) serve(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodGet && path == "/page-catalog/pub-1":
 		f.respond(w, map[string]any{"page": f.catalog})
 	case r.Method == http.MethodGet && path == "/page-catalog/pub-1/source":
-		if f.noDownload {
-			http.NotFound(w, r)
-			return
-		}
-		if f.downloadStatus != 0 {
-			w.WriteHeader(f.downloadStatus)
-			_, _ = w.Write([]byte(`{"name":"FORBIDDEN","message":"Denied"}`))
-			return
-		}
-		f.respond(w, map[string]any{"page": f.catalog, "source": map[string]any{"version": 1, "files": publishedProject()}, "omittedFiles": []string{"AGENTS.md"}})
+		f.download(w, r)
 	case r.Method == http.MethodGet && path == "/page-catalog/pub-1/content":
 		assert.Equal(f.t, "true", r.URL.Query().Get("source"))
 		f.respond(w, map[string]any{"page": f.catalog, "queries": []any{}, "files": map[string]string{
@@ -176,17 +176,7 @@ func (f *fakeAssistant) serve(w http.ResponseWriter, r *http.Request) {
 			"src/App.tsx":         "export const App = () => null;\n",
 		}, "omittedFiles": []string{"assets/logo.png"}})
 	case r.Method == http.MethodPost && path == "/page-catalog/pub-1/edit":
-		// The copy restores with a manifest naming the copy, as the real
-		// restore writes it.
-		root := "/workspace/pages/" + project + "/"
-		f.files = map[string][]byte{
-			root + "page.json":           []byte(`{"apiVersion":"grafana.ai/v0alpha1","kind":"Page","metadata":{"name":"Checkout health","uid":"` + pageID + `"}}`),
-			root + "pages.bindings.json": []byte("{}\n"),
-			root + "src/App.tsx":         []byte("export const App = () => null;\n"),
-		}
-		f.release = "44444444-4444-4444-4444-444444444444"
-		f.omitted = []string{"AGENTS.md", "packages/pages-sdk/README.md"}
-		f.respond(w, map[string]any{"page": f.page("", "")})
+		f.edit(w)
 	case r.Method == http.MethodPost && path == "/page-catalog":
 		f.publish = body
 		published := f.catalog
@@ -201,11 +191,70 @@ func (f *fakeAssistant) serve(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// source sends the files of the draft's current release.
+func (f *fakeAssistant) source(w http.ResponseWriter) {
+	if f.sourceError {
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`{"name":"INTERNAL","message":"the source is unavailable"}`))
+		return
+	}
+	files := map[string][]byte{}
+	for name, data := range f.files {
+		files[strings.TrimPrefix(name, "/workspace/pages/"+project+"/")] = data
+	}
+	f.respond(w, map[string]any{"source": map[string]any{"version": 1, "files": files}, "omittedFiles": f.omitted})
+}
+
+// download sends the published page's whole project.
+func (f *fakeAssistant) download(w http.ResponseWriter, r *http.Request) {
+	if f.noDownload {
+		http.NotFound(w, r)
+		return
+	}
+	if f.downloadStatus != 0 {
+		w.WriteHeader(f.downloadStatus)
+		_, _ = w.Write([]byte(`{"name":"FORBIDDEN","message":"Denied"}`))
+		return
+	}
+	f.respond(w, map[string]any{"page": f.catalog, "source": map[string]any{"version": 1, "files": publishedProject()}, "omittedFiles": []string{"AGENTS.md"}})
+}
+
+// archive archives the conversation, the only change gcx makes to one.
+func (f *fakeAssistant) archive(w http.ResponseWriter, body map[string]any) {
+	assert.Equal(f.t, map[string]any{"archived": true}, body)
+	f.archived = append(f.archived, chatID)
+	if f.archiveStatus != 0 {
+		w.WriteHeader(f.archiveStatus)
+		return
+	}
+	f.respond(w, map[string]any{"id": chatID, "archived": true})
+}
+
+// edit copies the published page into the conversation's draft.
+func (f *fakeAssistant) edit(w http.ResponseWriter) {
+	if f.editError {
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`{"name":"INTERNAL","message":"the copy failed"}`))
+		return
+	}
+	// The copy restores with a manifest naming the copy, as the real
+	// restore writes it.
+	root := "/workspace/pages/" + project + "/"
+	f.files = map[string][]byte{
+		root + "page.json":           []byte(`{"apiVersion":"grafana.ai/v0alpha1","kind":"Page","metadata":{"name":"Checkout health","uid":"` + pageID + `"}}`),
+		root + "pages.bindings.json": []byte("{}\n"),
+		root + "src/App.tsx":         []byte("export const App = () => null;\n"),
+	}
+	f.release = "44444444-4444-4444-4444-444444444444"
+	f.omitted = []string{"AGENTS.md", "packages/pages-sdk/README.md"}
+	f.respond(w, map[string]any{"page": f.page("", "")})
+}
+
 func (f *fakeAssistant) workspace(w http.ResponseWriter, body map[string]any) {
 	assert.EqualValues(f.t, 120, body["timeout"])
 	switch {
 	case body["start"] == true:
-		f.started = true
+		f.started = !f.neverStarts
 		f.respond(w, map[string]any{"output": "started", "pages": []any{}, "projects": []any{}})
 	case !f.started:
 		f.respond(w, map[string]any{"output": "Sandbox is not started. Call start_sandbox first, then retry this operation.", "pages": []any{}, "projects": []any{}})
@@ -279,6 +328,57 @@ func TestCreateMirrorsTheStarterAndLinksTheDraft(t *testing.T) {
 	assert.Equal(t, f.release, link.ReleaseID)
 	assert.Nil(t, link.Publication)
 	assert.Empty(t, draft.PublishedURL, "a new draft has no published page yet")
+}
+
+func TestCreateArchivesTheConversationOfADraftThatFailedToStart(t *testing.T) {
+	f, client := newFake(t)
+	f.neverStarts = true
+
+	_, err := client.Create(context.Background(), filepath.Join(t.TempDir(), "page"), "Checkout health", "")
+	require.ErrorContains(t, err, "the sandbox kept restarting")
+	assert.Equal(t, []string{chatID}, f.archived, "a failed create leaves no empty conversation in the user's chats")
+}
+
+func TestCreateArchivesTheConversationOfADraftItCouldNotDownload(t *testing.T) {
+	f, client := newFake(t)
+	f.sourceError = true
+
+	_, err := client.Create(context.Background(), filepath.Join(t.TempDir(), "page"), "Checkout health", "")
+	require.ErrorContains(t, err, "the source is unavailable")
+	assert.Equal(t, []string{chatID}, f.archived, "no directory links the draft, so its conversation is archived")
+}
+
+func TestArchiveChatAcceptsAnAnswerWithoutABody(t *testing.T) {
+	for _, status := range []int{http.StatusOK, http.StatusNoContent} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			f, client := newFake(t)
+			f.archiveStatus = status
+			require.NoError(t, client.ArchiveChat(context.Background(), chatID))
+			assert.Equal(t, []string{chatID}, f.archived)
+		})
+	}
+}
+
+func TestCreateKeepsTheConversationOfADraftItStarted(t *testing.T) {
+	f, client := newFake(t)
+
+	_, err := client.Create(context.Background(), filepath.Join(t.TempDir(), "page"), "Checkout health", "")
+	require.NoError(t, err)
+	assert.Empty(t, f.archived)
+}
+
+func TestFirstPushOfAPulledPageArchivesTheConversationOfAFailedCopy(t *testing.T) {
+	f, client := newFake(t)
+	dir := filepath.Join(t.TempDir(), "page")
+	_, err := client.Pull(context.Background(), dir, "pub-1")
+	require.NoError(t, err)
+	write(t, dir, "src/App.tsx", "export const App = () => 'faster';\n")
+	f.editError = true
+
+	_, err = client.Push(context.Background(), dir, mustLink(t, dir))
+	require.ErrorContains(t, err, "the copy failed")
+	assert.Equal(t, []string{chatID}, f.archived)
+	assert.False(t, mustLink(t, dir).HasDraft(), "the directory doesn't link the archived conversation")
 }
 
 func TestCreateRefusesANonEmptyDirectoryBeforeCallingTheStack(t *testing.T) {
@@ -556,6 +656,21 @@ func TestOnlyThePagesOwnStackRefreshesIt(t *testing.T) {
 	_, err = staging.client("https://staging.grafana.net").Refresh(context.Background(), dir, mustLink(t, dir), false)
 	require.ErrorContains(t, err, "this directory follows its page on https://example.grafana.net")
 	assert.Empty(t, staging.requests)
+}
+
+func TestPushToAnotherStackArchivesTheConversationOfACopyItCouldNotRead(t *testing.T) {
+	_, client := newFake(t)
+	dir := filepath.Join(t.TempDir(), "page")
+	_, err := client.Pull(context.Background(), dir, "pub-1")
+	require.NoError(t, err)
+	require.NoError(t, os.Remove(filepath.Join(dir, "assets/logo.png")))
+	staging, _ := newFake(t)
+	staging.sourceError = true
+
+	_, err = staging.client("https://staging.grafana.net").Push(context.Background(), dir, mustLink(t, dir))
+	require.ErrorContains(t, err, "the source is unavailable")
+	assert.Equal(t, []string{chatID}, staging.archived, "the link doesn't name the copy, so its conversation is archived")
+	assert.NotContains(t, mustLink(t, dir).Copies, "https://staging.grafana.net")
 }
 
 func TestAStackWithoutACopyHasNothingToPublish(t *testing.T) {

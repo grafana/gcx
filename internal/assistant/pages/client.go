@@ -345,6 +345,29 @@ func (c *Client) CreateChat(ctx context.Context, title string) (string, error) {
 	return out.ID, nil
 }
 
+// archiveTimeout bounds archiving a failed draft's conversation, which runs
+// after the caller's context may have ended.
+const archiveTimeout = 30 * time.Second
+
+// ArchiveChat archives a conversation, which hides it from the user's chats.
+// The API has no route that deletes a conversation.
+func (c *Client) ArchiveChat(ctx context.Context, chatID string) error {
+	return c.do(ctx, http.MethodPost, chatsPath+"/"+url.PathEscape(chatID), map[string]any{"archived": true}, nil, "archive conversation")
+}
+
+// archiveFailed archives the conversation a draft was started in after
+// starting the draft failed with err, so the user's chats don't keep an
+// empty one for every failed attempt. It runs when ctx was canceled, too. It
+// returns err, noting a conversation it could not archive.
+func (c *Client) archiveFailed(ctx context.Context, chatID string, err error) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), archiveTimeout)
+	defer cancel()
+	if archiveErr := c.ArchiveChat(ctx, chatID); archiveErr != nil {
+		return fmt.Errorf("%w (its empty conversation %s stays in your chats: %w)", err, chatID, archiveErr)
+	}
+	return err
+}
+
 // Edit copies a published page into an empty conversation, as Edit does in
 // Grafana. Publishing the copy updates the publication.
 func (c *Client) Edit(ctx context.Context, ref, chatID string) (*Page, error) {
@@ -510,7 +533,8 @@ func (c *Client) pageRequest(ctx context.Context, method, path string, req any, 
 }
 
 // do sends one request with the Pages client header and decodes the data of
-// the {"data": …} envelope into out.
+// the {"data": …} envelope into out. A nil out reads no response body, so an
+// empty or 204 answer succeeds too.
 func (c *Client) do(ctx context.Context, method, path string, req, out any, op string) error {
 	var body io.Reader
 	if req != nil {
@@ -525,8 +549,14 @@ func (c *Client) do(ctx context.Context, method, path string, req, out any, op s
 		return fmt.Errorf("%s: %w", op, err)
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNoContent && out == nil {
+		return nil
+	}
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
 		return classify(fmt.Errorf("%s: %w", op, assistanthttp.HandleErrorResponse(resp)))
+	}
+	if out == nil {
+		return nil
 	}
 	envelope := struct {
 		Data any `json:"data"`

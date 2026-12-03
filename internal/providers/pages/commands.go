@@ -377,6 +377,7 @@ func newCreateCommand(loader *providers.ConfigLoader) *cobra.Command {
 stack, build the starter, and write its whole project (page.json,
 pages.bindings.json, src/, and the Pages SDK with its docs under
 packages/pages-sdk/) into a local directory. Edit the files, then push.
+When the draft can't start, gcx archives its new conversation.
 
 The draft is private to you until you publish it. No Assistant turn runs.`,
 		Args: cobra.NoArgs,
@@ -550,7 +551,8 @@ func newPushCommand(loader *providers.ConfigLoader) *cobra.Command {
 		Short: "Build a Grafana Page from its local project.",
 		Long: `Write the files that changed in a page's project directory into its
 sandbox on the stack, which type-checks and builds the page. The first push
-from a pulled directory builds a draft from its page. A build that
+from a pulled directory builds a draft from its page; when the copy fails,
+gcx archives the draft's new conversation. A build that
 compiles becomes the draft's version, which Grafana shows and snapshot
 captures; a failed build returns the compiler's errors and keeps the
 previous version.

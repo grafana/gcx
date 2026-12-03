@@ -99,7 +99,8 @@ type PushResult struct {
 
 // Create starts a draft page from the Pages template in a new conversation,
 // builds it, and mirrors its project into dir, which must be missing or
-// empty.
+// empty. When the mirror fails, no directory links the draft, so it archives
+// the conversation.
 func (c *Client) Create(ctx context.Context, dir, title, style string) (*LocalPage, error) {
 	if err := checkEmpty(dir); err != nil {
 		return nil, err
@@ -108,16 +109,32 @@ func (c *Client) Create(ctx context.Context, dir, title, style string) (*LocalPa
 	if err != nil {
 		return nil, err
 	}
-	return c.mirror(ctx, dir, page, nil)
+	local, err := c.mirror(ctx, dir, page, nil)
+	if err != nil {
+		return nil, c.archiveFailed(ctx, page.ChatID, err)
+	}
+	return local, nil
 }
 
 // newDraft starts a draft page from the Pages template in a new
-// conversation and makes its starter build the draft's version.
+// conversation and makes its starter build the draft's version. When that
+// fails, it archives the conversation. A caller that fails after newDraft
+// returns, before a directory links the draft, archives it too.
 func (c *Client) newDraft(ctx context.Context, title, style string) (Page, error) {
 	chatID, err := c.CreateChat(ctx, title)
 	if err != nil {
 		return Page{}, err
 	}
+	page, err := c.buildStarter(ctx, chatID, title, style)
+	if err != nil {
+		return Page{}, c.archiveFailed(ctx, chatID, err)
+	}
+	return page, nil
+}
+
+// buildStarter creates the page from the Pages template in the
+// conversation's sandbox and makes its build the draft's version.
+func (c *Client) buildStarter(ctx context.Context, chatID, title, style string) (Page, error) {
 	if _, err := c.StartSandbox(ctx, chatID); err != nil {
 		return Page{}, err
 	}
@@ -158,7 +175,9 @@ func (c *Client) startCopy(ctx context.Context, dir string, root *Link) (*Link, 
 	}
 	source, _, err := c.Source(ctx, page.ChatID, page.ID, page.ReleaseID)
 	if err != nil {
-		return nil, err
+		// The link doesn't name the copy yet, so the next push would open
+		// another conversation.
+		return nil, c.archiveFailed(ctx, page.ChatID, err)
 	}
 	files := make(map[string]string, len(source.Files))
 	for name, data := range source.Files {
@@ -320,7 +339,8 @@ func (c *Client) local(dir string, link *Link) *LocalPage {
 // startDraft makes the draft a pulled directory pushes into: a copy of its
 // published page in a new conversation, as Edit does in Grafana. It refuses
 // when the page was published again since the pull, so the push cannot
-// overwrite that version with changes made to an older one.
+// overwrite that version with changes made to an older one. When the copy
+// fails, it archives the new conversation.
 func (c *Client) startDraft(ctx context.Context, link *Link) error {
 	current, err := c.Get(ctx, link.Publication.ID)
 	if err != nil {
@@ -335,7 +355,7 @@ func (c *Client) startDraft(ctx context.Context, link *Link) error {
 	}
 	page, err := c.Edit(ctx, current.ID, chatID)
 	if err != nil {
-		return err
+		return c.archiveFailed(ctx, chatID, err)
 	}
 	link.ChatID, link.PageID, link.Project, link.ReleaseID = chatID, page.ID, page.ProjectPath, page.ReleaseID
 	return nil
