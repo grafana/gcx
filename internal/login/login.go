@@ -679,7 +679,8 @@ func detectTarget(ctx context.Context, opts Options) (Target, error) {
 	if opts.DetectFn != nil {
 		return opts.DetectFn(ctx, opts.Server)
 	}
-	client, err := tlsAwareClient(ctx, preAuthTLS(opts), opts.Headers)
+	client, err := tlsAwareClient(ctx, preAuthTLS(opts), opts.Headers,
+		config.HeaderHosts(config.GrafanaConfig{Server: opts.Server}))
 	if err != nil {
 		return TargetUnknown, fmt.Errorf("TLS configuration: %w", err)
 	}
@@ -703,11 +704,13 @@ func preAuthTLS(opts Options) *config.TLS {
 
 // tlsAwareClient returns a TLS-aware *http.Client when tlsCfg is non-nil and
 // non-empty, or a default client otherwise. Configured headers, when any, are
-// attached to every request the client makes. Used by the login flow for
-// target detection and connectivity validation against mTLS servers. The
-// returned client is only ever pointed at the Grafana server, so headers need
-// no host scoping here.
-func tlsAwareClient(ctx context.Context, tlsCfg *config.TLS, headers map[string]string) (*http.Client, error) {
+// attached to every request the client makes, scoped to the given hosts. Used
+// by the login flow for target detection and connectivity validation against
+// mTLS servers. Host scoping keeps a gateway credential from following a
+// cross-host redirect: Go's default redirect policy strips only
+// Authorization/Cookie-style headers when the host changes, but custom headers
+// set on the request would follow anywhere.
+func tlsAwareClient(ctx context.Context, tlsCfg *config.TLS, headers map[string]string, hosts []string) (*http.Client, error) {
 	var client *http.Client
 	if tlsCfg == nil || tlsCfg.IsEmpty() {
 		client = httputils.NewDefaultClient(ctx)
@@ -719,7 +722,7 @@ func tlsAwareClient(ctx context.Context, tlsCfg *config.TLS, headers map[string]
 		client = httputils.NewDefaultClientWithTLS(ctx, stdTLS)
 	}
 	if len(headers) > 0 {
-		client.Transport = &httputils.HeadersTransport{Base: client.Transport, Headers: headers}
+		client.Transport = &httputils.HeadersTransport{Base: client.Transport, Headers: headers, Hosts: hosts}
 	}
 	return client, nil
 }
@@ -1184,10 +1187,13 @@ func mergeGrafanaAuthIntoStack(cfg *config.Config, existing *config.Context, src
 	g.User = src.User
 	g.ProxyEndpoint = src.ProxyEndpoint
 	g.TLS = src.TLS
-	g.Headers = src.Headers
 	if err := finishDestinationMutation(); err != nil {
 		return err
 	}
+	// Assigned after the destination mutation completes so a server change
+	// clears any stale gateway headers and the freshly authenticated ones take
+	// their place, mirroring the credential fields below.
+	g.Headers = src.Headers
 	g.AuthMethod = src.AuthMethod
 
 	// Clear all auth fields then repopulate with incoming values so that

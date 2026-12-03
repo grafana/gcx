@@ -13,13 +13,42 @@ import (
 	"testing"
 	"time"
 
+	"github.com/grafana/gcx/internal/config"
 	"github.com/grafana/gcx/internal/gcxerrors"
 	"github.com/grafana/gcx/internal/telemetry"
 	"github.com/grafana/gcx/internal/testutils"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"k8s.io/client-go/rest"
 )
+
+// Ad-hoc `gcx api -H` headers must not follow a cross-host redirect to a host
+// outside the configured stack: Go's default redirect policy forwards custom
+// headers on a host change, so they are attached host-scoped instead.
+func TestDoRequestScopesCustomHeadersToStackHost(t *testing.T) {
+	var otherGot string
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		otherGot = r.Header.Get("X-Auth-Token")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer other.Close()
+
+	var serverGot string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		serverGot = r.Header.Get("X-Auth-Token")
+		http.Redirect(w, r, other.URL+r.URL.Path, http.StatusFound)
+	}))
+	defer server.Close()
+
+	cfg := config.NamespacedRESTConfig{Config: rest.Config{Host: server.URL}}
+	resp, err := doRequest(t.Context(), cfg, http.MethodGet, "/api/health", nil, []string{"X-Auth-Token: secret"})
+	require.NoError(t, err)
+	resp.Body.Close()
+
+	assert.Equal(t, "secret", serverGot, "stack host must receive the header")
+	assert.Empty(t, otherGot, "redirect target must not receive the header")
+}
 
 func TestResolveBody_EmptyData(t *testing.T) {
 	cmd := &cobra.Command{}

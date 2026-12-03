@@ -19,6 +19,14 @@ func TestGrafanaConfig_Validate_RejectsInvalidHeaders(t *testing.T) {
 		{"empty header name", map[string]string{"": "value"}},
 		{"CRLF in header name", map[string]string{"X-A\r\nB": "value"}},
 		{"CRLF in header value", map[string]string{"X-A": "value\r\nInjected"}},
+		// A name that is not a valid HTTP field token (RFC 7230) — e.g. from a
+		// `--header 'X-Auth-Token: a=b'` flag misspelled with ':' — would fail
+		// every request at the transport with "net/http: invalid header field".
+		{"space and colon in header name", map[string]string{"X-Auth-Token: a": "b"}},
+		{"space in header name", map[string]string{"X Auth": "value"}},
+		{"tab in header name", map[string]string{"X-A\tB": "value"}},
+		{"NUL in header value", map[string]string{"X-A": "value\x00Injected"}},
+		{"DEL in header value", map[string]string{"X-A": "value\x7f"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -32,6 +40,20 @@ func TestGrafanaConfig_Validate_RejectsInvalidHeaders(t *testing.T) {
 				t.Fatalf("expected validation error for headers %v", tc.headers)
 			}
 		})
+	}
+}
+
+// Valid headers — including a horizontal tab in a value, which RFC 7230
+// allows — must still pass validation.
+func TestGrafanaConfig_Validate_AcceptsValidHeaders(t *testing.T) {
+	g := config.GrafanaConfig{
+		Server:   "https://grafana.example.com",
+		OrgID:    1,
+		APIToken: "glsa_test",
+		Headers:  map[string]string{"X-Auth-Token": "abc123", "X-Notes": "a\tb"},
+	}
+	if err := g.Validate(t.Context(), "test"); err != nil {
+		t.Fatalf("unexpected validation error for valid headers: %v", err)
 	}
 }
 

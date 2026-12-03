@@ -411,9 +411,8 @@ func parseRFC3339OrZero(s string) time.Time {
 	return t
 }
 
-// headersTransport adds configured headers to requests bound for one of the
-// Grafana hosts (the Grafana server, and the OAuth proxy endpoint that fronts
-// it). It is host-scoped so a gateway credential never leaks to unrelated
+// headersTransport adds configured headers to requests bound for the Grafana
+// server. It is host-scoped so a gateway credential never leaks to unrelated
 // hosts that share this rest.Config (e.g. Cloud product endpoints built with
 // rest.HTTPClientFor). It clones the request before mutating headers because
 // RoundTrip may run concurrently and the caller may reuse the request after
@@ -439,26 +438,27 @@ func (t *headersTransport) hostsContains(host string) bool {
 	return slices.Contains(t.Hosts, host)
 }
 
-// headerHosts returns the lowercase authorities (host[:port]) the configured
-// headers may be sent to: the Grafana server and, in OAuth proxy mode, the
-// proxy endpoint that fronts the same server (both proxied and token-refresh
-// requests reach it). The port is part of the match so a same-hostname
-// different-port endpoint never receives the credential. Deduplicated.
-func headerHosts(cfg GrafanaConfig) []string {
-	var hosts []string
-	for _, raw := range []string{cfg.Server, cfg.ProxyEndpoint} {
-		if raw == "" {
-			continue
-		}
-		parsed, err := url.Parse(raw)
-		if err != nil {
-			continue
-		}
-		if host := strings.ToLower(parsed.Host); host != "" {
-			hosts = append(hosts, host)
-		}
+// HeaderHosts returns the lowercase authority (host[:port]) of the Grafana
+// server — the only host the configured headers may be sent to. The headers
+// are a credential for that server's gateway, so the OAuth proxy endpoint is
+// deliberately not added: the exchange chooses api_endpoint, which can be a
+// different backend from the server behind the gateway, and the credential
+// must not follow it there. A proxy parked on the server's own authority (e.g.
+// <stack>.grafana.net/a/grafana-assistant-app) fronts the same gateway and is
+// already covered. The port is part of the match so a same-hostname
+// different-port endpoint never receives the credential.
+func HeaderHosts(cfg GrafanaConfig) []string {
+	if cfg.Server == "" {
+		return nil
 	}
-	return slices.Compact(hosts)
+	parsed, err := url.Parse(cfg.Server)
+	if err != nil {
+		return nil
+	}
+	if host := strings.ToLower(parsed.Host); host != "" {
+		return []string{host}
+	}
+	return nil
 }
 
 // NewNamespacedRESTConfig creates a new namespaced REST config.
@@ -577,7 +577,7 @@ func NewNamespacedRESTConfig(ctx context.Context, cfg Context) (NamespacedRESTCo
 			rt = &headersTransport{
 				Base:    rt,
 				Headers: selectedGrafana.Headers,
-				Hosts:   headerHosts(selectedGrafana),
+				Hosts:   HeaderHosts(selectedGrafana),
 			}
 		}
 		if prevWrap != nil {

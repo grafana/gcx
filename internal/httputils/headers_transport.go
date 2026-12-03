@@ -1,6 +1,10 @@
 package httputils
 
-import "net/http"
+import (
+	"net/http"
+	"slices"
+	"strings"
+)
 
 // HeadersTransport sets the configured headers on every request it forwards.
 // It exists because go-openapi's runtime (v0.33) Submit uses the configured
@@ -10,9 +14,18 @@ import "net/http"
 // the caller may reuse the request after this transport returns (same contract
 // as the host-scoped headersTransport in internal/config, which guards the
 // shared REST config transport; this one is for clients dedicated to one host).
+//
+// Hosts, when non-empty, restricts the headers to requests whose authority
+// (host[:port], lowercased) is listed. Each redirect hop re-enters RoundTrip,
+// so a cross-host redirect is gated by the host check and reaches the network
+// without the header — headers set on the request object itself would instead
+// follow the redirect, because Go's default redirect policy only strips
+// Authorization/Cookie-style headers when the host changes. Empty Hosts keeps
+// the historical unscoped behavior.
 type HeadersTransport struct {
 	Base    http.RoundTripper
 	Headers map[string]string
+	Hosts   []string
 }
 
 func (t *HeadersTransport) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -21,6 +34,9 @@ func (t *HeadersTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 		base = http.DefaultTransport
 	}
 	if len(t.Headers) == 0 {
+		return base.RoundTrip(req)
+	}
+	if len(t.Hosts) > 0 && !slices.Contains(t.Hosts, strings.ToLower(req.URL.Host)) {
 		return base.RoundTrip(req)
 	}
 	clone := req.Clone(req.Context())

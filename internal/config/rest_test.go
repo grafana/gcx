@@ -664,6 +664,100 @@ func TestNewNamespacedRESTConfig_OAuthRefreshSendsCustomHeaders(t *testing.T) {
 	}
 }
 
+// In OAuth proxy mode every request is routed through the exchange-chosen
+// proxy endpoint, never directly to the server. Configured headers are a
+// credential for the server's gateway, so a proxy sharing the server authority
+// (in front of the same gateway) still receives them, but a proxy on a
+// different authority — a separate backend the exchange named, not the
+// configured gateway — must not.
+func TestNewNamespacedRESTConfig_OAuthProxyHeaderScoping(t *testing.T) {
+	const tenant = "acme"
+
+	t.Run("proxy on the server authority receives the headers", func(t *testing.T) {
+		var mu sync.Mutex
+		var got string
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			defer mu.Unlock()
+			got = r.Header.Get("X-Tenant")
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer server.Close()
+
+		restCfg, err := config.NewNamespacedRESTConfig(t.Context(), config.Context{
+			Grafana: &config.GrafanaConfig{
+				Server:              server.URL,
+				ProxyEndpoint:       server.URL,
+				StackID:             1,
+				OAuthToken:          "gat_test",
+				OAuthRefreshToken:   "gar_test",
+				OAuthTokenExpiresAt: time.Now().Add(2 * time.Hour).Format(time.RFC3339),
+				Headers:             map[string]string{"X-Tenant": tenant},
+			},
+		})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+
+		client := &http.Client{Transport: restCfg.WrapTransport(http.DefaultTransport)}
+		req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+"/resource", nil)
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		resp.Body.Close()
+
+		mu.Lock()
+		defer mu.Unlock()
+		if got != tenant {
+			t.Fatalf("same-authority OAuth proxy missing custom header, got %q", got)
+		}
+	})
+
+	t.Run("proxy on a different authority never receives them", func(t *testing.T) {
+		var mu sync.Mutex
+		var got string
+		proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			defer mu.Unlock()
+			got = r.Header.Get("X-Tenant")
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer proxy.Close()
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {}))
+		defer server.Close()
+
+		restCfg, err := config.NewNamespacedRESTConfig(t.Context(), config.Context{
+			Grafana: &config.GrafanaConfig{
+				Server:              server.URL,
+				ProxyEndpoint:       proxy.URL,
+				StackID:             1,
+				OAuthToken:          "gat_test",
+				OAuthRefreshToken:   "gar_test",
+				OAuthTokenExpiresAt: time.Now().Add(2 * time.Hour).Format(time.RFC3339),
+				Headers:             map[string]string{"X-Tenant": tenant},
+			},
+		})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+
+		client := &http.Client{Transport: restCfg.WrapTransport(http.DefaultTransport)}
+		req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, proxy.URL+"/resource", nil)
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		resp.Body.Close()
+
+		mu.Lock()
+		defer mu.Unlock()
+		if got != "" {
+			t.Fatalf("different-authority OAuth proxy received custom header %q", got)
+		}
+	})
+}
+
 // The /bootdata stack-ID discovery request must also carry configured headers:
 // with a gateway in front of Grafana, discovery fails without them.
 func TestNewNamespacedRESTConfig_DiscoverySendsCustomHeaders(t *testing.T) {

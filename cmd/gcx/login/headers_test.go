@@ -31,7 +31,10 @@ func TestParseHeaderFlags(t *testing.T) {
 		{"missing separator", []string{"X-Auth-Token"}, nil, "Name=Value"},
 		{"empty name", []string{"=value"}, nil, "must not be empty"},
 		{"authorization", []string{"Authorization=Bearer x"}, nil, "must not be set"},
-		{"crlf value", []string{"X-A=value\r\nInjected"}, nil, "newline"},
+		{"crlf value", []string{"X-A=value\r\nInjected"}, nil, "control characters"},
+		{"colon and space in name", []string{"X-Auth-Token: a=b"}, nil, "not a valid HTTP header name"},
+		{"space in name", []string{"X Auth=value"}, nil, "not a valid HTTP header name"},
+		{"NUL in value", []string{"X-A=value\x00Injected"}, nil, "control characters"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
