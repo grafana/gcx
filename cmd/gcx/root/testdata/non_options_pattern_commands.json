@@ -22,6 +22,7 @@
   "internal/providers/alert/contact_points_commands.go:newContactPointsExportCommand",
   "internal/providers/alert/mute_timings_commands.go:newMuteTimingsExportCommand",
   "internal/providers/alert/notification_policies_commands.go:newNotificationPoliciesExportCommand",
+  "internal/providers/assistant/githubaccount/commands.go:newUnlinkCommand",
   "internal/providers/kg/commands.go:newAssertionsCommand",
   "internal/providers/kg/commands.go:newCorrelateCommand",
   "internal/providers/kg/commands.go:newCypherCommand",
