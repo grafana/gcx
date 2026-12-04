@@ -498,7 +498,7 @@ apply-sourcemap. ` + noDryRun,
 			}
 			m := sourceMapMutation{mutationBase: c.mutation("uploaded", "SourceMap", 0, true)}
 			m.Release = opts.Release
-			m.Files, m.Skipped, m.SkippedLinks, m.SkippedBundles, m.Host = opts.uploaded(), slices.Concat(opts.skipped, opts.unmapped), opts.links, opts.big, site.host
+			m.Files, m.Skipped, m.SkippedLinks, m.SkippedBundles, m.Host = opts.uploaded(), slices.Concat(opts.skipped, opts.unmapped), opts.links, slices.Concat(opts.big, opts.same), site.host
 			noun := "source maps"
 			if len(m.Files) == 1 {
 				noun = "source map"
@@ -528,13 +528,13 @@ apply-sourcemap. ` + noDryRun,
 				}
 				cmdio.EmitWarn(cmd.ErrOrStderr(), fmt.Sprintf("skipped %d %s, since links are not followed: %s", len(m.SkippedLinks), links, printable(joinShort(m.SkippedLinks))))
 			}
-			if len(m.SkippedBundles) > 0 {
+			if len(opts.big) > 0 {
 				bundles := "bundles that are over the 256 MiB limit; the maps went up without them"
-				if len(m.SkippedBundles) == 1 {
+				if len(opts.big) == 1 {
 					bundles = "bundle that is over the 256 MiB limit; the map went up without it"
 				}
 				cmdio.EmitWarn(cmd.ErrOrStderr(), fmt.Sprintf("skipped %d %s: %s",
-					len(m.SkippedBundles), bundles, printable(joinShort(m.SkippedBundles))))
+					len(opts.big), bundles, printable(joinShort(opts.big))))
 			}
 			if len(opts.same) > 0 {
 				cmdio.EmitWarn(cmd.ErrOrStderr(), fmt.Sprintf("skipped %d bundles that share a file name, so their maps went up without them: %s",

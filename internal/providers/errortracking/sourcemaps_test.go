@@ -793,6 +793,18 @@ func TestUpsertBundleOrder(t *testing.T) {
 				assert.Equal(t, []tarEntry{{"app.js.map", appMap}, {"app.js", appJS}}, untgz(t, e.body))
 				assert.JSONEq(t, e.mutation(`[`+bundled("app.js.map", appMap, appJS)+`]`, nativeList("skipped", "b/app.js")), out)
 			}},
+		{name: "json lists the bundles of a tie with the bundles over the limit", files: []string{"maps", "a", "b", "vendor.js.map"}, calls: sent(),
+			write: map[string]string{"maps/app.js.map": appMap, "a/app.js": appJS, "b/app.js": appJS, "vendor.js.map": vendorMap},
+			setup: func(t *testing.T) {
+				t.Helper()
+				sparse(t, "vendor.js", 256<<20)
+			},
+			check: func(t *testing.T, out string, _ error) {
+				t.Helper()
+				assert.JSONEq(t, e.mutation(`[`+entry("app.js.map", appMap)+`,`+entry("vendor.js.map", vendorMap)+`]`,
+					nativeList("skippedBundles", "vendor.js", "a/app.js", "b/app.js")), out)
+				assert.Contains(t, e.stderr.String(), "warn: skipped 1 bundle that is over the 256 MiB limit; the map went up without it: vendor.js\n")
+			}},
 	})
 }
 
