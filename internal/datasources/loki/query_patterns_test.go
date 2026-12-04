@@ -337,9 +337,28 @@ func TestQueryPatternsCmd_LevelWarningAliasesWarn(t *testing.T) {
 	assert.Equal(t, []string{"warn", "error"}, levels)
 }
 
+// pflag's StringSlice reads an explicit empty value as a zero-length slice, so
+// each of these must be rejected from the raw occurrences, not the parsed list.
 func TestQueryPatternsCmd_RejectsEmptyLevelBeforeAnyIO(t *testing.T) {
-	requests, err := requestsMadeBy(t, []string{`{job="x"}`, "--level", "error,"})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "invalid --level")
-	assert.Zero(t, requests)
+	tests := map[string][]string{
+		"trailing comma":           {"--level", "error,"},
+		"leading comma":            {"--level", ",error"},
+		"double comma":             {"--level=error,,warn"},
+		"explicit empty":           {"--level="},
+		"empty separate arg":       {"--level", ""},
+		"whitespace only":          {"--level", "  "},
+		"value then empty":         {"--level=error", "--level="},
+		"empty then value":         {"--level=", "--level=error"},
+		"comma list then empty":    {"--level=error,warn", "--level="},
+		"empty among valid values": {"--level=error", "--level=", "--level=warn"},
+	}
+
+	for name, flags := range tests {
+		t.Run(name, func(t *testing.T) {
+			requests, err := requestsMadeBy(t, append([]string{`{job="x"}`}, flags...))
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "invalid --level")
+			assert.Zero(t, requests, "no request, including config/datasource discovery, may precede validation")
+		})
+	}
 }

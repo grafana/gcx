@@ -55,22 +55,24 @@ func validatePatternsStep(step string) error {
 	return fmt.Errorf("invalid --step %q: must be a positive duration (e.g. 30s) or a positive number of seconds (e.g. 1.5)", step)
 }
 
-// normalizePatternsLevels spells --level values the way Loki does (see
-// loki.CanonicalLevel) and de-duplicates them. Values Loki does not emit itself
-// are accepted: Loki passes through any detected_level a client supplies, so a
-// typo cannot be told from a real custom level here. Empty values are rejected so
-// a stray comma cannot silently match nothing.
-func normalizePatternsLevels(levels []string) ([]string, error) {
+// normalizePatternsLevels spells --level values the way Loki does and
+// de-duplicates them. occurrences holds each --level as typed, comma lists
+// unsplit, so an explicit empty one (--level=) is rejected rather than lost.
+// Values Loki does not emit itself are accepted: it passes through any
+// detected_level a client supplies.
+func normalizePatternsLevels(occurrences []string) ([]string, error) {
 	var out []string
 	seen := map[string]bool{}
-	for _, l := range levels {
-		l = loki.CanonicalLevel(l)
-		if l == "" {
-			return nil, errors.New("invalid --level: values must not be empty (e.g. --level error,warn)")
-		}
-		if !seen[l] {
-			seen[l] = true
-			out = append(out, l)
+	for _, occurrence := range occurrences {
+		for l := range strings.SplitSeq(occurrence, ",") {
+			l = loki.CanonicalLevel(l)
+			if l == "" {
+				return nil, fmt.Errorf("invalid --level %q: values must not be empty (e.g. --level error,warn)", occurrence)
+			}
+			if !seen[l] {
+				seen[l] = true
+				out = append(out, l)
+			}
 		}
 	}
 	return out, nil
@@ -212,7 +214,7 @@ optional: a positive duration (e.g., 30s, 1d) or a positive number of seconds
 
 	shared.Setup(cmd.Flags(), false)
 	cmd.Flags().StringVarP(&datasource, "datasource", "d", "", "Datasource UID (required unless datasources.loki is configured)")
-	cmd.Flags().StringSliceVar(&levels, "level", nil, "Only show patterns with these levels, e.g. error,warn (case-insensitive; repeatable or comma-separated)")
+	cmd.Flags().StringArrayVar(&levels, "level", nil, "Only show patterns with these levels, e.g. error,warn (case-insensitive; repeatable or comma-separated)")
 
 	return cmd
 }
