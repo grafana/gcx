@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"strconv"
 	"strings"
@@ -102,9 +103,7 @@ func getJSON(ctx context.Context, cfgCtx *config.Context, path string, out any) 
 	// matches the REST HeadersTransport behavior.
 	if len(cfgCtx.Grafana.Headers) > 0 || cfgCtx.Grafana.OrgID != 0 {
 		headers := make(map[string]string, len(cfgCtx.Grafana.Headers)+1)
-		for name, value := range cfgCtx.Grafana.Headers {
-			headers[name] = value
-		}
+		maps.Copy(headers, cfgCtx.Grafana.Headers)
 		if cfgCtx.Grafana.OrgID != 0 {
 			headers[orgIDHeader] = strconv.FormatInt(cfgCtx.Grafana.OrgID, 10)
 		}
