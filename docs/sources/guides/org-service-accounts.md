@@ -1,3 +1,18 @@
+---
+title: Organization service accounts and RBAC roles
+description: Manage service accounts, tokens, and direct RBAC role assignments in the selected Grafana organization.
+labels:
+  products:
+    - cloud
+    - enterprise
+    - oss
+keywords:
+  - gcx
+  - Grafana
+  - organization
+weight: 130
+---
+
 # Organization service accounts and RBAC roles
 
 These commands use the selected Grafana context. They do not use a Grafana Cloud

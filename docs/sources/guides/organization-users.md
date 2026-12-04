@@ -1,3 +1,18 @@
+---
+title: Organization users
+description: Read and remove user memberships in the selected Grafana organization.
+labels:
+  products:
+    - cloud
+    - enterprise
+    - oss
+keywords:
+  - gcx
+  - Grafana
+  - organization
+weight: 120
+---
+
 # Organization users
 
 Use `gcx org users` to read and remove user memberships in the organization

@@ -42,6 +42,11 @@ func (o *readOpts) setup(flags *pflag.FlagSet) {
 	o.IO.DefaultFormat("table")
 	o.IO.BindFlags(flags)
 }
+func (o *readOpts) setupList(flags *pflag.FlagSet) {
+	o.setup(flags)
+	o.IO.BindListLimit(flags, &o.Limit, "users", 50)
+}
+
 func (o *readOpts) Validate() error { return o.IO.Validate() }
 
 type listResult struct {
@@ -87,8 +92,7 @@ func newListCommand(loader providers.GrafanaConfigLoader) *cobra.Command {
 	table := cmdio.TableAdapter[listResult, User]{Table: userTable(), Rows: func(result listResult) ([]User, error) { return result.Users, nil }}
 	opts.IO.RegisterCustomCodec("table", table.Codec("table"))
 	opts.IO.RegisterCustomCodec("wide", table.Codec("wide"))
-	opts.setup(cmd.Flags())
-	opts.IO.BindListLimit(cmd.Flags(), &opts.Limit, "users", 50)
+	opts.setupList(cmd.Flags())
 	return cmd
 }
 

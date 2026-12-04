@@ -43,6 +43,29 @@ func (o *accountOpts) mutationFlags(flags *pflag.FlagSet, destructive bool) {
 		flags.BoolVar(&o.Force, "force", false, "Skip the confirmation prompt")
 	}
 }
+func (o *accountOpts) setupAccountList(flags *pflag.FlagSet) {
+	o.setup(flags)
+	o.IO.BindListLimit(flags, &o.Limit, "service accounts", 50)
+}
+
+func (o *accountOpts) setupAccountCreate(flags *pflag.FlagSet) {
+	o.mutationFlags(flags, false)
+	flags.StringVar(&o.Role, "role", "None", "Basic organization role: None, Viewer, Editor, or Admin (case-sensitive)")
+}
+
+func (o *accountOpts) setupTokenCreate(flags *pflag.FlagSet) {
+	o.setup(flags)
+	flags.BoolVar(&o.DryRun, "dry-run", false, "Show the local plan without a write request or a file write")
+	flags.StringVar(&o.File, "output-file", "", "New file for the token key (required; existing files are rejected)")
+	flags.StringVar(&o.TTL, "ttl", "1h", "Token lifetime as a duration in whole seconds, for example 24h; zero means no expiry")
+}
+
+func (o *accountOpts) setupRolesList(flags *pflag.FlagSet) {
+	o.setup(flags)
+	flags.StringVar(&o.Filter, "filter", "", "Case-sensitive substring of the role name; empty selects all (client-side)")
+	o.IO.BindListLimit(flags, &o.Limit, "roles", 50)
+}
+
 func positiveID(cmd *cobra.Command, value string) (int64, error) {
 	id, err := strconv.ParseInt(value, 10, 64)
 	if err != nil || id <= 0 {
@@ -88,8 +111,7 @@ func newAccountsListCommand(loader providers.GrafanaConfigLoader) *cobra.Command
 	}
 	o.IO.RegisterCustomCodec("table", accountListTable().Codec("table"))
 	o.IO.DefaultFormat("table")
-	o.setup(cmd.Flags())
-	o.IO.BindListLimit(cmd.Flags(), &o.Limit, "service accounts", 50)
+	o.setupAccountList(cmd.Flags())
 	return cmd
 }
 func newAccountCreateCommand(loader providers.GrafanaConfigLoader) *cobra.Command {
@@ -126,8 +148,7 @@ func newAccountCreateCommand(loader providers.GrafanaConfigLoader) *cobra.Comman
 		result.Target.Name = account.Name
 		return o.IO.Encode(cmd.OutOrStdout(), result)
 	}
-	o.mutationFlags(cmd.Flags(), false)
-	cmd.Flags().StringVar(&o.Role, "role", "None", "Basic organization role: None, Viewer, Editor, or Admin (case-sensitive)")
+	o.setupAccountCreate(cmd.Flags())
 	return cmd
 }
 func confirmOrgDelete(cmd *cobra.Command, force bool, prompt string) error {
@@ -290,10 +311,7 @@ func newTokenCreateCommand(loader providers.GrafanaConfigLoader) *cobra.Command 
 	}
 	o.IO.RegisterCustomCodec("table", orgTokenReceiptTable().Codec("table"))
 	o.IO.DefaultFormat("table")
-	o.setup(cmd.Flags())
-	cmd.Flags().BoolVar(&o.DryRun, "dry-run", false, "Show the local plan without a write request or a file write")
-	cmd.Flags().StringVar(&o.File, "output-file", "", "New file for the token key (required; existing files are rejected)")
-	cmd.Flags().StringVar(&o.TTL, "ttl", "1h", "Token lifetime as a duration in whole seconds, for example 24h; zero means no expiry")
+	o.setupTokenCreate(cmd.Flags())
 	return cmd
 }
 func newRolesCommand(loader providers.GrafanaConfigLoader) *cobra.Command {
@@ -334,9 +352,7 @@ func newRolesListCommand(loader providers.GrafanaConfigLoader) *cobra.Command {
 	}
 	o.IO.RegisterCustomCodec("table", roleListTable().Codec("table"))
 	o.IO.DefaultFormat("table")
-	o.setup(cmd.Flags())
-	cmd.Flags().StringVar(&o.Filter, "filter", "", "Case-sensitive substring of the role name; empty selects all (client-side)")
-	o.IO.BindListLimit(cmd.Flags(), &o.Limit, "roles", 50)
+	o.setupRolesList(cmd.Flags())
 	return cmd
 }
 func newAccountAddRoleCommand(loader providers.GrafanaConfigLoader) *cobra.Command {
