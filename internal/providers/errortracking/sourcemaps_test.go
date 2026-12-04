@@ -119,6 +119,16 @@ func symlink(t *testing.T, target, name string) {
 	require.NoError(t, os.Symlink(target, name))
 }
 
+func unreadable(t *testing.T, name string) {
+	t.Helper()
+	require.NoError(t, os.Chmod(name, 0))
+	t.Cleanup(func() { require.NoError(t, os.Chmod(name, 0o700)) })
+	if f, err := os.Open(filepath.Join(name, ".")); err == nil {
+		require.NoError(t, f.Close())
+		t.Skip("the file is still readable to this user")
+	}
+}
+
 type upsertEnv struct {
 	got           *http.Request
 	body          []byte
@@ -774,6 +784,55 @@ func TestUpsertBundles(t *testing.T) {
 			check: func(t *testing.T, out string, _ error) {
 				t.Helper()
 				assert.JSONEq(t, e.mutation(`[`+entry("main.js.map", okMap)+`]`, `,"skippedBundles":["main.js"]`), out)
+			}},
+	})
+}
+
+func TestUpsertUnreadableBundles(t *testing.T) {
+	e := newUpsertEnv(t)
+	const (
+		mainJS = "var t={pay(){}};t.pay();"
+		appJS  = "function a(){}a();"
+	)
+	e.runCases(t, []upsertCase{
+		{name: "bundles that cannot be read are skipped, and the map still goes up", files: []string{"dist"}, calls: sent(),
+			write: map[string]string{"dist/app.js.map": appMap, "dist/app.js": appJS, "dist/unrelated.js": mainJS},
+			setup: func(t *testing.T) {
+				t.Helper()
+				unreadable(t, filepath.Join("dist", "app.js"))
+				unreadable(t, filepath.Join("dist", "unrelated.js"))
+			},
+			check: func(t *testing.T, out string, _ error) {
+				t.Helper()
+				e.asJSON(t, "app.js.map")
+				assert.JSONEq(t, e.mutation(`[`+entry("app.js.map", appMap)+`]`, nativeList("skipped", "dist/app.js", "dist/unrelated.js")), out)
+				assert.Equal(t, "warn: skipped 2 unreadable bundles: "+filepath.FromSlash("dist/app.js")+", "+filepath.FromSlash("dist/unrelated.js")+"\n", e.stderr.String())
+			}},
+		{name: "a bundle link in a directory that cannot be followed is skipped", files: []string{"dist"}, calls: sent(),
+			write: map[string]string{"dist/app.js.map": appMap, "locked/app.js": appJS},
+			setup: func(t *testing.T) {
+				t.Helper()
+				symlink(t, filepath.Join("..", "locked", "app.js"), filepath.Join("dist", "app.js"))
+				unreadable(t, "locked")
+			},
+			check: func(t *testing.T, out string, _ error) {
+				t.Helper()
+				e.asJSON(t, "app.js.map")
+				assert.JSONEq(t, e.mutation(`[`+entry("app.js.map", appMap)+`]`, nativeList("skipped", "dist/app.js")), out)
+				assert.Equal(t, "warn: skipped 1 unreadable bundle: "+filepath.FromSlash("dist/app.js")+"\n", e.stderr.String())
+			}},
+		{name: "a bundle link next to a map named with -f that cannot be followed is skipped", calls: sent(),
+			write: map[string]string{"locked/main.js": mainJS},
+			setup: func(t *testing.T) {
+				t.Helper()
+				symlink(t, filepath.Join("locked", "main.js"), "main.js")
+				unreadable(t, "locked")
+			},
+			check: func(t *testing.T, out string, _ error) {
+				t.Helper()
+				e.asJSON(t, "main.js.map")
+				assert.JSONEq(t, e.mutation(`[`+entry("main.js.map", okMap)+`]`, `,"skipped":["main.js"]`), out)
+				assert.Equal(t, "warn: skipped 1 unreadable bundle: main.js\n", e.stderr.String())
 			}},
 	})
 }

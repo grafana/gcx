@@ -45,16 +45,17 @@ type upsertOpts struct {
 	Release string
 	Files   []string
 
-	maps     []mapFile
-	bundles  []string
-	skipped  []string
-	unmapped []string
-	empty    []string
-	links    []string
-	big      []string
-	alone    []string
-	same     []string
-	total    int64
+	maps       []mapFile
+	bundles    []string
+	skipped    []string
+	unmapped   []string
+	empty      []string
+	unreadable []string
+	links      []string
+	big        []string
+	alone      []string
+	same       []string
+	total      int64
 }
 
 // mapFile is one map to upload, with the bundle next to it when there is one.
@@ -178,9 +179,14 @@ func (o *upsertOpts) walk(cmd *cobra.Command, root string) error {
 				o.links = append(o.links, p)
 				return nil
 			}
-			if info, err = os.Stat(p); errors.Is(err, fs.ErrNotExist) {
+			info, err = os.Stat(p)
+			if errors.Is(err, fs.ErrNotExist) {
 				o.links = append(o.links, p)
 				return nil
+			}
+			if err != nil {
+				o.unreadable = append(o.unreadable, p)
+				return nil //nolint:nilerr // A bundle is optional, so one that cannot be read is skipped.
 			}
 		}
 		if err != nil {
@@ -249,9 +255,7 @@ func (o *upsertOpts) add(cmd *cobra.Command, p string, info fs.FileInfo) error {
 
 func (o *upsertOpts) pair() error {
 	for _, m := range o.maps {
-		if err := o.sibling(bundleOf(m.path)); err != nil {
-			return err
-		}
+		o.sibling(bundleOf(m.path))
 	}
 	type candidate struct {
 		path, abs, names string
@@ -278,7 +282,8 @@ func (o *upsertOpts) pair() error {
 		}
 		names, err := namedMap(p)
 		if err != nil {
-			return err
+			o.unreadable = append(o.unreadable, p)
+			continue
 		}
 		bundles = append(bundles, candidate{path: p, abs: abs, names: names})
 	}
@@ -320,7 +325,7 @@ func (o *upsertOpts) pair() error {
 			continue
 		default:
 			named := func(l string) bool { return filepath.Base(l) == name }
-			if !slices.ContainsFunc(o.links, named) && !slices.ContainsFunc(o.empty, named) {
+			if !slices.ContainsFunc(o.links, named) && !slices.ContainsFunc(o.empty, named) && !slices.ContainsFunc(o.unreadable, named) {
 				o.alone = append(o.alone, m.name)
 			}
 			continue
@@ -377,20 +382,20 @@ func namedMap(p string) (string, error) {
 	}
 }
 
-func (o *upsertOpts) sibling(p string) error {
+func (o *upsertOpts) sibling(p string) {
 	if p == "" {
-		return nil
+		return
 	}
 	info, err := os.Stat(p)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return nil
 	case err != nil:
-		return err
+		if !slices.Contains(o.unreadable, p) {
+			o.unreadable = append(o.unreadable, p)
+		}
 	case info.Mode().IsRegular():
 		o.bundles = append(o.bundles, p)
 	}
-	return nil
 }
 
 // bundle reads a map's bundle. A bundle that is over the size limit is not
@@ -510,7 +515,7 @@ apply-sourcemap. ` + noDryRun,
 			}
 			m := sourceMapMutation{mutationBase: c.mutation("uploaded", "SourceMap", 0, true)}
 			m.Release = opts.Release
-			m.Files, m.Skipped, m.SkippedLinks, m.SkippedBundles, m.Host = opts.uploaded(), slices.Concat(opts.skipped, opts.empty, opts.unmapped), opts.links, slices.Concat(opts.big, opts.same), site.host
+			m.Files, m.Skipped, m.SkippedLinks, m.SkippedBundles, m.Host = opts.uploaded(), slices.Concat(opts.skipped, opts.empty, opts.unreadable, opts.unmapped), opts.links, slices.Concat(opts.big, opts.same), site.host
 			noun := "source maps"
 			if len(m.Files) == 1 {
 				noun = "source map"
@@ -539,6 +544,13 @@ apply-sourcemap. ` + noDryRun,
 					bundles = "empty bundle"
 				}
 				cmdio.EmitWarn(cmd.ErrOrStderr(), fmt.Sprintf("skipped %d %s: %s", len(opts.empty), bundles, printable(joinShort(opts.empty))))
+			}
+			if len(opts.unreadable) > 0 {
+				bundles := "unreadable bundles"
+				if len(opts.unreadable) == 1 {
+					bundles = "unreadable bundle"
+				}
+				cmdio.EmitWarn(cmd.ErrOrStderr(), fmt.Sprintf("skipped %d %s: %s", len(opts.unreadable), bundles, printable(joinShort(opts.unreadable))))
 			}
 			if len(m.SkippedLinks) > 0 {
 				links := "links"
