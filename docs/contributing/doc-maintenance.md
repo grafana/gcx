@@ -7,7 +7,7 @@ Update documentation when a change affects what readers need to know. Explain be
 - `docs/sources/` — public documentation for people using gcx, published to the Grafana website by `mise run docs`.
 - `docs/contributing/` — contributor process and cross-product reference guides (not part of the website build).
 - `docs/architecture/` and `docs/design/` — the mechanics behind the rules in `ARCHITECTURE.md` and `DESIGN.md`.
-- `docs/providers/<provider>/` — on-demand internal docs for a single provider (and one `docs/providers/datasources/` for datasource kinds); never place `README.md` files under `cmd/` or `internal/`.
+- `docs/providers/<provider>/` — on-demand internal docs for a single provider (and one `docs/providers/datasources/*.md` directory for datasource kinds); never place `README.md` files under `cmd/` or `internal/`.
 - `.agents/skills/` — procedural agent workflows (interviews, step order, verification loops, review reports). Skills link to `#anchors` in `docs/` rather than restating contracts.
 
 ## Provider vs. core placement
