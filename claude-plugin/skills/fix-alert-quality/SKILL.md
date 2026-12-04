@@ -3,10 +3,8 @@ name: fix-alert-quality
 description: >-
   Brings Grafana alert rules into compliance with the org's alert rule quality
   policy (required annotations and labels). Use when the user asks to fix alert
-  quality Findings, make alert rules compliant, or add missing annotations or
-  labels that the policy requires. Lists Non-compliant rules, fixes the ones
-  Grafana owns, asks for values it cannot infer, and reports code-managed rules
-  as Fix at source.
+  quality Findings or add missing annotations or labels the policy requires.
+  Not for why an alert is firing (investigate-alert).
 ---
 
 # Fix Alert Quality Findings
@@ -59,15 +57,15 @@ Within the first group, handle rules with a blocking Finding (enforced) first, s
 
 ### 3. Infer values from sibling rules
 
-Load the rules once, with their annotations, labels and folder:
+Load the rules of each affected folder once (the folder UIDs come from the work list). The output is a list of rule groups with the rules under each group's `rules`. Flatten it before counting siblings. Each rule carries `labels`, `annotations`, `folderUid` and `type`. Pass `--limit 0` so the listing is not cut at 50 groups:
 
 ```bash
-gcx resources get alertrules --limit 0 -o json
+gcx alert rules list --folder <folder-uid> --limit 0 -o json
 ```
 
-For each Finding, look at the other alerting rules in the same folder (`metadata.annotations["grafana.app/folder"]` equals the folder UID of the rule), the siblings, and check which of them carry the missing key in `spec.annotations` or `spec.labels`:
+For each Finding, look at the other alerting rules in that folder (recording rules excluded), the siblings, and check which of them carry the missing key in `annotations` or `labels`:
 
-- Rule-specific keys (a runbook URL, a summary or description that names the rule's own symptom): always Needs input with no suggestion, whatever the siblings carry.
+- Rule-specific keys, whose correct value differs for every rule (for example a runbook URL, or a summary or description that names the rule's own symptom): always Needs input with no suggestion, whatever the siblings carry.
 - For every other key, when every sibling that carries the key uses the same value, at least 3 siblings carry it, and they are at least half of all the siblings in the folder: that value is a confident Fix. This is typical for labels such as `team` or `severity`.
 - For every other key, when at least one sibling carries the key but the previous bullet does not hold (siblings disagree, fewer than 3 carry it, or fewer than half do): Needs input. Offer the most common value as a suggestion.
 - For every other key, when no sibling carries it: Needs input with no suggestion.
@@ -97,7 +95,6 @@ Collect all confident Fixes for one rule into a single write. Pull the rules, ed
 ```bash
 gcx resources pull alertrules/<rule-uid>,<rule-uid> -p ./alert-quality-fix
 # edit the pulled files: add only the missing keys, change nothing else
-gcx resources push alertrules -p ./alert-quality-fix --omit-manager-fields --dry-run
 gcx resources push alertrules -p ./alert-quality-fix --omit-manager-fields
 ```
 
@@ -106,7 +103,7 @@ Rules:
 - Add only the keys named by Findings. Leave existing values, the query, the schedule, the notification settings and every other field untouched.
 - Always pass `--omit-manager-fields` so the push does not stamp the rule as managed by gcx. Without it the rule would show up as code-managed in the next listing.
 - Do not pass `--include-managed`. Rules managed by other tools are Fix at source.
-- The dry run may report a rule as skipped when the server cannot simulate the write. Check the pulled file yourself in that case, then push.
+- Alert rules are not on gcx's server dry-run allowlist, so `--dry-run` would skip them and verify nothing. Check the pulled files yourself before pushing.
 - Remove the pulled directory when the run is over.
 
 When the user confirms a Needs input value, write it the same way.
@@ -129,7 +126,7 @@ gcx alert quality list --all -o json
 Report three groups:
 
 - **Fixed**: rules that are no longer Non-compliant, with the keys added.
-- **Needs input**: each Finding waiting on the user, with the suggested value if there is one and the reason (nothing to infer, siblings disagree, or a label on a Policy routing rule).
+- **Needs input**: each Finding waiting on the user, with the suggested value if there is one and the reason (rule-specific key, nothing to infer, siblings disagree, too few siblings carry the key, or a label on a Policy routing rule).
 - **Fix at source**: each code-managed rule with its `managerKind` and missing fields, and whether the source was edited in the workspace or only listed.
 
 End with the compliance score from the re-check. A rule that is still Non-compliant and belongs to none of the groups is a defect in the run: say so and investigate it.
