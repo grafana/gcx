@@ -369,40 +369,25 @@ Five checks. Work all five. Skip anything CI already enforces
 (`cmd/gcx/root/docdrift_test.go`, `cmd/gcx/root/optionspattern_test.go`,
 `.github/workflows/pr-body-check.yml`, `validate-skills`, and `mise run docs`).
 
-1. **Provider-vs-core placement.** Check against
-   [provider vs. core placement](../../../../docs/contributing/doc-maintenance.md#provider-vs-core-placement).
-   Flag provider-specific notes added to core trees (`docs/architecture/`,
-   `docs/design/`, `docs/contributing/`), empty pre-seeded
-   `docs/providers/<provider>/` directories, `README.md` files under `cmd/` or
-   `internal/`, or a new product doc file under `docs/providers/` or
-   `docs/sources/` missing a matching `.github/CODEOWNERS` entry (editing an
-   existing shared page like `_index.md` or `permissions.md`, or adding a
-   bundled skill, does not require a new entry).
-2. **RFC amendments.** When the diff edits an existing file in `docs/rfcs/` or
-   changes behavior covered by one, classify the change against
-   [RFC amendments](../../../../docs/rfcs/README.md#amendments) — use that
-   minor/significant definition as written, without inventing a separate
-   threshold. Flag an `accepted` RFC edited in place to absorb a significant
-   behavior change instead of opening a new RFC that amends or supersedes it.
-   When a PR diverges from an `accepted` RFC without editing the RFC file,
-   anchor the finding at the new or changed command entrypoint (or put it in
-   the summary body if cross-cutting).
+1. **Provider-vs-core placement.** Check changed doc paths and `.github/CODEOWNERS`
+   against [provider vs. core placement](../../../../docs/contributing/doc-maintenance.md#provider-vs-core-placement)
+   (new product doc files require a CODEOWNERS line; editing existing shared
+   pages or adding bundled skills does not).
+2. **RFC amendments.** When the diff edits `docs/rfcs/` or changes behavior
+   covered by an existing RFC, classify the change using
+   [RFC amendments](../../../../docs/rfcs/README.md#amendments) as written,
+   without inventing a separate threshold. When a PR diverges from an
+   `accepted` RFC without editing the RFC file, anchor the finding at the
+   changed command entrypoint (or in the summary if cross-cutting).
 3. **One-home rule and three-part test.** Check architecture, design, and
-   contributor docs plus repo-local skills (`.agents/skills/`) against
+   contributor docs plus `.agents/skills/` against
    [style for humans and agents](../../../../docs/contributing/doc-maintenance.md#style-for-humans-and-agents)
-   and [the three-part test](../../../../docs/contributing/doc-maintenance.md#what-belongs-in-a-doc-the-three-part-test).
-   Flag a rule, contract, or table restated in a second doc or contributor
-   skill instead of linking to its single home with at most one sentence of
-   context, or prose a reader can reconstruct from code in under a minute.
-   Do not apply this to `docs/sources/` user tables or standalone portable
-   skills under `claude-plugin/skills/`, which ship to users without the repo.
-4. **Companion doc routing.** Check against
-   [what to update](../../../../docs/contributing/doc-maintenance.md#what-to-update).
-   When the diff changes user-visible behavior, shared architecture/design
-   contracts, or contributor workflows, verify the existing owning companion
-   doc was updated; do not ask for a brand-new guide unless the change requires
-   one. Adding a provider or datasource kind through an existing contract
-   normally needs no core architecture edit.
+   and [the three-part test](../../../../docs/contributing/doc-maintenance.md#what-belongs-in-a-doc-the-three-part-test)
+   (excluding `docs/sources/` user tables and standalone `claude-plugin/skills/`).
+4. **Companion doc routing.** Check behavioral and contract changes against
+   [what to update](../../../../docs/contributing/doc-maintenance.md#what-to-update);
+   verify existing owning docs were updated without asking for a brand-new
+   guide unless the change requires one.
 5. **Generated docs, drift allowances, and skill routing.** Backtick
    underscore-prefixed identifiers (a metrics `__name__` renders as bold
    markdown otherwise). Help text carrying a removed config key or stale

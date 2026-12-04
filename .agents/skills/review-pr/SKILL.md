@@ -64,14 +64,11 @@ Silence is not the same as a pass you did not run. If your correctness pass
 could not complete, say that instead. Never deliver "no findings" for a review
 that did not happen.
 
-If the prompt lists a previous review commit and findings, treat this as a
-**diff-only re-review**: run `git diff <previous review commit>..HEAD` to check
-whether each earlier finding was actually addressed, only report new defects
-introduced in that delta, do not post a previous finding again as a new
-comment, and state briefly in the summary which earlier findings are addressed
-and which still stand. If `Previous review count` is 3 or more and blockers
-still remain, ask the author to step back and reconsider the approach rather
-than starting another round of minor findings.
+When the prompt provides a previous review commit and open findings, follow the
+re-review convergence rule in [`REVIEW.md`](../../../REVIEW.md#rules-that-keep-the-report-honest):
+run `git diff <previous review commit>..HEAD` to verify each prior finding and
+review only the new delta, reporting briefly in the summary which earlier
+findings are addressed and which still stand.
 
 ### Workflow delivery
 
@@ -107,12 +104,12 @@ they land on someone else's PR, and you cannot undo them quietly.
 
 Present the event choice with a recommendation and the reason for it:
 
-| Report state | Recommend |
+| Review findings (inline or in summary) | Recommend |
 |---|---|
-| Section 3 empty, section 4 empty | `APPROVE` |
-| Section 3 empty, section 4 has findings | `APPROVE` with the comments attached |
-| Section 3 has findings, all cheap to fix, none a regression to shipped behaviour | `COMMENT` |
-| Section 3 has a regression, a safety defect, or anything expensive | `REQUEST_CHANGES` |
+| No `**required**` findings, no other findings | `APPROVE` |
+| No `**required**` findings, only non-blocking findings | `APPROVE` with the comments attached |
+| `**required**` findings, all cheap to fix, none a regression to shipped behaviour | `COMMENT` |
+| Any `**required**` regression, safety defect, or expensive fix | `REQUEST_CHANGES` |
 
 State the recommendation, then let the invoker choose. The report's verdict
 judges the code. The event judges a colleague's work, and that choice is theirs.
@@ -158,7 +155,7 @@ GitHub rejects lines outside every hunk. A `suggestion` block replaces exactly
 the lines you anchor it to, so match the indentation of the target. Go files use
 tabs.
 
-Report sections split like this. Line-specific findings from sections 3 and 4
-become inline comments at the symbol each one names (do not repeat them in the
-summary body). Sections 1, 2, cross-cutting or unanchorable findings, and
-sections 5 and 6 become the summary body.
+Report sections split like this. Line-specific blocking and non-blocking
+findings become inline comments at the symbol each one names (do not repeat
+them in the summary body). Sections 1, 2, any cross-cutting or unanchorable
+findings (sections 3 and 4), and sections 5 and 6 become the summary body.

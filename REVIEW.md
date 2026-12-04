@@ -100,16 +100,17 @@ why the change is sound. Use bold text for labels, not markdown headings.
    - `Does not fit gcx` — fails `VISION.md` product fit.
    If you would merge a reduced version, say so and how much smaller.
 3. **Blocking.** Cross-cutting or unanchorable blockers only — anchor
-   line-specific blockers inline instead of repeating them here. Fix before
-   merge: correctness bugs, regressions to shipped behaviour, safety defects,
-   violations of `ARCHITECTURE.md` or `DESIGN.md`, behaviour changes inside a
-   described refactor, calls to symbols that do not exist, and over-engineering
-   from T12 and T5. Omit when empty.
+   line-specific blockers inline as `**required**` instead of repeating them
+   here. Blockers cover: correctness bugs, regressions to shipped behaviour,
+   safety defects, violations of `ARCHITECTURE.md` or `DESIGN.md`, behaviour
+   changes inside a described refactor, calls to symbols that do not exist, and
+   over-engineering from T12 and T5. Omit this section when no cross-cutting
+   blocker remains.
 4. **Other findings.** Cross-cutting or unanchorable non-blockers, worst first
-   (line-specific ones go inline). Include documentation that contradicts the
-   code it describes and doc-maintenance violations from T11 (placement, RFC
-   amendments, one-home duplication, or missing companion doc updates). Omit
-   when empty.
+   (anchor line-specific ones inline). Include documentation that contradicts
+   the code it describes and doc-maintenance violations from T11 (placement,
+   RFC amendments, one-home duplication, or missing companion doc updates).
+   Omit this section when no cross-cutting non-blocker remains.
 5. **Fix summary.** One combined ordered remedy when multiple findings share a
    root fix or deletion plan. Omit when sections 3 and 4 are empty or a single
    inline comment already carries the fix.
@@ -190,9 +191,9 @@ Written out:
 
 Label a `**followup**` finding `**nit**` when it is small enough to fix in the
 same sitting. Where the author may ignore a `**nit**`, say so in the text as
-well as the label. Only label a comment `**required**` when it sits in section
-3. Only include a severity-count line in the summary body when comments mix
-multiple labels and the count aids triage.
+well as the label. Only label a comment `**required**` when it meets the
+blocking criteria above. Only include a severity-count line in the summary body
+when comments mix multiple labels and the count aids triage.
 
 Write prose in plain English: short sentences, one idea each, active voice,
 plain words, no idiom, avoid hyphenated compounds where a simpler phrase works.
