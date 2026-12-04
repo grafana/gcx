@@ -1,7 +1,7 @@
-# RFC 029: Cross-Signal Command Consistency
+# Cross-Signal Command Consistency
 
 **Created**: 2026-04-03
-**Status**: proposed
+**Status**: open
 **Bead**: none
 **Supersedes**: none
 

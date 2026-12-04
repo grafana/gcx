@@ -1,9 +1,11 @@
-# RFC 003: Move query under datasources with per-kind subcommands
+# Move query under datasources with per-kind subcommands
 
 **Created**: 2026-03-19
-**Status**: accepted
+**Status**: open
 **Bead**: none
 **Supersedes**: none
+
+> **Implementation note:** PR [#324](https://github.com/grafana/gcx/pull/324) (`67a8d527`) moved the per-kind subcommands to top-level signal commands (`gcx metrics`, `gcx logs`, `gcx traces`, `gcx profiles`), which is a significant divergence from the original decision; the auto-detecting `gcx datasources query` still ships.
 
 ## Context
 
@@ -34,8 +36,6 @@ Design rationale:
    accidentally query logs from a Prometheus datasource
 3. `generic` provides an escape hatch for community and other datasources
 4. The structure is extensible — new kinds like SQL can be added later
-
-> **Note (PR #324)**: Per-kind subcommands (prometheus, loki, tempo, pyroscope) have been lifted to top-level signal providers. Only the generic auto-detecting `gcx datasources query` remains under datasources.
 
 ## Consequences
 

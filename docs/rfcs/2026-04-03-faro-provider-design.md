@@ -1,8 +1,10 @@
-# RFC 016: Faro Provider Design
+# Faro Provider Design
 
 **Created**: 2026-04-02
-**Status**: proposed
-**Issue**: https://github.com/grafana/gcx/issues/89
+**Status**: accepted
+**Issue**: [grafana/gcx#89](https://github.com/grafana/gcx/issues/89)
+
+> **Implementation note:** `get` and `update` take a positional `<slug-id|name>` instead of a `--name` flag.
 
 ## Context
 

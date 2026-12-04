@@ -1,8 +1,9 @@
-# RFC 024: Fleet Management through the collector app plugin proxy
+# Fleet Management through the collector app plugin proxy
 
 **Created**: 2026-08-31
 **Status**: accepted
 **Supersedes**: none
+**Amends**: [CloudConfig and GCOM stack discovery](2026-03-25-cloud-config-and-gcom.md)
 
 ## Context
 

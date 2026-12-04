@@ -1,9 +1,11 @@
-# RFC 004: Align `resources examples` with `resources schemas` UX
+# Align `resources examples` with `resources schemas` UX
 
 **Created**: 2026-03-25
 **Status**: accepted
 **Bead**: gcx-experiments-897e
 **Supersedes**: none
+
+> **Implementation note:** the commands now ship as `resources list-examples` and `resources list-types`; the aligned behavior below is unchanged.
 
 ## Context
 

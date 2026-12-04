@@ -25,7 +25,7 @@ Architecture docs describe **patterns and anything that guides an implementation
 - **User-visible behavior:** update the relevant guide in `docs/sources/`. `README.md` is the product tour: update it when behavior it shows changes.
 - **Architecture or shared contracts:** update the owning file in `docs/architecture/` or `docs/design/`, and `ARCHITECTURE.md` or `DESIGN.md` when top-level boundaries or rules change. Adding a provider or datasource kind through an existing contract normally needs no core architecture edit.
 - **Contributor workflows:** update `CONTRIBUTING.md`, `AGENTS.md`, or the affected skill in `.agents/skills/`. `CLAUDE.md` is a symlink to `AGENTS.md`.
-- **Design proposals:** follow [RFC conventions](../rfcs/README.md). Keep status, rationale, and verification evidence in the RFC.
+- **Design proposals:** follow [RFC conventions](../rfcs/README.md) for filenames, status transitions, and routing design divergence; update the owning architecture or design guide when a shared pattern changes.
 
 ## Style for humans and agents
 

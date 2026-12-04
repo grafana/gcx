@@ -1,11 +1,12 @@
-# RFC 005: CloudConfig in Context and GCOM Stack Discovery
+# CloudConfig in Context and GCOM Stack Discovery
 
 **Created**: 2026-03-21
 **Status**: accepted
 **Bead**: none
 **Supersedes**: none
+**Amended by**: [Versioned split config and secret trust](2026-07-23-versioned-split-config-and-secret-trust.md), [Fleet via collector app proxy](2026-09-04-fleet-via-collector-app-proxy.md)
 
-> **Proposed amendment:** [RFC 023](023-versioned-split-config-and-secret-trust.md) would move Grafana connection/provider data to named `stacks`, move GCOM auth to named `cloud` entries, and make contexts thin bindings. The implementation follows that model while ratification remains pending. The GCOM discovery and shared `LoadCloudConfig` decisions below remain accepted.
+> **Implementation note:** the split-config RFC moves Grafana connection/provider data to named `stacks`, moves GCOM auth to named `cloud` entries, and makes contexts thin bindings. The Fleet RFC replaces the Fleet `LoadCloudConfig` proof of concept. The GCOM discovery and shared `LoadCloudConfig` decisions below stand.
 
 ## Context
 
@@ -20,7 +21,7 @@ This created three problems:
 2. **No URL discovery** — users had to look up service URLs manually per-stack.
 3. **Naming inconsistency** — `LoadRESTConfig` was the only loader, but its name implied it was for REST APIs generically, when it specifically loads Grafana instance config.
 
-## Decision (with the proposed RFC 023 model)
+## Decision (as amended by [Versioned split config and secret trust](2026-07-23-versioned-split-config-and-secret-trust.md))
 
 ### 1. Use named stack and Cloud entries
 

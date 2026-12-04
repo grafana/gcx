@@ -1,6 +1,6 @@
-# RFC 033: Error Tracking area
+# Error Tracking area
 
-**Status**: proposed
+**Status**: accepted
 
 **Issue**: [grafana/gcx#1846](https://github.com/grafana/gcx/issues/1846)
 

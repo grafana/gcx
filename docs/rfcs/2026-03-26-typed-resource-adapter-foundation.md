@@ -1,9 +1,11 @@
-# RFC 009: TypedResourceAdapter[T] with ResourceIdentity and Provider Command Migration
+# TypedResourceAdapter[T] with ResourceIdentity and Provider Command Migration
 
 **Created**: 2026-03-25
-**Status**: accepted
+**Status**: open
 **Bead**: gcx-experiments-dvwd
 **Supersedes**: none
+
+> **Implementation note:** `ResourceIdentity`, `TypedCRUD[T]` and unified registration shipped; some provider CRUD commands still call REST clients directly, so the command migration in §5 is incomplete.
 
 ## Context
 

@@ -74,7 +74,7 @@ Push-like operations must be idempotent. [Resource operations](../../ARCHITECTUR
 
 ### Query, view, and domain verbs
 
-`query` executes a user-supplied expression or backend query. `search` finds matching subjects with the domain's search semantics. `labels`, `series`, `metrics`, and `metadata` are established shorthand operations in signal and datasource command families; use them only where their domain meaning is clear. [Cross-signal command consistency](../rfcs/029-cross-signal-command-consistency.md) records the shared vocabulary and intentional aliases. Do not promise query commands are side-effect-free: supporting work such as datasource discovery may persist configuration.
+`query` executes a user-supplied expression or backend query. `search` finds matching subjects with the domain's search semantics. `labels`, `series`, `metrics`, and `metadata` are established shorthand operations in signal and datasource command families; use them only where their domain meaning is clear. [Cross-signal command consistency](../rfcs/2026-04-03-cross-signal-command-consistency.md) records the shared vocabulary and intentional aliases. Do not promise query commands are side-effect-free: supporting work such as datasource discovery may persist configuration.
 
 Default to `get` for a straight read. Use a view verb such as `status`, `timeline`, `inspect`, `diff`, `stats`, `report`, or `describe` only for a derived, composite, or diagnostic result rather than the subject's stored fields. For example, `inspect` can return diagnostic analysis rather than only the stored record. A product health check can be an approved exception; it does not establish a new general-purpose view verb.
 

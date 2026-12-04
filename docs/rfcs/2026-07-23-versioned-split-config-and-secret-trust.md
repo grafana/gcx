@@ -1,8 +1,8 @@
-# RFC 023: Versioned Split Config and Source-Bound Secret Trust
+# Versioned Split Config and Source-Bound Secret Trust
 
 **Created**: 2026-07-21
-**Status**: proposed
-**Proposes to supersede**: storage decisions in RFC 005; entry-merge decisions in RFC 006; config-schema decisions in the login-consolidation RFC
+**Status**: accepted
+**Amends**: storage decisions in [CloudConfig and GCOM stack discovery](2026-03-25-cloud-config-and-gcom.md); entry-merge decisions in [Multi-file config layering](2026-03-25-multi-file-config-layering.md); config-schema decisions in [Login and config consolidation](2026-04-23-login-config-consolidation.md)
 
 ## Context
 

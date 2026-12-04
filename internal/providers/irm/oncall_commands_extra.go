@@ -48,7 +48,7 @@ type alertGroupListOpts struct {
 	// endpoint's `next` cursors to exhaustion.
 	Limit int
 
-	// Filter flags. See RFC 020 § 1 (alert-groups list defaults).
+	// Filter flags. See alert-group RFC § 1 (alert-groups list defaults).
 	States             []string
 	Teams              []string
 	Integrations       []string
@@ -248,7 +248,7 @@ type alertGroupListFilters struct {
 }
 
 // resolveAlertGroupListFilters validates and normalizes the user-facing flag
-// set into wire-ready filters, applying RFC 020 § 1 defaults:
+// set into wire-ready filters, applying alert-group RFC § 1 defaults:
 //   - status defaults to firing+acknowledged+silenced (excluding resolved),
 //   - is_root=true is always applied (excluding child groups merged into parents),
 //   - --all bypasses both defaults,
@@ -1002,7 +1002,7 @@ func alertCollapseKey(env alertEnvelope) string {
 	return "id:" + env.Metadata.Name
 }
 
-// applyAlertCollapse implements the RFC 020 §6 collapse semantics for
+// applyAlertCollapse implements the alert-group RFC §6 collapse semantics for
 // `alert-groups list-alerts`. With history=false (default), groups stored
 // alerts by alertCollapseKey; emits one envelope per unique key with
 // status.occurrences = count within that group; preserves the first-seen
@@ -1226,7 +1226,7 @@ func newAlertGroupListAlertsCommand(loader OnCallConfigLoader) *cobra.Command {
 				return err
 			}
 
-			// Collapse semantics (RFC 020 §6 + brief A2): default mode groups
+			// Collapse semantics (alert-group RFC §6 + brief A2): default mode groups
 			// stored alerts by their AM fingerprint (== hash of labels) and
 			// emits one row per unique label set with occurrences=N. With
 			// --history the collapse is bypassed: every stored alert is its

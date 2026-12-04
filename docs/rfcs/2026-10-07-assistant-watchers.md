@@ -1,6 +1,6 @@
-# RFC 002: Manage Assistant Watchers through gcx
+# Manage Assistant Watchers through gcx
 
-**Status**: proposed
+**Status**: accepted
 
 ## Summary
 
@@ -237,7 +237,7 @@ gcx assistant watchers start WATCHER -o json
 
 ### Components and boundaries
 
-As in the [alerting resource proposal](001-alerting-provider-refactor.md#proposed-client-and-provider-plumbing), dedicated configuration commands and the generic resource pipeline share resource access. Here that access is the existing typed-adapter model extended with a Watcher domain type. The calibration request after `create`, and lifecycle and run-state operations, use the same configured client but remain domain operations outside the shared adapter.
+As in the [alerting resource proposal](2026-10-05-alerting-provider-refactor.md#proposed-client-and-provider-plumbing), dedicated configuration commands and the generic resource pipeline share resource access. Here that access is the existing typed-adapter model extended with a Watcher domain type. The calibration request after `create`, and lifecycle and run-state operations, use the same configured client but remain domain operations outside the shared adapter.
 
 Blue marks entry points, purple marks gcx components, and green marks the external API. Assistant is opaque: these diagrams specify gcx behavior and observable API interactions, not remote persistence, scheduling or worker implementation.
 
@@ -284,7 +284,7 @@ Both access paths must enforce the same lifecycle and update rules. JSON/YAML re
 
 The proposed manifest uses `assistant.ext.grafana.app/v1alpha1`, following the [existing MCP server resource metadata](../../internal/assistant/mcpserver/mcpserver.go). The annotated example under [Create and activate a Watcher](#create-and-activate-a-watcher) covers every configuration field proposed in this RFC. The adapter defines explicit field mapping between GCX schema and the underlying API and rejects unknown fields, i.e. if the remote Watcher has settings outside this model, gcx refuses the writes, to prevent accidental loss of configuration.
 
-Identity follows the [MCP server resource](022-assistant-provider-and-mcp-servers-as-resources.md). Titles are not guaranteed to be unique, and each Watcher has a server-assigned ID. `metadata.name` is derived from `spec.title`. The server-assigned ID is carried in the `assistant.ext.grafana.app/watcher-id` annotation and addresses the Watcher within its stack only. A push whose manifest has no matching ID matches on the natural key `spec.title`, so repeating a push to another stack updates the Watcher it created rather than creating a duplicate. When several Watchers share a title, gcx never picks one: `get`, `update` and `delete` by name, `resources pull`, and a natural-key match on push report the candidates with their server-assigned IDs and act on none of them. Pull still writes the other Watchers. Addressing a Watcher by its server-assigned ID, or renaming one of them, resolves the conflict. Renaming a Watcher changes its natural key, so pushing a renamed manifest to another stack creates a new Watcher there.
+Identity follows the [MCP server resource](2026-07-14-assistant-provider-and-mcp-servers-as-resources.md). Titles are not guaranteed to be unique, and each Watcher has a server-assigned ID. `metadata.name` is derived from `spec.title`. The server-assigned ID is carried in the `assistant.ext.grafana.app/watcher-id` annotation and addresses the Watcher within its stack only. A push whose manifest has no matching ID matches on the natural key `spec.title`, so repeating a push to another stack updates the Watcher it created rather than creating a duplicate. When several Watchers share a title, gcx never picks one: `get`, `update` and `delete` by name, `resources pull`, and a natural-key match on push report the candidates with their server-assigned IDs and act on none of them. Pull still writes the other Watchers. Addressing a Watcher by its server-assigned ID, or renaming one of them, resolves the conflict. Renaming a Watcher changes its natural key, so pushing a renamed manifest to another stack creates a new Watcher there.
 
 Writes replace the configuration that the manifest models. An omitted optional field or block takes its documented default on both create and update, so a manifest produces the same configuration whether or not the Watcher already exists. For example, removing the `notifications.slack` block disables Slack delivery. Collection fields (`labels`, `datasourceUids` and `investigation.teamAccess`) are replaced as a whole; empty values clear them where allowed. Write-only secrets are the exception: an omitted secret keeps its stored value. A full pull materializes every supported setting, so a subsequent push is stable. The adapter translates these semantics where the product API's omission rules differ.
 
@@ -415,9 +415,9 @@ Read commands must expose pagination and coverage honestly. Bounded history must
 
 ## Prior art
 
-**MCP server resource.** [RFC 022](022-assistant-provider-and-mcp-servers-as-resources.md) settled identity for Assistant resources whose names are not unique: a computed `metadata.name`, the server ID in an annotation, a natural key for pushes to other stacks, and an error that lists candidates on collision. It also introduced `fromEnv`/`fromFile` secret inputs that are resolved on every push. Watchers reuse both. Two rules differ. An omitted MCP header is removed, while an omitted Watcher secret keeps its stored value, as the Watcher API does for omitted secure fields. And MCP `update` merges partial input into the current server, while a Watcher write replaces omitted fields with their defaults on both paths.
+**MCP server resource.** [Assistant provider and MCP servers as resources](2026-07-14-assistant-provider-and-mcp-servers-as-resources.md) settled identity for Assistant resources whose names are not unique: a computed `metadata.name`, the server ID in an annotation, a natural key for pushes to other stacks, and an error that lists candidates on collision. It also introduced `fromEnv`/`fromFile` secret inputs that are resolved on every push. Watchers reuse both. Two rules differ. An omitted MCP header is removed, while an omitted Watcher secret keeps its stored value, as the Watcher API does for omitted secure fields. And MCP `update` merges partial input into the current server, while a Watcher write replaces omitted fields with their defaults on both paths.
 
-**Alerting and dashboards.** [RFC 001](001-alerting-provider-refactor.md) and the dashboards provider give dedicated commands and `gcx resources` one shared resource-access path. Watchers follow the same split: configuration goes through the shared adapter, and domain operations such as the calibration request, lifecycle, runs and versions sit beside it.
+**Alerting and dashboards.** [Alerting provider refactor](2026-10-05-alerting-provider-refactor.md) and the dashboards provider give dedicated commands and `gcx resources` one shared resource-access path. Watchers follow the same split: configuration goes through the shared adapter, and domain operations such as the calibration request, lifecycle, runs and versions sit beside it.
 
 **Kubernetes-style declarative apply.** gcx push treats local manifests as authoritative and keeps server-observed state out of them, following the Kubernetes split between `spec` and `status`. The Watcher manifest is spec-only for the same reason, and runtime state comes from `watchers status`.
 

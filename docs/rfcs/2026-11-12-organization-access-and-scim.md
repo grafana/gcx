@@ -1,6 +1,6 @@
-# RFC 030: Organization Access and SCIM Commands
+# Organization Access and SCIM Commands
 
-**Status**: proposed
+**Status**: open
 
 ## Summary
 

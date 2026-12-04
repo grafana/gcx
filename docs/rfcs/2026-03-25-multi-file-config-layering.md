@@ -1,11 +1,12 @@
-# RFC 006: Multi-File Config Layering (System/User/Local)
+# Multi-File Config Layering (System/User/Local)
 
 **Created**: 2026-03-21
 **Status**: accepted
 **Bead**: none
 **Supersedes**: none
+**Amended by**: [Versioned split config and secret trust](2026-07-23-versioned-split-config-and-secret-trust.md)
 
-> **Proposed amendment:** [RFC 023](023-versioned-split-config-and-secret-trust.md) would retain system/user/local discovery and explicit write targeting, but replace field-level merge for credential-bearing entries with atomic `stacks` and `cloud` entries and add a semantic preflight for layered legacy migration. The implementation follows that model while ratification remains pending.
+> **Implementation note:** the split-config RFC retains system/user/local discovery and explicit write targeting, but replaces field-level merge for credential-bearing entries with atomic `stacks` and `cloud` entries and adds a semantic preflight for layered legacy migration.
 
 ## Context
 
@@ -18,7 +19,7 @@ gcx loads config from a single file — the first file found on the XDG search p
 
 This becomes a pain point as users work across multiple Grafana stacks and projects. The `--config` flag is a workaround but requires remembering the path and can't be automated.
 
-## Decision (with the proposed RFC 023 model)
+## Decision (as amended by [Versioned split config and secret trust](2026-07-23-versioned-split-config-and-secret-trust.md))
 
 ### Config Layering
 
