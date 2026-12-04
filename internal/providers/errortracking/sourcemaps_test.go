@@ -701,13 +701,22 @@ func TestUpsertBundles(t *testing.T) {
 				assert.Equal(t, []tarEntry{{"main.js.map", okMap}, {"main.js", mainJS}}, untgz(t, e.body))
 				assert.Empty(t, e.stderr.String())
 			}},
-		{name: "an empty bundle is not sent", calls: sent(),
+		{name: "an empty bundle is not sent, and is reported as empty, not missing", calls: sent(),
 			write: map[string]string{"main.js": ""},
 			check: func(t *testing.T, out string, _ error) {
 				t.Helper()
 				e.asJSON(t, "main.js.map")
 				assert.JSONEq(t, okMap, string(e.body))
-				assert.JSONEq(t, e.mutation(`[`+entry("main.js.map", okMap)+`]`, ""), out)
+				assert.JSONEq(t, e.mutation(`[`+entry("main.js.map", okMap)+`]`, `,"skipped":["main.js"]`), out)
+				assert.Equal(t, "warn: skipped 1 empty bundle: main.js\n", e.stderr.String())
+			}},
+		{name: "empty bundles in a directory are reported once each as empty", files: []string{"dist"}, calls: sent(),
+			write: map[string]string{"dist/app.js.map": appMap, "dist/app.js": "", "dist/other.js": ""},
+			check: func(t *testing.T, out string, _ error) {
+				t.Helper()
+				e.asJSON(t, "app.js.map")
+				assert.JSONEq(t, e.mutation(`[`+entry("app.js.map", appMap)+`]`, nativeList("skipped", "dist/app.js", "dist/other.js")), out)
+				assert.Equal(t, "warn: skipped 2 empty bundles: "+filepath.FromSlash("dist/app.js")+", "+filepath.FromSlash("dist/other.js")+"\n", e.stderr.String())
 			}},
 		{name: "a linked bundle in a directory pairs with a map in another", files: []string{"maps", "js"}, calls: sent(),
 			write: map[string]string{"maps/app.js.map": appMap, "real.js": appJS},

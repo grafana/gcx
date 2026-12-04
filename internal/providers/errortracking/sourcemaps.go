@@ -49,6 +49,7 @@ type upsertOpts struct {
 	bundles  []string
 	skipped  []string
 	unmapped []string
+	empty    []string
 	links    []string
 	big      []string
 	alone    []string
@@ -187,8 +188,10 @@ func (o *upsertOpts) walk(cmd *cobra.Command, root string) error {
 		}
 		regular := info.Mode().IsRegular() && !isAppleDouble(p)
 		switch {
-		case regular && isBundle(p) && info.Size() > 0:
-			found++
+		case regular && isBundle(p):
+			if info.Size() > 0 {
+				found++
+			}
 			o.bundles = append(o.bundles, p)
 			return nil
 		case !regular || !strings.HasSuffix(p, ".map"):
@@ -265,6 +268,14 @@ func (o *upsertOpts) pair() error {
 			continue
 		}
 		seen[abs] = true
+		info, err := os.Stat(p)
+		if err != nil {
+			return err
+		}
+		if info.Size() == 0 {
+			o.empty = append(o.empty, p)
+			continue
+		}
 		names, err := namedMap(p)
 		if err != nil {
 			return err
@@ -308,7 +319,8 @@ func (o *upsertOpts) pair() error {
 			}
 			continue
 		default:
-			if !slices.ContainsFunc(o.links, func(l string) bool { return filepath.Base(l) == name }) {
+			named := func(l string) bool { return filepath.Base(l) == name }
+			if !slices.ContainsFunc(o.links, named) && !slices.ContainsFunc(o.empty, named) {
 				o.alone = append(o.alone, m.name)
 			}
 			continue
@@ -375,7 +387,7 @@ func (o *upsertOpts) sibling(p string) error {
 		return nil
 	case err != nil:
 		return err
-	case info.Mode().IsRegular() && info.Size() > 0:
+	case info.Mode().IsRegular():
 		o.bundles = append(o.bundles, p)
 	}
 	return nil
@@ -498,7 +510,7 @@ apply-sourcemap. ` + noDryRun,
 			}
 			m := sourceMapMutation{mutationBase: c.mutation("uploaded", "SourceMap", 0, true)}
 			m.Release = opts.Release
-			m.Files, m.Skipped, m.SkippedLinks, m.SkippedBundles, m.Host = opts.uploaded(), slices.Concat(opts.skipped, opts.unmapped), opts.links, slices.Concat(opts.big, opts.same), site.host
+			m.Files, m.Skipped, m.SkippedLinks, m.SkippedBundles, m.Host = opts.uploaded(), slices.Concat(opts.skipped, opts.empty, opts.unmapped), opts.links, slices.Concat(opts.big, opts.same), site.host
 			noun := "source maps"
 			if len(m.Files) == 1 {
 				noun = "source map"
@@ -520,6 +532,13 @@ apply-sourcemap. ` + noDryRun,
 					bundles = "bundle that has no map"
 				}
 				cmdio.EmitWarn(cmd.ErrOrStderr(), fmt.Sprintf("skipped %d %s: %s", len(opts.unmapped), bundles, printable(joinShort(opts.unmapped))))
+			}
+			if len(opts.empty) > 0 {
+				bundles := "empty bundles"
+				if len(opts.empty) == 1 {
+					bundles = "empty bundle"
+				}
+				cmdio.EmitWarn(cmd.ErrOrStderr(), fmt.Sprintf("skipped %d %s: %s", len(opts.empty), bundles, printable(joinShort(opts.empty))))
 			}
 			if len(m.SkippedLinks) > 0 {
 				links := "links"
