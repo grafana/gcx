@@ -5,9 +5,19 @@ Update documentation when a change affects what readers need to know. Explain be
 ## Where documentation lives
 
 - `docs/sources/` — public documentation for people using gcx, published to the Grafana website by `mise run docs`.
-- `docs/contributing/` — contributor process and reference guides (not part of the website build).
+- `docs/contributing/` — contributor process and cross-product reference guides (not part of the website build).
 - `docs/architecture/` and `docs/design/` — the mechanics behind the rules in `ARCHITECTURE.md` and `DESIGN.md`.
+- `docs/providers/<provider>/` — on-demand internal docs for a single provider (and one `docs/providers/datasources/*.md` directory for datasource kinds); never place `README.md` files under `cmd/` or `internal/`.
 - `.agents/skills/` — procedural agent workflows (interviews, step order, verification loops, review reports). Skills link to `#anchors` in `docs/` rather than restating contracts.
+
+## Provider vs. core placement
+
+Architecture docs describe **patterns and shared contracts**, not individual providers. Keep provider-specific notes out of core docs:
+
+- **Core (`docs/architecture/`, `docs/design/`, `docs/contributing/`):** rules, contracts, or cross-product tables (such as [Grafana Cloud API tiers](../contributing/grafana-cloud-api-tiers.md)) that apply across providers and have no single product-team owner.
+- **Provider internal (`docs/providers/<provider>/*.md`):** created on demand only for a commitment the code cannot express — a deprecation window, API tier or entitlement requirement, auth peculiarity, or known gap with no fix date. Never pre-seed empty directories; prefer runtime help text or structured command output over markdown whenever code can carry it.
+- **Provider public (`docs/sources/resources/<page>.md`):** user-facing product guides published to the Grafana website (if a product grows a multi-page section under `docs/sources/<provider>/`, include an `_index.md` for Hugo).
+- **Ownership:** whenever you add a product doc, add a matching line in `.github/CODEOWNERS` with `@grafana/grafana-gcx` and the owning product team (and `@grafana/docs-ai` for anything under `/docs/sources/`, since the last matching pattern wins).
 
 ## What belongs in a doc (the three-part test)
 
@@ -16,8 +26,6 @@ Before adding or keeping a statement in architecture, design, or contributor doc
 1. **Is this the rule we want?** Docs codify the target, not today's violations. Keep the desired rule and track existing code violations in an issue or test allowlist; never name violators in rule text. If it is not a rule we want, delete it.
 2. **Could a competent agent with repo access and a built binary reconstruct it in under a minute?** If yes, delete it and point to the source file or command instead.
 3. **Who gets it wrong and what breaks?** If there is no clear answer, it is decoration; delete it.
-
-Architecture docs describe **patterns and anything that guides an implementation decision**, not individual providers. A provider gets a markdown doc only for a commitment the code cannot make (a deprecation window, API tier requirement, auth peculiarity, or known gap).
 
 ## What to update
 
