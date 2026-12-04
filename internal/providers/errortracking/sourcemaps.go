@@ -44,14 +44,15 @@ type upsertOpts struct {
 	Release string
 	Files   []string
 
-	maps    []mapFile
-	bundles []string
-	skipped []string
-	links   []string
-	big     []string
-	alone   []string
-	same    []string
-	total   int64
+	maps     []mapFile
+	bundles  []string
+	skipped  []string
+	unmapped []string
+	links    []string
+	big      []string
+	alone    []string
+	same     []string
+	total    int64
 }
 
 // mapFile is one map to upload, with the bundle next to it when there is one.
@@ -264,7 +265,7 @@ func (o *upsertOpts) pair() error {
 		byAbs[abs] = true
 		name := filepath.Base(p)
 		if !wanted[name] {
-			o.skipped = append(o.skipped, p)
+			o.unmapped = append(o.unmapped, p)
 			continue
 		}
 		if other, ok := byName[name]; ok {
@@ -432,7 +433,7 @@ apply-sourcemap. ` + noDryRun,
 			}
 			m := sourceMapMutation{mutationBase: c.mutation("uploaded", "SourceMap", 0, true)}
 			m.Release = opts.Release
-			m.Files, m.Skipped, m.SkippedLinks, m.SkippedBundles, m.Host = opts.uploaded(), opts.skipped, opts.links, opts.big, site.host
+			m.Files, m.Skipped, m.SkippedLinks, m.SkippedBundles, m.Host = opts.uploaded(), slices.Concat(opts.skipped, opts.unmapped), opts.links, opts.big, site.host
 			noun := "source maps"
 			if len(m.Files) == 1 {
 				noun = "source map"
@@ -441,12 +442,19 @@ apply-sourcemap. ` + noDryRun,
 			if err := emit(cmd, &opts.IO, m); err != nil {
 				return err
 			}
-			if len(m.Skipped) > 0 {
+			if len(opts.skipped) > 0 {
 				files := "files that are not source maps"
-				if len(m.Skipped) == 1 {
+				if len(opts.skipped) == 1 {
 					files = "file that is not a source map"
 				}
-				cmdio.EmitWarn(cmd.ErrOrStderr(), fmt.Sprintf("skipped %d %s: %s", len(m.Skipped), files, printable(joinShort(m.Skipped))))
+				cmdio.EmitWarn(cmd.ErrOrStderr(), fmt.Sprintf("skipped %d %s: %s", len(opts.skipped), files, printable(joinShort(opts.skipped))))
+			}
+			if len(opts.unmapped) > 0 {
+				bundles := "bundles that have no map"
+				if len(opts.unmapped) == 1 {
+					bundles = "bundle that has no map"
+				}
+				cmdio.EmitWarn(cmd.ErrOrStderr(), fmt.Sprintf("skipped %d %s: %s", len(opts.unmapped), bundles, printable(joinShort(opts.unmapped))))
 			}
 			if len(m.SkippedLinks) > 0 {
 				links := "links"

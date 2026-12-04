@@ -657,6 +657,8 @@ func TestUpsertBundles(t *testing.T) {
 				t.Helper()
 				e.asJSON(t, "main.js.map")
 				assert.JSONEq(t, e.mutation(`[`+entry("main.js.map", okMap)+`]`, `,"skipped":["lone.js"]`), out)
+				assert.Contains(t, e.stderr.String(), "warn: skipped 1 bundle that has no map: lone.js\n")
+				assert.NotContains(t, e.stderr.String(), "not a source map")
 			}},
 		{name: "two bundles with the name a map needs are both skipped, and the map goes up without them", format: "text", files: []string{"maps", "a", "b"}, calls: sent(),
 			write: map[string]string{"maps/app.js.map": appMap, "a/app.js": appJS, "b/app.js": appJS},
@@ -674,6 +676,7 @@ func TestUpsertBundles(t *testing.T) {
 				t.Helper()
 				e.asJSON(t, "main.js.map")
 				assert.JSONEq(t, e.mutation(`[`+entry("main.js.map", okMap)+`]`, nativeList("skipped", "a/lone.js", "b/lone.js")), out)
+				assert.Contains(t, e.stderr.String(), "warn: skipped 2 bundles that have no map: "+filepath.FromSlash("a/lone.js")+", "+filepath.FromSlash("b/lone.js")+"\n")
 			}},
 		usageCase("only bundles", []string{"js"}, map[string]string{"js/app.js": appJS},
 			"no source maps to upload: -f matched bundles but no .map files"),
