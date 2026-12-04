@@ -38,19 +38,19 @@ Report findings about naming, structure, duplication, and test shape as nits, ev
 
 Lead with a compact screening table so a human reviewer knows in seconds how much attention the PR needs and where to look. Use `##` headings for sections and bullet lists for findings. Skip any section that has nothing to say; a clean review is just the screening table and one sentence under `## Summary` explaining why the change is sound.
 
-1. **Screening table.** Rate three binary axes (`low` or `high`), judging the change itself rather than its line count, plus one `Recommendation` row:
+1. **Screening table.** Rate three binary axes (`🟢 low` or `🔴 high`), judging the change itself rather than its line count, plus one `Recommendation` row:
 
    | Dimension | Rating | Notes |
    | --- | --- | --- |
-   | **Risk** | `low` \| `high` | 3–6 words when `high` (note `one-way door` when applicable); blank when `low` |
-   | **Complexity** | `low` \| `high` | 3–6 words when `high`; blank when `low` |
-   | **Taste** | `low` \| `high` | 3–6 words when `high`; blank when `low` |
-   | **Recommendation** | `Ready to merge` \| `Needs a few tweaks` \| `Needs discussion` \| `Needs rework` \| `Does not fit gcx` | short phrase on what drives it |
+   | **Risk** | `🟢 low` \| `🔴 high` | 3–6 words when `high` (note `one-way door` when applicable); blank when `low` |
+   | **Complexity** | `🟢 low` \| `🔴 high` | 3–6 words when `high`; blank when `low` |
+   | **Taste** | `🟢 low` \| `🔴 high` | 3–6 words when `high`; blank when `low` |
+   | **Recommendation** | `🟢 Ready to merge` \| `🟡 Needs a few tweaks` \| `🟡 Needs discussion` \| `🔴 Needs rework` \| `🔴 Does not fit gcx` | short phrase on what drives it |
 
-   - **Risk** is `high` when touching public contracts or CLI flags, config formats, auth, permissions, secrets, trust-boundary parsing, shared core code, or any one-way door that revert cannot undo (such as frozen CLI surface or `internal/skills/testdata/shipped_skills.txt`).
-   - **Complexity** is `high` when spanning multiple components, adding an abstraction, or needing more than three sentences to explain.
-   - **Taste** is `high` when more than one reasonable choice exists in UX, output shape, naming, or API design.
-   - **Recommendation** values (never write "Approving" unless the GitHub review event is `APPROVE`): `Ready to merge` (no blockers; safe to approve), `Needs a few tweaks` (sound approach; small localized fixes), `Needs discussion` (unsettled taste, contract, or product call for a human), `Needs rework` (fundamental defect, wrong layer, or wrong merge order), `Does not fit gcx` (fails `VISION.md` product fit).
+   - **Risk** is `🔴 high` when touching public contracts or CLI flags, config formats, auth, permissions, secrets, trust-boundary parsing, shared core code, or any one-way door that revert cannot undo (such as frozen CLI surface or `internal/skills/testdata/shipped_skills.txt`).
+   - **Complexity** is `🔴 high` when spanning multiple components, adding an abstraction, or needing more than three sentences to explain.
+   - **Taste** is `🔴 high` when more than one reasonable choice exists in UX, output shape, naming, or API design.
+   - **Recommendation** values (never write "Approving" unless the GitHub review event is `APPROVE`): `🟢 Ready to merge` (no blockers; safe to approve), `🟡 Needs a few tweaks` (sound approach; small localized fixes), `🟡 Needs discussion` (unsettled taste, contract, or product call for a human), `🔴 Needs rework` (fundamental defect, wrong layer, or wrong merge order), `🔴 Does not fit gcx` (fails `VISION.md` product fit).
 2. **`## Summary`.** One to three short sentences stating what drives the recommendation and, if you would merge a reduced version, how much smaller it is. Do not recap the PR's intent or open with praise.
 3. **`## Blocking`.** Short bullet list of cross-cutting or unanchorable blockers only — anchor line-specific blockers inline as `**required**` instead of repeating them here. Blockers cover: correctness bugs, regressions to shipped behaviour, safety defects, violations of `ARCHITECTURE.md` or `DESIGN.md`, behaviour changes inside a described refactor, calls to symbols that do not exist, and over-engineering from T12 and T5. Omit this section when no cross-cutting blocker remains.
 4. **`## Other findings`.** Short bullet list of cross-cutting or unanchorable non-blockers, worst first (anchor line-specific ones inline). Include documentation that contradicts the code it describes and doc-maintenance violations from T11 (placement, RFC amendments, one-home duplication, or missing companion doc updates). Omit this section when no cross-cutting non-blocker remains.
