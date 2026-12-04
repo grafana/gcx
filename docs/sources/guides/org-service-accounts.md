@@ -1,5 +1,5 @@
 ---
-title: Organization service accounts and RBAC roles
+title: Manage organization service accounts and RBAC roles
 description: Manage service accounts, tokens, and direct RBAC role assignments in the selected Grafana organization.
 labels:
   products:
@@ -13,69 +13,94 @@ keywords:
 weight: 130
 ---
 
-# Organization service accounts and RBAC roles
+# Manage organization service accounts and RBAC roles
 
-These commands use the selected Grafana context. They do not use a Grafana Cloud
-access policy token. The caller must have the permissions for each API operation.
-RBAC role operations require Grafana Enterprise or Grafana Cloud.
+Use `gcx org service-accounts` and `gcx org roles` to manage service accounts, save service account tokens to private files, and assign fixed role-based access control (RBAC) roles in your selected Grafana organization.
 
-Create a service account without a basic organization role:
+## Before you begin
+
+Before you begin, ensure you have the following:
+
+- A configured and authenticated `gcx` context for your Grafana instance. Refer to [Configure gcx](../../configuration/) and [Authenticate gcx](../../authentication/).
+- Grafana permissions for each service account or role operation. These commands use your context's Grafana credentials, not a Grafana Cloud access policy token.
+- Grafana Cloud or Grafana Enterprise to list or assign RBAC roles (`gcx org roles list` and `gcx org service-accounts add-role`).
+
+## Create and list service accounts
+
+To create a service account without a basic organization role and list service accounts in the selected organization, run:
 
 ```sh
-gcx org service-accounts create automation --role None
+gcx org service-accounts create <NAME> --role None
 gcx org service-accounts list --limit 50
 ```
 
-`None` is the default role. The other accepted values are `Viewer`, `Editor`, and
-`Admin`. Role values are case-sensitive. The list command fetches all pages before
-it applies the output limit. Use `--limit 0` to return the full list.
+Replace _`<NAME>`_ with a name for the service account, such as `automation`.
 
-Find a fixed role, then use its UID to add it to the service account:
+`--role` sets the basic organization role and defaults to `None`. Valid case-sensitive values are `None`, `Viewer`, `Editor`, and `Admin`. Use `None` when you want to grant narrower access with a fixed RBAC role instead.
+
+`list` fetches all pages from Grafana before applying `--limit` (default `50`). Pass `--limit 0` to return every service account.
+
+## Assign a fixed RBAC role
+
+To find a fixed RBAC role and assign it to a service account, run:
 
 ```sh
 gcx org roles list --filter fixed:org.users:writer
-gcx org service-accounts add-role 123 <role-uid>
+gcx org service-accounts add-role <SERVICE_ACCOUNT_ID> <ROLE_UID>
 ```
 
-The filter matches a case-sensitive substring of the role name. Filtering occurs
-locally after the full role list is fetched. Assignment accepts one exact UID.
-The resolved role must have a name that starts with `fixed:`. The command checks
-that the target is a service account. It adds an organization-scoped assignment
-with `global: false`. Other assignments and the basic organization role remain.
-The command does not replace all role assignments.
+Replace _`<SERVICE_ACCOUNT_ID>`_ with the positive integer ID of the service account, and _`<ROLE_UID>`_ with the exact `uid` from `gcx org roles list`.
 
-Create a token in a new private file:
+Role lookup and assignment follow these rules:
+
+- **Client-side filtering**: `--filter` matches a case-sensitive substring of the role `name` locally after `gcx` fetches all roles. Omit `--filter` to list roles without filtering, and pass `--limit 0` to return all matches.
+- **Fixed roles only**: The resolved role's `name` must start with `fixed:`. Custom roles are rejected.
+- **Additive assignment**: `add-role` verifies that the target is a service account and adds an organization-scoped assignment (`global: false`). Existing RBAC role assignments and the basic organization role stay unchanged.
+
+## Create a service account token
+
+To create a token and write its key to a new private file, run:
 
 ```sh
-gcx org service-accounts create-token 123 automation --ttl 24h --output-file ./token.txt
+gcx org service-accounts create-token <SERVICE_ACCOUNT_ID> <TOKEN_NAME> --ttl 24h --output-file ./token.txt
 ```
 
-The default token lifetime is `1h`. Use `--ttl 24h` to change it.
-The duration must be non-negative and use whole seconds. Zero means no expiry. The command creates the file with mode `0600` outside Windows. On Windows, it
-sets a protected ACL at creation. Only the current user, SYSTEM, and
-Administrators have access. It rejects
-an existing file or symbolic link. The file contains the token key and a newline.
-Stdout contains an artifact receipt. It does not contain the key. The global `--insecure-log-http-payload` option can expose the token in its
-HTTP response dump.
+Replace _`<SERVICE_ACCOUNT_ID>`_ with the positive integer ID of the service account, and _`<TOKEN_NAME>`_ with a name for the token, such as `automation`.
 
-The command reserves the file before it creates the token. If the file write
-fails after creation, it attempts to revoke the token. If revocation also fails,
-the error gives the token ID and the service account ID for manual recovery.
-Treat any error after the token request as a reason to inspect the account before
-you retry.
+Token creation enforces the following behavior:
 
-Revoke a token or delete an account:
+- **Token lifetime**: `--ttl` defaults to `1h` and accepts a non-negative duration in whole seconds. Pass `0` for a token that doesn't expire.
+- **Private output file**: `--output-file` is required and rejects existing files or symbolic links. `gcx` creates the file with mode `0600` outside Windows, and with a protected ACL on Windows that grants access only to the current user, `SYSTEM`, and `Administrators`.
+- **No secret on stdout**: The file contains the token key and a trailing newline. `stdout` prints an artifact receipt, never the token key.
+- **Automatic cleanup on write failure**: `gcx` reserves the file before calling the API. If writing the file fails after Grafana creates the token, `gcx` removes the file and attempts to revoke the token. If revocation also fails, the error reports the token ID and service account ID for manual cleanup. If any error occurs after `gcx` sends the token request, check the account's tokens before you retry.
+
+{{< admonition type="caution" >}}
+Don't pass `--insecure-log-http-payload` when creating a token. Its HTTP response dump can expose the token key.
+{{< /admonition >}}
+
+## Revoke a token or delete a service account
+
+To revoke a token or delete a service account and all of its tokens, run:
 
 ```sh
-gcx org service-accounts delete-token 123 456 --force
-gcx org service-accounts delete 123 --force
+gcx org service-accounts delete-token <SERVICE_ACCOUNT_ID> <TOKEN_ID> --force
+gcx org service-accounts delete <SERVICE_ACCOUNT_ID> --force
 ```
 
-These destructive commands use the standard confirmation prompt. Deleting the
-account deletes all of its tokens. All mutations support `--dry-run`. A token or
-account dry run validates inputs locally. It does not validate permissions or
-reserve a file. A role assignment dry run reads the role and the service account,
-but sends no write request.
+Replace _`<SERVICE_ACCOUNT_ID>`_ and _`<TOKEN_ID>`_ with their positive integer IDs.
 
-POST, PATCH, and DELETE requests use one attempt. If a connection fails after
-Grafana receives a write, check the remote state before you retry the command.
+Both commands prompt for confirmation unless you pass `--force` or set `GCX_AUTO_APPROVE=true` (required in agent mode). Declining the prompt exits with code `5`.
+
+## Preview changes and handle write errors
+
+Every mutation command supports `--dry-run`:
+
+- `create`, `delete`, `create-token`, and `delete-token` validate inputs locally without checking server permissions, sending write requests, or creating files.
+- `add-role --dry-run` reads the role list and the service account to verify both exist, without sending a write request.
+
+Write requests (`POST`, `PATCH`, and `DELETE`) use a single attempt and aren't retried automatically. If a connection fails, Grafana might already have applied the write, so check the state in Grafana before running the command again.
+
+## Next steps
+
+- [Manage organization users](../organization-users/)
+- [Roles and permissions](../../permissions/)
