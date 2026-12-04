@@ -1,6 +1,6 @@
-# RFC 032: IRM provisioning and incident workflows
+# IRM provisioning and incident workflows
 
-**Status**: proposed
+**Status**: open
 
 ## Summary
 
@@ -10,9 +10,9 @@ Add explicit validation and preview results for IRM configuration. Add commands 
 
 An operator must know whether a manifest was checked, who a shift swap assigns, and why an alert created an incident. The current command tree leaves gaps in these steps. A generic API call can provide a diagnostic path, but it does not provide the command validation, output, pagination, or permission guidance that automation needs.
 
-A skipped validation already has a visible count. It still exits successfully under the current [dry-run contract](../design/safety.md#34-dry-run). Scripts that use only the exit code cannot require server verification. Several dedicated IRM configuration commands have no preview. An operator must compare local input, apply it, and inspect the result.
+A skipped validation already has a visible count. It still exits successfully under the current [dry-run contract](../design/safety.md#explain-what-a-preview-verifies). Scripts that use only the exit code cannot require server verification. Several dedicated IRM configuration commands have no preview. An operator must compare local input, apply it, and inspect the result.
 
-These are separate from the confirmed input and schema defects. Bug fixes can proceed while this RFC remains proposed.
+These are separate from the confirmed input and schema defects. Bug fixes can proceed while this RFC remains open.
 
 ## Scope
 
