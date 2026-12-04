@@ -103,7 +103,7 @@ Rules:
 - Add only the keys named by Findings. Leave existing values, the query, the schedule, the notification settings and every other field untouched.
 - Always pass `--omit-manager-fields` so the push does not stamp the rule as managed by gcx. Without it the rule would show up as code-managed in the next listing.
 - Do not pass `--include-managed`. Rules managed by other tools are Fix at source.
-- Alert rules are not on gcx's server dry-run allowlist, so `--dry-run` would skip them and verify nothing. Check the pulled files yourself before pushing.
+- Alert rules are not on gcx's server dry-run allowlist, so `--dry-run` sends no change and reports them as skipped. It still confirms the pulled file parses and the kind is served, but it does not validate the spec, so check the pulled files yourself before pushing.
 - Remove the pulled directory when the run is over.
 
 When the user confirms a Needs input value, write it the same way.
