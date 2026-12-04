@@ -10,7 +10,7 @@ Contents:
   [T6](#t6-description-rot-and-scope) description rot ·
   [T7](#t7-naming-against-the-frozen-surface) naming ·
   [T8](#t8-tests-that-cannot-fail) tests · [T9](#t9-filtering-semantics) filtering ·
-  [T10](#t10-fix-pushes) fix pushes · [T11](#t11-skills-and-generated-docs) skills and docs ·
+  [T10](#t10-fix-pushes) fix pushes · [T11](#t11-docs-rfcs-and-skills) docs, RFCs, and skills ·
   [T12](#t12-over-engineering) over-engineering
 
 These are the defect classes that repeatedly consume gcx review rounds. Every
@@ -70,7 +70,7 @@ review output. Neither is a blocker.
 | adds tests | [T8](#t8-tests-that-cannot-fail) |
 | filters, matches, or searches | [T9](#t9-filtering-semantics) |
 | is a fix pushed in response to review | [T10](#t10-fix-pushes) |
-| touches either skill tree or generated docs | [T11](#t11-skills-and-generated-docs) |
+| touches docs, RFCs, or skills, or changes user-visible or architectural behavior | [T11](#t11-docs-rfcs-and-skills) |
 | adds an interface, exported symbol, flag, package, or dependency | [T12](#t12-over-engineering) |
 
 ## T1: Any new or changed leaf
@@ -363,30 +363,71 @@ the current tree ([Evidence discipline](#evidence-discipline)) before repeating
 them, and withdraw the ones that no longer hold — explicitly, so the author knows
 they are closed rather than forgotten.
 
-## T11: Skills and generated docs
+## T11: Docs, RFCs, and skills
 
-Keep the released reference unchanged in command PRs. `mise run tag` generates
-references with the upcoming version and includes them in the release changelog
-PR. Run `mise run docs` to validate the checked-in pages.
+Five checks. Work all five. Skip anything CI already enforces
+(`cmd/gcx/root/docdrift_test.go`, `cmd/gcx/root/optionspattern_test.go`,
+`.github/workflows/pr-body-check.yml`, `validate-skills`, and `mise run docs`).
 
-Underscore-prefixed identifiers (a metrics `__name__`) render as bold markdown unless backticked. Help text carrying a removed config key or a stale default is a regression multiplier — it lands on several generated pages at once. Update architecture guidance when responsibilities or boundaries change; adding a package alone needs no documentation entry.
+1. **Provider-vs-core placement.** Check against
+   [provider vs. core placement](../../../../docs/contributing/doc-maintenance.md#provider-vs-core-placement).
+   Flag provider-specific notes added to core trees (`docs/architecture/`,
+   `docs/design/`, `docs/contributing/`), empty pre-seeded
+   `docs/providers/<provider>/` directories, `README.md` files under `cmd/` or
+   `internal/`, or a new product doc file under `docs/providers/` or
+   `docs/sources/` missing a matching `.github/CODEOWNERS` entry (editing an
+   existing shared page like `_index.md` or `permissions.md`, or adding a
+   bundled skill, does not require a new entry).
+2. **RFC amendments.** When the diff edits an existing file in `docs/rfcs/` or
+   changes behavior covered by one, classify the change against
+   [RFC amendments](../../../../docs/rfcs/README.md#amendments) — use that
+   minor/significant definition as written, without inventing a separate
+   threshold. Flag an `accepted` RFC edited in place to absorb a significant
+   behavior change instead of opening a new RFC that amends or supersedes it.
+   When a PR diverges from an `accepted` RFC without editing the RFC file,
+   anchor the finding at the new or changed command entrypoint (or put it in
+   the summary body if cross-cutting).
+3. **One-home rule and three-part test.** Check architecture, design, and
+   contributor docs plus repo-local skills (`.agents/skills/`) against
+   [style for humans and agents](../../../../docs/contributing/doc-maintenance.md#style-for-humans-and-agents)
+   and [the three-part test](../../../../docs/contributing/doc-maintenance.md#what-belongs-in-a-doc-the-three-part-test).
+   Flag a rule, contract, or table restated in a second doc or contributor
+   skill instead of linking to its single home with at most one sentence of
+   context, or prose a reader can reconstruct from code in under a minute.
+   Do not apply this to `docs/sources/` user tables or standalone portable
+   skills under `claude-plugin/skills/`, which ship to users without the repo.
+4. **Companion doc routing.** Check against
+   [what to update](../../../../docs/contributing/doc-maintenance.md#what-to-update).
+   When the diff changes user-visible behavior, shared architecture/design
+   contracts, or contributor workflows, verify the existing owning companion
+   doc was updated; do not ask for a brand-new guide unless the change requires
+   one. Adding a provider or datasource kind through an existing contract
+   normally needs no core architecture edit.
+5. **Generated docs, drift allowances, and skill routing.** Backtick
+   underscore-prefixed identifiers (a metrics `__name__` renders as bold
+   markdown otherwise). Help text carrying a removed config key or stale
+   default lands on several generated pages at once. Flag any new allowance in
+   `cmd/gcx/root/skillsdrift_test.go` or `cmd/gcx/root/docdrift_test.go` that
+   masks an unshipped command or broken reference in an `active` skill.
 
-Sweep both the portable user skills and repo-local contributor skills for
-routing your change affects:
+   Sweep both the portable user skills, repo-local contributor skills, and
+   `internal/agent/command_skills.go` for routing your change affects —
+   including replaced commands, removed flags or error strings, and overlapping
+   sibling skill descriptions:
 
-```bash
-rg -n "<your command or the path it replaces>" claude-plugin/skills .agents/skills
-```
+   ```bash
+   rg -n "<command, flag, or removed error string>" claude-plugin/skills .agents/skills internal/agent/command_skills.go
+   ```
 
-The drift test only catches invocations of commands that no longer exist — it
-does not catch a skill still steering agents to a now-suboptimal path (an
-uncapped discovery route your new command supersedes). List affected skills even
-if updating them is deferred.
+   The drift test only catches invocations of commands that no longer exist —
+   it does not catch a skill still steering agents to a now-suboptimal path (an
+   uncapped discovery route your new command supersedes). List affected skills
+   even if updating them is deferred.
 
-Where a style guide and the entire surrounding command family disagree — a
-punctuation or phrasing convention the family never adopted — raise the conflict
-for the docs owner rather than silently following either side. The guide itself
-may be the piece that is out of step.
+   Where a style guide and the entire surrounding command family disagree — a
+   punctuation or phrasing convention the family never adopted — raise the
+   conflict for the docs owner rather than silently following either side. The
+   guide itself may be the piece that is out of step.
 
 ## T12: Over-engineering
 
