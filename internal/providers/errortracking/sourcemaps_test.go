@@ -769,6 +769,65 @@ func TestUpsertBundles(t *testing.T) {
 	})
 }
 
+func TestUpsertBundleOrder(t *testing.T) {
+	e := newUpsertEnv(t)
+	const (
+		mainJS = "var t={pay(){}};t.pay();"
+		appJS  = "function a(){}a();"
+	)
+	e.runCases(t, []upsertCase{
+		{name: "a bundle whose comment names the map wins over the bundle next to the map", files: []string{"maps", "js"}, calls: sent(),
+			write: map[string]string{"maps/app.js.map": appMap, "maps/app.js": mainJS, "js/app.js": appJS + "\n//# sourceMappingURL=../maps/app.js.map\n"},
+			check: func(t *testing.T, out string, _ error) {
+				t.Helper()
+				e.asArchive(t)
+				assert.Equal(t, []tarEntry{{"app.js.map", appMap}, {"app.js", appJS + "\n//# sourceMappingURL=../maps/app.js.map\n"}}, untgz(t, e.body))
+				assert.JSONEq(t, e.mutation(`[`+bundled("app.js.map", appMap, appJS+"\n//# sourceMappingURL=../maps/app.js.map\n")+`]`,
+					nativeList("skipped", "maps/app.js")), out)
+			}},
+		{name: "the bundle next to the map wins over one of the same name in another directory", files: []string{"a", "b"}, calls: sent(),
+			write: map[string]string{"a/app.js.map": appMap, "a/app.js": appJS, "b/app.js": mainJS},
+			check: func(t *testing.T, out string, _ error) {
+				t.Helper()
+				e.asArchive(t)
+				assert.Equal(t, []tarEntry{{"app.js.map", appMap}, {"app.js", appJS}}, untgz(t, e.body))
+				assert.JSONEq(t, e.mutation(`[`+bundled("app.js.map", appMap, appJS)+`]`, nativeList("skipped", "b/app.js")), out)
+			}},
+	})
+}
+
+func TestUpsertBundleComments(t *testing.T) {
+	e := newUpsertEnv(t)
+	const appJS = "function a(){}a();\n"
+	rows := []struct {
+		name, bundle string
+		taken        bool
+	}{
+		{"a comment that names the map", appJS + "//# sourceMappingURL=../maps/app.js.map\n", true},
+		{"the deprecated //@ form", appJS + "//@ sourceMappingURL=../maps/app.js.map\n", true},
+		{"spaces and a query around the URL", appJS + "//# sourceMappingURL=  ../maps/app.js.map?v=1  junk\n", true},
+		{"a fragment after the URL", appJS + "//# sourceMappingURL=../maps/app.js.map#top", true},
+		{"text that is not a comment after the comment", appJS + "//# sourceMappingURL=../maps/app.js.map\nvar s=\"sourceMappingURL=x\";\n", true},
+		{"the last of two comments", appJS + "//# sourceMappingURL=../maps/app.js.map\n//# sourceMappingURL=other.js.map\n", false},
+		{"a bundle that is not UTF-8", "\xff" + appJS + "//# sourceMappingURL=../maps/app.js.map\n", false},
+	}
+	cases := make([]upsertCase, 0, len(rows))
+	for _, tc := range rows {
+		cases = append(cases, upsertCase{name: tc.name, files: []string{"maps", "a", "b"}, calls: sent(),
+			write: map[string]string{"maps/app.js.map": appMap, "a/app.js": tc.bundle, "b/app.js": appJS},
+			check: func(t *testing.T, _ string, _ error) {
+				t.Helper()
+				if !tc.taken {
+					e.asJSON(t, "app.js.map")
+					return
+				}
+				e.asArchive(t)
+				assert.Equal(t, []tarEntry{{"app.js.map", appMap}, {"app.js", tc.bundle}}, untgz(t, e.body))
+			}})
+	}
+	e.runCases(t, cases)
+}
+
 func TestUpsertRefused(t *testing.T) {
 	e := newUpsertEnv(t)
 	upload := func(file string) map[string]string { return map[string]string{file: okMap} }

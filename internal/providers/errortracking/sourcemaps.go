@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/dustin/go-humanize"
 	"github.com/grafana/gcx/internal/agent"
@@ -249,57 +250,119 @@ func (o *upsertOpts) pair() error {
 			return err
 		}
 	}
-	wanted := map[string]bool{}
-	for _, m := range o.maps {
-		wanted[bundleOf(m.name)] = true
+	type candidate struct {
+		path, abs, names string
+		used             bool
 	}
-	byName, byAbs, same := map[string]string{}, map[string]bool{}, map[string]bool{}
+	var bundles []candidate
+	seen := map[string]bool{}
 	for _, p := range o.bundles {
 		abs, err := filepath.Abs(p)
 		if err != nil {
 			return err
 		}
-		if byAbs[abs] {
+		if seen[abs] {
 			continue
 		}
-		byAbs[abs] = true
-		name := filepath.Base(p)
-		if !wanted[name] {
-			o.unmapped = append(o.unmapped, p)
-			continue
+		seen[abs] = true
+		names, err := namedMap(p)
+		if err != nil {
+			return err
 		}
-		if other, ok := byName[name]; ok {
-			if !same[name] {
-				same[name] = true
-				o.same = append(o.same, other)
-			}
-			o.same = append(o.same, p)
-			continue
-		}
-		byName[name] = p
+		bundles = append(bundles, candidate{path: p, abs: abs, names: names})
+	}
+	mapAbs := map[string]bool{}
+	for _, m := range o.maps {
+		mapAbs[m.abs] = true
 	}
 	for i, m := range o.maps {
 		name := bundleOf(m.name)
 		if name == "" {
 			continue
 		}
-		if same[name] {
-			continue
+		pick, near := -1, -1
+		var far []int
+		for j, c := range bundles {
+			switch {
+			case c.names == m.abs:
+				if pick < 0 {
+					pick = j
+				}
+			case mapAbs[c.names] || filepath.Base(c.path) != name:
+			case filepath.Dir(c.abs) == filepath.Dir(m.abs):
+				near = j
+			default:
+				far = append(far, j)
+			}
 		}
-		p, ok := byName[name]
-		if !ok {
+		switch {
+		case pick >= 0:
+		case near >= 0:
+			pick = near
+		case len(far) == 1:
+			pick = far[0]
+		case len(far) > 1:
+			for _, j := range far {
+				bundles[j].used = true
+				o.same = append(o.same, bundles[j].path)
+			}
+			continue
+		default:
 			if !slices.ContainsFunc(o.links, func(l string) bool { return filepath.Base(l) == name }) {
 				o.alone = append(o.alone, m.name)
 			}
 			continue
 		}
-		bundle, err := o.bundle(p)
+		bundles[pick].used = true
+		bundle, err := o.bundle(bundles[pick].path)
 		if err != nil {
 			return err
 		}
 		o.maps[i].bundle = bundle
 	}
+	for _, c := range bundles {
+		if !c.used {
+			o.unmapped = append(o.unmapped, c.path)
+		}
+	}
 	return nil
+}
+
+func namedMap(p string) (string, error) {
+	info, err := os.Stat(p)
+	if err != nil || info.Size() > maxUploadSize {
+		return "", err
+	}
+	data, err := os.ReadFile(p)
+	if err != nil || !utf8.Valid(data) {
+		return "", err
+	}
+	const key, space = "sourceMappingURL=", " \t\n\f\r"
+	end := len(data)
+	for {
+		i := bytes.LastIndex(data[:end], []byte(key))
+		if i < 4 {
+			return "", nil
+		}
+		if prefix := string(data[i-4 : i]); prefix != "//# " && prefix != "//@ " {
+			end = i
+			continue
+		}
+		ref := bytes.TrimLeft(data[i+len(key):], space)
+		if j := bytes.IndexAny(ref, space); j >= 0 {
+			ref = ref[:j]
+		}
+		ref, _, _ = bytes.Cut(ref, []byte("?"))
+		ref, _, _ = bytes.Cut(ref, []byte("#"))
+		if len(ref) == 0 {
+			return "", nil
+		}
+		loc := string(ref)
+		if !filepath.IsAbs(loc) {
+			loc = filepath.Join(filepath.Dir(p), loc)
+		}
+		return filepath.Abs(loc)
+	}
 }
 
 func (o *upsertOpts) sibling(p string) error {
@@ -386,16 +449,18 @@ them, are skipped with a warning); every map is checked before anything is
 sent.
 
 Each map's bundle goes up with it: main.js with main.js.map, and the same for
-.mjs, .cjs and the React Native .jsbundle and .bundle. gcx pairs them by file
-name across all -f files and directories, so the maps and the bundles can be
-in different directories, and also takes the bundle next to a map. With the
-bundle, frames show method names such as Checkout.pay instead of the minified
-t.pay. With only the map, the file, line and column are still mapped and
-frames keep the names the map alone gives; gcx warns about the maps whose
-bundles it did not find. A bundle without a map is not sent. A bundle that
-is over the 256 MiB limit, or that shares its file name with another
-bundle, is left out with a warning while its map still goes up. sourcemaps
-status shows whether the names are ready.
+.mjs, .cjs and the React Native .jsbundle and .bundle. For each map, gcx takes
+the bundle whose //# sourceMappingURL= comment names the map, else the bundle
+next to the map, else a bundle of that name from another -f file or
+directory, so the maps and the bundles can be in different directories. With
+the bundle, frames show method names such as Checkout.pay instead of the
+minified t.pay. With only the map, the file, line and column are still mapped
+and frames keep the names the map alone gives; gcx warns about the maps whose
+bundles it did not find. A bundle without a map is not sent. A bundle that is
+over the 256 MiB limit is left out with a warning while its map still goes
+up, and so are two bundles of the same name from other directories, since
+gcx cannot tell which one the map needs. sourcemaps status shows whether the
+names are ready.
 
 The upload uses a Cloud token with the sourcemaps:write scope
 (cloud.<name>.token or GRAFANA_CLOUD_TOKEN), plus
