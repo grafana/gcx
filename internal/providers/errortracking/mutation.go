@@ -63,7 +63,7 @@ type sourceMapMutation struct {
 	Skipped      []string      `json:"skipped,omitempty"`
 	SkippedLinks []string      `json:"skippedLinks,omitempty"`
 	// SkippedBundles are .js files next to their maps that were not sent
-	// because they would pass the size limit; their maps still went up.
+	// because they are over the size limit; their maps still went up.
 	SkippedBundles []string `json:"skippedBundles,omitempty"`
 }
 

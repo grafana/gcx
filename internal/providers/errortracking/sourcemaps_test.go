@@ -740,7 +740,7 @@ func TestUpsertBundles(t *testing.T) {
 				e.asJSON(t, "main.js.map")
 				assert.JSONEq(t, okMap, string(e.body))
 				assert.Contains(t, out, "✔ Uploaded 1 source map")
-				assert.Equal(t, "warn: skipped 1 bundle that would pass the 256 MiB limit; the maps went up without them: main.js\n", e.stderr.String())
+				assert.Equal(t, "warn: skipped 1 bundle that is over the 256 MiB limit; the map went up without it: main.js\n", e.stderr.String())
 			}},
 		{name: "a bundle never takes the room a later map needs", files: []string{"main.js.map", "vendor.js.map"}, calls: sent(),
 			write: map[string]string{"vendor.js.map": vendorMap},

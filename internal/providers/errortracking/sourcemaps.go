@@ -314,7 +314,7 @@ func (o *upsertOpts) sibling(p string) error {
 	return nil
 }
 
-// bundle reads a map's bundle. A bundle that would pass the size limit is not
+// bundle reads a map's bundle. A bundle that is over the size limit is not
 // sent, so it never fails an upload of maps that fit.
 func (o *upsertOpts) bundle(p string) ([]byte, error) {
 	info, err := os.Stat(p)
@@ -389,7 +389,7 @@ bundle, frames show method names such as Checkout.pay instead of the minified
 t.pay. With only the map, the file, line and column are still mapped and
 frames keep the names the map alone gives; gcx warns about the maps whose
 bundles it did not find. A bundle without a map is not sent. A bundle that
-would pass the 256 MiB limit, or that shares its file name with another
+is over the 256 MiB limit, or that shares its file name with another
 bundle, is left out with a warning while its map still goes up. sourcemaps
 status shows whether the names are ready.
 
@@ -453,11 +453,11 @@ apply-sourcemap. ` + noDryRun,
 				cmdio.EmitWarn(cmd.ErrOrStderr(), fmt.Sprintf("skipped %d %s, since links are not followed: %s", len(m.SkippedLinks), links, printable(joinShort(m.SkippedLinks))))
 			}
 			if len(m.SkippedBundles) > 0 {
-				bundles := "bundles"
+				bundles := "bundles that are over the 256 MiB limit; the maps went up without them"
 				if len(m.SkippedBundles) == 1 {
-					bundles = "bundle"
+					bundles = "bundle that is over the 256 MiB limit; the map went up without it"
 				}
-				cmdio.EmitWarn(cmd.ErrOrStderr(), fmt.Sprintf("skipped %d %s that would pass the 256 MiB limit; the maps went up without them: %s",
+				cmdio.EmitWarn(cmd.ErrOrStderr(), fmt.Sprintf("skipped %d %s: %s",
 					len(m.SkippedBundles), bundles, printable(joinShort(m.SkippedBundles))))
 			}
 			if len(opts.same) > 0 {
