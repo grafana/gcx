@@ -189,3 +189,74 @@ test_dashboard_v2_with_invalid_unit if {
 		"severity": "warning",
 	}})
 }
+
+test_dashboard_v1_with_custom_units if {
+	resource := {
+		"kind": "Dashboard",
+		"apiVersion": "dashboard.grafana.app/v1beta1",
+		"metadata": {"name": "test-dashboard"},
+		"spec": {"panels": [
+			_test_v1_panel("count:req"),
+			_test_v1_panel("suffix:req"),
+			_test_v1_panel("si:req"),
+			_test_v1_panel("prefix:~"),
+			_test_v1_panel("time:YYYY"),
+			_test_v1_panel("currency:CHF"),
+			_test_v1_panel("bool:yes/no"),
+		]},
+	}
+
+	report := rule.report with input as resource
+
+	assert_reports_match(report, set())
+}
+
+test_dashboard_v1_with_unknown_custom_kind if {
+	resource := {
+		"kind": "Dashboard",
+		"apiVersion": "dashboard.grafana.app/v1beta1",
+		"metadata": {"name": "test-dashboard"},
+		"spec": {"panels": [_test_v1_panel("bogus:req")]},
+	}
+
+	report := rule.report with input as resource
+
+	count(report) == 1
+}
+
+test_dashboard_v2_with_custom_units if {
+	resource := {
+		"kind": "Dashboard",
+		"apiVersion": "dashboard.grafana.app/v2beta1",
+		"metadata": {"name": "test-dashboard"},
+		"spec": {"elements": {
+			"p-a": _test_v2_panel("count:req"),
+			"p-b": _test_v2_panel("si:req"),
+			"p-c": _test_v2_panel("suffix:req"),
+		}},
+	}
+
+	report := rule.report with input as resource
+
+	assert_reports_match(report, set())
+}
+
+# The finding must name the invalid panel, not another one.
+test_dashboard_v2_reports_correct_panel if {
+	resource := {
+		"kind": "Dashboard",
+		"apiVersion": "dashboard.grafana.app/v2beta1",
+		"metadata": {"name": "test-dashboard"},
+		"spec": {"elements": {
+			"p-a": _test_v2_panel("reqps"),
+			"p-b": _test_v2_panel("count:req"),
+			"p-c": _test_v2_panel("invalid"),
+		}},
+	}
+
+	report := rule.report with input as resource
+
+	count(report) == 1
+	some v in report
+	v.details == "panel 'p-c' uses invalid unit 'invalid'"
+}

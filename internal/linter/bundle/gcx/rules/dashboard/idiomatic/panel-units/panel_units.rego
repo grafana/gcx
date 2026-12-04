@@ -14,7 +14,7 @@ import data.gcx.utils
 report contains violation if {
 	utils.resource_is_dashboard_v1(input)
     panels := utils.dashboard_v1_panels(input)
-	invalid_panels := [panels[i] | not valid_units[panels[i].fieldConfig.defaults.unit]]
+	invalid_panels := [panels[i] | not is_valid_unit(panels[i].fieldConfig.defaults.unit)]
 
 	some i
 	invalid_panels[i]
@@ -27,13 +27,25 @@ report contains violation if {
 	utils.resource_is_dashboard_v2(input)
 
     panels := utils.dashboard_v2_panels(input)
-	invalid_panels := [panels[i] | not valid_units[panels[i].object.spec.vizConfig.spec.fieldConfig.defaults.unit]]
+	invalid_panels := [panels[i] | not is_valid_unit(panels[i].object.spec.vizConfig.spec.fieldConfig.defaults.unit)]
 
 	some i
 	invalid_panels[i]
 
-	violation := result.fail(rego.metadata.chain(), sprintf("panel '%s' uses invalid unit '%s'", [panels[i].id, panels[i].object.spec.vizConfig.spec.fieldConfig.defaults.unit]))
+	violation := result.fail(rego.metadata.chain(), sprintf("panel '%s' uses invalid unit '%s'", [invalid_panels[i].id, invalid_panels[i].object.spec.vizConfig.spec.fieldConfig.defaults.unit]))
 }
+
+is_valid_unit(unit) if valid_units[unit]
+
+# Grafana accepts custom units of the form "<kind>:<text>"; see getValueFormat in
+# https://github.com/grafana/grafana/blob/main/packages/grafana-data/src/valueFormats/valueFormats.ts
+is_valid_unit(unit) if {
+	is_string(unit)
+	some kind in custom_unit_kinds
+	startswith(unit, concat("", [kind, ":"]))
+}
+
+custom_unit_kinds := {"prefix", "suffix", "time", "si", "count", "currency", "bool"}
 
 # See https://github.com/grafana/grafana/blob/d0d707895333ddbfbfe4208f8fc8bf65bf0e86e6/packages/grafana-data/src/valueFormats/categories.ts
 valid_units := {
