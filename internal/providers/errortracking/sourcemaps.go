@@ -980,7 +980,7 @@ Cloud token as upsert, which needs the sourcemaps:write scope.`,
 			}
 			return encodeList(cmd, c, &opts.IO, out.Files, nil)
 		},
-		Annotations: map[string]string{agent.AnnotationTokenCost: "small", agent.AnnotationLLMHint: "--project 314 --release v1.2.3 -o json"},
+		Annotations: map[string]string{agent.AnnotationTokenCost: "medium", agent.AnnotationLLMHint: "--project 314 --release v1.2.3 -o json"},
 	}
 	opts.setup(cmd.Flags())
 	return cmd
