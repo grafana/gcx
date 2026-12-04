@@ -32,27 +32,30 @@ Report findings about naming, structure, duplication, and test shape as nits, ev
 - The generated release snapshot `docs/sources/cli-reference.md`, and anything in `vendor/`.
 - Missing test coverage in files the diff did not touch.
 - Restating the PR's intent or reciting passing CI checks and passing criteria.
+- Process narration: never list checks you verified and did not report, and never note that the review runner cannot build or run tests (CI owns builds and tests).
 
 ## Report shape
 
-Lead with a two-line screening header so a human reviewer knows in seconds how much attention the PR needs and where to look. Skip any section that has nothing to say; a clean review is just the screening header and one sentence explaining why the change is sound. Use bold text for labels, not markdown headings.
+Lead with a compact screening table so a human reviewer knows in seconds how much attention the PR needs and where to look. Use `##` headings for sections and bullet lists for findings. Skip any section that has nothing to say; a clean review is just the screening table and one sentence under `## Summary` explaining why the change is sound.
 
-1. **Screening.** Rate three binary axes (`low` or `high`), judging the change itself rather than its line count:
-   - **Risk** (`high` when touching public contracts or CLI flags, config formats, auth, permissions, secrets, trust-boundary parsing, shared core code, or any one-way door that revert cannot undo such as frozen CLI surface or `internal/skills/testdata/shipped_skills.txt`)
-   - **Complexity** (`high` when spanning multiple components, adding an abstraction, or needing more than three sentences to explain)
-   - **Taste** (`high` when more than one reasonable choice exists in UX, output shape, naming, or API design)
-   Add a 3–6 word reason right beside any `high` axis (note `one-way door` when applicable); add nothing beside `low` axes.
-2. **Recommendation.** Pick one value and state in 1–2 sentences what drives it (never write "Approving" unless the GitHub review event is `APPROVE`):
-   - `Ready to merge` — no blockers; safe for a human to approve.
-   - `Needs a few tweaks` — sound approach; small localized fixes.
-   - `Needs discussion` — unsettled taste, contract, or product call a human must make.
-   - `Needs rework` — fundamental defect, wrong layer, or wrong merge order.
-   - `Does not fit gcx` — fails `VISION.md` product fit.
-   If you would merge a reduced version, say so and how much smaller.
-3. **Blocking.** Cross-cutting or unanchorable blockers only — anchor line-specific blockers inline as `**required**` instead of repeating them here. Blockers cover: correctness bugs, regressions to shipped behaviour, safety defects, violations of `ARCHITECTURE.md` or `DESIGN.md`, behaviour changes inside a described refactor, calls to symbols that do not exist, and over-engineering from T12 and T5. Omit this section when no cross-cutting blocker remains.
-4. **Other findings.** Cross-cutting or unanchorable non-blockers, worst first (anchor line-specific ones inline). Include documentation that contradicts the code it describes and doc-maintenance violations from T11 (placement, RFC amendments, one-home duplication, or missing companion doc updates). Omit this section when no cross-cutting non-blocker remains.
-5. **Fix summary.** One combined ordered remedy when multiple findings share a root fix or deletion plan. Omit when sections 3 and 4 are empty or a single inline comment already carries the fix.
-6. **Codify.** Optional `Codify: <one-line rule>` line when the review catches a recurring mechanical defect that a deterministic check in `cmd/gcx/root/` could enforce with low false positives. Omit when none applies.
+1. **Screening table.** Rate three binary axes (`low` or `high`), judging the change itself rather than its line count, plus one `Recommendation` row:
+
+   | Dimension | Rating | Notes |
+   | --- | --- | --- |
+   | **Risk** | `low` \| `high` | 3–6 words when `high` (note `one-way door` when applicable); blank when `low` |
+   | **Complexity** | `low` \| `high` | 3–6 words when `high`; blank when `low` |
+   | **Taste** | `low` \| `high` | 3–6 words when `high`; blank when `low` |
+   | **Recommendation** | `Ready to merge` \| `Needs a few tweaks` \| `Needs discussion` \| `Needs rework` \| `Does not fit gcx` | short phrase on what drives it |
+
+   - **Risk** is `high` when touching public contracts or CLI flags, config formats, auth, permissions, secrets, trust-boundary parsing, shared core code, or any one-way door that revert cannot undo (such as frozen CLI surface or `internal/skills/testdata/shipped_skills.txt`).
+   - **Complexity** is `high` when spanning multiple components, adding an abstraction, or needing more than three sentences to explain.
+   - **Taste** is `high` when more than one reasonable choice exists in UX, output shape, naming, or API design.
+   - **Recommendation** values (never write "Approving" unless the GitHub review event is `APPROVE`): `Ready to merge` (no blockers; safe to approve), `Needs a few tweaks` (sound approach; small localized fixes), `Needs discussion` (unsettled taste, contract, or product call for a human), `Needs rework` (fundamental defect, wrong layer, or wrong merge order), `Does not fit gcx` (fails `VISION.md` product fit).
+2. **`## Summary`.** One to three short sentences stating what drives the recommendation and, if you would merge a reduced version, how much smaller it is. Do not recap the PR's intent or open with praise.
+3. **`## Blocking`.** Short bullet list of cross-cutting or unanchorable blockers only — anchor line-specific blockers inline as `**required**` instead of repeating them here. Blockers cover: correctness bugs, regressions to shipped behaviour, safety defects, violations of `ARCHITECTURE.md` or `DESIGN.md`, behaviour changes inside a described refactor, calls to symbols that do not exist, and over-engineering from T12 and T5. Omit this section when no cross-cutting blocker remains.
+4. **`## Other findings`.** Short bullet list of cross-cutting or unanchorable non-blockers, worst first (anchor line-specific ones inline). Include documentation that contradicts the code it describes and doc-maintenance violations from T11 (placement, RFC amendments, one-home duplication, or missing companion doc updates). Omit this section when no cross-cutting non-blocker remains.
+5. **`## Fix summary`.** One ordered list of deletions and merges when multiple findings share a root fix. Omit when there are no blockers or a single inline comment already carries the fix.
+6. **`## Codify suggestions`.** Short bullet list of `Codify: <one-line rule>` items when the review catches a recurring mechanical defect that a deterministic check in `cmd/gcx/root/` could enforce with low false positives. Omit when none applies.
 
 ## Rules that keep the report honest
 
@@ -104,4 +107,4 @@ Written out:
 
 Label a `**followup**` finding `**nit**` when it is small enough to fix in the same sitting. Where the author may ignore a `**nit**`, say so in the text as well as the label. Only label a comment `**required**` when it meets the blocking criteria above. Only include a severity-count line in the summary body when comments mix multiple labels and the count aids triage.
 
-Write prose in plain English: short sentences, one idea each, active voice, plain words, no idiom, avoid hyphenated compounds where a simpler phrase works. (This applies to prose, not identifiers, code comments, diffs, or quoted output.)
+Write prose for a busy colleague scanning the PR: lead with the action or defect, use short bullets over paragraphs, keep sentences short with one idea each, use active voice and plain words, skip filler and compliments, and avoid hyphenated compounds where a simpler phrase works. (This applies to prose, not identifiers, code comments, diffs, or quoted output.)

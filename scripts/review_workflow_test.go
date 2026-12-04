@@ -801,7 +801,7 @@ func TestReviewSkillDocMaintenanceWiring(t *testing.T) {
 	if reportShape == "" {
 		t.Fatal("REVIEW.md is missing '## Report shape'")
 	}
-	for _, want := range []string{"**Screening.**", "**Risk**", "**Complexity**", "**Taste**", "**Recommendation.**", "**Codify.**"} {
+	for _, want := range []string{"**Risk**", "**Complexity**", "**Taste**", "**Recommendation**", "## Summary", "## Codify suggestions"} {
 		if !strings.Contains(reportShape, want) {
 			t.Errorf("Report shape must define %q for human reviewer screening", want)
 		}
