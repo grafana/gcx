@@ -1,3 +1,17 @@
+---
+title: panel-units
+labels:
+  products:
+    - cloud
+    - enterprise
+    - oss
+description: Checks that every dashboard panel has a valid unit set.
+keywords:
+  - gcx
+  - Grafana CLI
+weight: 100
+---
+
 # `panel-units`
 
 Checks that every panel has a unit specified, and that the unit is valid per the [current list](https://github.com/grafana/grafana/blob/main/packages/grafana-data/src/valueFormats/categories.ts) defined in Grafana.

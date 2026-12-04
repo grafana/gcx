@@ -90,7 +90,7 @@ Credentials belong to a specific destination — never reuse a Grafana credentia
 [`Context.EffectiveGrafanaAuthMethod`](../../internal/config/grafana_auth.go) and `EffectiveGrafanaTLS` are the single authoritative selectors. Reuse `ToRESTConfig` where possible; bespoke clients must call both selectors instead of inspecting config fields directly.
 
 - Explicit `auth-method` selects one of `oauth`, `token`, `basic`, or `mtls` (with nonblank runtime `GRAFANA_TOKEN` overriding to token mode for that invocation). Legacy entries infer OAuth → token → Basic → mTLS/anonymous, honoring credential rejection evidence.
-- OAuth wraps transport with [`RefreshTransport`](../../internal/auth/transport.go) (leaving `rest.Config.BearerToken` empty) and respects an already-set `Authorization` header. Login orchestration (`internal/login/`), PKCE/callback handling (`internal/auth/`), and guarded persistence (`internal/config/login_mutation.go`) keep prompts in the CLI and never echo redirect URLs or codes in errors. See the [login reference](../reference/login.md) for user troubleshooting.
+- OAuth wraps transport with [`RefreshTransport`](../../internal/auth/transport.go) (leaving `rest.Config.BearerToken` empty) and respects an already-set `Authorization` header. Login orchestration (`internal/login/`), PKCE/callback handling (`internal/auth/`), and guarded persistence (`internal/config/login_mutation.go`) keep prompts in the CLI and never echo redirect URLs or codes in errors. See the [login reference](../sources/login.md) for user troubleshooting.
 
 ## Request transport on host and WebAssembly
 

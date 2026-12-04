@@ -463,11 +463,8 @@ func docIntentionalReferences() []driftAllowance {
 		{"docs/design/errors.md", "unknown flag --invalid-flag on `gcx`"},
 		// cost table abbreviates "any write action" as `gcx irm oncall …`;
 		// the ellipsis is prose, not a subcommand
-		{"docs/reference/costs.md", "unknown command `gcx irm oncall …`"},
-		{"docs/reference/costs.md", "unknown command `gcx irm incidents …`"},
-		// `gcx User` is a Grafana role name ("gcx" OAuth app, User role),
-		// not an invocation
-		{"docs/reference/login.md", "unknown command `gcx User`"},
+		{"docs/sources/costs.md", "unknown command `gcx irm oncall …`"},
+		{"docs/sources/costs.md", "unknown command `gcx irm incidents …`"},
 	}
 }
 

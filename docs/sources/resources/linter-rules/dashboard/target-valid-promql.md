@@ -1,3 +1,17 @@
+---
+title: target-valid-promql
+labels:
+  products:
+    - cloud
+    - enterprise
+    - oss
+description: Checks that each Prometheus target on a dashboard panel uses a valid PromQL query.
+keywords:
+  - gcx
+  - Grafana CLI
+weight: 100
+---
+
 # `target-valid-promql`
 
 Checks that each Prometheus target on each panel uses a valid PromQL query.

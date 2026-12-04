@@ -1,5 +1,13 @@
 ---
-title: Assistant MCP servers
+title: Manage Assistant MCP servers
+labels:
+  products:
+    - cloud
+description: Manage remote MCP server integrations for Grafana Assistant with gcx.
+keywords:
+  - gcx
+  - Grafana CLI
+weight: 100
 ---
 
 # Assistant MCP servers
@@ -132,8 +140,8 @@ gcx resources get mcpservers/tenant-github -o yaml
 gcx resources push mcpservers/tenant-github.yaml
 ```
 
-`metadata.name` is computed as `{scope}-{slug(name)}`; matching across stacks uses the natural key `(scope, name, url)`, not the server-assigned ID. On `push`, manifest headers follow the same explicit write-intent model as the command path (a header with a value overwrites, a name-only header preserves the stored secret on update, and an omitted header is removed) — with `fromEnv`/`fromFile` sourcing available for CI. See [Assistant provider and MCP servers as resources](../rfcs/2026-07-14-assistant-provider-and-mcp-servers-as-resources.md) for the full design.
+`metadata.name` is computed as `{scope}-{slug(name)}`; matching across stacks uses the natural key `(scope, name, url)`, not the server-assigned ID. On `push`, manifest headers follow the same explicit write-intent model as the command path (a header with a value overwrites, a name-only header preserves the stored secret on update, and an omitted header is removed) — with `fromEnv`/`fromFile` sourcing available for CI. See the [Engineering RFCs](https://github.com/grafana/gcx/tree/main/docs/rfcs) for the Assistant provider and MCP servers design record.
 
 ## CLI reference
 
-For the generated command reference, see [`gcx assistant mcp-servers`](../sources/cli-reference.md#gcx-assistant-mcp-servers-gcx-assistant-mcp-servers).
+For the generated command reference, see [`gcx assistant mcp-servers`](../../cli-reference/#gcx-assistant-mcp-servers).

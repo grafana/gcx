@@ -21,7 +21,7 @@ Build and test commands live in [CONTRIBUTING.md § Development environment](CON
 | **Creating, reviewing, or updating an RFC** | [docs/rfcs/README.md](docs/rfcs/README.md) | [`create-rfc`](.agents/skills/create-rfc/SKILL.md), [`review-rfc`](.agents/skills/review-rfc/SKILL.md), [`update-rfc`](.agents/skills/update-rfc/SKILL.md) |
 | **Reviewing someone else's PR** | [`review-pr`](.agents/skills/review-pr/SKILL.md) | [Compliance Hierarchy](#compliance-hierarchy) |
 | **Releasing a version** | [`release`](.agents/skills/release/SKILL.md) | [CONTRIBUTING.md § Releasing](CONTRIBUTING.md#releasing-gcx) |
-| **Public user docs & product tour** | [README.md](README.md) | [docs/sources/](docs/sources/) (`docs/reference/` is retiring; add nothing new there) |
+| **Public user docs & product tour** | [README.md](README.md) | [docs/sources/](docs/sources/) |
 
 Use `bin/gcx help-tree` for the current command surface, `cmd/gcx/` for command wiring, and `internal/` for implementation.
 

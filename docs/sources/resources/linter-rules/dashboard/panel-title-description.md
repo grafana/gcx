@@ -1,3 +1,17 @@
+---
+title: panel-title-description
+labels:
+  products:
+    - cloud
+    - enterprise
+    - oss
+description: Checks that every dashboard panel has a title and a description.
+keywords:
+  - gcx
+  - Grafana CLI
+weight: 100
+---
+
 # `panel-title-description`
 
 Checks that every panel has a title and description.

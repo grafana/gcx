@@ -1,3 +1,15 @@
+---
+title: Adaptive Metrics rules behavior
+labels:
+  products:
+    - cloud
+description: Behavior notes for Adaptive Metrics v2 rules, rule deletion, and recommendation previews in gcx.
+keywords:
+  - gcx
+  - Grafana CLI
+weight: 100
+---
+
 # Adaptive Metrics rules
 
 Adaptive Metrics v2 rules do not store or return `managed_by`. The field remains in the `AggregationRule` schema as deprecated so older manifests and legacy recommendation data can still be read. A v2 rule write ignores its value, and a v2 read returns it empty.

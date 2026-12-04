@@ -1,5 +1,13 @@
 ---
 title: Costs and billing
+labels:
+  products:
+    - cloud
+description: Which gcx commands operate billable Grafana Cloud products, and which do not.
+keywords:
+  - gcx
+  - Grafana CLI
+weight: 40
 ---
 
 # Costs and billing
@@ -9,12 +17,14 @@ Grafana Cloud products that are **billed based on usage**. Creating, updating,
 or invoking those products through gcx counts toward your Grafana Cloud bill
 exactly as if you had used the Grafana UI or API directly.
 
-> [!NOTE]
->
-> [Grafana Assistant pricing](https://grafana.com/docs/grafana-cloud/platform/pricing-and-usage/assistant/)
-> explicitly counts token usage made through the gcx CLI. Automated or
-> agent-driven `gcx assistant` invocations consume tokens the same way
-> interactive use does.
+{{< admonition type="note" >}}
+
+[Grafana Assistant pricing](https://grafana.com/docs/grafana-cloud/platform/pricing-and-usage/assistant/)
+explicitly counts token usage made through the gcx CLI. Automated or
+agent-driven `gcx assistant` invocations consume tokens the same way
+interactive use does.
+
+{{< /admonition >}}
 
 ## Billable products reachable from gcx
 

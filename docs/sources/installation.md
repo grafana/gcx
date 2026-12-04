@@ -7,6 +7,7 @@ labels:
     - cloud
     - enterprise
     - oss
+description: Install `gcx` with the quick installer, Homebrew, Windows, a prebuilt binary, or a container.
 weight: 2
 ---
 

@@ -7,6 +7,7 @@ labels:
     - cloud
     - enterprise
     - oss
+description: Move a legacy `gcx` configuration to the version 1 format.
 weight: 110
 ---
 

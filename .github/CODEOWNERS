@@ -34,7 +34,7 @@
 /internal/providers/dbo11y/ @grafana/grafana-gcx @grafana/db-o11y-squad
 /internal/providers/alert/ @grafana/grafana-gcx @grafana/alerting-squad
 /internal/providers/scim/ @grafana/grafana-gcx @grafana/identity-squad
-/docs/reference/scim.md @grafana/grafana-gcx @grafana/identity-squad
+/docs/sources/resources/manage-scim.md @grafana/grafana-gcx @grafana/docs-ai @grafana/identity-squad
 /internal/providers/stacks/ @grafana/grafana-gcx @grafana/appcore
 /internal/providers/logs/ @grafana/grafana-gcx @grafana/loki-team
 /internal/providers/logs/archive/ @grafana/grafana-gcx @grafana/adaptive-telemetry
@@ -98,7 +98,7 @@
 /docs/sources/resources/build-grafana-pages* @grafana/grafana-gcx @grafana/grafana-assistant-loop
 /claude-plugin/skills/grafana-pages/ @grafana/grafana-gcx @grafana/grafana-assistant-loop
 /claude-plugin/skills/error-tracking/ @grafana/grafana-gcx @grafana/error-tracking
-/docs/reference/assistant-mcp-servers.md @grafana/grafana-gcx @grafana/grafana-assistant-loop
+/docs/sources/resources/manage-assistant-mcp-servers.md @grafana/grafana-gcx @grafana/docs-ai @grafana/grafana-assistant-loop
 
 /docs/rfcs/2026-10-15-provider-owned-resource-hooks.md @grafana/grafana-gcx @grafana/grafana-assistant-loop
 
