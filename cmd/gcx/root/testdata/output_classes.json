@@ -215,6 +215,8 @@
  "gcx pages drafts pull": "finite",
  "gcx pages drafts push": "finite",
  "gcx pages drafts snapshot": "finite",
+ "gcx pages drafts speaker-notes get": "finite",
+ "gcx pages drafts speaker-notes update": "finite",
  "gcx assistant prompt": "stream",
  "gcx cloud login": "interactive",
  "gcx cloud orgs list": "finite",

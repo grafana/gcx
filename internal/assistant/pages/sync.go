@@ -229,7 +229,7 @@ func (c *Client) published(ctx context.Context, ref string) (*PublishedSource, e
 	if !errors.Is(err, errNoDownload) {
 		return published, err
 	}
-	content, err := c.Content(ctx, ref, true)
+	content, err := c.Content(ctx, ref, ContentOptions{Source: true})
 	if err != nil {
 		return nil, err
 	}

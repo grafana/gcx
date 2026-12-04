@@ -153,6 +153,16 @@ gcx pages drafts publish --dir ./checkout-health --folder <folder-uid> --categor
 gcx pages drafts publish --dir ./checkout-health --unlisted --link-sharing
 ```
 
+A slide deck's presenter notes don't travel with `push` or `pull`. Write them
+from a JSON file of `{"<slideId>": "<text>"}` with
+`gcx pages drafts speaker-notes update --dir ./q3-review --file notes.json`
+(slides left out keep their notes, `""` clears one, `--prune` clears the rest),
+read them with `gcx pages drafts speaker-notes get --dir ./q3-review`, and read
+a published page's with `gcx pages catalog get <page-id-or-url> --speaker-notes`.
+The draft and its published page share the notes, so a change shows in the
+presenter view without a publish. Limits: 200 slides, 4,000 characters each.
+Write notes only when asked: they replace what someone wrote in Grafana.
+
 `publish` returns the page's `url`, the link to share. A new page needs
 `--folder` or `--unlisted`; a pulled or published page becomes its next version
 and keeps its folder and sharing. Publishing needs a user identity from

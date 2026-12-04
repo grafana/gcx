@@ -65,6 +65,9 @@ type fakeAssistant struct {
 	archiveStatus int
 	// archived lists the conversations archived.
 	archived []string
+	// notes is the draft's presenter notes; noteWrites records each bulk PUT.
+	notes      map[string]string
+	noteWrites []map[string]string
 }
 
 const (
@@ -124,6 +127,7 @@ func (f *fakeAssistant) build() map[string]any {
 	return map[string]any{"output": "", "exitCode": 0, "pages": []any{f.page(candidate, "")}, "projects": []any{map[string]any{"uid": pageID, "directory": project, "status": "compiled"}}}
 }
 
+//nolint:gocyclo // A fake server routing every Assistant route in one function.
 func (f *fakeAssistant) serve(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -164,10 +168,25 @@ func (f *fakeAssistant) serve(w http.ResponseWriter, r *http.Request) {
 		f.respond(w, map[string]any{"pages": []any{f.page(f.candidate, "")}})
 	case r.Method == http.MethodPost && path == draft+"/screenshot":
 		f.respond(w, map[string]any{"releaseId": f.release, "image": "data:image/png;base64," + base64.StdEncoding.EncodeToString([]byte("\x89PNG"))})
+	case path == draft+"/speaker-notes" && r.Method == http.MethodGet:
+		f.respond(w, map[string]any{"notes": f.notes})
+	case path == draft+"/speaker-notes" && r.Method == http.MethodPut:
+		write := map[string]string{}
+		if f.notes == nil {
+			f.notes = map[string]string{}
+		}
+		for id, text := range object(body["notes"]) {
+			write[id], f.notes[id] = str(text), str(text)
+		}
+		f.noteWrites = append(f.noteWrites, write)
+		f.respond(w, map[string]any{"notes": f.notes})
 	case r.Method == http.MethodGet && path == "/page-catalog/pub-1":
 		f.respond(w, map[string]any{"page": f.catalog})
 	case r.Method == http.MethodGet && path == "/page-catalog/pub-1/source":
 		f.download(w, r)
+	case r.Method == http.MethodGet && path == "/page-catalog/pub-1/content" && r.URL.Query().Get("speakerNotes") == "true":
+		assert.Empty(f.t, r.URL.Query().Get("source"))
+		f.respond(w, map[string]any{"page": f.catalog, "queries": []any{}, "speakerNotes": f.notes})
 	case r.Method == http.MethodGet && path == "/page-catalog/pub-1/content":
 		assert.Equal(f.t, "true", r.URL.Query().Get("source"))
 		f.respond(w, map[string]any{"page": f.catalog, "queries": []any{}, "files": map[string]string{
@@ -906,4 +925,60 @@ func TestSourceOnAnAssistantWithoutTheRoute(t *testing.T) {
 	_, _, err = pages.NewClient(baseClient, server.URL).Source(context.Background(), chatID, pageID, "release")
 	require.ErrorIs(t, err, pages.ErrRefused)
 	require.ErrorContains(t, err, "cannot download a page's project")
+}
+
+func TestSpeakerNotesRoundTrip(t *testing.T) {
+	f, client := newFake(t)
+	f.notes = map[string]string{"intro": "Welcome"}
+
+	notes, err := client.SpeakerNotes(context.Background(), chatID, pageID)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"intro": "Welcome"}, notes)
+
+	require.NoError(t, client.SetSpeakerNotes(context.Background(), chatID, pageID, map[string]string{"demo": "Show the graph", "intro": ""}))
+	assert.Equal(t, []map[string]string{{"demo": "Show the graph", "intro": ""}}, f.noteWrites)
+}
+
+func TestSpeakerNotesOfADraftWithoutNotesAreEmpty(t *testing.T) {
+	_, client := newFake(t)
+	notes, err := client.SpeakerNotes(context.Background(), chatID, pageID)
+	require.NoError(t, err)
+	assert.NotNil(t, notes)
+	assert.Empty(t, notes)
+}
+
+func TestContentAsksForSpeakerNotes(t *testing.T) {
+	f, client := newFake(t)
+	f.notes = map[string]string{"intro": "Welcome"}
+	content, err := client.Content(context.Background(), "pub-1", pages.ContentOptions{SpeakerNotes: true})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"intro": "Welcome"}, content.SpeakerNotes)
+}
+
+func TestValidateSpeakerNotes(t *testing.T) {
+	tooMany := map[string]string{}
+	for i := range 201 {
+		tooMany[fmt.Sprintf("s%d", i)] = "x"
+	}
+	for name, tt := range map[string]struct {
+		notes map[string]string
+		err   string
+	}{
+		"valid":           {map[string]string{"intro": "Welcome", "slide_2.b-1": ""}, ""},
+		"limit length":    {map[string]string{"intro": strings.Repeat("é", 4000)}, ""},
+		"too long":        {map[string]string{"intro": strings.Repeat("é", 4001)}, `slide "intro" are 4001 characters`},
+		"bad id":          {map[string]string{"slide 1": "x"}, `slide ID "slide 1"`},
+		"empty id":        {map[string]string{"": "x"}, "slide ID"},
+		"id too long":     {map[string]string{strings.Repeat("a", 65): "x"}, "slide ID"},
+		"too many slides": {tooMany, "at most 200"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := pages.ValidateSpeakerNotes(tt.notes)
+			if tt.err == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, tt.err)
+		})
+	}
 }
