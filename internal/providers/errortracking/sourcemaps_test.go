@@ -751,6 +751,7 @@ func TestUpsertBundles(t *testing.T) {
 				t.Helper()
 				e.asJSON(t, "app.js.map")
 				assert.JSONEq(t, e.mutation(`[`+entry("app.js.map", appMap)+`]`, nativeList("skippedLinks", "dist/app.js")), out)
+				assert.Equal(t, "warn: skipped 1 link, since links are not followed: "+filepath.FromSlash("dist/app.js")+"\n", e.stderr.String())
 			}},
 		{name: "a bundle over the limit is left out and its map still goes up", format: "text", calls: sent(),
 			setup: func(t *testing.T) {
@@ -852,6 +853,20 @@ func TestUpsertBundleOrder(t *testing.T) {
 				assert.Equal(t, []tarEntry{{"app.js.map", appMap}, {"app.js", appJS + "\n//# sourceMappingURL=../maps/app.js.map\n"}}, untgz(t, e.body))
 				assert.JSONEq(t, e.mutation(`[`+bundled("app.js.map", appMap, appJS+"\n//# sourceMappingURL=../maps/app.js.map\n")+`]`,
 					nativeList("skipped", "maps/app.js")), out)
+			}},
+		{name: "the first bundle whose comment names the map wins", files: []string{"maps", "a", "b"}, calls: sent(),
+			write: map[string]string{"maps/app.js.map": appMap, "a/app.js": appJS + "\n//# sourceMappingURL=../maps/app.js.map\n", "b/app.js": mainJS + "\n//# sourceMappingURL=../maps/app.js.map\n"},
+			check: func(t *testing.T, _ string, _ error) {
+				t.Helper()
+				e.asArchive(t)
+				assert.Equal(t, []tarEntry{{"app.js.map", appMap}, {"app.js", appJS + "\n//# sourceMappingURL=../maps/app.js.map\n"}}, untgz(t, e.body))
+			}},
+		{name: "a bundle whose comment names another map goes with that map only", files: []string{"dist"}, calls: sent(),
+			write: map[string]string{"dist/app.js.map": appMap, "dist/vendor.js.map": vendorMap, "dist/app.js": appJS + "\n//# sourceMappingURL=vendor.js.map\n"},
+			check: func(t *testing.T, _ string, _ error) {
+				t.Helper()
+				e.asArchive(t)
+				assert.Equal(t, []tarEntry{{"app.js.map", appMap}, {"vendor.js.map", vendorMap}, {"vendor.js", appJS + "\n//# sourceMappingURL=vendor.js.map\n"}}, untgz(t, e.body))
 			}},
 		{name: "a bundle next to the map that cannot be sent keeps one of the same name in another directory out", files: []string{"dist", "legacy"}, calls: sent(),
 			write: map[string]string{"dist/app.js.map": appMap, "dist/app.js": "", "legacy/app.js": appJS},
