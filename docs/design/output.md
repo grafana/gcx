@@ -123,9 +123,17 @@ operation → complete response or disclosed page → projection / jq → codec 
 
 ### Select fields and discover their paths
 
-`--json field1,field2` projects dot paths into flat keys (`{"metadata.name":"my-dash"}`; missing fields are `null`). `--json list` and `--json '?'` print sorted paths and exit 0 (never add an extra API call solely for discovery).
+`--json <path>,<path>` projects dot paths into flat keys (`{"metadata.name":"my-dash"}`; missing fields are `null`). `--json list` and `--json '?'` print sorted paths and exit 0 (never add an extra API call solely for discovery).
 
 Projection preserves collection shape: single objects stay flat, bare arrays stay bare arrays, resource lists keep `items` + pagination, and multi-key typed provider envelopes opt in by implementing `output.ListEnvelope` (`ListItemsKey() string`). See [`field_select.go`](../../internal/output/field_select.go) and [`listmeta_selection_test.go`](../../internal/output/listmeta_selection_test.go).
+
+Invalid paths on typed results emit a warning to stderr and keep `null` in the
+selected result. They do not change the command exit code. This also applies
+after a successful mutation. A declared but absent field keeps `null` without a
+warning. Empty typed lists use their declared item type for the same decision.
+Dynamic objects and types that implement `json.Marshaler` do not warn because
+reflection cannot define their wire fields. A path present in any emitted item
+remains valid. Paths that enter an array warn and direct the caller to `--jq`.
 
 ### Transform the result with jq
 

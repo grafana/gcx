@@ -236,6 +236,28 @@ func TestClusterScoped_ListTypesShowsScope(t *testing.T) {
 		}
 		assert.Equal(t, map[string]any{"kgschemas": "Namespaced", "systemkgschemas": "Cluster"}, scopes, args)
 	}
+	// Field selection keeps the same schema-filtered kinds and exposes scope.
+	for _, args := range [][]string{{"--json", "group,plural,scope"}, {"--json", "group,plural,scope", "--no-schema"}} {
+		cmd = listTypesCmd(f.config)
+		stdout = runClusterScopedCmd(t, cmd, args...)
+		require.NoError(t, cmd.ExecuteContext(t.Context()), args)
+		var selected struct {
+			Items []map[string]string `json:"items"`
+		}
+		require.NoError(t, json.Unmarshal(stdout.Bytes(), &selected), args)
+		scopes := map[string]string{}
+		for _, entry := range selected.Items {
+			if entry["group"] == clusterTestGroup {
+				scopes[entry["plural"]] = entry["scope"]
+			}
+		}
+		assert.Equal(t, map[string]string{"kgschemas": "Namespaced", "systemkgschemas": "Cluster"}, scopes, args)
+	}
+	cmd = listTypesCmd(f.config)
+	stdout = runClusterScopedCmd(t, cmd, "--json", "?")
+	require.NoError(t, cmd.ExecuteContext(t.Context()))
+	assert.Contains(t, "\n"+stdout.String(), "\nscope\n")
+
 }
 
 func TestClusterScoped_GetUsesClusterURL(t *testing.T) {
