@@ -105,16 +105,16 @@ func TestReviewWorkflowPreviousReview(t *testing.T) {
 		page(thread(4, "30", "30", "human", false, false), thread(2, "null", "22", "original", false, false), thread(2, "null", "null", "unknown", false, false)) + "]"
 	body := "\n<!-- $(touch expanded) `touch expanded-too` -->\nEOF\nsecond line"
 	for _, tt := range []struct {
-		name, reviews, threads, fail, sha, findings string
+		name, reviews, threads, fail, sha, count, findings string
 	}{
-		{name: "no reviews", reviews: "[[]]", threads: "[]"},
-		{name: "latest marked bot review across pages", reviews: reviews, threads: "[]", sha: movedHead},
-		{name: "unresolved marked threads across pages", reviews: reviews, threads: threads, sha: movedHead,
+		{name: "no reviews", reviews: "[[]]", threads: "[]", count: "0"},
+		{name: "latest marked bot review across pages", reviews: reviews, threads: "[]", sha: movedHead, count: "2"},
+		{name: "unresolved marked threads across pages", reviews: reviews, threads: threads, sha: movedHead, count: "2",
 			findings: "- a.go:12 (review of " + reviewHead[:12] + ") [outdated] older\n- a.go:22 (review of " + movedHead[:12] + ") original\n- a.go:? (review of " + movedHead[:12] + ") unknown\n"},
-		{name: "comment text stays literal", reviews: reviews, threads: "[" + page(thread(2, "1", "1", body, false, false)) + "]", sha: movedHead,
+		{name: "comment text stays literal", reviews: reviews, threads: "[" + page(thread(2, "1", "1", body, false, false)) + "]", sha: movedHead, count: "2",
 			findings: "- a.go:1 (review of " + movedHead[:12] + ") $(touch expanded) `touch expanded-too`\n"},
-		{name: "reviews API failure", reviews: reviews, threads: threads, fail: "repos/grafana/gcx/pulls/1292/reviews"},
-		{name: "GraphQL failure", reviews: reviews, threads: threads, fail: "graphql"},
+		{name: "reviews API failure", reviews: reviews, threads: threads, fail: "repos/grafana/gcx/pulls/1292/reviews", count: "0"},
+		{name: "GraphQL failure", reviews: reviews, threads: threads, fail: "graphql", count: "0"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -142,15 +142,16 @@ func TestReviewWorkflowPreviousReview(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			sha, block, ok := strings.Cut(string(output), "\n")
+			sha, rest, ok := strings.Cut(string(output), "\n")
+			count, block, hasCount := strings.Cut(rest, "\n")
 			header, content, hasHeader := strings.Cut(block, "\n")
 			delim, hasDelim := strings.CutPrefix(header, "findings<<")
 			findings, closed := strings.CutSuffix(content, delim+"\n")
-			if !ok || !hasHeader || !hasDelim || delim == "" || delim == "EOF" || !closed {
+			if !ok || !hasCount || !hasHeader || !hasDelim || delim == "" || delim == "EOF" || !closed {
 				t.Fatalf("invalid output block: %q", output)
 			}
-			if sha != "sha="+tt.sha || findings != tt.findings {
-				t.Errorf("outputs = (%q, %q), want (%q, %q)", sha, findings, "sha="+tt.sha, tt.findings)
+			if sha != "sha="+tt.sha || count != "count="+tt.count || findings != tt.findings {
+				t.Errorf("outputs = (%q, %q, %q), want (%q, %q, %q)", sha, count, findings, "sha="+tt.sha, "count="+tt.count, tt.findings)
 			}
 		})
 	}
