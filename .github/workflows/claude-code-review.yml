@@ -186,13 +186,12 @@ jobs:
         uses: anthropics/claude-code-action@8691f69327002595490e21392d8cf8d0308763df # v1.0.294
         with:
           anthropic_api_key: ${{ fromJSON(steps.get-secrets.outputs.secrets).ANTHROPIC_API_KEY }}
-          # The review process lives entirely in the repo-local review-pr
-          # skill, so a PR gets the same treatment whether a developer runs it
-          # locally or this workflow does. Everything that used to be repeated
-          # here — the correctness pass, the report shape, the unattended-run
-          # overrides, the closing line — is in that file. Keep it that way:
-          # a rule added here instead of there applies to CI only, and silently
-          # stops applying the moment someone reviews the same PR locally.
+          # Review policy lives in root REVIEW.md and execution/delivery
+          # mechanics live in the repo-local review-pr skill, so a PR gets the
+          # same treatment whether a developer runs it locally or this workflow
+          # does. Keep it that way: a rule added here instead of REVIEW.md
+          # applies to CI only, and silently stops applying when someone
+          # reviews the same PR locally.
           # What stays in the prompt is only what the skill cannot know: which
           # PR, which commit, that delivery is structured, and what this runner
           # can actually run.
