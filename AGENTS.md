@@ -61,7 +61,7 @@ The project's architecture, design, and Go conventions live in the documents abo
 2. **Sync with base:** `git fetch origin main && git rebase origin/main`.
 3. **Full gate:** `mise run all` (subsumes the pre-commit checks; requires Docker).
 4. **Docs gate:** follow [doc-maintenance.md](docs/contributing/doc-maintenance.md).
-5. **PR body & title:** use [Conventional Commits](CONTRIBUTING.md#rules-and-code-conventions) and the [PR template](.github/pull_request_template.md) (`### What`, `### Why`, `### How it was tested`, `### PR checklist` in that order, every item answered).
+5. **PR body & title:** use [Conventional Commits](CONTRIBUTING.md#rules-and-code-conventions) and the [PR template](.github/pull_request_template.md) (`### What`, `### Why`, `### How to test`, `### Reviewer notes` in that order, every section filled in).
 6. **Push:** `git push` and verify `git status` shows up to date with origin.
 
 ## GitHub Issues & Security
