@@ -32,7 +32,7 @@ Seven things change when no human is present. The rest of the review is the same
 
   > Comment `@claude review` for a fresh review.
 
-Silence is a valid result. If there are no findings, deliver the two-line screening header with `Recommendation: Ready to merge` and one sentence explaining why the change is sound, plus the closing line. Never invent a finding.
+Silence is a valid result. If there are no findings, deliver the screening table with `🟢 Ready to merge` and one sentence under `## Summary` explaining why the change is sound, plus the closing line. Never invent a finding.
 
 Silence is not the same as a pass you did not run. If your correctness pass could not complete, say that instead. Never deliver "no findings" for a review that did not happen.
 
