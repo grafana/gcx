@@ -154,7 +154,10 @@ func (o *upsertOpts) collect(cmd *cobra.Command) error {
 			return err
 		}
 	}
-	if len(o.maps) == 0 {
+	switch {
+	case len(o.maps) == 0 && len(o.bundles) > 0:
+		return usage(cmd, "no source maps to upload: -f matched bundles but no .map files")
+	case len(o.maps) == 0:
 		return usage(cmd, "no source maps to upload: every -f input was skipped")
 	}
 	return o.pair()

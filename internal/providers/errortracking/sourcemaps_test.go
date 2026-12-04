@@ -676,7 +676,7 @@ func TestUpsertBundles(t *testing.T) {
 				assert.JSONEq(t, e.mutation(`[`+entry("main.js.map", okMap)+`]`, nativeList("skipped", "a/lone.js", "b/lone.js")), out)
 			}},
 		usageCase("only bundles", []string{"js"}, map[string]string{"js/app.js": appJS},
-			"no source maps to upload: every -f input was skipped"),
+			"no source maps to upload: -f matched bundles but no .map files"),
 		{name: "one warning counts the maps without their bundles, leaving out a map not named after a bundle", format: "text", files: []string{"dist"}, calls: sent(),
 			write: map[string]string{"dist/app.js.map": appMap, "dist/app.js": appJS, "dist/main.js.map": okMap, "dist/vendor.mjs.map": vendorMap, "dist/style.css.map": okMap},
 			check: func(t *testing.T, out string, _ error) {
