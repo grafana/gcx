@@ -136,3 +136,8 @@ func NewGroupsListCommandForTest(loader GrafanaConfigLoader) *cobra.Command {
 func NewRulesListCommandForTest(loader GrafanaConfigLoader) *cobra.Command {
 	return newRulesListCommand(loader)
 }
+
+// NewQualityListCommandForTest wraps newQualityListCommand.
+func NewQualityListCommandForTest(loader GrafanaConfigLoader) *cobra.Command {
+	return newQualityListCommand(loader)
+}
