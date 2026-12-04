@@ -365,54 +365,23 @@ they are closed rather than forgotten.
 
 ## T11: Docs, RFCs, and skills
 
-Five checks. Work all five. Skip anything CI already enforces
-(`cmd/gcx/root/docdrift_test.go`, `cmd/gcx/root/optionspattern_test.go`,
-`.github/workflows/pr-body-check.yml`, `validate-skills`, and `mise run docs`).
+Five checks. Work all five. Skip anything CI already enforces (`cmd/gcx/root/docdrift_test.go`, `cmd/gcx/root/optionspattern_test.go`, `.github/workflows/pr-body-check.yml`, `validate-skills`, and `mise run docs`).
 
-1. **Provider-vs-core placement.** Check changed doc paths and `.github/CODEOWNERS`
-   against [provider vs. core placement](../../../../docs/contributing/doc-maintenance.md#provider-vs-core-placement)
-   (new product doc files require a CODEOWNERS line; editing existing shared
-   pages or adding bundled skills does not).
-2. **RFC amendments.** When the diff edits `docs/rfcs/` or changes behavior
-   covered by an existing RFC, classify the change using
-   [RFC amendments](../../../../docs/rfcs/README.md#amendments) as written,
-   without inventing a separate threshold. When a PR diverges from an
-   `accepted` RFC without editing the RFC file, anchor the finding at the
-   changed command entrypoint (or in the summary if cross-cutting).
-3. **One-home rule and three-part test.** Check architecture, design, and
-   contributor docs plus `.agents/skills/` against
-   [style for humans and agents](../../../../docs/contributing/doc-maintenance.md#style-for-humans-and-agents)
-   and [the three-part test](../../../../docs/contributing/doc-maintenance.md#what-belongs-in-a-doc-the-three-part-test)
-   (excluding `docs/sources/` user tables and standalone `claude-plugin/skills/`).
-4. **Companion doc routing.** Check behavioral and contract changes against
-   [what to update](../../../../docs/contributing/doc-maintenance.md#what-to-update);
-   verify existing owning docs were updated without asking for a brand-new
-   guide unless the change requires one.
-5. **Generated docs, drift allowances, and skill routing.** Backtick
-   underscore-prefixed identifiers (a metrics `__name__` renders as bold
-   markdown otherwise). Help text carrying a removed config key or stale
-   default lands on several generated pages at once. Flag any new allowance in
-   `cmd/gcx/root/skillsdrift_test.go` or `cmd/gcx/root/docdrift_test.go` that
-   masks an unshipped command or broken reference in an `active` skill.
+1. **Provider-vs-core placement.** Check changed doc paths and `.github/CODEOWNERS` against [provider vs. core placement](../../../../docs/contributing/doc-maintenance.md#provider-vs-core-placement) (new product doc files require a CODEOWNERS line; editing existing shared pages or adding bundled skills does not).
+2. **RFC amendments.** When the diff edits `docs/rfcs/` or changes behavior covered by an existing RFC, classify the change using [RFC amendments](../../../../docs/rfcs/README.md#amendments) as written, without inventing a separate threshold. When a PR diverges from an `accepted` RFC without editing the RFC file, anchor the finding at the changed command entrypoint (or in the summary if cross-cutting).
+3. **One-home rule and three-part test.** Check architecture, design, and contributor docs plus `.agents/skills/` against [style for humans and agents](../../../../docs/contributing/doc-maintenance.md#style-for-humans-and-agents) and [the three-part test](../../../../docs/contributing/doc-maintenance.md#what-belongs-in-a-doc-the-three-part-test) (excluding `docs/sources/` user tables and standalone `claude-plugin/skills/`).
+4. **Companion doc routing.** Check behavioral and contract changes against [what to update](../../../../docs/contributing/doc-maintenance.md#what-to-update); verify existing owning docs were updated without asking for a brand-new guide unless the change requires one.
+5. **Generated docs, drift allowances, and skill routing.** Backtick underscore-prefixed identifiers (a metrics `__name__` renders as bold markdown otherwise). Help text carrying a removed config key or stale default lands on several generated pages at once. Flag any new allowance in `cmd/gcx/root/skillsdrift_test.go` or `cmd/gcx/root/docdrift_test.go` that masks an unshipped command or broken reference in an `active` skill.
 
-   Sweep both the portable user skills, repo-local contributor skills, and
-   `internal/agent/command_skills.go` for routing your change affects —
-   including replaced commands, removed flags or error strings, and overlapping
-   sibling skill descriptions:
+   Sweep both the portable user skills, repo-local contributor skills, and `internal/agent/command_skills.go` for routing your change affects — including replaced commands, removed flags or error strings, and overlapping sibling skill descriptions:
 
    ```bash
    rg -n "<command, flag, or removed error string>" claude-plugin/skills .agents/skills internal/agent/command_skills.go
    ```
 
-   The drift test only catches invocations of commands that no longer exist —
-   it does not catch a skill still steering agents to a now-suboptimal path (an
-   uncapped discovery route your new command supersedes). List affected skills
-   even if updating them is deferred.
+   The drift test only catches invocations of commands that no longer exist — it does not catch a skill still steering agents to a now-suboptimal path (an uncapped discovery route your new command supersedes). List affected skills even if updating them is deferred.
 
-   Where a style guide and the entire surrounding command family disagree — a
-   punctuation or phrasing convention the family never adopted — raise the
-   conflict for the docs owner rather than silently following either side. The
-   guide itself may be the piece that is out of step.
+   Where a style guide and the entire surrounding command family disagree — a punctuation or phrasing convention the family never adopted — raise the conflict for the docs owner rather than silently following either side. The guide itself may be the piece that is out of step.
 
 ## T12: Over-engineering
 
