@@ -853,6 +853,15 @@ func TestUpsertBundleOrder(t *testing.T) {
 				assert.JSONEq(t, e.mutation(`[`+bundled("app.js.map", appMap, appJS+"\n//# sourceMappingURL=../maps/app.js.map\n")+`]`,
 					nativeList("skipped", "maps/app.js")), out)
 			}},
+		{name: "a bundle next to the map that cannot be sent keeps one of the same name in another directory out", files: []string{"dist", "legacy"}, calls: sent(),
+			write: map[string]string{"dist/app.js.map": appMap, "dist/app.js": "", "legacy/app.js": appJS},
+			check: func(t *testing.T, out string, _ error) {
+				t.Helper()
+				e.asJSON(t, "app.js.map")
+				assert.JSONEq(t, e.mutation(`[`+entry("app.js.map", appMap)+`]`, nativeList("skipped", "dist/app.js", "legacy/app.js")), out)
+				assert.Equal(t, "warn: skipped 1 bundle that has no map: "+filepath.FromSlash("legacy/app.js")+"\n"+
+					"warn: skipped 1 empty bundle: "+filepath.FromSlash("dist/app.js")+"\n", e.stderr.String())
+			}},
 		{name: "the bundle next to the map wins over one of the same name in another directory", files: []string{"a", "b"}, calls: sent(),
 			write: map[string]string{"a/app.js.map": appMap, "a/app.js": appJS, "b/app.js": mainJS},
 			check: func(t *testing.T, out string, _ error) {

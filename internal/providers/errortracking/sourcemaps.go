@@ -311,6 +311,9 @@ func (o *upsertOpts) pair() error {
 				far = append(far, j)
 			}
 		}
+		if _, err := os.Lstat(filepath.Join(filepath.Dir(m.path), name)); err == nil && near < 0 {
+			far = nil
+		}
 		switch {
 		case pick >= 0:
 		case near >= 0:
