@@ -94,3 +94,8 @@ func RulerCommands(loader GrafanaConfigLoader) *cobra.Command {
 func NewRoutingTreesCommandForTest(binding native.Binding) *cobra.Command {
 	return newRoutingTreesCommand(binding)
 }
+
+// NewQualityListCommandForTest wraps newQualityListCommand.
+func NewQualityListCommandForTest(loader GrafanaConfigLoader) *cobra.Command {
+	return newQualityListCommand(loader)
+}
