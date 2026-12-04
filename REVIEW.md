@@ -91,12 +91,12 @@ Never paste long prose into a review thread:
 - Use a `suggestion` block for any concrete one-line change (match indentation; Go files use tabs).
 - State conclusions, not process. Do not open with a compliment.
 
-| Section | Label | Means |
+| Tier | Label | Means |
 |---|---|---|
-| 3 Blocking | `**required**` | fix before merge |
-| 4 Other findings | `**recommended**` | should fix, does not block the merge |
-| 4 Other findings | `**followup**` | fine to defer to its own PR |
-| 4 Other findings | `**nit**` | take it or leave it |
+| Blocking | `**required**` | fix before merge |
+| Non-blocking | `**recommended**` | should fix, does not block the merge |
+| Non-blocking | `**followup**` | fine to defer to its own PR |
+| Non-blocking | `**nit**` | take it or leave it |
 
 Written out:
 
