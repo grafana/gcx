@@ -17,6 +17,8 @@ skills:
     status: active
   error-tracking:
     status: active
+  fix-alert-quality:
+    status: active
   gcx:
     status: active
   gcx-demo:
