@@ -104,7 +104,8 @@ refused before the request.`
 			newHeatmapsDeleteCommand(loader), newHeatmapsReportCommand(loader),
 			newHeatmapsBreakdownCommand(loader)),
 		group("sourcemaps", "Manage the JavaScript source maps Error Tracking uses to show source frames.",
-			newUpsertCommand(loader), newSourcemapsListCommand(loader), newSourcemapsDeleteCommand(loader)),
+			newUpsertCommand(loader), newSourcemapsListCommand(loader), newSourcemapsStatusCommand(loader),
+			newSourcemapsDeleteCommand(loader)),
 	)
 	agent.MarkExperimental(root)
 	return []*cobra.Command{root}
