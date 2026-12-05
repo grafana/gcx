@@ -1,21 +1,25 @@
 ### What
 
-<!-- What does this PR do? Provide a high-level description of the changes made and explain key parts in more detail. -->
+<!-- Open with the smallest visual or sketch that makes the change clear (command output, diff sketch, file/call tree, or screenshot), then 1–2 sentences and before/after evidence. -->
 
 ### Why
 
-<!-- Why is this PR necessary? Link issues, RFCs or other relevant resources. -->
+<!-- What problem this solves; link the issue or RFC that asked for it. When the PR settles or changes a decision, write "Chose X over Y because Z" (squash-merge keeps this as the permanent commit record). -->
 
-### How it was tested
+### How to test
 
-<!-- How did you verify that the PR achieves its stated goal? Include examples which show the behaviour before & after this change (if possible). -->
+<!-- Numbered steps a reviewer can run on a fresh checkout, plus what checks ran (e.g. mise run all / mise run gate) and what was not tested. -->
 
-### PR checklist
+### Reviewer notes
 
-<!-- Please complete these checks before marking the PR ready for review. -->
+<!-- Always include:
+**Merge danger:** <one-way | two-way> door: <why>. Blast radius: <what else this can break>.
 
-- [ ] I have reviewed the changes and verified the intended behavior.
-- [ ] I have added or updated tests and documentation where needed.
-- [ ] I have run `mise run all` and verified that it passes.
-- [ ] I have linked the accepted issue and RFC where required.
-- [ ] I have signed my commits.
+Optional (when fixing a class of mistake or setting a convention):
+**Guard:** <check this PR adds, or "Codify: <one-line rule>" when a deterministic check is still needed>
+
+For high-risk or large (>500 lines) PRs, also add:
+- **Main decisions:** key tradeoffs and links to docs they change
+- **Contentious points:** anything unusual a reviewer will ask "why like this?" about
+- **Must check:** specific breaking contracts, migrations, or security-sensitive spots to confirm
+- **Where to focus:** High / Medium / Skim paths in this diff -->

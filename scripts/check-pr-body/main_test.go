@@ -51,14 +51,14 @@ func TestRealTemplateParses(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := requiredHeadings(string(raw))
-	for _, h := range []string{"What", "Why", "How it was tested", "PR checklist"} {
+	for _, h := range []string{"What", "Why", "How to test", "Reviewer notes"} {
 		if !slices.Contains(got, h) {
 			t.Errorf("template headings %v lack %q", got, h)
 		}
 	}
-	// the untouched template has checklist items but empty What/Why/How sections
-	if p := check(string(raw), string(raw)); len(p) != 3 {
-		t.Errorf("the unfilled template should fail on its three empty sections, got %q", p)
+	// every section in the untouched template holds only comment prompts
+	if p := check(string(raw), string(raw)); len(p) != 4 {
+		t.Errorf("the unfilled template should fail on all four empty sections, got %q", p)
 	}
 }
 
