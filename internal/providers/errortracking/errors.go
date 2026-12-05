@@ -222,7 +222,7 @@ func (o *errorsListOpts) setup(flags *pflag.FlagSet) {
 	flags.StringVar(&o.Search, "search", "", "Keep errors whose type, message or culprit contains this text (case-insensitive)")
 	flags.StringVar(&o.Release, "release", "", "Keep errors whose latest event came from exactly this release, case-sensitive")
 	flags.StringVar(&o.SinceRelease, "since-release", "", "Start the window at this release's first event, instead of --since or --from")
-	flags.StringVar(&o.Sort, "sort", "last-seen", "Sort by last-seen, event-count, first-seen or events-in-range (events in the window; needs --since or --from/--to)")
+	flags.StringVar(&o.Sort, "sort", "last-seen", "Sort by last-seen, event-count, first-seen or events-in-range (events in the window; needs --since, --from/--to or --since-release)")
 	flags.StringVar(&o.Order, "order", "desc", "Sort order: desc (highest first) or asc")
 	flags.BoolVar(&o.Reviewed, "reviewed", false, "Keep reviewed errors; --reviewed=false keeps the unreviewed ones")
 	flags.StringVar(&o.Transaction, "transaction", "", "Keep errors last seen in exactly this transaction, case-sensitive")

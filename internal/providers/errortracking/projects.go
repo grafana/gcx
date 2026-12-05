@@ -485,7 +485,7 @@ type projectsTimelineOpts struct {
 
 func (o *projectsTimelineOpts) setup(flags *pflag.FlagSet) {
 	o.timelineWindow.setup(flags)
-	flags.StringArrayVar(&o.Status, "status", nil, "Count the events of errors in this status: open, regressed, resolved or ignored, repeated for any of several (default every status)")
+	flags.StringArrayVar(&o.Status, "status", []string{"all"}, "Count the events of errors in this status: open, regressed, resolved or ignored, repeated for any of several; or all, alone")
 	flags.StringVar(&o.Search, "search", "", "Count the events of errors whose type, message or culprit contains this text (case-insensitive)")
 	flags.StringVar(&o.Transaction, "transaction", "", "Count the events of errors last seen in exactly this transaction, case-sensitive")
 	flags.StringVar(&o.Release, "release", "", "Count only the events of exactly this release, case-sensitive")
@@ -499,14 +499,17 @@ func (o *projectsTimelineOpts) Validate(cmd *cobra.Command) error {
 	if err := nonEmpty(cmd, "search", "transaction", "release"); err != nil {
 		return err
 	}
-	statuses := []string{"open", "regressed", "resolved", "ignored"}
+	statuses := []string{"open", "regressed", "resolved", "ignored", "all"}
 	for _, status := range o.Status {
 		if !slices.Contains(statuses, status) {
 			return usage(cmd, fmt.Sprintf("--status %q: use one of %s", status, strings.Join(statuses, ", ")))
 		}
+		if status == "all" && len(o.Status) > 1 {
+			return usage(cmd, "--status all goes alone: it is every status")
+		}
 	}
 	o.filter = url.Values{}
-	if len(o.Status) > 0 {
+	if !slices.Equal(o.Status, []string{"all"}) {
 		o.filter["status"] = slices.Clone(o.Status)
 	}
 	for key, v := range map[string]string{"search": o.Search, "transaction": o.Transaction, "release": o.Release} {

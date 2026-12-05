@@ -92,8 +92,8 @@ func TestFilters(t *testing.T) {
 				"from": {from}, "to": {to}, "bucket": {"5m"}, "status": {"open", "regressed"}, "search": {"TypeError"},
 				"transaction": {"/checkout"}, "release": {"v1.2"}, "customField": {"browser:Chrome"},
 			}},
-		{name: "projects timeline keeps a literal all in its text filters", args: []string{"projects", "timeline", "314", "-o", "json",
-			"--search", "all", "--transaction", "all", "--release", "all", "--from", from, "--to", to},
+		{name: "projects timeline keeps a literal all for every filter but --status", args: []string{"projects", "timeline", "314", "-o", "json",
+			"--status", "all", "--search", "all", "--transaction", "all", "--release", "all", "--from", from, "--to", to},
 			calls: []string{"GET projects/314/timeline"}, query: map[string][]string{"from": {from}, "to": {to}, "search": {"all"}, "transaction": {"all"}, "release": {"all"}}},
 		{name: "a release without a first event is refused, not a window from nothing", setup: func(f *fakeET) {
 			f.reply("GET projects/314/releases", 200, `{"releases":[{"release":"v0","firstSeen":""}]}`)
@@ -158,6 +158,7 @@ func TestFilters(t *testing.T) {
 		list("--sort", "events-in-range"),
 		[]string{"projects", "timeline", "314", "--step", "2h"},
 		[]string{"projects", "timeline", "314", "--status", "new"},
+		[]string{"projects", "timeline", "314", "--status", "all", "--status", "open"},
 		[]string{"projects", "timeline", "314", "--search", ""},
 		[]string{"projects", "timeline", "314", "--custom-field", " "},
 		[]string{"errors", "timeline", "42", "--project", "314", "--step", "1w"},

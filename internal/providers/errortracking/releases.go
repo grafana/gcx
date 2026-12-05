@@ -263,11 +263,11 @@ func newReleasesStatusCommand(loader *providers.ConfigLoader) *cobra.Command {
 errors that regressed since its first event, the errors new since then, and
 the errors last seen in it. Each section is its own query, so an error can
 show in more than one; new means the New label (open, first seen in the last
-7 days and not reviewed), and RELEASE shows each error's latest release
-because since counts events from any release. Each section lists at most
---limit errors, says "first 3" when it is cut and points at the errors list
-command that shows the rest; a project with no releases prints nothing and
-says so on stderr.`,
+7 days and not reviewed), so it reaches back 7 days at most, and RELEASE
+shows each error's latest release because since counts events from any
+release. Each section lists at most --limit errors, says "first 3" when it is
+cut and points at the errors list command that shows the rest; a project with
+no releases prints nothing and says so on stderr.`,
 		Example: `  # The newest release of a project.
   gcx error-tracking releases status --project 314
 

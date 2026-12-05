@@ -111,8 +111,8 @@ gcx et errors list --project checkout-api --status regressed --since-release v1.
 For a CI step after a deploy, use a service account token (`GRAFANA_SERVER` and `GRAFANA_TOKEN`, as `setup-gcx` shows), record when the deploy ran in `DEPLOYED_AT` (RFC 3339, UTC), and fail the job on *New* or regressed errors with events since then:
 
 ```bash
-n=$(gcx et errors list --project checkout-api --status new --from "$DEPLOYED_AT" --limit 0 --jq '.items | length')
-r=$(gcx et errors list --project checkout-api --status regressed --from "$DEPLOYED_AT" --limit 0 --jq '.items | length')
+n=$(gcx et errors list --project checkout-api --status new --from "$DEPLOYED_AT" --to now --limit 0 --jq '.items | length')
+r=$(gcx et errors list --project checkout-api --status regressed --from "$DEPLOYED_AT" --to now --limit 0 --jq '.items | length')
 echo "new: $n, regressed: $r"
 [ "$n" = 0 ] && [ "$r" = 0 ]
 ```
