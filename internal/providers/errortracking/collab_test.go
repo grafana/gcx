@@ -102,12 +102,13 @@ func TestErrorsListActivity(t *testing.T) {
 			_, _ = w.Write([]byte(`{"activity":[{"id":"comment:7","type":"comment","createdAt":"2026-11-17T10:00:00Z","actor":"u1","actorName":"Alex","comment":{"id":7,"body":"Caused by the pricing rollout.\nMore.","canEdit":true}}],"nextCursor":"c1"}`))
 			return
 		}
-		_, _ = w.Write([]byte(`{"activity":[{"id":"statusChange:3","type":"statusChange","createdAt":"2026-11-16T10:00:00Z","actor":"system:ingest","statusChange":{"fromStatus":"unresolved","toStatus":"resolved"}}]}`))
+		_, _ = w.Write([]byte(`{"activity":[{"id":"statusChange:3","type":"statusChange","createdAt":"2026-11-16T10:00:00Z","actor":"system:ingest","statusChange":{"fromStatus":"unresolved","toStatus":"resolved"}},
+			{"id":"review:42","type":"review","createdAt":"2026-11-16T09:00:00Z","actor":"u2","actorName":"Sam"}]}`))
 	})
 
 	f.runCases(t, []cliCase{
 		{name: "a table of every entry, with ages", args: []string{"errors", "activity", "list", "42", "--project", "314", "--limit", "0", "-o", "table"},
-			calls: []string{route, route}, has: []string{"COMMENT ID", "7 ", "comment: Caused by the pricing rollout. …", "unresolved → resolved", "Alex u1", "system:ingest", " ago"},
+			calls: []string{route, route}, has: []string{"COMMENT ID", "7 ", "comment: Caused by the pricing rollout. …", "unresolved → resolved", "Alex u1", "system:ingest", "Sam u2", "marked reviewed", " ago"},
 			hasNot: []string{"More.", "2026-11-17"}},
 		{name: "wide shows the full UTC time", args: []string{"errors", "activity", "list", "42", "--project", "314", "--limit", "0", "-o", "wide"},
 			calls: []string{route, route}, has: []string{"2026-11-17 10:00:00Z", "2026-11-16 10:00:00Z"}, hasNot: []string{" ago"}},
@@ -115,6 +116,8 @@ func TestErrorsListActivity(t *testing.T) {
 			calls: []string{route}, query: map[string][]string{"limit": {"1"}, "type": {"comment"}}, has: []string{`"truncated": true`, `"canEdit": true`}},
 		{name: "status changes only", args: []string{"errors", "activity", "list", "42", "--project", "314", "--type", "status-change", "--limit", "1", "-o", "json"},
 			calls: []string{route}, query: map[string][]string{"limit": {"1"}, "type": {"statusChange"}}},
+		{name: "the review only", args: []string{"errors", "activity", "list", "42", "--project", "314", "--type", "review", "--limit", "1", "-o", "json"},
+			calls: []string{route}, query: map[string][]string{"limit": {"1"}, "type": {"review"}}},
 		{name: "a bad type", args: []string{"errors", "activity", "list", "42", "--project", "314", "--type", "comments"}, exit: gcxerrors.ExitUsageError},
 		{name: "an empty type", args: []string{"errors", "activity", "list", "42", "--project", "314", "--type", ""}, exit: gcxerrors.ExitUsageError},
 	})
