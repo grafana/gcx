@@ -416,6 +416,7 @@
  "gcx frontend apps list-sourcemaps": "finite",
  "gcx frontend apps update": "finite",
  "gcx frontend sessions get": "artifact",
+ "gcx frontend sessions get-replay": "artifact",
  "gcx help": "prose",
  "gcx help-tree": "finite",
  "gcx instrumentation check": "finite",
