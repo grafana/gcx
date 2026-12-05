@@ -1385,57 +1385,38 @@ func TestSourcemapsDelete(t *testing.T) {
 const nameStatusBody = `{"files":[{"file":"bad.js.map","names":"failed","reason":"the parser crashed"},{"file":"main.SODPO45Q.js.map","names":"ready"}]}`
 
 func TestSourcemapsStatus(t *testing.T) {
-	e := newUpsertEnv(t)
-	status := func(release string) []string {
-		return []string{stackRoute, readProject, "upload GET /u/314/sourcemaps/" + release}
+	agent.SetFlag(false)
+	f := newFakeET(t)
+	const project, route = "GET projects/314", "GET projects/314/sourcemaps/status"
+	f.reply(project, 200, `{"id":314,"name":"Checkout API","stats":{"dailyEvents":[]}}`)
+	f.reply(route, 200, `{"files":[{"file":"bad.js.map","names":"failed","reason":"the parser crashed"},{"file":"main.SODPO45Q.js.map","names":"ready"}]}`)
+	status := func(release string, args ...string) []string {
+		return append([]string{"sourcemaps", "status", "--project", "314", "--release", release}, args...)
 	}
-	for _, tc := range []struct {
-		name, release, format string
-		exit                  int
-		err                   string
-		calls                 []string
-		check                 func(t *testing.T, out string)
-	}{
-		{name: "json lists each map with its names", release: " v1 a/b ", calls: status("v1 a/b"), check: func(t *testing.T, out string) {
-			t.Helper()
-			assert.Equal(t, http.MethodGet, e.got.Method)
-			assert.Equal(t, "/u/314/sourcemaps/v1%20a%2Fb", e.got.URL.EscapedPath())
-			assert.Equal(t, "Bearer 123:"+cloudToken, e.got.Header.Get("Authorization"))
-			assert.JSONEq(t, `{"items":[{"file":"bad.js.map","names":"failed","reason":"the parser crashed"},{"file":"main.SODPO45Q.js.map","names":"ready"}]}`, out)
-		}},
-		{name: "a table shows the reason, or a dash without one", release: "v1 a/b", format: "table", calls: status("v1 a/b"), check: func(t *testing.T, out string) {
-			t.Helper()
-			lines := strings.Split(strings.TrimSpace(out), "\n")
-			require.Len(t, lines, 3)
-			assert.Equal(t, []string{"FILE", "NAMES", "REASON"}, strings.Fields(lines[0]))
-			assert.Equal(t, []string{"bad.js.map", "failed", "the", "parser", "crashed"}, strings.Fields(lines[1]))
-			assert.Equal(t, []string{"main.SODPO45Q.js.map", "ready", "-"}, strings.Fields(lines[2]))
-		}},
-		{name: "a release without maps", release: "v9", calls: status("v9"), exit: gcxerrors.ExitGeneralError,
+	f.runCases(t, []cliCase{
+		{name: "json lists each map with its names", args: status(" v1 a/b ", "-o", "json"), calls: []string{project, route}, query: url.Values{"release": {"v1 a/b"}},
+			json: `{"items":[{"file":"bad.js.map","names":"failed","reason":"the parser crashed"},{"file":"main.SODPO45Q.js.map","names":"ready"}]}`},
+		{name: "a table shows the reason, or a dash without one", args: status("v1", "-o", "table"), calls: []string{project, route},
+			check: func(t *testing.T, out string, _ error, _ []etCall) {
+				t.Helper()
+				lines := strings.Split(strings.TrimSpace(out), "\n")
+				require.Len(t, lines, 3)
+				assert.Equal(t, []string{"FILE", "NAMES", "REASON"}, strings.Fields(lines[0]))
+				assert.Equal(t, []string{"bad.js.map", "failed", "the", "parser", "crashed"}, strings.Fields(lines[1]))
+				assert.Equal(t, []string{"main.SODPO45Q.js.map", "ready", "-"}, strings.Fields(lines[2]))
+			}},
+		{name: "a release without maps", setup: func(f *fakeET) {
+			f.reply(route, 404, `{"error":{"message":"no source maps for this release"}}`)
+		}, args: status("v9"), calls: []string{project, route}, exit: gcxerrors.ExitGeneralError,
 			err: "Error Tracking has no source maps for release v9 in project Checkout API (ID 314)"},
-		{name: "a refused token names the stack and scope", release: "expired", calls: status("expired"), exit: gcxerrors.ExitAuthFailure,
-			err: "The upload host refused the status request for stack 123 (HTTP 401): Send Authorization"},
-		{name: "an upload host without the status route", release: "old", calls: status("old"), exit: gcxerrors.ExitGeneralError,
-			err: "does not report method names yet"},
-		{name: "another failure keeps the server's message", release: "busy", calls: status("busy"), exit: gcxerrors.ExitGeneralError,
-			err: "The auth service did not answer; try again."},
-		{name: "an empty release sends nothing", release: " ", exit: gcxerrors.ExitUsageError, err: "--release must not be empty"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			agent.SetFlag(false)
-			e.got, e.seen = nil, nil
-			e.stderr.Reset()
-			out, err := runUpsert(t, &e.stderr, "--config", e.cfg, "sourcemaps", "status", "--project", "314", "--release", tc.release, "-o", cmp.Or(tc.format, "json"))
-			assert.Equal(t, tc.exit, exitCode(err), "%v", err)
-			if tc.err != "" {
-				msg := rendered(t, err)
-				assert.Contains(t, msg, tc.err)
-				assert.NotContains(t, msg, cloudToken)
-			}
-			assert.Equal(t, tc.calls, e.calls())
-			if tc.check != nil {
-				tc.check(t, out)
-			}
-		})
-	}
+		{name: "a missing project is not reported as a release without maps", setup: func(f *fakeET) {
+			f.reply(project, 404, `{"error":{"message":"project not found"}}`)
+		}, args: status("v1"), calls: []string{project}, exit: gcxerrors.ExitGeneralError,
+			err: "Error Tracking has no project 314"},
+		{name: "another failure keeps the server's message", setup: func(f *fakeET) {
+			f.reply(route, 400, `{"error":{"message":"release is required"}}`)
+		}, args: status("v1"), calls: []string{project, route}, exit: gcxerrors.ExitGeneralError,
+			err: "release is required"},
+		{name: "an empty release sends nothing", args: status(" "), exit: gcxerrors.ExitUsageError, err: "--release must not be empty"},
+	})
 }

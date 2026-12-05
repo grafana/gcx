@@ -1035,8 +1035,8 @@ method names from its bundle, such as Checkout.pay for the minified t.pay:
 waiting (the bundle is queued), ready, failed (with the reason, such as a
 bundle that does not parse) or none (no names, usually because no bundle went
 up with the map). A ready map can also carry the reason a newer bundle failed;
-the names from the earlier bundle stay. It asks the upload host with the same
-Cloud token as upsert, which needs the sourcemaps:write scope.`,
+the names from the earlier bundle stay. It uses the context's Grafana sign-in
+or token, as sourcemaps list does, not the Cloud token upsert needs.`,
 		Example: `  # The method names of a release's maps.
   gcx error-tracking sourcemaps status --project 314 --release v1.2.3
 
@@ -1051,42 +1051,32 @@ Cloud token as upsert, which needs the sourcemaps:write scope.`,
 				return err
 			}
 			ctx := cmd.Context()
-			c, site, err := uploadSiteFor(cmd, loader, &opts.Project, "checking method names")
+			c, id, err := connect(ctx, loader, &opts.Project, nil)
 			if err != nil {
 				return err
 			}
-			resp, err := site.send(ctx, "read the method names status", http.MethodGet, site.base+"/"+url.PathEscape(opts.Release), nil, "", time.Minute)
-			if err != nil {
-				return err
-			}
-			defer resp.Body.Close()
-			switch resp.StatusCode {
-			case http.StatusOK:
-			case http.StatusUnauthorized, http.StatusForbidden:
-				return site.refused(resp, statusError(resp, errorBody(resp)), "the status request")
-			case http.StatusNotFound:
-				return &gcxerrors.DetailedError{
-					Summary:     gcxerrors.SummaryResourceNotFound,
-					Details:     fmt.Sprintf("Error Tracking has no source maps for release %s in %s", printable(opts.Release), c.projectShown()),
-					Suggestions: []string{"See the project's maps and their releases: " + et("sourcemaps", "list", "--project", projectOf(cmd))},
+			// The project is read first so that a not found from the status
+			// route can only mean the release has no maps.
+			if opts.Project.name == "" {
+				p, err := c.getProject(ctx, id)
+				if err != nil {
+					return err
 				}
-			case http.StatusMethodNotAllowed:
-				return &gcxerrors.DetailedError{
-					Summary: gcxerrors.SummaryEndpointNotAvailable,
-					Details: "This project's source map upload service does not report method names yet.",
-				}
-			default:
-				return statusError(resp, errorBody(resp))
-			}
-			data, err := httputils.ReadResponseBody(resp.Body, httputils.DefaultResponseLimit)
-			if err != nil {
-				return fmt.Errorf("error tracking: read the method names status: %w", err)
+				c.knowProject(p.ID, p.Name)
 			}
 			var out struct {
 				Files []nameStatus `json:"files"`
 			}
-			if err := json.Unmarshal(data, &out); err != nil {
-				return fmt.Errorf("error tracking: decode the method names status: %w", err)
+			err = c.do(ctx, http.MethodGet, routePath("projects", id, "sourcemaps", "status"), url.Values{"release": {opts.Release}}, nil, &out)
+			if d, ok := errors.AsType[*gcxerrors.DetailedError](err); ok && d.Summary == gcxerrors.SummaryResourceNotFound {
+				return &gcxerrors.DetailedError{
+					Summary:     gcxerrors.SummaryResourceNotFound,
+					Details:     fmt.Sprintf("Error Tracking has no source maps for release %s in %s", printable(opts.Release), c.projectShown()),
+					Suggestions: []string{"See the project's maps and their releases: " + et("sourcemaps", "list", "--project", strconv.FormatInt(id, 10))},
+				}
+			}
+			if err != nil {
+				return err
 			}
 			return encodeList(cmd, c, &opts.IO, out.Files, nil)
 		},
