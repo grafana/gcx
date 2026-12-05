@@ -91,7 +91,17 @@ Use `EmitHint` for advisory hints (human `hint: ...`, agent JSONL `{"class":"hin
 
 ### Bound agent stdout with a spill reference
 
-The `agents` codec emits compact JSON (no indentation or HTML escaping). Above `GCX_AGENT_SPILL_BYTES` (default `102400` = 100 KiB; `0` disables spilling), it writes the full payload to `$TMPDIR/gcx-results-<random>.json` and emits one `gcx.spill_reference` (`schema_version: "1"`) with `spilled_to`, `bytes`, `content_format` (`json` or `jsonl`), optional `total_items` (or `total_values` for jq streams), `preview_sample` (up to 3 items, sorted keys, or `null`), and `message`. Never pre-truncate data for agent mode. See [`agents.go`](../../internal/output/agents.go).
+The `agents` codec emits compact JSON (no indentation or HTML escaping). Above `GCX_AGENT_SPILL_BYTES` (default `24576` = 24 KiB; `0` disables spilling), it writes the full payload to `$TMPDIR/gcx-results-<random>.json` and emits one `gcx.spill_reference` (`schema_version: "1"`) with `spilled_to`, `bytes`, `content_format` (`json` or `jsonl`), optional `total_items` (or `total_values` for jq streams), `preview_sample` (up to 3 items, sorted keys, or `null`), `message`, and `hint`. Never pre-truncate data for agent mode. See [`agents.go`](../../internal/output/agents.go).
+
+Keep `preview_sample` within 2 KiB. Inspect at most the first three list
+items and project their identifying fields. Skip entries that exceed the byte
+budget. Set `preview_truncated` when that budget omits entries or object keys.
+Use `null` when no entry fits. A preview is never a complete domain result.
+
+List counts and item previews follow the shared field-selection shapes.
+Dynamic maps need valid `list_meta` to opt in. Other maps use object-key
+previews. Receipts include a field-selection hint; JSONL receipts suggest a
+narrower jq result. These additive fields retain schema version `1`.
 
 ## Shape and bound structured results
 
