@@ -404,10 +404,10 @@ func newErrorsListCommand(loader *providers.ConfigLoader) *cobra.Command {
 		Short: "List the errors of an Error Tracking project.",
 		Long: `List the errors of one Error Tracking project, newest last-seen first, with
 --status picking them (default open and regressed; new picks the open errors
-first seen in the last 7 days that nobody reviewed, whatever the window). The
-other flags narrow them by text, release, transaction and custom field; by
-assignee (--mine, --assigned and --assignee need a user login); by time (the
-errors with events in the window); and by count (--limit 0 for all). A list
+first seen in the last 7 days that nobody reviewed). The other flags narrow
+them by text, release, transaction and custom field; by assignee (--mine,
+--assigned and --assignee need a user login); by time (the errors with events
+in the window, for every status); and by count (--limit 0 for all). A list
 cut off at --limit says so in list_meta and on stderr, and an empty one gets a
 hint.`,
 		Example: `  # The noisiest open and regressed errors.
