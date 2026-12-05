@@ -114,7 +114,7 @@ func serverErrorCases() []serverErrorCase {
 func TestServerErrors(t *testing.T) {
 	before := map[string]string{
 		"GET projects/314":                     `{"id":314,"name":"web","previousIngestKeyUntil":"2099-11-18T09:00:00Z","stats":{"dailyEvents":[]}}`,
-		"GET projects/314/errors/42":           `{"id":42,"status":"unresolved","history":[]}`,
+		"GET projects/314/errors/42":           `{"id":42,"status":"open","history":[]}`,
 		"GET projects/314/errors/42/assignees": `{"assignees":[{"userUid":"u1"}]}`,
 		"GET heatmaps/3":                       `{"id":3,"name":"x","windowDays":7,"projectIds":[]}`,
 		"GET projects":                         `{"projects":[]}`,

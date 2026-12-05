@@ -20,7 +20,7 @@ func sinceOnly(t *testing.T, _ string, _ error, calls []etCall) {
 
 func TestFilters(t *testing.T) {
 	f := newFakeET(t)
-	const someErrors = `{"errors":[{"id":1,"status":"unresolved"}],"total":1}`
+	const someErrors = `{"errors":[{"id":1,"status":"open"}],"total":1}`
 	f.reply("GET projects/314/errors", 200, someErrors)
 	f.reply("GET projects/314/timeline", 200, `{"bucket":"5m","buckets":[]}`)
 	f.reply("GET projects/314/errors/42/timeline", 200, `{"bucket":"15m","buckets":[]}`)
@@ -51,13 +51,13 @@ func TestFilters(t *testing.T) {
 				assert.WithinDuration(t, time.Now().Add(-time.Hour), at, time.Minute)
 				delete(q, "reopenedFrom")
 				assert.Equal(t, map[string][]string{
-					"status": {"unresolved"}, "from": {from}, "to": {to}, "limit": {"50"}, "sort": {"eventsInRange"}, "order": {"asc"},
+					"status": {"open", "regressed"}, "from": {from}, "to": {to}, "limit": {"50"}, "sort": {"eventsInRange"}, "order": {"asc"},
 					"reviewed": {"true"}, "transaction": {"/checkout"}, "reopenedBy": {"person"},
 					"assigneeUser": {"u1", "u2"}, "customField": {"browser:Chrome", "has:tenant"},
 				}, q)
 			}},
 		{name: "errors list for unassigned errors", args: list("--assigned=false", "-o", "json"),
-			calls: []string{"GET projects/314/errors"}, query: map[string][]string{"status": {"unresolved"}, "sort": {"lastSeen"}, "limit": {"50"}, "assigned": {"false"}}},
+			calls: []string{"GET projects/314/errors"}, query: map[string][]string{"status": {"open", "regressed"}, "sort": {"lastSeen"}, "limit": {"50"}, "assigned": {"false"}}},
 		{name: "a user without the role filtering by assignee gets a clear 403", setup: func(f *fakeET) {
 			f.reply("GET projects/314/errors", http.StatusForbidden, serviceAccount403)
 		}, args: list("--assignee", "u1", "-o", "json"), calls: []string{"GET projects/314/errors"}, exit: gcxerrors.ExitAuthFailure, check: assertHumanOnly},
@@ -84,20 +84,20 @@ func TestFilters(t *testing.T) {
 			args: list("--assignee", "u1"), exit: gcxerrors.ExitAuthFailure,
 			check: refusedBeforeRequest("errors list --assignee needs a signed-in Grafana user", "the errors: gcx error-tracking errors list --project 314")},
 		{name: "errors list for my errors", args: list("--mine", "-o", "json"),
-			calls: []string{"GET projects/314/errors"}, query: map[string][]string{"status": {"unresolved"}, "sort": {"lastSeen"}, "limit": {"50"}, "assignedToMe": {"true"}}},
+			calls: []string{"GET projects/314/errors"}, query: map[string][]string{"status": {"open", "regressed"}, "sort": {"lastSeen"}, "limit": {"50"}, "assignedToMe": {"true"}}},
 		{name: "projects timeline filters and bucket", args: append([]string{"projects", "timeline", "314", "-o", "json",
-			"--step", "5m", "--status", "unresolved", "--search", "TypeError", "--transaction", "/checkout", "--release", "v1.2",
+			"--step", "5m", "--status", "open", "--status", "regressed", "--search", "TypeError", "--transaction", "/checkout", "--release", "v1.2",
 			"--custom-field", "browser:Chrome"}, window()...),
 			calls: []string{"GET projects/314/timeline"}, query: map[string][]string{
-				"from": {from}, "to": {to}, "bucket": {"5m"}, "status": {"unresolved"}, "search": {"TypeError"},
+				"from": {from}, "to": {to}, "bucket": {"5m"}, "status": {"open", "regressed"}, "search": {"TypeError"},
 				"transaction": {"/checkout"}, "release": {"v1.2"}, "customField": {"browser:Chrome"},
 			}},
-		{name: "projects timeline keeps a literal all for every filter but --status", args: []string{"projects", "timeline", "314", "-o", "json",
-			"--status", "all", "--search", "all", "--transaction", "all", "--release", "all", "--from", from, "--to", to},
+		{name: "projects timeline keeps a literal all in its text filters", args: []string{"projects", "timeline", "314", "-o", "json",
+			"--search", "all", "--transaction", "all", "--release", "all", "--from", from, "--to", to},
 			calls: []string{"GET projects/314/timeline"}, query: map[string][]string{"from": {from}, "to": {to}, "search": {"all"}, "transaction": {"all"}, "release": {"all"}}},
 		{name: "a release without a first event is refused, not a window from nothing", setup: func(f *fakeET) {
 			f.reply("GET projects/314/releases", 200, `{"releases":[{"release":"v0","firstSeen":""}]}`)
-		}, args: list("--status", "new", "--since-release", "v0"), calls: []string{"GET projects/314/releases"}, exit: gcxerrors.ExitGeneralError,
+		}, args: list("--since-release", "v0"), calls: []string{"GET projects/314/releases"}, exit: gcxerrors.ExitGeneralError,
 			err: `release "v0" in project 314 has no first event yet, so there is no window to start from`},
 		{name: "re-ignoring an ignored error that the API refuses reports nothing changed", setup: func(f *fakeET) {
 			f.reply("GET projects/314/errors/42", 200, `{"id":42,"status":"ignored","history":[]}`)
@@ -106,11 +106,9 @@ func TestFilters(t *testing.T) {
 			calls: []string{"GET projects/314/errors/42", "PATCH projects/314/errors/42"}, has: []string{"Ignored 0 of 1 errors in project 314; 1 was already ignored", "ignored (no change)"}},
 		{name: "errors timeline bucket", args: append([]string{"errors", "timeline", "42", "--project", "314", "--step", "15m", "-o", "json"}, window()...),
 			calls: []string{"GET projects/314/errors/42/timeline"}, query: map[string][]string{"from": {from}, "to": {to}, "bucket": {"15m"}}},
-		{name: "new takes --from and runs to now", args: list("--status", "new", "--from", from, "-o", "json"),
-			calls: []string{"GET projects/314/errors"}, query: map[string][]string{"status": {"unresolved"}, "reviewed": {"false"}, "firstSeenFrom": {from}, "sort": {"lastSeen"}, "limit": {"50"}}},
-		{name: "regressed takes --since-release", args: list("--status", "regressed", "--since-release", "v1.2.3", "-o", "json"),
-			calls: []string{"GET projects/314/releases", "GET projects/314/errors"}, query: map[string][]string{"status": {"regressed"}, "regressedFrom": {"2026-11-16T08:00:00Z"}, "sort": {"lastSeen"}, "limit": {"50"}}},
-		{name: "an unknown --since-release", args: list("--status", "new", "--since-release", "v9"),
+		{name: "--since-release starts the window at the release's first event", args: list("--status", "regressed", "--since-release", "v1.2.3", "-o", "json"),
+			calls: []string{"GET projects/314/releases", "GET projects/314/errors"}, query: map[string][]string{"status": {"regressed"}, "from": {"2026-11-16T08:00:00Z"}, "sort": {"lastSeen"}, "limit": {"50"}}},
+		{name: "an unknown --since-release", args: list("--since-release", "v9"),
 			calls: []string{"GET projects/314/releases"}, exit: gcxerrors.ExitGeneralError, err: `project 314 has no release "v9" among its latest 100. Counts can lag a minute or two behind new events`,
 			check: func(t *testing.T, _ string, err error, _ []etCall) {
 				t.Helper()
@@ -140,7 +138,7 @@ func TestFilters(t *testing.T) {
 		{name: "events list window", args: append([]string{"errors", "events", "list", "42", "--project", "314", "-o", "json"}, window()...),
 			calls: []string{"GET projects/314/errors/42/events"}, query: map[string][]string{"limit": {"50"}, "from": {from}, "to": {to}}},
 	}, usageCases(func(args ...string) []string { return args },
-		list("--status", "new", "--since", "1h", "--reviewed=false"),
+		list("--status", "new", "--reviewed=false"),
 		list("--order", "up"),
 		list("--transaction", " "),
 		list("--reopened-by", "person"),
@@ -158,7 +156,6 @@ func TestFilters(t *testing.T) {
 		list("--custom-field", ""),
 		list(strings.Split(strings.Repeat("--custom-field a:b ", 9), " ")[:18]...),
 		list("--sort", "events-in-range"),
-		list("--sort", "events-in-range", "--status", "new", "--since", "1h"),
 		[]string{"projects", "timeline", "314", "--step", "2h"},
 		[]string{"projects", "timeline", "314", "--status", "new"},
 		[]string{"projects", "timeline", "314", "--search", ""},
@@ -168,22 +165,20 @@ func TestFilters(t *testing.T) {
 		list("--custom-field", "region"),
 		list("--custom-field", "region:[eu"),
 		list("--custom-field", "has:"),
-		list("--since-release", "v1"),
-		list("--status", "new", "--since-release", "v1", "--since", "1h"),
-		list("--status", "new", "--from", "2026-11-16T00:00:00Z", "--to", "2026-11-17T00:00:00Z"),
+		list("--since-release", "v1", "--since", "1h"),
 	))
 }
 
 func TestFiltersEdgeCases(t *testing.T) {
 	f := newFakeET(t)
-	f.reply("GET projects/314/errors", 200, `{"errors":[{"id":1,"status":"unresolved"}],"total":1}`)
+	f.reply("GET projects/314/errors", 200, `{"errors":[{"id":1,"status":"open"}],"total":1}`)
 	list := func(args ...string) []string {
 		return append([]string{"errors", "list", "--project", "314"}, args...)
 	}
 	f.runCases(t, []cliCase{
 		{name: "--mine=false is a no-op a service account can run", setup: func(f *fakeET) { f.useToken(serviceAccountToken) },
 			args: list("--mine=false", "--json", "id"), calls: []string{"GET projects/314/errors"},
-			query: map[string][]string{"status": {"unresolved"}, "sort": {"lastSeen"}, "limit": {"50"}}, json: `{"items":[{"id":1}]}`},
+			query: map[string][]string{"status": {"open", "regressed"}, "sort": {"lastSeen"}, "limit": {"50"}}, json: `{"items":[{"id":1}]}`},
 		{name: "--mine with a service account is still refused", setup: func(f *fakeET) { f.useToken(serviceAccountToken) },
 			args: list("--mine"), exit: gcxerrors.ExitAuthFailure, err: "errors list --mine needs a signed-in Grafana user"},
 	})

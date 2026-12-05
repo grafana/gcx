@@ -46,14 +46,14 @@ func refusedBeforeRequest(what, read string) func(t *testing.T, _ string, err er
 	}
 }
 
-const errorFixture = `{"id":42,"projectId":314,"projectName":"Checkout API","status":"unresolved","reviewed":false,"exceptionType":"TypeError","message":"boom","history":[]}`
+const errorFixture = `{"id":42,"projectId":314,"projectName":"Checkout API","status":"open","reviewed":false,"exceptionType":"TypeError","message":"boom","history":[]}`
 
 func TestErrorsUpdateReviewed(t *testing.T) {
 	f := newFakeET(t)
 	const get, route = "GET projects/314/errors/42", "POST projects/314/errors/42/review"
 	f.reply(get, 200, errorFixture)
 	f.reply("GET projects/314/errors/43", 200, `{"id":43,"projectName":"Checkout API","status":"resolved","reviewed":true,"history":[]}`)
-	f.reply(route, 200, `{"id":42,"status":"unresolved","reviewed":true,"history":[]}`)
+	f.reply(route, 200, `{"id":42,"status":"open","reviewed":true,"history":[]}`)
 	robot := func(f *fakeET) { f.useToken(serviceAccountToken) }
 
 	update := func(args ...string) []string {
