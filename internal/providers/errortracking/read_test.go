@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -18,9 +19,9 @@ import (
 )
 
 const twoProjects = `{"projects":[
- {"id":314,"name":"Checkout API","ingestKey":"k314","dsn":"https://k314@ingest.example.com/314","stats":{"unresolvedErrors":3,"eventsLast24h":40,"dailyEvents":[]}},
- {"id":5,"name":"api-2","ingestKey":"k5","stats":{"unresolvedErrors":0,"eventsLast24h":0,"dailyEvents":[]}},
- {"id":2,"name":"web","ingestKey":"k2","stats":{"unresolvedErrors":0,"eventsLast24h":0,"dailyEvents":[]}}]}`
+ {"id":314,"name":"Checkout API","ingestKey":"k314","dsn":"https://k314@ingest.example.com/314","stats":{"openErrors":2,"regressedErrors":1,"eventsLast24h":40,"dailyEvents":[]}},
+ {"id":5,"name":"api-2","ingestKey":"k5","stats":{"openErrors":0,"regressedErrors":0,"eventsLast24h":0,"dailyEvents":[]}},
+ {"id":2,"name":"web","ingestKey":"k2","stats":{"openErrors":0,"regressedErrors":0,"eventsLast24h":0,"dailyEvents":[]}}]}`
 
 func TestProjects(t *testing.T) {
 	f := newFakeET(t)
@@ -126,7 +127,7 @@ func TestProjectFlag(t *testing.T) {
 	})
 }
 
-const oneError = `{"errors":[{"id":1,"status":"unresolved"}],"total":1}`
+const oneError = `{"errors":[{"id":1,"status":"open","isNew":true}],"total":1}`
 
 func TestErrorsListRequest(t *testing.T) {
 	f := newFakeET(t)
@@ -134,40 +135,42 @@ func TestErrorsListRequest(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		args  []string
-		check func(t *testing.T, q map[string]string)
+		check func(t *testing.T, q url.Values)
 	}{
-		{"defaults", nil, func(t *testing.T, q map[string]string) {
+		{"defaults to open and regressed", nil, func(t *testing.T, q url.Values) {
 			t.Helper()
-			assert.Equal(t, map[string]string{"status": "unresolved", "sort": "lastSeen", "limit": "50"}, q)
+			assert.Equal(t, url.Values{"status": {"open", "regressed"}, "sort": {"lastSeen"}, "limit": {"50"}}, q)
 		}},
-		{"new moves the window to first seen", []string{"--status", "new", "--since", "30m"}, func(t *testing.T, q map[string]string) {
+		{"a repeated status asks for any of them", []string{"--status", "regressed", "--status", "resolved"}, func(t *testing.T, q url.Values) {
 			t.Helper()
-			assert.Equal(t, "unresolved", q["status"])
-			assert.Equal(t, "false", q["reviewed"], "a reviewed error is not new")
-			assert.NotEmpty(t, q["firstSeenFrom"])
-			assert.NotContains(t, q, "to")
-			assert.NotContains(t, q, "from")
+			assert.Equal(t, []string{"regressed", "resolved"}, q["status"])
 		}},
-		{"regressed moves the window to regression time", []string{"--status", "regressed", "--since", "1h"}, func(t *testing.T, q map[string]string) {
+		{"new is the New label, and the window only keeps errors with events in it", []string{"--status", "new", "--since", "30m"}, func(t *testing.T, q url.Values) {
 			t.Helper()
-			assert.Equal(t, "regressed", q["status"])
-			assert.NotEmpty(t, q["regressedFrom"])
-			assert.NotContains(t, q, "to")
-			assert.NotContains(t, q, "from")
+			assert.Equal(t, "true", q.Get("isNew"))
+			assert.NotContains(t, q, "status")
+			assert.NotEmpty(t, q.Get("from"))
+			assert.NotContains(t, q, "firstSeenFrom")
 		}},
-		{"filters", []string{"--status", "all", "--search", " TypeError ", "--release", "v1.2", "--sort", "event-count", "--limit", "7"}, func(t *testing.T, q map[string]string) {
+		{"regressed keeps the window as it is", []string{"--status", "regressed", "--since", "1h"}, func(t *testing.T, q url.Values) {
 			t.Helper()
-			assert.Equal(t, map[string]string{"status": "all", "search": "TypeError", "release": "v1.2", "sort": "eventCount", "limit": "7"}, q)
+			assert.Equal(t, []string{"regressed"}, q["status"])
+			assert.NotEmpty(t, q.Get("from"))
+			assert.NotContains(t, q, "regressedFrom")
 		}},
-		{"a window pages by 50, so ET returns the affected users", []string{"--since", "1h", "--limit", "0"}, func(t *testing.T, q map[string]string) {
+		{"all sends no status", []string{"--status", "all", "--search", " TypeError ", "--release", "v1.2", "--sort", "event-count", "--limit", "7"}, func(t *testing.T, q url.Values) {
 			t.Helper()
-			assert.Equal(t, "50", q["limit"])
+			assert.Equal(t, url.Values{"search": {"TypeError"}, "release": {"v1.2"}, "sort": {"eventCount"}, "limit": {"7"}}, q)
 		}},
-		{"relative times go out as RFC 3339 UTC", []string{"--from", "now-1h", "--to", "now"}, func(t *testing.T, q map[string]string) {
+		{"a window pages by 50, so ET returns the affected users", []string{"--since", "1h", "--limit", "0"}, func(t *testing.T, q url.Values) {
 			t.Helper()
-			from, err := time.Parse(time.RFC3339, q["from"])
+			assert.Equal(t, "50", q.Get("limit"))
+		}},
+		{"relative times go out as RFC 3339 UTC", []string{"--from", "now-1h", "--to", "now"}, func(t *testing.T, q url.Values) {
+			t.Helper()
+			from, err := time.Parse(time.RFC3339, q.Get("from"))
 			require.NoError(t, err)
-			assert.True(t, strings.HasSuffix(q["from"], "Z"))
+			assert.True(t, strings.HasSuffix(q.Get("from"), "Z"))
 			assert.WithinDuration(t, time.Now().Add(-time.Hour), from, time.Minute)
 		}},
 	} {
@@ -176,22 +179,17 @@ func TestErrorsListRequest(t *testing.T) {
 			require.NoError(t, err)
 			calls := f.takeCalls()
 			require.Len(t, calls, 1)
-			q := map[string]string{}
-			for k := range calls[0].Query {
-				q[k] = calls[0].Query.Get(k)
-			}
-			tc.check(t, q)
+			tc.check(t, calls[0].Query)
 		})
 	}
 
 	for _, bad := range [][]string{
-		{"--status", "new"},
-		{"--status", "open"},
+		{"--status", "unresolved"},
+		{"--status", "new", "--status", "open"},
+		{"--status", "open", "--status", "all"},
 		{"--sort", "newest"},
 		{"--from", "yesterday-ish", "--to", "now"},
 		{"--from", "now-1h"},
-		{"--status", "new", "--since", "1h", "--to", "now"},
-		{"--status", "regressed", "--from", "now-1h", "--to", "now"},
 		{"--search", ""},
 		{"--release", " "},
 		{"--since", ""},
@@ -216,7 +214,7 @@ func TestIgnoredUntilColumn(t *testing.T) {
 	f.reply("GET projects/314/errors", 200, `{"errors":[
 		{"id":1,"status":"ignored","eventCount":3,"ignoredUntilEvents":13,"ignoredUntilRateEvents":5,"ignoredUntilRateWindowMinutes":60},
 		{"id":2,"status":"ignored","ignoredUntilAt":"2026-11-25T00:00:00Z","ignoredUntilUsers":20},
-		{"id":3,"status":"unresolved"}],"total":3}`)
+		{"id":3,"status":"open"}],"total":3}`)
 	f.runCases(t, []cliCase{
 		{name: "wide says how far each ignore has to go", args: []string{"errors", "list", "--project", "314", "--status", "all", "-o", "wide"},
 			calls: []string{"GET projects/314/errors"}, has: []string{"13 events (10 more), 5 events in 1h", "2026-11-25 00:00Z, 20 users"}, hasNot: []string{"0s"}},
@@ -316,7 +314,7 @@ func TestPagingStops(t *testing.T) {
 func TestErrorsGet(t *testing.T) {
 	f := newFakeET(t)
 	const route = "GET projects/314/errors/42"
-	f.reply(route, 200, `{"id":42,"projectId":314,"status":"unresolved","regressed":true,"message":"boom\nat x","eventCount":9,"ignoredUsersSeen":3,
+	f.reply(route, 200, `{"id":42,"projectId":314,"status":"open","isNew":true,"message":"boom\nat x","eventCount":9,"ignoredUsersSeen":3,
 		"affectedUsersCoverage":"partial","affectedUsersInRange":2,"identifiedEventsInRange":5,
 		"latestEvent":{"id":7,"eventId":"e7","occurredAt":"2026-11-16T10:00:00.000Z","payload":{"exception":{"values":[]}}},"history":[]}`)
 
@@ -325,7 +323,7 @@ func TestErrorsGet(t *testing.T) {
 			calls: []string{route}, json: `{"id":42,"message":"boom\nat x","eventCount":9,"ignoredUsersSeen":3,
 				"affectedUsersCoverage":"partial","affectedUsersInRange":2,"identifiedEventsInRange":5}`},
 		{name: "table cells stay on one line", args: []string{"error", "get", "42", "--project", "314", "-o", "table"},
-			calls: []string{route}, has: []string{"regressed", "boom …", " ago"}, hasNot: []string{"at x", "10:00:00.000Z"}},
+			calls: []string{route}, has: []string{"open (new)", "boom …", " ago"}, hasNot: []string{"at x", "10:00:00.000Z"}},
 		{name: "wide shows full UTC times", args: []string{"error", "get", "42", "--project", "314", "-o", "wide"},
 			calls: []string{route}, has: []string{"2026-11-16 10:00:00Z"}, hasNot: []string{" ago"}},
 		{name: "a bad error ID", exit: gcxerrors.ExitUsageError, args: []string{"errors", "get", "x", "--project", "314"}, err: `<error> "x" must be a positive error ID`,

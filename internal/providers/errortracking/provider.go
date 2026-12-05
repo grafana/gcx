@@ -44,7 +44,7 @@ items (--json id,message).`,
 		Example: `  # The projects and their IDs.
   gcx error-tracking projects list
 
-  # One project's unresolved errors.
+  # One project's open and regressed errors.
   gcx error-tracking errors list --project 314
 
   # One error with its stack trace, activity and assignees.

@@ -26,7 +26,7 @@ type errorSummary struct {
 	ID                 int64   `json:"id"`
 	ProjectID          int64   `json:"projectId"`
 	Status             string  `json:"status"`
-	Regressed          bool    `json:"regressed"`
+	IsNew              bool    `json:"isNew"`
 	Reviewed           bool    `json:"reviewed"`
 	ReviewedAt         *string `json:"reviewedAt,omitempty"`
 	ReviewedBy         *string `json:"reviewedBy,omitempty"`
@@ -98,8 +98,8 @@ type eventDetail struct {
 }
 
 func (e errorSummary) shownStatus() string {
-	if e.Regressed && e.Status == "unresolved" {
-		return "regressed"
+	if e.IsNew {
+		return e.Status + " (new)"
 	}
 	return e.Status
 }
@@ -172,7 +172,7 @@ type errorsListOpts struct {
 	IO      cmdio.Options
 	Project projectRef
 	Time    timeRange
-	Status  string
+	Status  []string
 	Search  string
 	Release string
 	Sort    string
@@ -196,19 +196,14 @@ type errorsListOpts struct {
 func (o *errorsListOpts) query(sinceRelease string) url.Values {
 	q := maps.Clone(o.filter)
 	o.Time.set(q)
-	q.Set("status", o.Status)
-	if key := map[string]string{"new": "firstSeenFrom", "regressed": "regressedFrom"}[o.Status]; key != "" {
-		if o.Status == "new" {
-			q.Set("status", "unresolved")
-			q.Set("reviewed", "false")
-		}
-		if sinceRelease != "" {
-			q.Set("from", sinceRelease)
-		}
-		if from := q.Get("from"); from != "" {
-			q.Del("from")
-			q.Set(key, from)
-		}
+	switch {
+	case slices.Contains(o.Status, "new"):
+		q.Set("isNew", "true")
+	case !slices.Contains(o.Status, "all"):
+		q["status"] = slices.Clone(o.Status)
+	}
+	if sinceRelease != "" {
+		q.Set("from", sinceRelease)
 	}
 	if o.Search != "" {
 		q.Set("search", o.Search)
@@ -223,11 +218,11 @@ func (o *errorsListOpts) query(sinceRelease string) url.Values {
 func (o *errorsListOpts) setup(flags *pflag.FlagSet) {
 	o.Project.setup(flags)
 	o.Time.SetupTimeFlags(flags)
-	flags.StringVar(&o.Status, "status", "unresolved", "Errors to list: unresolved, resolved, ignored, regressed (resolved errors that came back), new (unresolved, first seen since the window start and not reviewed) or all")
+	flags.StringArrayVar(&o.Status, "status", []string{"open", "regressed"}, "Errors to list: open, regressed (resolved errors that came back), resolved or ignored, repeated for any of several; new (open errors first seen in the last 7 days that nobody reviewed) or all, each alone")
 	flags.StringVar(&o.Search, "search", "", "Keep errors whose type, message or culprit contains this text (case-insensitive)")
 	flags.StringVar(&o.Release, "release", "", "Keep errors whose latest event came from exactly this release, case-sensitive")
-	flags.StringVar(&o.SinceRelease, "since-release", "", "With --status new or regressed: the window starts at this release's first event")
-	flags.StringVar(&o.Sort, "sort", "last-seen", "Sort by last-seen, event-count, first-seen or events-in-range (events in the window; needs --since or --from/--to)")
+	flags.StringVar(&o.SinceRelease, "since-release", "", "Start the window at this release's first event, instead of --since or --from")
+	flags.StringVar(&o.Sort, "sort", "last-seen", "Sort by last-seen, event-count, first-seen or events-in-range (events in the window; needs --since, --from/--to or --since-release)")
 	flags.StringVar(&o.Order, "order", "desc", "Sort order: desc (highest first) or asc")
 	flags.BoolVar(&o.Reviewed, "reviewed", false, "Keep reviewed errors; --reviewed=false keeps the unreviewed ones")
 	flags.StringVar(&o.Transaction, "transaction", "", "Keep errors last seen in exactly this transaction, case-sensitive")
@@ -235,7 +230,7 @@ func (o *errorsListOpts) setup(flags *pflag.FlagSet) {
 	flags.StringVar(&o.ReopenedBy, "reopened-by", "", "With --reopened-from: which reopenings count: condition (the default: an ignore's condition was met), person or any")
 	flags.StringArrayVar(&o.Assignees, "assignee", nil, "Keep errors assigned to this user UID (see users list). Repeat for any of several"+needsLogin)
 	flags.BoolVar(&o.Assigned, "assigned", false, "Keep assigned errors; --assigned=false keeps the unassigned ones"+needsLogin)
-	flags.BoolVar(&o.Mine, "mine", false, "Keep the unresolved errors assigned to you"+needsLogin)
+	flags.BoolVar(&o.Mine, "mine", false, "Keep the open and regressed errors assigned to you"+needsLogin)
 	flags.StringArrayVar(&o.CustomFields, "custom-field", nil, "Keep errors with an event in the window that carried this custom field"+customFieldUsage)
 	o.IO.BindListLimit(flags, &o.Limit, "errors", 50)
 	bindListTable(&o.IO, flags, cmdio.Table[errorSummary]{Columns: errorColumns(func(e errorSummary) errorSummary { return e })})
@@ -248,9 +243,14 @@ func (o *errorsListOpts) Validate(cmd *cobra.Command) error {
 	if err := o.Project.validate(cmd); err != nil {
 		return err
 	}
-	statuses := []string{"unresolved", "resolved", "ignored", "regressed", "new", "all"}
-	if !slices.Contains(statuses, o.Status) {
-		return usage(cmd, fmt.Sprintf("--status %q: use one of %s", o.Status, strings.Join(statuses, ", ")))
+	statuses := []string{"open", "regressed", "resolved", "ignored", "new", "all"}
+	for _, status := range o.Status {
+		if !slices.Contains(statuses, status) {
+			return usage(cmd, fmt.Sprintf("--status %q: use one of %s", status, strings.Join(statuses, ", ")))
+		}
+		if (status == "new" || status == "all") && len(o.Status) > 1 {
+			return usage(cmd, fmt.Sprintf("--status %s goes alone: new is a label on open errors, and all is every status", status))
+		}
 	}
 	o.sort = map[string]string{"last-seen": "lastSeen", "event-count": "eventCount", "first-seen": "firstSeen", "events-in-range": "eventsInRange"}[o.Sort]
 	if o.sort == "" {
@@ -260,30 +260,17 @@ func (o *errorsListOpts) Validate(cmd *cobra.Command) error {
 		return err
 	}
 	o.Search, o.Release = strings.TrimSpace(o.Search), strings.TrimSpace(o.Release)
-	windowed := o.Status == "new" || o.Status == "regressed"
 	if err := nonEmpty(cmd, "since-release"); err != nil {
 		return err
 	}
-	if o.SinceRelease = strings.TrimSpace(o.SinceRelease); o.SinceRelease != "" {
-		if !windowed {
-			return usage(cmd, "--since-release goes with --status new or regressed")
-		}
-		if o.Time.Since != "" || o.Time.From != "" {
-			return usage(cmd, "--since-release replaces --since and --from: pass one of them")
-		}
+	if o.SinceRelease = strings.TrimSpace(o.SinceRelease); o.SinceRelease != "" && (o.Time.Since != "" || o.Time.From != "") {
+		return usage(cmd, "--since-release replaces --since and --from: pass one of them")
 	}
-	o.Time.openStart = windowed
 	if err := o.Time.validate(cmd); err != nil {
 		return err
 	}
-	if windowed && o.Time.to != "" && !o.Time.openEnd {
-		return usage(cmd, fmt.Sprintf("--status %s takes no --to: its window runs from --since, --from or --since-release to now", o.Status))
-	}
-	if o.Status == "new" && o.Time.from == "" && o.SinceRelease == "" {
-		return usage(cmd, "--status new needs a window start: add --since 30m, --from <time> or --since-release <release>")
-	}
-	if o.sort == "eventsInRange" && (o.Status == "new" || o.Status == "regressed" || o.Time.from == "" && o.Time.to == "") {
-		return usage(cmd, "--sort events-in-range needs a window: add --since or --from/--to (not with --status new or regressed)")
+	if o.sort == "eventsInRange" && o.Time.from == "" && o.Time.to == "" && o.SinceRelease == "" {
+		return usage(cmd, "--sort events-in-range needs a window: add --since, --from/--to or --since-release")
 	}
 	return validIO(cmd, &o.IO)
 }
@@ -301,7 +288,7 @@ func (o *errorsListOpts) filters(cmd *cobra.Command) error {
 		return usage(cmd, fmt.Sprintf("--order %q: use desc or asc", o.Order))
 	}
 	if flags.Changed("reviewed") {
-		if o.Status == "new" {
+		if slices.Contains(o.Status, "new") {
 			return usage(cmd, "--status new already keeps unreviewed errors; drop --reviewed")
 		}
 		o.filter.Set("reviewed", strconv.FormatBool(o.Reviewed))
@@ -344,8 +331,8 @@ func (o *errorsListOpts) filters(cmd *cobra.Command) error {
 		kinds++
 	}
 	if o.Mine {
-		if slices.Contains([]string{"resolved", "ignored", "all"}, o.Status) {
-			return usage(cmd, "--mine keeps unresolved errors, so it does not go with --status "+o.Status)
+		if i := slices.IndexFunc(o.Status, func(s string) bool { return s == "resolved" || s == "ignored" || s == "all" }); i >= 0 {
+			return usage(cmd, "--mine keeps open and regressed errors, so it does not go with --status "+o.Status[i])
 		}
 		o.filter.Set("assignedToMe", "true")
 		kinds++
@@ -406,7 +393,7 @@ func noFirstEvent(c *client, project int64, name string) error {
 	return &gcxerrors.DetailedError{
 		Summary:     gcxerrors.SummaryResourceNotFound,
 		Details:     fmt.Sprintf("release %q in %s has no first event yet, so there is no window to start from", printable(name), c.projectShown()),
-		Suggestions: []string{fmt.Sprintf("Pass a start instead: gcx error-tracking errors list --project %d --status new --since 1h", project)},
+		Suggestions: []string{fmt.Sprintf("Pass a start instead: gcx error-tracking errors list --project %d --since 1h", project)},
 	}
 }
 
@@ -416,26 +403,28 @@ func newErrorsListCommand(loader *providers.ConfigLoader) *cobra.Command {
 		Use:   "list",
 		Short: "List the errors of an Error Tracking project.",
 		Long: `List the errors of one Error Tracking project, newest last-seen first, with
---status picking them (default unresolved). The other flags narrow them by
-text, release, transaction and custom field; by assignee (--mine, --assigned
-and --assignee need a user login); by time (new and regressed take a window
-start and run to now); and by count (--limit 0 for all). A list cut off at
---limit says so in list_meta and on stderr, and an empty one gets a hint.`,
-		Example: `  # The noisiest unresolved errors.
+--status picking them (default open and regressed; new picks the open errors
+first seen in the last 7 days that nobody reviewed, whatever the window). The
+other flags narrow them by text, release, transaction and custom field; by
+assignee (--mine, --assigned and --assignee need a user login); by time (the
+errors with events in the window); and by count (--limit 0 for all). A list
+cut off at --limit says so in list_meta and on stderr, and an empty one gets a
+hint.`,
+		Example: `  # The noisiest open and regressed errors.
   gcx error-tracking errors list --project 314 --sort event-count --limit 10
 
   # Errors seen in the last day, by project name.
   gcx et errors list --project checkout-api --since 24h
 
-  # New and regressed errors since a release went out.
-  gcx et errors list --project 314 --status new --since-release v1.2.3
+  # New errors, then the regressed errors seen since a release went out.
+  gcx et errors list --project 314 --status new
   gcx et errors list --project 314 --status regressed --since-release v1.2.3
 
   # Unreviewed errors assigned to you, the busiest of the last hour first.
   gcx et errors list --project 314 --mine --reviewed=false --since 1h --sort events-in-range
 
   # As an agent: IDs, messages and counts only.
-  gcx error-tracking errors list --project 314 --status unresolved --limit 20 --json id,message,eventCount,lastSeen`,
+  gcx error-tracking errors list --project 314 --limit 20 --json id,status,isNew,message,eventCount,lastSeen`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := opts.Validate(cmd); err != nil {
@@ -458,7 +447,7 @@ start and run to now); and by count (--limit 0 for all). A list cut off at
 			items, hasMore, err := collectPages(ctx, opts.Limit, func(ctx context.Context, cursor string, size int) ([]errorSummary, string, error) {
 				q := maps.Clone(base)
 				// A windowed query costs the backend more, so cap its page size.
-				if q.Has("from") || q.Has("firstSeenFrom") || q.Has("regressedFrom") {
+				if q.Has("from") {
 					size = min(size, 50)
 				}
 				q.Set("limit", strconv.Itoa(size))
@@ -484,7 +473,7 @@ start and run to now); and by count (--limit 0 for all). A list cut off at
 			}
 			if len(items) == 0 && !opts.IO.JSONDiscovery {
 				widen := "No errors match; widen the filters or --since"
-				if opts.Status != "all" {
+				if !slices.Contains(opts.Status, "all") {
 					widen += ", or see every state with --status all"
 				}
 				say(cmd.ErrOrStderr(), widen+". "+countsLag, "")
