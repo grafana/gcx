@@ -46,18 +46,14 @@ func parseActionFile(path string, in io.Reader) (*actionFile, error) {
 	return &f, nil
 }
 
-// readActionFile reads an action for creation, where an omitted enabled means
-// enabled.
+// readActionFile reads an action for creation, where the server treats an
+// omitted enabled as enabled.
 func readActionFile(path string, in io.Reader) (*eval.RuleAction, error) {
 	f, err := parseActionFile(path, in)
 	if err != nil {
 		return nil, err
 	}
-	enabled := true
-	if f.Enabled != nil {
-		enabled = *f.Enabled
-	}
-	return &eval.RuleAction{Condition: f.Condition, ActionConfig: f.ActionConfig, Enabled: enabled}, nil
+	return &eval.RuleAction{Condition: f.Condition, ActionConfig: f.ActionConfig, Enabled: f.Enabled}, nil
 }
 
 func actionClient(cmd *cobra.Command, loader *providers.ConfigLoader) (*Client, error) {
