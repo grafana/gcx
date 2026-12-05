@@ -21,6 +21,7 @@ import (
 	"github.com/grafana/gcx/cmd/gcx/root"
 	"github.com/grafana/gcx/internal/agent"
 	"github.com/grafana/gcx/internal/gcxerrors"
+	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"sigs.k8s.io/yaml"
@@ -118,6 +119,16 @@ func symlink(t *testing.T, target, name string) {
 	require.NoError(t, os.Symlink(target, name))
 }
 
+func unreadable(t *testing.T, name string) {
+	t.Helper()
+	require.NoError(t, os.Chmod(name, 0))
+	t.Cleanup(func() { require.NoError(t, os.Chmod(name, 0o700)) })
+	if f, err := os.Open(filepath.Join(name, ".")); err == nil {
+		require.NoError(t, f.Close())
+		t.Skip("the file is still readable to this user")
+	}
+}
+
 type upsertEnv struct {
 	got           *http.Request
 	body          []byte
@@ -145,6 +156,22 @@ func newUpsertEnv(t *testing.T) *upsertEnv {
 		e.seen = append(e.seen, "upload "+r.Method+" "+r.URL.Path)
 		e.got = r
 		e.body, _ = io.ReadAll(r.Body)
+		if r.Method == http.MethodGet {
+			switch strings.TrimPrefix(r.URL.Path, "/u/314/sourcemaps/") {
+			case "v1 a/b":
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, nameStatusBody)
+			case "expired":
+				http.Error(w, "Send Authorization: Bearer <stack ID>:<token> with a valid token.", http.StatusUnauthorized)
+			case "old":
+				http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
+			case "busy":
+				http.Error(w, "The auth service did not answer; try again.", http.StatusServiceUnavailable)
+			default:
+				http.Error(w, "No maps are stored for that bundle.", http.StatusNotFound)
+			}
+			return
+		}
 		switch r.URL.Query().Get("file") {
 		case "denied.js.map":
 			http.Error(w, "The token does not cover stack 123.", http.StatusForbidden)
@@ -287,11 +314,13 @@ func TestUpsertInput(t *testing.T) {
 		{name: "an empty release fails before any request", release: " ", exit: gcxerrors.ExitUsageError, err: "--release must not be empty"},
 		{name: "a project ID of 0", project: "0", exit: gcxerrors.ExitUsageError, err: "--project must be a positive project ID"},
 		usageCase("an empty -f", []string{" "}, nil, "-f must not be empty"),
-		usageCase("a file of another type", []string{"main.js"}, map[string]string{"main.js": "x"},
-			"-f main.js: the file must end in .map or be a directory"),
+		usageCase("a file of another type", []string{"notes.txt"}, map[string]string{"notes.txt": "x"},
+			"-f notes.txt: the file must be a .map file, a bundle or a directory"),
+		usageCase("an empty bundle named with -f", []string{"main.js.map", "main.js"}, map[string]string{"main.js": ""},
+			"-f main.js: not a file, or empty"),
 		usageCase("an empty file", []string{"empty.js.map"}, map[string]string{"empty.js.map": ""}, "-f empty.js.map: not a file, or empty"),
 		usageCase("a directory without maps", []string{"dir.js.map"}, map[string]string{"dir.js.map/notes.txt": "hi"},
-			"-f dir.js.map: no .map files in the directory"),
+			"-f dir.js.map: no .map files or bundles in the directory"),
 		{name: "a file over 256 MiB", files: []string{"big.js.map"}, setup: func(t *testing.T) {
 			t.Helper()
 			sparse(t, "big.js.map", 256<<20+1)
@@ -321,7 +350,7 @@ func TestUpsertInput(t *testing.T) {
 		{name: "a directory whose only map is a broken link", files: []string{"dist"}, write: map[string]string{"dist/notes.txt": "hi"}, setup: func(t *testing.T) {
 			t.Helper()
 			symlink(t, "nowhere.js.map", "dist/gone.js.map")
-		}, exit: gcxerrors.ExitUsageError, err: "-f dist: no .map files in the directory"},
+		}, exit: gcxerrors.ExitUsageError, err: "-f dist: no .map files or bundles in the directory"},
 		{name: "a dangling link named with -f", files: []string{"gone.js.map"}, setup: func(t *testing.T) {
 			t.Helper()
 			symlink(t, "nowhere.js.map", "gone.js.map")
@@ -381,6 +410,9 @@ func (e *upsertEnv) asArchive(t *testing.T) {
 func TestUpsert(t *testing.T) {
 	e := newUpsertEnv(t)
 	one := `[` + entry("main.js.map", okMap) + `]`
+	noBundle := "Uploaded 1 map without its bundle. Stack traces from that bundle show minified method names. " +
+		"Add the bundle to the files passed with -f to see the method names from your source code. To see which map, run: " +
+		cmdio.ShellCommand([]string{"gcx", "error-tracking", "sourcemaps", "status", "--project", "314", "--release", "v1 a/b"})
 	e.runCases(t, []upsertCase{
 		{name: "one map", calls: sent(), check: func(t *testing.T, out string, _ error) {
 			t.Helper()
@@ -390,7 +422,7 @@ func TestUpsert(t *testing.T) {
 			assert.Equal(t, int64(len(okMap)), e.got.ContentLength)
 			assert.Equal(t, "grafana GET /apis/iam.grafana.app/v0alpha1/whoami", e.seen[0])
 			assert.JSONEq(t, e.mutation(one, ""), out)
-			assert.Empty(t, e.stderr.String())
+			assert.Equal(t, "warn: "+noBundle+"\n", e.stderr.String())
 		}},
 		{name: "text says what went where", format: "text", calls: sent(), check: func(t *testing.T, out string, _ error) {
 			t.Helper()
@@ -400,7 +432,7 @@ func TestUpsert(t *testing.T) {
 				assert.Contains(t, out, s)
 			}
 			assert.NotContains(t, out, "skipped")
-			assert.Empty(t, e.stderr.String())
+			assert.Equal(t, "warn: "+noBundle+"\n", e.stderr.String())
 		}},
 		{name: "several files go up as one archive", files: []string{"a/app.js.map", "vendor.js.map"}, calls: sent(),
 			write: map[string]string{"a/app.js.map": appMap, "vendor.js.map": vendorMap},
@@ -439,7 +471,9 @@ func TestUpsert(t *testing.T) {
 		{name: "agents", format: "none", setup: agentMode, calls: sent(), check: func(t *testing.T, out string, _ error) {
 			t.Helper()
 			assert.JSONEq(t, e.mutation(one, ""), out)
-			assert.Empty(t, e.stderr.String())
+			want, err := json.Marshal(map[string]string{"class": "warning", "summary": noBundle})
+			require.NoError(t, err)
+			assert.JSONEq(t, string(want), e.stderr.String())
 		}},
 	})
 }
@@ -544,6 +578,358 @@ func TestUpsertDirectories(t *testing.T) {
 				assert.JSONEq(t, e.mutation(`[`+entry("link.js.map", appMap)+`]`, ""), out)
 			}},
 	})
+}
+
+// bundled is entry for a map sent with its bundle.
+func bundled(file, body, bundle string) string {
+	return strings.TrimSuffix(entry(file, body), "}") + `,"bundleSize":` + strconv.Itoa(len(bundle)) + `}`
+}
+
+func TestUpsertBundles(t *testing.T) {
+	e := newUpsertEnv(t)
+	const (
+		mainJS = "var t={pay(){}};t.pay();"
+		appJS  = "function a(){}a();"
+	)
+	e.runCases(t, []upsertCase{
+		{name: "a map with its bundle next to it goes up as one archive with both", calls: sent(),
+			write: map[string]string{"main.js": mainJS},
+			check: func(t *testing.T, out string, _ error) {
+				t.Helper()
+				e.asArchive(t)
+				assert.Equal(t, []tarEntry{{"main.js.map", okMap}, {"main.js", mainJS}}, untgz(t, e.body))
+				assert.JSONEq(t, e.mutation(`[`+bundled("main.js.map", okMap, mainJS)+`]`, ""), out)
+				assert.Empty(t, e.stderr.String())
+			}},
+		{name: "a directory sends each bundle with its map, and a bundle without a map is skipped", files: []string{"dist"}, calls: sent(),
+			write: map[string]string{"dist/app.js.map": appMap, "dist/app.js": appJS, "dist/._app.js": "x", "dist/lone.js": "x", "dist/vendor.js.map": vendorMap},
+			check: func(t *testing.T, out string, _ error) {
+				t.Helper()
+				e.asArchive(t)
+				assert.Equal(t, []tarEntry{{"app.js.map", appMap}, {"app.js", appJS}, {"vendor.js.map", vendorMap}}, untgz(t, e.body))
+				assert.JSONEq(t, e.mutation(`[`+bundled("app.js.map", appMap, appJS)+`,`+entry("vendor.js.map", vendorMap)+`]`,
+					nativeList("skipped", "dist/._app.js", "dist/lone.js")), out)
+			}},
+		{name: "text shows the bundle size", format: "text", calls: sent(),
+			write: map[string]string{"main.js": mainJS},
+			check: func(t *testing.T, out string, _ error) {
+				t.Helper()
+				assert.Contains(t, out, "✔ Uploaded 1 source map for release v1 a/b to project Checkout API (ID 314)\n")
+				assert.Contains(t, out, "BUNDLE SIZE")
+				assert.Contains(t, out, strconv.Itoa(len(mainJS))+" B")
+				assert.Empty(t, e.stderr.String())
+			}},
+		{name: "module bundles go up with their maps", files: []string{"dist"}, calls: sent(),
+			write: map[string]string{"dist/app.mjs.map": appMap, "dist/app.mjs": appJS, "dist/vendor.cjs.map": vendorMap, "dist/vendor.cjs": mainJS, "dist/style.css.map": okMap, "dist/style.css": "a{}"},
+			check: func(t *testing.T, out string, _ error) {
+				t.Helper()
+				e.asArchive(t)
+				assert.Equal(t, []tarEntry{{"app.mjs.map", appMap}, {"app.mjs", appJS}, {"style.css.map", okMap}, {"vendor.cjs.map", vendorMap}, {"vendor.cjs", mainJS}}, untgz(t, e.body))
+				assert.JSONEq(t, e.mutation(`[`+bundled("app.mjs.map", appMap, appJS)+`,`+entry("style.css.map", okMap)+`,`+bundled("vendor.cjs.map", vendorMap, mainJS)+`]`,
+					nativeList("skipped", "dist/style.css")), out)
+			}},
+		{name: "React Native bundles go up with their maps", files: []string{"rn"}, calls: sent(),
+			write: map[string]string{"rn/index.android.bundle.map": appMap, "rn/index.android.bundle": appJS, "rn/main.jsbundle.map": vendorMap, "rn/main.jsbundle": mainJS},
+			check: func(t *testing.T, out string, _ error) {
+				t.Helper()
+				e.asArchive(t)
+				assert.Equal(t, []tarEntry{{"index.android.bundle.map", appMap}, {"index.android.bundle", appJS}, {"main.jsbundle.map", vendorMap}, {"main.jsbundle", mainJS}}, untgz(t, e.body))
+				assert.JSONEq(t, e.mutation(`[`+bundled("index.android.bundle.map", appMap, appJS)+`,`+bundled("main.jsbundle.map", vendorMap, mainJS)+`]`, ""), out)
+			}},
+		{name: "a map named with -f takes the bundle next to it", files: []string{"dist/app.js.map"}, calls: sent(),
+			write: map[string]string{"dist/app.js.map": appMap, "dist/app.js": appJS, "app.js": "not this one"},
+			check: func(t *testing.T, out string, _ error) {
+				t.Helper()
+				e.asArchive(t)
+				assert.Equal(t, []tarEntry{{"app.js.map", appMap}, {"app.js", appJS}}, untgz(t, e.body))
+				assert.JSONEq(t, e.mutation(`[`+bundled("app.js.map", appMap, appJS)+`]`, ""), out)
+			}},
+		{name: "maps and bundles in different directories pair by name", files: []string{"maps", "js"}, calls: sent(),
+			write: map[string]string{"maps/app.js.map": appMap, "maps/vendor.js.map": vendorMap, "js/app.js": appJS, "js/vendor.js": mainJS, "js/lone.js": "x"},
+			check: func(t *testing.T, out string, _ error) {
+				t.Helper()
+				e.asArchive(t)
+				assert.Equal(t, []tarEntry{{"app.js.map", appMap}, {"app.js", appJS}, {"vendor.js.map", vendorMap}, {"vendor.js", mainJS}}, untgz(t, e.body))
+				assert.JSONEq(t, e.mutation(`[`+bundled("app.js.map", appMap, appJS)+`,`+bundled("vendor.js.map", vendorMap, mainJS)+`]`,
+					nativeList("skipped", "js/lone.js")), out)
+			}},
+		{name: "a bundle named with -f pairs with a map in another directory", files: []string{"maps/app.js.map", "js/app.js"}, calls: sent(),
+			write: map[string]string{"maps/app.js.map": appMap, "js/app.js": appJS},
+			check: func(t *testing.T, out string, _ error) {
+				t.Helper()
+				e.asArchive(t)
+				assert.Equal(t, []tarEntry{{"app.js.map", appMap}, {"app.js", appJS}}, untgz(t, e.body))
+				assert.JSONEq(t, e.mutation(`[`+bundled("app.js.map", appMap, appJS)+`]`, ""), out)
+			}},
+		{name: "a bundle named with -f and no map is skipped", files: []string{"main.js.map", "lone.js"}, calls: sent(),
+			write: map[string]string{"lone.js": "x"},
+			check: func(t *testing.T, out string, _ error) {
+				t.Helper()
+				e.asJSON(t, "main.js.map")
+				assert.JSONEq(t, e.mutation(`[`+entry("main.js.map", okMap)+`]`, `,"skipped":["lone.js"]`), out)
+				assert.Contains(t, e.stderr.String(), "warn: skipped 1 bundle that has no map: lone.js\n")
+				assert.NotContains(t, e.stderr.String(), "not a source map")
+			}},
+		{name: "two bundles with the name a map needs are both skipped, and the map goes up without them", format: "text", files: []string{"maps", "a", "b"}, calls: sent(),
+			write: map[string]string{"maps/app.js.map": appMap, "a/app.js": appJS, "b/app.js": appJS},
+			check: func(t *testing.T, out string, _ error) {
+				t.Helper()
+				e.asJSON(t, "app.js.map")
+				assert.JSONEq(t, appMap, string(e.body))
+				assert.Contains(t, out, "✔ Uploaded 1 source map")
+				assert.Equal(t, "warn: skipped 2 bundles that share a file name, so their maps went up without them: "+
+					filepath.FromSlash("a/app.js")+", "+filepath.FromSlash("b/app.js")+"\n", e.stderr.String())
+			}},
+		{name: "two bundles of the same name that no map needs are skipped", files: []string{"main.js.map", "a", "b"}, calls: sent(),
+			write: map[string]string{"a/lone.js": "x", "b/lone.js": "x"},
+			check: func(t *testing.T, out string, _ error) {
+				t.Helper()
+				e.asJSON(t, "main.js.map")
+				assert.JSONEq(t, e.mutation(`[`+entry("main.js.map", okMap)+`]`, nativeList("skipped", "a/lone.js", "b/lone.js")), out)
+				assert.Contains(t, e.stderr.String(), "warn: skipped 2 bundles that have no map: "+filepath.FromSlash("a/lone.js")+", "+filepath.FromSlash("b/lone.js")+"\n")
+			}},
+		usageCase("only bundles", []string{"js"}, map[string]string{"js/app.js": appJS},
+			"no source maps to upload: -f matched bundles but no .map files"),
+		{name: "one warning counts the maps without their bundles, leaving out a map not named after a bundle", format: "text", files: []string{"dist"}, calls: sent(),
+			write: map[string]string{"dist/app.js.map": appMap, "dist/app.js": appJS, "dist/main.js.map": okMap, "dist/vendor.mjs.map": vendorMap, "dist/style.css.map": okMap},
+			check: func(t *testing.T, out string, _ error) {
+				t.Helper()
+				assert.Contains(t, out, "✔ Uploaded 4 source maps")
+				assert.Equal(t, "warn: Uploaded 2 maps without their bundles. Stack traces from those bundles show minified method names. "+
+					"Add the bundles to the files passed with -f to see the method names from your source code. To see which maps, run: "+
+					cmdio.ShellCommand([]string{"gcx", "error-tracking", "sourcemaps", "status", "--project", "314", "--release", "v1 a/b"})+"\n", e.stderr.String())
+			}},
+		{name: "a linked bundle next to its map goes up with it", format: "text", calls: sent(),
+			write: map[string]string{"real.js": mainJS},
+			setup: func(t *testing.T) {
+				t.Helper()
+				symlink(t, "real.js", "main.js")
+			},
+			check: func(t *testing.T, _ string, _ error) {
+				t.Helper()
+				e.asArchive(t)
+				assert.Equal(t, []tarEntry{{"main.js.map", okMap}, {"main.js", mainJS}}, untgz(t, e.body))
+				assert.Empty(t, e.stderr.String())
+			}},
+		{name: "an empty bundle is not sent, and is reported as empty, not missing", calls: sent(),
+			write: map[string]string{"main.js": ""},
+			check: func(t *testing.T, out string, _ error) {
+				t.Helper()
+				e.asJSON(t, "main.js.map")
+				assert.JSONEq(t, okMap, string(e.body))
+				assert.JSONEq(t, e.mutation(`[`+entry("main.js.map", okMap)+`]`, `,"skipped":["main.js"]`), out)
+				assert.Equal(t, "warn: skipped 1 empty bundle: main.js\n", e.stderr.String())
+			}},
+		{name: "empty bundles in a directory are reported once each as empty", files: []string{"dist"}, calls: sent(),
+			write: map[string]string{"dist/app.js.map": appMap, "dist/app.js": "", "dist/other.js": ""},
+			check: func(t *testing.T, out string, _ error) {
+				t.Helper()
+				e.asJSON(t, "app.js.map")
+				assert.JSONEq(t, e.mutation(`[`+entry("app.js.map", appMap)+`]`, nativeList("skipped", "dist/app.js", "dist/other.js")), out)
+				assert.Equal(t, "warn: skipped 2 empty bundles: "+filepath.FromSlash("dist/app.js")+", "+filepath.FromSlash("dist/other.js")+"\n", e.stderr.String())
+			}},
+		{name: "a linked bundle in a directory pairs with a map in another", files: []string{"maps", "js"}, calls: sent(),
+			write: map[string]string{"maps/app.js.map": appMap, "real.js": appJS},
+			setup: func(t *testing.T) {
+				t.Helper()
+				require.NoError(t, os.Mkdir("js", 0o700))
+				symlink(t, filepath.Join("..", "real.js"), filepath.Join("js", "app.js"))
+			},
+			check: func(t *testing.T, out string, _ error) {
+				t.Helper()
+				e.asArchive(t)
+				assert.Equal(t, []tarEntry{{"app.js.map", appMap}, {"app.js", appJS}}, untgz(t, e.body))
+				assert.JSONEq(t, e.mutation(`[`+bundled("app.js.map", appMap, appJS)+`]`, ""), out)
+			}},
+		{name: "a broken bundle link in a directory is skipped as a link", files: []string{"dist"}, calls: sent(),
+			write: map[string]string{"dist/app.js.map": appMap},
+			setup: func(t *testing.T) {
+				t.Helper()
+				symlink(t, "nowhere.js", filepath.Join("dist", "app.js"))
+			},
+			check: func(t *testing.T, out string, _ error) {
+				t.Helper()
+				e.asJSON(t, "app.js.map")
+				assert.JSONEq(t, e.mutation(`[`+entry("app.js.map", appMap)+`]`, nativeList("skippedLinks", "dist/app.js")), out)
+				assert.Equal(t, "warn: skipped 1 link, since links are not followed: "+filepath.FromSlash("dist/app.js")+"\n", e.stderr.String())
+			}},
+		{name: "a bundle over the limit is left out and its map still goes up", format: "text", calls: sent(),
+			setup: func(t *testing.T) {
+				t.Helper()
+				sparse(t, "main.js", 256<<20)
+			},
+			check: func(t *testing.T, out string, _ error) {
+				t.Helper()
+				e.asJSON(t, "main.js.map")
+				assert.JSONEq(t, okMap, string(e.body))
+				assert.Contains(t, out, "✔ Uploaded 1 source map")
+				assert.Equal(t, "warn: skipped 1 bundle that is over the 256 MiB limit; the map went up without it: main.js\n", e.stderr.String())
+			}},
+		{name: "a bundle never takes the room a later map needs", files: []string{"main.js.map", "vendor.js.map"}, calls: sent(),
+			write: map[string]string{"vendor.js.map": vendorMap},
+			setup: func(t *testing.T) {
+				t.Helper()
+				sparse(t, "main.js", 256<<20-int64(len(okMap)))
+			},
+			check: func(t *testing.T, out string, _ error) {
+				t.Helper()
+				e.asArchive(t)
+				assert.Equal(t, []tarEntry{{"main.js.map", okMap}, {"vendor.js.map", vendorMap}}, untgz(t, e.body))
+				assert.JSONEq(t, e.mutation(`[`+entry("main.js.map", okMap)+`,`+entry("vendor.js.map", vendorMap)+`]`, `,"skippedBundles":["main.js"]`), out)
+			}},
+		{name: "json lists a bundle left out over the limit", calls: sent(),
+			setup: func(t *testing.T) {
+				t.Helper()
+				sparse(t, "main.js", 256<<20)
+			},
+			check: func(t *testing.T, out string, _ error) {
+				t.Helper()
+				assert.JSONEq(t, e.mutation(`[`+entry("main.js.map", okMap)+`]`, `,"skippedBundles":["main.js"]`), out)
+			}},
+	})
+}
+
+func TestUpsertUnreadableBundles(t *testing.T) {
+	e := newUpsertEnv(t)
+	const (
+		mainJS = "var t={pay(){}};t.pay();"
+		appJS  = "function a(){}a();"
+	)
+	e.runCases(t, []upsertCase{
+		{name: "bundles that cannot be read are skipped, and the map still goes up", files: []string{"dist"}, calls: sent(),
+			write: map[string]string{"dist/app.js.map": appMap, "dist/app.js": appJS, "dist/unrelated.js": mainJS},
+			setup: func(t *testing.T) {
+				t.Helper()
+				unreadable(t, filepath.Join("dist", "app.js"))
+				unreadable(t, filepath.Join("dist", "unrelated.js"))
+			},
+			check: func(t *testing.T, out string, _ error) {
+				t.Helper()
+				e.asJSON(t, "app.js.map")
+				assert.JSONEq(t, e.mutation(`[`+entry("app.js.map", appMap)+`]`, nativeList("skipped", "dist/app.js", "dist/unrelated.js")), out)
+				assert.Equal(t, "warn: skipped 2 unreadable bundles: "+filepath.FromSlash("dist/app.js")+", "+filepath.FromSlash("dist/unrelated.js")+"\n", e.stderr.String())
+			}},
+		{name: "a bundle link in a directory that cannot be followed is skipped", files: []string{"dist"}, calls: sent(),
+			write: map[string]string{"dist/app.js.map": appMap, "locked/app.js": appJS},
+			setup: func(t *testing.T) {
+				t.Helper()
+				symlink(t, filepath.Join("..", "locked", "app.js"), filepath.Join("dist", "app.js"))
+				unreadable(t, "locked")
+			},
+			check: func(t *testing.T, out string, _ error) {
+				t.Helper()
+				e.asJSON(t, "app.js.map")
+				assert.JSONEq(t, e.mutation(`[`+entry("app.js.map", appMap)+`]`, nativeList("skipped", "dist/app.js")), out)
+				assert.Equal(t, "warn: skipped 1 unreadable bundle: "+filepath.FromSlash("dist/app.js")+"\n", e.stderr.String())
+			}},
+		{name: "a bundle link next to a map named with -f that cannot be followed is skipped", calls: sent(),
+			write: map[string]string{"locked/main.js": mainJS},
+			setup: func(t *testing.T) {
+				t.Helper()
+				symlink(t, filepath.Join("locked", "main.js"), "main.js")
+				unreadable(t, "locked")
+			},
+			check: func(t *testing.T, out string, _ error) {
+				t.Helper()
+				e.asJSON(t, "main.js.map")
+				assert.JSONEq(t, e.mutation(`[`+entry("main.js.map", okMap)+`]`, `,"skipped":["main.js"]`), out)
+				assert.Equal(t, "warn: skipped 1 unreadable bundle: main.js\n", e.stderr.String())
+			}},
+	})
+}
+
+func TestUpsertBundleOrder(t *testing.T) {
+	e := newUpsertEnv(t)
+	const (
+		mainJS = "var t={pay(){}};t.pay();"
+		appJS  = "function a(){}a();"
+	)
+	e.runCases(t, []upsertCase{
+		{name: "a bundle whose comment names the map wins over the bundle next to the map", files: []string{"maps", "js"}, calls: sent(),
+			write: map[string]string{"maps/app.js.map": appMap, "maps/app.js": mainJS, "js/app.js": appJS + "\n//# sourceMappingURL=../maps/app.js.map\n"},
+			check: func(t *testing.T, out string, _ error) {
+				t.Helper()
+				e.asArchive(t)
+				assert.Equal(t, []tarEntry{{"app.js.map", appMap}, {"app.js", appJS + "\n//# sourceMappingURL=../maps/app.js.map\n"}}, untgz(t, e.body))
+				assert.JSONEq(t, e.mutation(`[`+bundled("app.js.map", appMap, appJS+"\n//# sourceMappingURL=../maps/app.js.map\n")+`]`,
+					nativeList("skipped", "maps/app.js")), out)
+			}},
+		{name: "the first bundle whose comment names the map wins", files: []string{"maps", "a", "b"}, calls: sent(),
+			write: map[string]string{"maps/app.js.map": appMap, "a/app.js": appJS + "\n//# sourceMappingURL=../maps/app.js.map\n", "b/app.js": mainJS + "\n//# sourceMappingURL=../maps/app.js.map\n"},
+			check: func(t *testing.T, _ string, _ error) {
+				t.Helper()
+				e.asArchive(t)
+				assert.Equal(t, []tarEntry{{"app.js.map", appMap}, {"app.js", appJS + "\n//# sourceMappingURL=../maps/app.js.map\n"}}, untgz(t, e.body))
+			}},
+		{name: "a bundle whose comment names another map goes with that map only", files: []string{"dist"}, calls: sent(),
+			write: map[string]string{"dist/app.js.map": appMap, "dist/vendor.js.map": vendorMap, "dist/app.js": appJS + "\n//# sourceMappingURL=vendor.js.map\n"},
+			check: func(t *testing.T, _ string, _ error) {
+				t.Helper()
+				e.asArchive(t)
+				assert.Equal(t, []tarEntry{{"app.js.map", appMap}, {"vendor.js.map", vendorMap}, {"vendor.js", appJS + "\n//# sourceMappingURL=vendor.js.map\n"}}, untgz(t, e.body))
+			}},
+		{name: "a bundle next to the map that cannot be sent keeps one of the same name in another directory out", files: []string{"dist", "legacy"}, calls: sent(),
+			write: map[string]string{"dist/app.js.map": appMap, "dist/app.js": "", "legacy/app.js": appJS},
+			check: func(t *testing.T, out string, _ error) {
+				t.Helper()
+				e.asJSON(t, "app.js.map")
+				assert.JSONEq(t, e.mutation(`[`+entry("app.js.map", appMap)+`]`, nativeList("skipped", "dist/app.js", "legacy/app.js")), out)
+				assert.Equal(t, "warn: skipped 1 bundle that has no map: "+filepath.FromSlash("legacy/app.js")+"\n"+
+					"warn: skipped 1 empty bundle: "+filepath.FromSlash("dist/app.js")+"\n", e.stderr.String())
+			}},
+		{name: "the bundle next to the map wins over one of the same name in another directory", files: []string{"a", "b"}, calls: sent(),
+			write: map[string]string{"a/app.js.map": appMap, "a/app.js": appJS, "b/app.js": mainJS},
+			check: func(t *testing.T, out string, _ error) {
+				t.Helper()
+				e.asArchive(t)
+				assert.Equal(t, []tarEntry{{"app.js.map", appMap}, {"app.js", appJS}}, untgz(t, e.body))
+				assert.JSONEq(t, e.mutation(`[`+bundled("app.js.map", appMap, appJS)+`]`, nativeList("skipped", "b/app.js")), out)
+			}},
+		{name: "json lists the bundles of a tie with the bundles over the limit", files: []string{"maps", "a", "b", "vendor.js.map"}, calls: sent(),
+			write: map[string]string{"maps/app.js.map": appMap, "a/app.js": appJS, "b/app.js": appJS, "vendor.js.map": vendorMap},
+			setup: func(t *testing.T) {
+				t.Helper()
+				sparse(t, "vendor.js", 256<<20)
+			},
+			check: func(t *testing.T, out string, _ error) {
+				t.Helper()
+				assert.JSONEq(t, e.mutation(`[`+entry("app.js.map", appMap)+`,`+entry("vendor.js.map", vendorMap)+`]`,
+					nativeList("skippedBundles", "vendor.js", "a/app.js", "b/app.js")), out)
+				assert.Contains(t, e.stderr.String(), "warn: skipped 1 bundle that is over the 256 MiB limit; the map went up without it: vendor.js\n")
+			}},
+	})
+}
+
+func TestUpsertBundleComments(t *testing.T) {
+	e := newUpsertEnv(t)
+	const appJS = "function a(){}a();\n"
+	rows := []struct {
+		name, bundle string
+		taken        bool
+	}{
+		{"a comment that names the map", appJS + "//# sourceMappingURL=../maps/app.js.map\n", true},
+		{"the deprecated //@ form", appJS + "//@ sourceMappingURL=../maps/app.js.map\n", true},
+		{"spaces and a query around the URL", appJS + "//# sourceMappingURL=  ../maps/app.js.map?v=1  junk\n", true},
+		{"a fragment after the URL", appJS + "//# sourceMappingURL=../maps/app.js.map#top", true},
+		{"text that is not a comment after the comment", appJS + "//# sourceMappingURL=../maps/app.js.map\nvar s=\"sourceMappingURL=x\";\n", true},
+		{"the last of two comments", appJS + "//# sourceMappingURL=../maps/app.js.map\n//# sourceMappingURL=other.js.map\n", false},
+		{"a bundle that is not UTF-8", "\xff" + appJS + "//# sourceMappingURL=../maps/app.js.map\n", false},
+	}
+	cases := make([]upsertCase, 0, len(rows))
+	for _, tc := range rows {
+		cases = append(cases, upsertCase{name: tc.name, files: []string{"maps", "a", "b"}, calls: sent(),
+			write: map[string]string{"maps/app.js.map": appMap, "a/app.js": tc.bundle, "b/app.js": appJS},
+			check: func(t *testing.T, _ string, _ error) {
+				t.Helper()
+				if !tc.taken {
+					e.asJSON(t, "app.js.map")
+					return
+				}
+				e.asArchive(t)
+				assert.Equal(t, []tarEntry{{"app.js.map", appMap}, {"app.js", tc.bundle}}, untgz(t, e.body))
+			}})
+	}
+	e.runCases(t, cases)
 }
 
 func TestUpsertRefused(t *testing.T) {
@@ -993,5 +1379,44 @@ func TestSourcemapsDelete(t *testing.T) {
 			f.reply(route, http.StatusBadRequest, `{"error":{"code":"invalid_request","message":"release must not be empty"}}`)
 		}, args: del("--release", "v1", "--force"), calls: []string{route},
 			exit: gcxerrors.ExitGeneralError, err: "release must not be empty (HTTP 400)"},
+	})
+}
+
+const nameStatusBody = `{"files":[{"file":"bad.js.map","names":"failed","reason":"the parser crashed"},{"file":"main.SODPO45Q.js.map","names":"ready"}]}`
+
+func TestSourcemapsStatus(t *testing.T) {
+	agent.SetFlag(false)
+	f := newFakeET(t)
+	const project, route = "GET projects/314", "GET projects/314/sourcemaps/status"
+	f.reply(project, 200, `{"id":314,"name":"Checkout API","stats":{"dailyEvents":[]}}`)
+	f.reply(route, 200, `{"files":[{"file":"bad.js.map","names":"failed","reason":"the parser crashed"},{"file":"main.SODPO45Q.js.map","names":"ready"}]}`)
+	status := func(release string, args ...string) []string {
+		return append([]string{"sourcemaps", "status", "--project", "314", "--release", release}, args...)
+	}
+	f.runCases(t, []cliCase{
+		{name: "json lists each map with its names", args: status(" v1 a/b ", "-o", "json"), calls: []string{project, route}, query: url.Values{"release": {"v1 a/b"}},
+			json: `{"items":[{"file":"bad.js.map","names":"failed","reason":"the parser crashed"},{"file":"main.SODPO45Q.js.map","names":"ready"}]}`},
+		{name: "a table shows the reason, or a dash without one", args: status("v1", "-o", "table"), calls: []string{project, route},
+			check: func(t *testing.T, out string, _ error, _ []etCall) {
+				t.Helper()
+				lines := strings.Split(strings.TrimSpace(out), "\n")
+				require.Len(t, lines, 3)
+				assert.Equal(t, []string{"FILE", "NAMES", "REASON"}, strings.Fields(lines[0]))
+				assert.Equal(t, []string{"bad.js.map", "failed", "the", "parser", "crashed"}, strings.Fields(lines[1]))
+				assert.Equal(t, []string{"main.SODPO45Q.js.map", "ready", "-"}, strings.Fields(lines[2]))
+			}},
+		{name: "a release without maps", setup: func(f *fakeET) {
+			f.reply(route, 404, `{"error":{"message":"no source maps for this release"}}`)
+		}, args: status("v9"), calls: []string{project, route}, exit: gcxerrors.ExitGeneralError,
+			err: "Error Tracking has no source maps for release v9 in project Checkout API (ID 314)"},
+		{name: "a missing project is not reported as a release without maps", setup: func(f *fakeET) {
+			f.reply(project, 404, `{"error":{"message":"project not found"}}`)
+		}, args: status("v1"), calls: []string{project}, exit: gcxerrors.ExitGeneralError,
+			err: "Error Tracking has no project 314"},
+		{name: "another failure keeps the server's message", setup: func(f *fakeET) {
+			f.reply(route, 400, `{"error":{"message":"release is required"}}`)
+		}, args: status("v1"), calls: []string{project, route}, exit: gcxerrors.ExitGeneralError,
+			err: "release is required"},
+		{name: "an empty release sends nothing", args: status(" "), exit: gcxerrors.ExitUsageError, err: "--release must not be empty"},
 	})
 }
