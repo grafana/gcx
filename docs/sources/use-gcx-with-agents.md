@@ -236,6 +236,11 @@ gcx resources get dashboards --json metadata.name,spec.title
 gcx resources get dashboards --jq '.items | length'
 ```
 
+Use the full dotted path for field selection. If a typed result does not define
+a requested path, `gcx` writes a warning to stderr and keeps `null` for that path.
+The warning does not change the exit code. Run `--json list` to find valid paths.
+To select values inside arrays, use `--jq`.
+
 In agent mode, `gcx` writes a hint to `stderr`, as a JSON line, that suggests these flags. It prints the hint once for each command, unless the command already uses `--jq` or `--json list`.
 
 ### Detect incomplete lists
