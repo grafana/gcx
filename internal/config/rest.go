@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -410,6 +411,56 @@ func parseRFC3339OrZero(s string) time.Time {
 	return t
 }
 
+// headersTransport adds configured headers to requests bound for the Grafana
+// server. It is host-scoped so a gateway credential never leaks to unrelated
+// hosts that share this rest.Config (e.g. Cloud product endpoints built with
+// rest.HTTPClientFor). It clones the request before mutating headers because
+// RoundTrip may run concurrently and the caller may reuse the request after
+// this transport returns.
+type headersTransport struct {
+	Base    http.RoundTripper
+	Headers map[string]string
+	Hosts   []string // lowercase hostnames allowed to receive the headers
+}
+
+func (t *headersTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if len(t.Headers) == 0 || !t.hostsContains(strings.ToLower(req.URL.Host)) {
+		return t.Base.RoundTrip(req)
+	}
+	r := req.Clone(req.Context())
+	for name, value := range t.Headers {
+		r.Header.Set(name, value)
+	}
+	return t.Base.RoundTrip(r)
+}
+
+func (t *headersTransport) hostsContains(host string) bool {
+	return slices.Contains(t.Hosts, host)
+}
+
+// HeaderHosts returns the lowercase authority (host[:port]) of the Grafana
+// server — the only host the configured headers may be sent to. The headers
+// are a credential for that server's gateway, so the OAuth proxy endpoint is
+// deliberately not added: the exchange chooses api_endpoint, which can be a
+// different backend from the server behind the gateway, and the credential
+// must not follow it there. A proxy parked on the server's own authority (e.g.
+// <stack>.grafana.net/a/grafana-assistant-app) fronts the same gateway and is
+// already covered. The port is part of the match so a same-hostname
+// different-port endpoint never receives the credential.
+func HeaderHosts(cfg GrafanaConfig) []string {
+	if cfg.Server == "" {
+		return nil
+	}
+	parsed, err := url.Parse(cfg.Server)
+	if err != nil {
+		return nil
+	}
+	if host := strings.ToLower(parsed.Host); host != "" {
+		return []string{host}
+	}
+	return nil
+}
+
 // NewNamespacedRESTConfig creates a new namespaced REST config.
 func NewNamespacedRESTConfig(ctx context.Context, cfg Context) (NamespacedRESTConfig, error) {
 	if cfg.Grafana == nil {
@@ -424,6 +475,12 @@ func NewNamespacedRESTConfig(ctx context.Context, cfg Context) (NamespacedRESTCo
 	}
 	selectedGrafana := *cfg.Grafana
 	selectedGrafana.TLS = cfg.Grafana.tlsForSelectedAuth(authSelection)
+
+	// Fail closed on malformed headers at every client build, not only where
+	// strict config validation runs.
+	if err := ValidateHeaders(selectedGrafana.Headers, cfg.Name); err != nil {
+		return NamespacedRESTConfig{}, err
+	}
 
 	rcfg := rest.Config{
 		UserAgent:       version.UserAgent(),
@@ -509,6 +566,19 @@ func NewNamespacedRESTConfig(ctx context.Context, cfg Context) (NamespacedRESTCo
 		// prevWrap below, so a dump placed further out would not show it.
 		if payloadLogging {
 			rt = &httputils.RequestResponseLoggingRoundTripper{DecoratedTransport: rt}
+		}
+		// Configured headers are applied here — inside the OAuth transport's
+		// base chain, so auth.RefreshTransport's internally built refresh POST
+		// also carries them, and above the payload dump so `-vvv` shows them
+		// on the wire. Host-scoping keeps the credential from leaking to
+		// unrelated hosts reachable through this same rest.Config. len == 0
+		// keeps the known chain shape intact for header-less configs.
+		if len(selectedGrafana.Headers) > 0 {
+			rt = &headersTransport{
+				Base:    rt,
+				Headers: selectedGrafana.Headers,
+				Hosts:   HeaderHosts(selectedGrafana),
+			}
 		}
 		if prevWrap != nil {
 			rt = prevWrap(rt)
