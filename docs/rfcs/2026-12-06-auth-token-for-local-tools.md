@@ -176,18 +176,18 @@ The command prints a raw secret on purpose, like `gcx config view --raw`. It wri
 
 ## Prior art
 
-- `gh auth token` prints the token of the GitHub CLI as plain text, with no expiry.
-- `gcloud auth print-access-token` refreshes the access token if necessary, then prints it.
-- `az account get-access-token` prints a JSON object with the token and its expiry.
-- kubectl credential plugins return a token and an expiry to client-go in an `ExecCredential`.
+- `gh auth token` prints the token as plain text, with no expiry. If the token supports refresh and is near expiry, the command refreshes it first.
+- `gcloud auth print-access-token` refreshes a token that expires within 5 minutes, then prints it as plain text.
+- `az account get-access-token` prints a JSON object with the token and its expiry. The token is valid for at least 5 minutes.
+- A kubectl credential plugin prints an `ExecCredential` object with a token or a client certificate, and an optional expiry. client-go keeps the credential until the expiry or a 401 response.
 
-This design takes its name from `gh` and its JSON object with an expiry from `az`.
+This design takes its name from `gh` and its JSON object with an expiry from `az`. Its 5-minute refresh threshold is the same as the window of `gcloud` and the minimum lifetime of `az`.
 
 ## Unresolved questions
 
 1. The name and placement. The options are a new `auth` area with a `token` leaf, `gcx auth token get`, or `gcx config get-credentials`. A maintainer decision resolves this question.
-2. The headers that the CLI proxy requires from a direct caller. gcx sends `Authorization: Bearer`, a `User-Agent` and `X-Grafana-Caller-Id: gcx` on every request. If the proxy requires a header other than `Authorization`, the output gets a `headers` object. `X-Grafana-Caller-Id: gcx` attributes a request to gcx, so that object must not copy it. An answer from the proxy owners resolves this question.
-3. A longer minimum lifetime. The command refreshes only when the token has 5 minutes or less left. A caller with a long job has no way to ask for more time. A flag for a minimum lifetime is one option. A use case that needs it resolves this question.
+2. The headers that the CLI proxy requires from a direct caller. gcx sends `Authorization: Bearer`, a `User-Agent` and `X-Grafana-Caller-Id: gcx` on every request. If the proxy requires a header other than `Authorization`, the output gets a `headers` object. `X-Grafana-Caller-Id: gcx` attributes a request to gcx, so that object must not copy it. `gcloud` documents a similar case. Some Google APIs need an `X-Goog-User-Project` header together with the token. An answer from the proxy owners resolves this question.
+3. A longer minimum lifetime. The command refreshes only when the token has 5 minutes or less left. A caller with a long job has no way to ask for more time. A flag for a minimum lifetime is one option. `gcloud auth print-access-token` has a `--lifetime` flag, but only for service account impersonation. A use case that needs it resolves this question.
 
 ## Future possibilities
 
