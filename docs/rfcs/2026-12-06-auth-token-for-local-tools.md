@@ -4,7 +4,7 @@
 
 ## Summary
 
-This RFC adds an experimental command, `gcx auth token [CONTEXT_NAME]`. The command prints one JSON object with `auth_type`, `base_url`, `token` and `expires_at` for a context. Before it prints the object, it refreshes the token through the existing OAuth lifecycle of gcx. A local tool can then call the Grafana API of that context with the user's own gcx login.
+This RFC adds an experimental command, `gcx auth token [CONTEXT_NAME]`. The command prints one JSON object with `auth_method`, `base_url`, `token` and `expires_at` for a context. Before it prints the object, it refreshes the token through the existing OAuth lifecycle of gcx. A local tool can then call the Grafana API of that context with the user's own gcx login.
 
 ## Motivation
 
@@ -42,10 +42,10 @@ An OAuth context gives the token, its expiry and the base URL of the CLI proxy:
 ```shell
 $ gcx auth token prod
 {
-  "auth_type": "oauth",
+  "auth_method": "oauth",
   "base_url": "<proxy-endpoint>/api/cli/v1/proxy",
   "token": "gat_…",
-  "expires_at": "2026-12-04T19:00:00Z"
+  "expires_at": "2026-12-06T19:00:00Z"
 }
 ```
 
@@ -54,14 +54,14 @@ A token context gives the server URL, and `expires_at` is `null`:
 ```shell
 $ gcx auth token on-prem
 {
-  "auth_type": "token",
+  "auth_method": "token",
   "base_url": "https://grafana.example.com",
   "token": "glsa_…",
   "expires_at": null
 }
 ```
 
-Without `CONTEXT_NAME`, the command uses the context from `--context` or `GCX_CONTEXT`, or the current context. Environment overrides apply, as in `gcx api`. For example, if `GRAFANA_TOKEN` is set, the command prints that token with `auth_type` `token`.
+Without `CONTEXT_NAME`, the command uses the context from `--context` or `GCX_CONTEXT`, or the current context. Environment overrides apply, as in `gcx api`. For example, if `GRAFANA_TOKEN` is set, the command prints that token with `auth_method` `token`.
 
 A script appends a stack-relative path to `base_url`, as `gcx api` does:
 
@@ -71,6 +71,8 @@ token=$(jq -r .token <<<"$creds")
 base_url=$(jq -r .base_url <<<"$creds")
 curl -fsS -H "Authorization: Bearer $token" "$base_url/api/health"
 ```
+
+This example is provisional until unresolved question 2 is answered. The CLI proxy can require headers other than `Authorization`.
 
 A context with basic authentication gets an error and no credential. In human mode, stdout is empty and the error goes to stderr:
 
@@ -118,14 +120,14 @@ This is the same lifecycle that `gcx api` uses. The command builds the HTTP clie
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `auth_type` | `"oauth"` or `"token"` | The authentication mode of the context. |
+| `auth_method` | `"oauth"` or `"token"` | The authentication method of the context, as in its `auth-method` setting. |
 | `base_url` | string | The URL that a stack-relative path is appended to. It is the same `Host` that `gcx api` uses. |
 | `token` | string | The bearer token for `base_url`. |
 | `expires_at` | string or `null` | The token expiry in RFC 3339, or `null` when gcx does not know the expiry. |
 
 For an OAuth context, `base_url` is `<proxy-endpoint>/api/cli/v1/proxy`. For a token context, it is the `server` of the context. `expires_at` is always `null` for a token context.
 
-The command refreshes an OAuth token that expires within 5 minutes before it prints the token. This is the threshold that the transport uses for every gcx request. A caller that runs for longer than the remaining lifetime runs the command again. A caller that gets a 401 response also runs the command again.
+The command refreshes an OAuth token that expires within 5 minutes before it prints the token. This is the threshold that the transport uses for every gcx request. If gcx has no expiry for an OAuth token, the transport does not refresh it, and the command prints it with `expires_at` `null`. A caller that runs for longer than the remaining lifetime runs the command again. A caller that gets a 401 response runs the command once more. If the command gives the same token, the login is not valid, and the user must run `gcx login` again.
 
 In human mode, the default format is `json`. In agent mode, it is `agents`, which is compact JSON. Both give the same object, so a script parses it the same way in both modes. The reader of this output is a program, so the table default of other finite views does not apply. The command uses the shared output system, so `-o`, `--json` and `--jq` work as in other finite commands.
 
@@ -154,11 +156,13 @@ The [naming guide](../design/command-naming.md) asks for `gcx <area> <noun> <ope
 
 `token` is not in the verb vocabulary of the guide. The name follows `gh auth token`. The guide asks for maintainer review of a new verb, so the name is the first unresolved question below. If maintainers decline it, the form that the guide allows is `gcx auth token get [CONTEXT_NAME]`.
 
+gcx already has `gcx k6 auth token`, which prints a k6 API token as raw text. This command also gives `base_url` and `expires_at`, so its output is a JSON object. The two commands use the same leaf name for different credentials and different output classes.
+
 `CONTEXT_NAME` is positional because the context is the subject of the command. `gcx login [CONTEXT_NAME]` and `gcx config use-context [CONTEXT_NAME]` use the same argument.
 
 ### Secret handling
 
-The command prints a raw secret on purpose, like `gcx config view --raw`. It writes the token only to stdout. It adds no log line and no telemetry attribute that holds the token.
+The command prints a raw secret on purpose, like `gcx config view --raw`. It writes the token only to stdout. It adds no log line and no telemetry attribute that holds the token. When stdout is a terminal, the command also writes a warning to stderr, as `gcx k6 auth token` does.
 
 ## Drawbacks
 
@@ -185,7 +189,7 @@ This design takes its name from `gh` and its JSON object with an expiry from `az
 
 ## Unresolved questions
 
-1. The name and placement. The options are a new `auth` area with a `token` leaf, `gcx auth token get`, or `gcx config get-credentials`. A maintainer decision resolves this question.
+1. The name and placement. The options are a new `auth` area with a `token` leaf, `gcx auth token get`, or `gcx config get-credentials`. `gcx k6 auth token` already uses the `token` leaf with raw output. A maintainer decision resolves this question.
 2. The headers that the CLI proxy requires from a direct caller. gcx sends `Authorization: Bearer`, a `User-Agent` and `X-Grafana-Caller-Id: gcx` on every request. If the proxy requires a header other than `Authorization`, the output gets a `headers` object. `X-Grafana-Caller-Id: gcx` attributes a request to gcx, so that object must not copy it. `gcloud` documents a similar case. Some Google APIs need an `X-Goog-User-Project` header together with the token. An answer from the proxy owners resolves this question.
 3. A longer minimum lifetime. The command refreshes only when the token has 5 minutes or less left. A caller with a long job has no way to ask for more time. A flag for a minimum lifetime is one option. `gcloud auth print-access-token` has a `--lifetime` flag, but only for service account impersonation. A use case that needs it resolves this question.
 
