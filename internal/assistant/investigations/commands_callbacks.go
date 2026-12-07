@@ -515,7 +515,7 @@ The API replaces a callback's settings as a whole, so gcx reads the callback
 first and sends its current values with your changes. A change someone else
 saves between that read and this save is overwritten.
 
-When the URL moves to a new host, the saved signing secret and bearer token must be replaced
+When the URL changes, the saved signing secret and bearer token must be replaced
 or removed in the same update: pass a new one with --*-file or --*-env, or
 --clear-signing-secret and --clear-bearer-token.`,
 		Example: `  # Also send watcher investigations
@@ -736,9 +736,8 @@ func newCallbacksTestCommand(loader *providers.ConfigLoader) *cobra.Command {
 		Long: `Send one signed test body to a saved callback, or to an endpoint that is not
 saved yet, and report the endpoint's response. Endpoint flags override a saved
 callback's values for this test only; nothing is saved. Saved credentials
-are not sent to a different host, so testing a saved callback against a URL on
-a new host needs a replacement for each signing secret or bearer token it has
-saved.
+are not sent to a different URL, so testing a saved callback against a new URL
+needs a replacement for each signing secret or bearer token it has saved.
 
 The result is written to stdout either way. The command exits 1 when the
 endpoint could not be reached or did not answer with a success status.`,

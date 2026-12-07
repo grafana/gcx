@@ -50,13 +50,21 @@ func (c *Client) ListCallbacks(ctx context.Context) (*CallbackList, error) {
 
 // CheckCallbacksSupported reports whether this stack's Assistant serves
 // completion callbacks. Assistant versions before callbacks accept a
-// per-request callback field and drop it, so check before sending one. A 403
-// means the routes exist and the caller only lacks the read permission, which
-// create does not need, so it counts as supported.
+// per-request callback field and drop it, so check before sending one. It
+// fails closed: a 403 does not say whether Assistant or something in front of
+// it refused, so it stops the create too.
 func (c *Client) CheckCallbacksSupported(ctx context.Context) error {
 	_, err := c.ListCallbacks(ctx)
 	if _, forbidden := errors.AsType[*assistanthttp.ForbiddenError](err); forbidden {
-		return nil
+		return gcxerrors.DetailedError{
+			Summary: "Could not confirm that this stack serves completion callbacks",
+			Details: "Before it sends a callback, gcx checks that the stack's Grafana Assistant serves them, because older versions drop the callback and start the investigation anyway. " +
+				"Listing callbacks was refused.",
+			Suggestions: []string{
+				"Ask your administrator for " + callbackReadPermission + " (included in the Assistant Investigation User role)",
+			},
+			Parent: err,
+		}
 	}
 	return err
 }
@@ -66,18 +74,35 @@ func (c *Client) CheckCallbacksSupported(ctx context.Context) error {
 // could register the endpoint twice.
 func (c *Client) CreateCallback(ctx context.Context, body CallbackBody) (*InvestigationCallback, error) {
 	saved, err := assistanthttp.DoEnvelopeRequest[InvestigationCallback](c.base, retry.WithoutRetries(ctx), http.MethodPost, callbacksBasePath, body, "create investigation callback")
-	if err != nil {
-		if _, answered := errors.AsType[*gcxerrors.HTTPStatusError](err); !answered {
-			return nil, gcxerrors.DetailedError{
-				Summary:     "Investigation callback may have been created",
-				Details:     "The request was sent but no usable answer came back, so the callback may have been saved.",
-				Suggestions: []string{"Check before trying again: gcx assistant investigations callbacks list"},
-				Parent:      err,
-			}
-		}
+	switch {
+	case err != nil && createOutcomeUnknown(err):
+		return nil, callbackMayExistError(err)
+	case err != nil:
 		return nil, withPermission(err, callbackWritePermission)
+	case saved.ID == "":
+		return nil, callbackMayExistError(errors.New("create investigation callback: the response has no callback ID"))
 	}
 	return saved, nil
+}
+
+// createOutcomeUnknown reports whether a failed create may still have saved
+// the callback: no usable answer came back, or a gateway answered for a
+// server that may have finished.
+func createOutcomeUnknown(err error) bool {
+	statusErr, answered := errors.AsType[*gcxerrors.HTTPStatusError](err)
+	if !answered {
+		return true
+	}
+	return statusErr.Status == http.StatusBadGateway || statusErr.Status == http.StatusGatewayTimeout
+}
+
+func callbackMayExistError(err error) error {
+	return gcxerrors.DetailedError{
+		Summary:     "Investigation callback may have been created",
+		Details:     "The request was sent but no usable answer came back, so the callback may have been saved.",
+		Suggestions: []string{"Check before trying again: gcx assistant investigations callbacks list"},
+		Parent:      err,
+	}
 }
 
 // UpdateCallback replaces a stack-wide callback's settings.
