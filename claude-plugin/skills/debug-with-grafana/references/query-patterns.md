@@ -40,6 +40,8 @@ gcx resources search "<service-or-symptom>" --resource dashboards.dashboard.graf
 gcx dashboards get <dashboard-uid> -o agents
 ```
 
+If global search is unavailable, use `gcx dashboards search "<service-or-symptom>" --limit 10 -o agents` and take the dashboard UID from `metadata.name`.
+
 Check the returned `apiVersion` and `spec` before extracting fields:
 
 | Dashboard schema | Inspect |

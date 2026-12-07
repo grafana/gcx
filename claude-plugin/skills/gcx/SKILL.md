@@ -47,7 +47,8 @@ right group:
 
 | Intent | Group | Example |
 |--------|-------|---------|
-| Find dashboards or folders by topic | `resources` | `gcx resources search "indexing delays" --limit 10` |
+| Find dashboards or folders by topic | `resources` | `gcx resources search "indexing delays" --resource dashboards.dashboard.grafana.app --resource folders.folder.grafana.app --limit 10` |
+| Find dashboards by keyword when global search is unavailable | `dashboards` | `gcx dashboards search "indexing delays" --limit 10` |
 | List or get dashboards, folders, or other resources | `resources` | `gcx resources get dashboards` |
 | SLO definitions and reports | `slo` | `gcx slo definitions list` |
 | Alert rule status, notification settings | `alert` | `gcx alert rules list` |

@@ -91,13 +91,16 @@ gcx resources get folders -o json
 # datasource UIDs, tags, units, and team conventions.
 gcx resources search "<service-or-team>" --resource dashboards.dashboard.grafana.app --limit 5 -o json
 
-# Use the search hit's resource.name as the dashboard UID.
+# Use the hybrid search hit's resource.name as the dashboard UID.
+# For a dashboard text search result, use metadata.name.
 # Pin the API version. Without --api-version the server returns its preferred
 # version, which may use a different spec shape (elements/layout/variables
 # instead of panels/templating) — the jq recipes below would then silently
 # return nothing.
 gcx dashboards get <similar-dashboard-uid> --api-version dashboard.grafana.app/v1beta1 -o json > /tmp/similar-dashboard.json
 ```
+
+If global search is unavailable, find similar dashboards with `gcx dashboards search "<service-or-team>" --limit 5 -o json`.
 
 Extract useful patterns:
 

@@ -97,6 +97,8 @@ The `status.links.*` identifiers are cross-provider pivots:
 | `status.links.dashboard.uid` | `gcx dashboards get <uid>` for metadata and panels. `gcx resources search "<incident-topic>" --resource dashboards.dashboard.grafana.app --limit 5` to find related dashboards. `gcx dashboards snapshot <uid> --since 6h` for visual inspection. |
 | `status.links.slo.uid` | `gcx slo definitions status <uid>` (current SLI + budget — note: budget figure may show 100% if recording rules are absent or budget went deeply negative; use `gcx dashboards snapshot grafana_slo_app-<uid> --since 28d` for the authoritative historical view); then `gcx slo definitions get <uid>` to extract datasource UID and recording-rule queries for `gcx metrics query`; or **slo-investigate** |
 
+If global search is unavailable, find related dashboards with `gcx dashboards search "<incident-topic>" --limit 5`.
+
 ### Step 5: Act
 
 The same verb runs single-target (pass `<id>`) or bulk-by-filter (omit `<id>`, pass filter flags). Verbs: `acknowledge`, `unacknowledge`, `silence` (+ `--duration` seconds), `unsilence`, `resolve`, `unresolve`, `delete`. All are idempotent except `delete`.
