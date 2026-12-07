@@ -24,7 +24,7 @@ The severity split matters more than any single finding. Reserve the blocking ti
 3. **Behaviour that changes inside a diff the author describes as a refactor.**
 4. **A credential that escapes.** An error message that quotes a token, an authorization code, or a password. A prompt that leaves one in the terminal input queue when the flow exits early, where the shell then reads it. Where a diff adds a control for this, check that it runs on every exit path and not only on success.
 
-Report findings about naming, structure, duplication, and test shape as nits, even when the argument for them is strong.
+Report findings about naming, structure, minor local duplication, and test shape as nits, even when the argument for them is strong (re-implementing shared core infrastructure from T5 is a blocker).
 
 ## Do not report
 
@@ -82,7 +82,7 @@ Break ties by line count. Cap over-engineering findings at six. Move the lowest-
 
 **Order blocking findings by severity.** A regression to shipped behaviour outranks a violation a maintainer can waive in the PR. Say which is which.
 
-**Converge on re-reviews.** On a follow-up review, diff only what changed since the last reviewed commit (`git diff <previous review commit>..HEAD`), never repeat an earlier finding as a new comment, and after three review rounds stop piling on minor findings — ask the author to step back and reconsider the approach if blockers remain.
+**Converge on re-reviews.** On a follow-up review, diff only the PR's own changes since the last reviewed commit (`git diff <previous review commit>..<review head>` scoped to the PR's diff `git diff origin/main...<review head>`, never `HEAD` which in CI is the merge commit and includes unrelated `main` changes; if a rebase rewrote history, use `git range-diff` or inspect only hunks in `git diff origin/main...<review head>`). Never repeat an earlier finding as a new comment, and after three review rounds stop piling on minor findings — ask the author to step back and reconsider the approach if blockers remain.
 
 ## Inline comments, labels, and language
 

@@ -26,8 +26,8 @@ Seven things change when no human is present. The rest of the review is the same
 - **Never approve or request changes.** Post whatever you found as a comment. Whether a finding is cheap enough to merge over is a judgement about the author's time. An unattended run cannot make it.
 - **Drop what you could not establish.** Do not label it unverified. No author can answer a speculative finding here, and a wrong one makes them disprove it in public.
 - **Use tighter caps**: at most three blocking findings, and eight comments in total. Drop the lowest-ranked findings.
-- **Drop style and cleanup-only nits.** In unattended mode, an agent author will spend a commit and CI round on every comment. Keep only findings worth fixing; drop pure style or cleanup nits.
-- **Upgrade `recommended` findings to blocking.** A human reviewer can weigh a should-fix in conversation. Nobody is here to do that, so a finding is either worth the author's attention or dropped.
+- **Drop style and cleanup-only nits.** In unattended mode, an agent author will spend a commit and CI round on every comment. Keep only findings worth fixing (`**required**` for blockers, `**recommended**` for substantive non-blockers); drop pure style or cleanup nits.
+- **Keep `**required**` strictly for blockers.** Never upgrade a `**recommended**` finding into a blocking slot — reserve `**required**` for findings that meet `REVIEW.md`'s blocking criteria, and drop findings that are neither blocking nor worth a `**recommended**` comment.
 - **Close the summary with this exact line**:
 
   > Comment `@claude review` for a fresh review.
@@ -36,7 +36,7 @@ Silence is a valid result. If there are no findings, deliver the screening table
 
 Silence is not the same as a pass you did not run. If your correctness pass could not complete, say that instead. Never deliver "no findings" for a review that did not happen.
 
-When the prompt provides a previous review commit and open findings, follow the re-review convergence rule in [`REVIEW.md`](../../../REVIEW.md#rules-that-keep-the-report-honest): run `git diff <previous review commit>..HEAD` to verify each prior finding and review only the new delta, reporting briefly in the summary which earlier findings are addressed and which still stand.
+When the prompt provides a previous review commit and open findings, follow the re-review convergence rule in [`REVIEW.md`](../../../REVIEW.md#rules-that-keep-the-report-honest): diff `<previous review commit>..<review head>` scoped to the PR's own diff (`git diff origin/main...<review head>` — never `HEAD`, which is the merge commit in CI) to verify each prior finding and review only the PR's new delta, reporting briefly in the summary which earlier findings are addressed and which still stand.
 
 ### Workflow delivery
 
