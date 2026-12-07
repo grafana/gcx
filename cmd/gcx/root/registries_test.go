@@ -19,6 +19,7 @@ import (
 var selfHostedAreas = map[string]bool{
 	"gcx agent":       true,
 	"gcx alert":       true,
+	"gcx annotations": true,
 	"gcx api":         true,
 	"gcx commands":    true,
 	"gcx completion":  true,
@@ -30,8 +31,10 @@ var selfHostedAreas = map[string]bool{
 	"gcx help":        true,
 	"gcx help-tree":   true,
 	"gcx login":       true,
+	"gcx org":         true,
 	"gcx providers":   true,
 	"gcx resources":   true,
+	"gcx scim":        true,
 	"gcx version":     true,
 }
 

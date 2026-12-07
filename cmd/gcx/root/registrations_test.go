@@ -30,12 +30,7 @@ var readOnlyRegistrations = map[string]bool{
 // entry.
 //
 //nolint:gochecknoglobals // constant-like lookup table for test validation
-var writableRegistrationsMissingExample = map[string]bool{
-	"agento11y.ext.grafana.app/v1alpha1, Kind=Collection": true,
-	"agento11y.ext.grafana.app/v1alpha1, Kind=EvalRule":   true,
-	"agento11y.ext.grafana.app/v1alpha1, Kind=Evaluator":  true,
-	"agento11y.ext.grafana.app/v1alpha1, Kind=HookRule":   true,
-}
+var writableRegistrationsMissingExample = map[string]bool{}
 
 // TestRegistrations_SchemaAndExample fails when an adapter registration has no
 // Schema, or a writable one has no Example. Without them `resources
