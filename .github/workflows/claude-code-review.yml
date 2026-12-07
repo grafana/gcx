@@ -44,7 +44,7 @@ jobs:
           contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association))
       )
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
     # A review costs several dollars and a quarter of an hour. Opening a PR as
     # ready, or asking twice, must not buy two of them.
     concurrency:
@@ -187,6 +187,7 @@ jobs:
 
       - name: Run Claude Code Review
         id: claude-review
+        timeout-minutes: 40
         uses: anthropics/claude-code-action@8691f69327002595490e21392d8cf8d0308763df # v1.0.294
         with:
           anthropic_api_key: ${{ fromJSON(steps.get-secrets.outputs.secrets).ANTHROPIC_API_KEY }}
@@ -395,7 +396,7 @@ jobs:
           # confirmed publication if minimizing an older review fails.
           for node_id in ${PREVIOUS_REVIEW_NODE_IDS:-}; do
             gh api graphql \
-              -f query='mutation($id: ID!) { minimizeComment(input: {subjectId: $id, classifier: RESOLVED}) { minimizedComment { isMinimized } } }' \
+              -f query='mutation($id: ID!) { minimizeComment(input: {subjectId: $id, classifier: OUTDATED}) { minimizedComment { isMinimized } } }' \
               -f id="$node_id" >/dev/null 2>&1 ||
               echo "::warning::Could not minimize previous Claude review ${node_id}."
           done
