@@ -6,7 +6,7 @@
 // is a required section. A body conforms when each of those headings is present
 // and its section has content once HTML comments (the template's placeholder
 // instructions) and whitespace are removed. Every section in the template uses
-// HTML comment prompts only, so an untouched template fails on all four sections.
+// HTML comment prompts only, so an untouched template fails on every section.
 //
 // Section order is not enforced and extra sections are allowed.
 //

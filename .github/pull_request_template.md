@@ -1,6 +1,6 @@
 ### What
 
-<!-- Open with the smallest visual or sketch that makes the change clear (command output, diff sketch, file/call tree, or screenshot), then 1–2 sentences and before/after evidence. -->
+<!-- Summarize the change in 1–2 sentences. Include command output, a diff sketch, file/call tree, or screenshot when it makes the change clearer. -->
 
 ### Why
 
@@ -12,14 +12,22 @@
 
 ### Reviewer notes
 
-<!-- Always include:
-**Merge danger:** <one-way | two-way> door: <why>. Blast radius: <what else this can break>.
+<!--
+Fill in the table so reviewers can gauge risk, scope, and judgment calls in seconds.
+Add Guardrails if this PR adds a test, lint, or check to prevent a class of issue from recurring.
 
-Optional (when fixing a class of mistake or setting a convention):
-**Guard:** <check this PR adds, or "Codify: <one-line rule>" when a deterministic check is still needed>
+| Dimension | Rating | Notes |
+| --- | --- | --- |
+| **Risk** | `🟢 low` \| `🔴 high` | breaking change, migration, or one-way door revert cannot undo |
+| **Impact** | `🟢 low` \| `🔴 high` | commands, providers, or users affected |
+| **Taste** | `🟢 low` \| `🔴 high` | UX, naming, output shape, or API judgment calls |
+
+**Guardrails** *(optional — bullet list, or a table with columns `Issue | Check | Notes`)*
+- ...
 
 For high-risk or large (>500 lines) PRs, also add:
 - **Main decisions:** key tradeoffs and links to docs they change
 - **Contentious points:** anything unusual a reviewer will ask "why like this?" about
 - **Must check:** specific breaking contracts, migrations, or security-sensitive spots to confirm
-- **Where to focus:** High / Medium / Skim paths in this diff -->
+- **Where to focus:** High / Medium / Skim paths in this diff
+-->
