@@ -1,7 +1,7 @@
 ---
 name: error-tracking
 description: >-
-  (Experimental) Moves an app from Sentry to Grafana Error Tracking or adds a Sentry SDK, then fixes and triages its errors. Use for Sentry SDKs or DSNs, an Error Tracking error or its ID, or the Error Tracking errors a release added or reopened. For metrics, logs and traces use debug-with-grafana.
+  (Experimental) Moves an app from Sentry to Grafana Error Tracking or adds a Sentry SDK, then fixes and triages its errors. Use for Sentry SDKs or DSNs, an Error Tracking error or its ID, the Error Tracking errors a release added or reopened, or events per custom field value across projects. For metrics, logs and traces use debug-with-grafana.
 allowed-tools: Bash, Read, Write, Edit, Grep, Glob, WebFetch
 ---
 
@@ -133,7 +133,7 @@ gcx et heatmaps breakdown "Checkout by region" --value eu --from 2026-11-16T00:0
 
 `report` keeps the 50 values with the most events, and `--day` shows that day per hour, today included. `breakdown` splits one value's count across the projects.
 
-A heatmap is shared by the whole stack, so a change shows for everyone. Show the heatmap you will create and wait for a yes:
+A heatmap is shared by the whole stack, so a change shows for everyone. Pick `--field` from `gcx et fields list --project checkout-api`, show the heatmap you will create and wait for a yes:
 
 ```bash
 gcx et heatmaps create --name "Checkout by region" --field region --window-days 14 --projects checkout-api --projects web
