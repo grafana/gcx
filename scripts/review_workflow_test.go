@@ -90,10 +90,10 @@ func TestReviewWorkflowPreviousReview(t *testing.T) {
 		t.Skip("jq is required to execute the review workflow")
 	}
 	script := workflowScript(t, "Find previous review")
-	reviews := `[[{"id":1,"user":{"login":"github-actions[bot]"},"body":"<!-- gcx-claude-review:1:1 -->","commit_id":"` + reviewHead + `","submitted_at":"2026-09-01T00:00:00Z"}],
-		[{"id":2,"user":{"login":"github-actions[bot]"},"body":"<!-- gcx-claude-review:2:1 -->","commit_id":"` + movedHead + `","submitted_at":"2026-09-02T00:00:00Z"},
-		{"id":3,"user":{"login":"github-actions[bot]"},"body":"unmarked","commit_id":"ignored","submitted_at":"2026-09-03T00:00:00Z"},
-		{"id":4,"user":{"login":"human"},"body":"<!-- gcx-claude-review:4:1 -->","commit_id":"ignored","submitted_at":"2026-09-04T00:00:00Z"}]]`
+	reviews := `[[{"id":1,"node_id":"PRR_1","user":{"login":"github-actions[bot]"},"body":"<!-- gcx-claude-review:1:1 -->","commit_id":"` + reviewHead + `","submitted_at":"2026-09-01T00:00:00Z"}],
+		[{"id":2,"node_id":"PRR_2","user":{"login":"github-actions[bot]"},"body":"<!-- gcx-claude-review:2:1 -->","commit_id":"` + movedHead + `","submitted_at":"2026-09-02T00:00:00Z"},
+		{"id":3,"node_id":"PRR_3","user":{"login":"github-actions[bot]"},"body":"unmarked","commit_id":"ignored","submitted_at":"2026-09-03T00:00:00Z"},
+		{"id":4,"node_id":"PRR_4","user":{"login":"human"},"body":"<!-- gcx-claude-review:4:1 -->","commit_id":"ignored","submitted_at":"2026-09-04T00:00:00Z"}]]`
 	thread := func(id int, line, original, body string, resolved, outdated bool) string {
 		return fmt.Sprintf(`{"path":"a.go","line":%s,"originalLine":%s,"isResolved":%t,"isOutdated":%t,"comments":{"nodes":[{"body":%s,"pullRequestReview":{"databaseId":%d}}]}}`,
 			line, original, resolved, outdated, strconv.Quote(body), id)
@@ -105,13 +105,13 @@ func TestReviewWorkflowPreviousReview(t *testing.T) {
 		page(thread(4, "30", "30", "human", false, false), thread(2, "null", "22", "original", false, false), thread(2, "null", "null", "unknown", false, false)) + "]"
 	body := "\n<!-- $(touch expanded) `touch expanded-too` -->\nEOF\nsecond line"
 	for _, tt := range []struct {
-		name, reviews, threads, fail, sha, count, findings string
+		name, reviews, threads, fail, sha, count, nodeIDs, findings string
 	}{
 		{name: "no reviews", reviews: "[[]]", threads: "[]", count: "0"},
-		{name: "latest marked bot review across pages", reviews: reviews, threads: "[]", sha: movedHead, count: "2"},
-		{name: "unresolved marked threads across pages", reviews: reviews, threads: threads, sha: movedHead, count: "2",
+		{name: "latest marked bot review across pages", reviews: reviews, threads: "[]", sha: movedHead, count: "2", nodeIDs: "PRR_1 PRR_2"},
+		{name: "unresolved marked threads across pages", reviews: reviews, threads: threads, sha: movedHead, count: "2", nodeIDs: "PRR_1 PRR_2",
 			findings: "- a.go:12 (review of " + reviewHead[:12] + ") [outdated] older\n- a.go:22 (review of " + movedHead[:12] + ") original\n- a.go:? (review of " + movedHead[:12] + ") unknown\n"},
-		{name: "comment text stays literal", reviews: reviews, threads: "[" + page(thread(2, "1", "1", body, false, false)) + "]", sha: movedHead, count: "2",
+		{name: "comment text stays literal", reviews: reviews, threads: "[" + page(thread(2, "1", "1", body, false, false)) + "]", sha: movedHead, count: "2", nodeIDs: "PRR_1 PRR_2",
 			findings: "- a.go:1 (review of " + movedHead[:12] + ") $(touch expanded) `touch expanded-too`\n"},
 		{name: "reviews API failure", reviews: reviews, threads: threads, fail: "repos/grafana/gcx/pulls/1292/reviews", count: "0"},
 		{name: "GraphQL failure", reviews: reviews, threads: threads, fail: "graphql", count: "0"},
@@ -143,15 +143,16 @@ func TestReviewWorkflowPreviousReview(t *testing.T) {
 				t.Fatal(err)
 			}
 			sha, rest, ok := strings.Cut(string(output), "\n")
-			count, block, hasCount := strings.Cut(rest, "\n")
+			count, rest, hasCount := strings.Cut(rest, "\n")
+			nodeIDs, block, hasNodeIDs := strings.Cut(rest, "\n")
 			header, content, hasHeader := strings.Cut(block, "\n")
 			delim, hasDelim := strings.CutPrefix(header, "findings<<")
 			findings, closed := strings.CutSuffix(content, delim+"\n")
-			if !ok || !hasCount || !hasHeader || !hasDelim || delim == "" || delim == "EOF" || !closed {
+			if !ok || !hasCount || !hasNodeIDs || !hasHeader || !hasDelim || delim == "" || delim == "EOF" || !closed {
 				t.Fatalf("invalid output block: %q", output)
 			}
-			if sha != "sha="+tt.sha || count != "count="+tt.count || findings != tt.findings {
-				t.Errorf("outputs = (%q, %q, %q), want (%q, %q, %q)", sha, count, findings, "sha="+tt.sha, "count="+tt.count, tt.findings)
+			if sha != "sha="+tt.sha || count != "count="+tt.count || nodeIDs != "node_ids="+tt.nodeIDs || findings != tt.findings {
+				t.Errorf("outputs = (%q, %q, %q, %q), want (%q, %q, %q, %q)", sha, count, nodeIDs, findings, "sha="+tt.sha, "count="+tt.count, "node_ids="+tt.nodeIDs, tt.findings)
 			}
 		})
 	}
