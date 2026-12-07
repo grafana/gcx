@@ -168,22 +168,66 @@ func TestQualityListAllPagesThroughCap(t *testing.T) {
 	assert.InDelta(t, totalRules, doc["nonCompliant"], 0)
 }
 
-func TestQualityListAllOnExactMultipleStopsAtReportedCount(t *testing.T) {
+func TestQualityListAllOnExactMultipleEndsOnEmptyPage(t *testing.T) {
 	setAgentMode(t, true)
 
 	calls := 0
-	loader := newQualityFixture(t, func(w http.ResponseWriter, _ *http.Request) {
+	loader := newQualityFixture(t, func(w http.ResponseWriter, r *http.Request) {
 		calls++
 		page := alert.QualityList{NonCompliant: 500, Total: 500}
-		for i := range 500 {
-			page.Rules = append(page.Rules, alert.QualityRule{RuleUID: "rule-" + strconv.Itoa(i)})
+		if r.URL.Query().Get("offset") == "" {
+			for i := range 500 {
+				page.Rules = append(page.Rules, alert.QualityRule{RuleUID: "rule-" + strconv.Itoa(i)})
+			}
 		}
 		writeJSON(w, page)
 	})
 
 	_, _, err := runCmdSplit(t, alert.NewQualityListCommandForTest(loader), []string{"list", "--all"}, "")
 	require.NoError(t, err)
-	assert.Equal(t, 1, calls)
+	assert.Equal(t, 2, calls)
+}
+
+func TestQualityListAllIgnoresReportedCount(t *testing.T) {
+	setAgentMode(t, true)
+
+	loader := newQualityFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		// The reported count is wrong (0), the pages are not.
+		page := alert.QualityList{NonCompliant: 0, Total: 700}
+		offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
+		for i := offset; i < min(offset+500, 700); i++ {
+			page.Rules = append(page.Rules, alert.QualityRule{RuleUID: "rule-" + strconv.Itoa(i)})
+		}
+		writeJSON(w, page)
+	})
+
+	stdout, _, err := runCmdSplit(t, alert.NewQualityListCommandForTest(loader), []string{"list", "--all"}, "")
+	require.NoError(t, err)
+	doc, ok := decodeSingleJSONDocument(t, stdout).(map[string]any)
+	require.True(t, ok)
+	rules, ok := doc["rules"].([]any)
+	require.True(t, ok)
+	assert.Len(t, rules, 700)
+}
+
+func TestQualityListMissingResponseFieldFails(t *testing.T) {
+	setAgentMode(t, true)
+
+	for _, key := range []string{"rules", "nonCompliant", "total"} {
+		t.Run(key, func(t *testing.T) {
+			loader := newQualityFixture(t, func(w http.ResponseWriter, _ *http.Request) {
+				doc := map[string]any{"rules": []any{}, "nonCompliant": 0, "total": 0}
+				delete(doc, key)
+				writeJSON(w, doc)
+			})
+			for _, args := range [][]string{{"list"}, {"list", "--all"}} {
+				stdout, _, err := runCmdSplit(t, alert.NewQualityListCommandForTest(loader), args, "")
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), key)
+				assert.Empty(t, stdout)
+			}
+		})
+	}
 }
 
 func TestQualityListAllFailsWhenEndpointIgnoresOffset(t *testing.T) {
@@ -363,6 +407,15 @@ func TestQualityListFlagValidation(t *testing.T) {
 		"limit over cap":  {"list", "--limit", "501"},
 		"bad enforcement": {"list", "--enforcement", "nope"},
 		"negative limit":  {"list", "--limit", "-1"},
+		"limit zero":      {"list", "--limit", "0"},
+		"empty folder":    {"list", "--folder", ""},
+		"empty team":      {"list", "--team="},
+		"empty group":     {"list", "--group", ""},
+		"empty rule name": {"list", "--rule-name", ""},
+		"empty search":    {"list", "--search", ""},
+		"empty missing":   {"list", "--missing", ""},
+		"empty enforce":   {"list", "--enforcement", ""},
+		"empty label":     {"list", "--label", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, _, err := runCmdSplit(t, alert.NewQualityListCommandForTest(loader), args, "")
