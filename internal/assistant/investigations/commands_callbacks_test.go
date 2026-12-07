@@ -220,9 +220,24 @@ func TestCallbacksCreate_SecretFromStdin(t *testing.T) {
 	assert.NotContains(t, body, "authorization")
 }
 
+func TestCallbacksCreate_RefusesSecretFromTerminal(t *testing.T) {
+	setAgentMode(t, false)
+	t.Cleanup(investigations.SetStdinIsTerminal(func(io.Reader) bool { return true }))
+	fake := seededCallbacks()
+
+	_, _, err := runWithStdin(t, fake, testSecret+"\n",
+		"callbacks", "create", "--name", "CI", "--source", "api", "--url", "https://hooks.example.com/a",
+		"--signing-secret-file", "-")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "is a terminal")
+	assert.Contains(t, err.Error(), "--signing-secret-env")
+	assert.Empty(t, fake.recorded(http.MethodPost, ""), "nothing is sent")
+}
+
 func TestCallbacksCreate_RejectsBadInputBeforeSending(t *testing.T) {
 	setAgentMode(t, false)
 	empty := writeTempFile(t, "\n")
+	t.Setenv("GCX_TEST_OVERSIZED_SECRET", strings.Repeat("a", investigations.MaxSecretInputBytes+1))
 	tests := []struct {
 		name string
 		args []string
@@ -233,6 +248,7 @@ func TestCallbacksCreate_RejectsBadInputBeforeSending(t *testing.T) {
 		{"two sources for one value", []string{"--url", "https://a.example.com", "--bearer-token-file", "-", "--bearer-token-env", "X"}, "use only one of"},
 		{"two values from stdin", []string{"--url-file", "-", "--signing-secret-file", "-"}, "only one value can be read from standard input"},
 		{"empty secret", []string{"--url", "https://a.example.com", "--signing-secret-file", empty}, "signing secret is empty"},
+		{"oversized secret from env", []string{"--url", "https://a.example.com", "--signing-secret-env", "GCX_TEST_OVERSIZED_SECRET"}, "signing secret exceeds"},
 		{"unknown source", []string{"--url", "https://a.example.com", "--source", "user"}, "invalid --source"},
 		{"bad notify", []string{"--url", "https://a.example.com", "--notify", "always"}, "invalid --notify"},
 	}

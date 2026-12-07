@@ -9,10 +9,19 @@ import (
 	"strings"
 
 	"github.com/spf13/pflag"
+	"golang.org/x/term"
 )
 
 // maxSecretInputBytes bounds what a --*-file or --*-env value can supply.
 const maxSecretInputBytes = 64 * 1024
+
+// stdinIsTerminal reports whether r is an interactive terminal. Reading a
+// secret from one would echo it into the scrollback. It is a variable so
+// tests can stand in for a terminal.
+var stdinIsTerminal = func(r io.Reader) bool { //nolint:gochecknoglobals // test seam
+	f, ok := r.(*os.File)
+	return ok && term.IsTerminal(int(f.Fd()))
+}
 
 // secretInput binds the flags that supply one write-only value: NAME-file
 // (a path, or - for standard input) and NAME-env (an environment variable
@@ -118,6 +127,9 @@ func (s *secretInput) readEnv() (string, error) {
 	if !ok {
 		return "", fmt.Errorf("environment variable %q (from --%s-env) is not set", s.env, s.name)
 	}
+	if len(raw) > maxSecretInputBytes {
+		return "", fmt.Errorf("the %s exceeds %d bytes", s.label, maxSecretInputBytes)
+	}
 	return s.check(raw)
 }
 
@@ -126,6 +138,9 @@ func (s *secretInput) readFile(stdin io.Reader) (string, error) {
 		return "", fmt.Errorf("--%s-file must not be empty", s.name)
 	}
 	if s.file == "-" {
+		if stdinIsTerminal(stdin) {
+			return "", fmt.Errorf("--%s-file - reads standard input, which is a terminal here and would show the %s as you type; pipe it in instead (for example, op read ... | gcx ...), or use --%s-env", s.name, s.label, s.name)
+		}
 		value, err := s.read(stdin)
 		if err != nil {
 			return "", fmt.Errorf("reading the %s from standard input: %w", s.label, err)
