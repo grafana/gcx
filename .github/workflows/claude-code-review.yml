@@ -35,7 +35,7 @@ jobs:
       cancel-in-progress: false
     permissions:
       issues: write
-      pull-requests: read
+      pull-requests: write
     steps:
       - name: Reset review labels
         shell: bash
