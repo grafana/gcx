@@ -9,6 +9,8 @@ import (
 	"strconv"
 
 	"github.com/grafana/gcx/internal/assistant/assistanthttp"
+	"github.com/grafana/gcx/internal/gcxerrors"
+	"github.com/grafana/gcx/internal/retry"
 )
 
 // v2-standard endpoint paths. Introduced by grafana-assistant-app#6645 as the
@@ -26,8 +28,23 @@ const (
 )
 
 // CreateLodestone starts a new investigation against /api/v2/investigations.
+// A create that carries a callback is not retried: a retry after a lost
+// response could start a second investigation, and each one would deliver
+// its result to the callback.
 func (c *Client) CreateLodestone(ctx context.Context, req CreateLodestoneRequest) (*CreateLodestoneResponse, error) {
-	return assistanthttp.DoEnvelopeRequest[CreateLodestoneResponse](c.base, ctx, http.MethodPost, v2InvestigationsBase, req, "create investigation")
+	if req.Callback == nil {
+		return assistanthttp.DoEnvelopeRequest[CreateLodestoneResponse](c.base, ctx, http.MethodPost, v2InvestigationsBase, req, "create investigation")
+	}
+	resp, err := assistanthttp.DoEnvelopeRequest[CreateLodestoneResponse](c.base, retry.WithoutRetries(ctx), http.MethodPost, v2InvestigationsBase, req, "create investigation")
+	if err != nil && createOutcomeUnknown(err) {
+		return nil, gcxerrors.DetailedError{
+			Summary:     "Investigation may have been started",
+			Details:     "The request was sent but no usable answer came back, so the investigation may be running and will send its result to the callback.",
+			Suggestions: []string{"Check before trying again: gcx assistant investigations list"},
+			Parent:      err,
+		}
+	}
+	return resp, err
 }
 
 // ListLodestone returns the v2 investigation collection: rich summaries plus

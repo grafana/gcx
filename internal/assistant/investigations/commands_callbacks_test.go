@@ -249,7 +249,7 @@ func lostResponse(t *testing.T, path string, posts *atomic.Int32) http.Handler {
 	t.Helper()
 	fake := seededCallbacks()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || !strings.HasSuffix(r.URL.Path, "/settings/investigations/callbacks"+path) {
+		if r.Method != http.MethodPost || !strings.HasSuffix(r.URL.Path, path) {
 			fake.ServeHTTP(w, r)
 			return
 		}
@@ -274,20 +274,22 @@ func lostResponse(t *testing.T, path string, posts *atomic.Int32) http.Handler {
 
 func TestCallbacks_WritesNotRetriedAfterLostResponse(t *testing.T) {
 	setAgentMode(t, false)
+	t.Setenv("GCX_ASSISTANT_API_VERSION", "v2")
 	tests := []struct {
 		name, path string
 		args       []string
 		want       string
 	}{
-		{"create", "", []string{"callbacks", "create", "--name", "CI", "--source", "api", "--url", "https://hooks.example.com/a"}, "may have been created"},
-		{"test", "/test", []string{"callbacks", "test", "--url", "https://hooks.example.com/a"}, "test investigation callback"},
+		{"create", "/settings/investigations/callbacks", []string{"callbacks", "create", "--name", "CI", "--source", "api", "--url", "https://hooks.example.com/a"}, "may have been created"},
+		{"test", "/settings/investigations/callbacks/test", []string{"callbacks", "test", "--url", "https://hooks.example.com/a"}, "test investigation callback"},
+		{"investigation with a callback", "/api/v2/investigations", []string{"create", "--instruction", "x", "--callback-url", "https://hooks.example.com/a"}, "may have been started"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			var posts atomic.Int32
 			_, _, err := runWithStdin(t, lostResponse(t, tc.path, &posts), "", tc.args...)
 			require.Error(t, err)
-			assert.Equal(t, int32(1), posts.Load(), "a retry could save a second callback or send a second delivery")
+			assert.Equal(t, int32(1), posts.Load(), "a retry could save a second callback, send a second delivery or start a second investigation")
 			assert.Contains(t, err.Error(), tc.want)
 		})
 	}

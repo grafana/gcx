@@ -38,8 +38,8 @@ func newCallbacksCommand(loader *providers.ConfigLoader) *cobra.Command {
 		Use:   "callbacks",
 		Short: "Manage stack-wide investigation completion callbacks.",
 		Long: `Manage the stack-wide callbacks that receive an investigation's result when it
-finishes. Assistant POSTs a signed, versioned JSON body to each callback's HTTPS
-endpoint, choosing investigations by what started them: alerts, incidents,
+finishes. Assistant POSTs a versioned JSON body to each callback's HTTPS
+endpoint, signed when the callback has a signing secret, choosing investigations by what started them: alerts, incidents,
 watchers or the API. Investigations people start themselves are never sent.
 
 Callback URLs, signing secrets and bearer tokens are write-only: the server
@@ -733,7 +733,7 @@ func newCallbacksTestCommand(loader *providers.ConfigLoader) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "test [CALLBACK]",
 		Short: "Send a test delivery to an investigation callback endpoint.",
-		Long: `Send one signed test body to a saved callback, or to an endpoint that is not
+		Long: `Send one test body to a saved callback, or to an endpoint that is not
 saved yet, and report the endpoint's response. Endpoint flags override a saved
 callback's values for this test only; nothing is saved. Saved credentials
 are not sent to a different URL, so testing a saved callback against a new URL
