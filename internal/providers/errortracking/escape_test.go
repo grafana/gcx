@@ -27,7 +27,7 @@ func TestEscapeSequencesNeverReachTheTerminal(t *testing.T) {
 		"GET projects":                         `{"projects":[{"id":314,"name":"` + evil + `","stats":{"dailyEvents":[]}}]}`,
 		"GET projects/314":                     `{"id":314,"name":"` + evil + `","stats":{"dailyEvents":[]}}`,
 		"GET projects/314/errors/42":           errorJSON,
-		"GET projects/314/errors/43":           `{"id":43,"projectName":"x","status":"unresolved","exceptionType":"` + evil + `","message":"` + evil + `","history":[]}`,
+		"GET projects/314/errors/43":           `{"id":43,"projectName":"x","status":"open","exceptionType":"` + evil + `","message":"` + evil + `","history":[]}`,
 		"PATCH projects/314/errors/42":         `{"id":42,"status":"resolved","history":[]}`,
 		"PATCH projects/314/errors/43":         `{"error":{"code":"invalid_transition","message":"` + evil + `","currentStatus":"` + evil + `"}}`,
 		"GET projects/314/errors/42/activity":  `{"activity":[{"id":"x","type":"` + evil + `","createdAt":"` + evil + `","actor":"` + evil + `","actorName":"` + evil + `"}]}`,

@@ -49,7 +49,7 @@ type errorsUpdateOpts struct {
 
 func (o *errorsUpdateOpts) setup(flags *pflag.FlagSet) {
 	o.Project.setup(flags)
-	flags.StringVar(&o.Status, "status", "", "New status: resolved, unresolved or ignored")
+	flags.StringVar(&o.Status, "status", "", "New status: resolved, open (reopens a resolved or ignored error) or ignored")
 	flags.StringVar(&o.Until, "until", "", "With --status ignored: ignore until this time or for this long (7d, 2026-12-01T00:00:00Z, now+7d)")
 	flags.Int64Var(&o.MoreEvents, "more-events", 0, "With --status ignored: ignore until this many more events arrive")
 	flags.Int64Var(&o.RateEvents, "rate-events", 0, "With --status ignored and --rate-window: ignore until this many events arrive within the window")
@@ -97,11 +97,11 @@ func (o *errorsUpdateOpts) Validate(cmd *cobra.Command, args []string) error {
 func (o *errorsUpdateOpts) request(cmd *cobra.Command, now time.Time) (errorsUpdateRequest, error) {
 	req := errorsUpdateRequest{Status: strings.TrimSpace(o.Status)}
 	switch req.Status {
-	case "resolved", "unresolved", "ignored":
+	case "resolved", "open", "ignored":
 	case "":
-		return req, usage(cmd, "pass --status (resolved, unresolved or ignored) or --reviewed")
+		return req, usage(cmd, "pass --status (resolved, open or ignored) or --reviewed")
 	default:
-		return req, usage(cmd, fmt.Sprintf("--status %q: use resolved, unresolved or ignored", o.Status))
+		return req, usage(cmd, fmt.Sprintf("--status %q: use resolved, open or ignored", o.Status))
 	}
 	until := strings.TrimSpace(o.Until)
 	flags := cmd.Flags()
@@ -189,7 +189,7 @@ func batchTable() cmdio.Table[updateOutcome] {
 }
 
 func statusVerb(status string) string {
-	return map[string]string{"resolved": "Resolved", "unresolved": "Reopened", "ignored": "Ignored"}[status]
+	return map[string]string{"resolved": "Resolved", "open": "Reopened", "ignored": "Ignored"}[status]
 }
 
 func (o *errorsUpdateOpts) target() string {
@@ -319,9 +319,11 @@ func newErrorsUpdateCommand(loader *providers.ConfigLoader) *cobra.Command {
 		Use:   "update <error>...",
 		Short: "Resolve, reopen, ignore or review errors.",
 		Long: `Change the status of one or more errors of one project, or mark them
-reviewed. --status ignored hides them until a person or a regression reopens
-them or the first condition given is met (--until, --more-events,
---rate-events with --rate-window, --more-users). An error already in that
+reviewed. --status open reopens a resolved or ignored error; a regressed one
+can only be resolved or ignored. --status ignored hides them until a person
+reopens or resolves them or the first condition given is met (--until,
+--more-events, --rate-events with --rate-window, --more-users), which reopens
+them as open; an ignored error never regresses. An error already in that
 status is a success with changed: false, except with --status ignored, which
 replaces its conditions and so always changes it. The result counts the
 changes and lists only the errors that failed or were already in that status,
@@ -334,7 +336,7 @@ they differ). ` + noDryRun,
   # Ignore it for a week, or until 100 more events arrive.
   gcx et errors update 42 --project checkout-api --status ignored --until 7d --more-events 100
 
-  # Resolve every unresolved error last seen in a release.
+  # Resolve every open and regressed error last seen in a release.
   gcx et errors list --project 314 --release v1.2.3 --limit 0 --jq '.items[].id' | xargs -r gcx et errors update --project 314 --status resolved
 
   # Mark two errors reviewed.
