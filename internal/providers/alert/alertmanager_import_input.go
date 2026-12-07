@@ -8,6 +8,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 
 	yamlv3 "gopkg.in/yaml.v3"
 )
@@ -32,7 +34,8 @@ const alertmanagerImportFileLimit = 10 << 20
 //   - a plain Alertmanager configuration (route, receivers, ...). Its bytes
 //     are sent unchanged as alertmanager_config.
 //
-// A template file name that occurs two times is an error.
+// Duplicate template keys are an error. If an alias key repeats a template
+// name, the last value wins. The decoder skips null template keys.
 func readAlertmanagerUserConfig(file string, stdin io.Reader, templatePaths []string) (AlertmanagerUserConfig, error) {
 	data, err := readImportInput(file, stdin)
 	if err != nil {
@@ -92,33 +95,125 @@ func importInputName(file string) string {
 // parseAlertmanagerUserConfig detects the input format and returns the user
 // configuration to send.
 func parseAlertmanagerUserConfig(data []byte) (AlertmanagerUserConfig, error) {
-	var doc map[string]any
-	if err := yamlv3.Unmarshal(data, &doc); err != nil {
+	var root yamlv3.Node
+	if err := yamlv3.Unmarshal(data, &root); err != nil {
+		// Unlike scanner and parser diagnostics, the unknown-anchor error quotes input.
+		if strings.HasPrefix(err.Error(), "yaml: unknown anchor '") {
+			return AlertmanagerUserConfig{}, errors.New("failed to parse input: yaml: unknown anchor referenced")
+		}
 		return AlertmanagerUserConfig{}, fmt.Errorf("failed to parse input: %w", err)
 	}
-	if doc == nil {
+	if len(root.Content) != 1 || root.Content[0].Kind != yamlv3.MappingNode {
 		return AlertmanagerUserConfig{}, errors.New("input is not an object")
 	}
+	if err := checkAlertmanagerWrapperKeys(root.Content[0]); err != nil {
+		return AlertmanagerUserConfig{}, fmt.Errorf("failed to parse input: %w", err)
+	}
 
-	_, isUserConfig := doc[userConfigAlertmanagerKey]
+	var doc map[string]any
+	docErr := root.Decode(&doc)
+	_, hasConfig := doc[userConfigAlertmanagerKey]
 	_, hasTemplates := doc[userConfigTemplatesKey]
-	if !isUserConfig && !hasTemplates {
+	if docErr != nil {
+		if duplicateErr := yamlDuplicateKeyError(docErr); duplicateErr != nil {
+			return AlertmanagerUserConfig{}, fmt.Errorf("failed to parse input: %w", duplicateErr)
+		}
+		// A value error can stop the map decode before it reaches the wrapper keys.
+		// Decode only the keys to detect the format without decoding the values.
+		var fields map[string]yamlv3.Node
+		if root.Decode(&fields) != nil {
+			return AlertmanagerUserConfig{}, errors.New("failed to parse input")
+		}
+		_, hasConfig = fields[userConfigAlertmanagerKey]
+		_, hasTemplates = fields[userConfigTemplatesKey]
+	}
+	if !hasConfig && !hasTemplates {
+		if docErr != nil {
+			return AlertmanagerUserConfig{}, errors.New("failed to parse input")
+		}
 		// A plain Alertmanager configuration: keep the bytes the user wrote.
 		return AlertmanagerUserConfig{AlertmanagerConfig: string(data)}, nil
 	}
 
-	// Ignore extra wrapper keys to match Mimir's user-config decoder.
+	// Ignore extra wrapper keys in the struct decode, as Mimir does.
 	var cfg AlertmanagerUserConfig
-	err := yamlv3.Unmarshal(data, &cfg)
+	err := root.Decode(&cfg)
+	if duplicateErr := yamlDuplicateKeyError(err); duplicateErr != nil {
+		return AlertmanagerUserConfig{}, fmt.Errorf("failed to parse input: %w", duplicateErr)
+	}
+	if err != nil && cfg.AlertmanagerConfig == "" && hasConfig {
+		// A bad template can stop decoding before alertmanager_config is read.
+		var configOnly struct {
+			AlertmanagerConfig string `yaml:"alertmanager_config"`
+		}
+		if root.Decode(&configOnly) == nil {
+			cfg.AlertmanagerConfig = configOnly.AlertmanagerConfig
+		}
+	}
 	if cfg.AlertmanagerConfig == "" {
 		return AlertmanagerUserConfig{}, fmt.Errorf(
 			"%s must be a non-empty string that holds the Alertmanager configuration", userConfigAlertmanagerKey)
 	}
 	if err != nil {
-		// Preserve the cause without displaying YAML's excerpts of scalar values.
-		return AlertmanagerUserConfig{}, fmt.Errorf("%s must map template file names to their contents%.0w", userConfigTemplatesKey, err)
+		return AlertmanagerUserConfig{}, fmt.Errorf("%s must map template file names to their contents", userConfigTemplatesKey)
+	}
+	if docErr != nil {
+		return AlertmanagerUserConfig{}, errors.New("failed to parse input")
 	}
 	return cfg, nil
+}
+
+// checkAlertmanagerWrapperKeys checks root keys before a bad value can stop decoding.
+func checkAlertmanagerWrapperKeys(mapping *yamlv3.Node) error {
+	seen := make(map[string]*yamlv3.Node, 2)
+	for i := 0; i < len(mapping.Content); i += 2 {
+		key := mapping.Content[i]
+		scalar := key
+		if key.Kind == yamlv3.AliasNode {
+			scalar = key.Alias
+		}
+		if scalar == nil || scalar.Kind != yamlv3.ScalarNode {
+			continue
+		}
+		field := scalar.Value
+		if field != userConfigAlertmanagerKey && field != userConfigTemplatesKey {
+			continue
+		}
+		if first := seen[field]; first != nil {
+			var msg string
+			if first.Kind == yamlv3.ScalarNode && key.Kind == yamlv3.ScalarNode {
+				msg = fmt.Sprintf("line %d: mapping key %q already defined at line %d", key.Line, field, first.Line)
+			} else {
+				msg = fmt.Sprintf("line %d: field %s already set in type %T", key.Line, field, AlertmanagerUserConfig{})
+			}
+			return &yamlv3.TypeError{Errors: []string{msg}}
+		}
+		seen[field] = key
+	}
+	return nil
+}
+
+var yamlDuplicateKeyPattern = regexp.MustCompile(
+	`^line [0-9]+: (mapping key "(?:[^"\\]|\\.)*" already defined at line [0-9]+|field (alertmanager_config|template_files) already set in type alert\.AlertmanagerUserConfig)$`,
+)
+
+// yamlDuplicateKeyError retains key-only diagnostics without exposing scalar
+// excerpts from other type errors in the same decode.
+func yamlDuplicateKeyError(err error) error {
+	typeErr, ok := errors.AsType[*yamlv3.TypeError](err)
+	if !ok {
+		return nil
+	}
+	var duplicates []string
+	for _, msg := range typeErr.Errors {
+		if yamlDuplicateKeyPattern.MatchString(msg) {
+			duplicates = append(duplicates, msg)
+		}
+	}
+	if len(duplicates) == 0 {
+		return nil
+	}
+	return &yamlv3.TypeError{Errors: duplicates}
 }
 
 // addTemplateFiles adds the template files at paths to cfg. Each path must be

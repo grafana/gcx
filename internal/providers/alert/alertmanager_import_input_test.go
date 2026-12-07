@@ -175,8 +175,8 @@ func TestReadAlertmanagerUserConfig_InvalidInput(t *testing.T) {
 		wantErr string
 	}{
 		{name: "empty input", input: " \n\t\n", wantErr: "input is empty"},
-		{name: "list document", input: "- route: {}\n", wantErr: "failed to parse input"},
-		{name: "scalar document", input: "route\n", wantErr: "failed to parse input"},
+		{name: "list document", input: "- route: {}\n", wantErr: "input is not an object"},
+		{name: "scalar document", input: "route\n", wantErr: "input is not an object"},
 		{name: "null document", input: "null\n", wantErr: "input is not an object"},
 		{
 			name:    "alertmanager_config is an object",
@@ -206,7 +206,7 @@ func TestReadAlertmanagerUserConfig_InvalidInput(t *testing.T) {
 		{
 			name:    "invalid explicit tag on a template name",
 			input:   "alertmanager_config: 'route: {}'\ntemplate_files: {!!int x: first, yes: second}\n",
-			wantErr: "cannot decode !!str `x` as a !!int",
+			wantErr: "template_files must map template file names to their contents",
 		},
 		{
 			name:    "template contents are an object",

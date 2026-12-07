@@ -484,6 +484,7 @@ func TestAlertmanagerImportUpsert_FromDatasourceDryRun(t *testing.T) {
 }
 
 func TestAlertmanagerImportUpsert_RejectsInvalidInputBeforeAPICall(t *testing.T) {
+	const secret = "my-secret-token"
 	tests := []struct {
 		name     string
 		args     []string
@@ -501,6 +502,21 @@ func TestAlertmanagerImportUpsert_RejectsInvalidInputBeforeAPICall(t *testing.T)
 		{name: "identifier with trailing space", args: []string{"mimir-prod ", "-f", "-"}, stdin: "route: {}", wantErr: "IDENTIFIER must not have leading or trailing whitespace", wantExit: gcxerrors.ExitUsageError},
 		{name: "identifier with trailing tab", args: []string{"mimir-prod\t", "-f", "-"}, stdin: "route: {}", wantErr: "IDENTIFIER must not have leading or trailing whitespace", wantExit: gcxerrors.ExitUsageError},
 		{name: "two identifiers", args: []string{"a", "b", "-f", "-"}, stdin: "route: {}", wantErr: "accepts at most 1 arg(s)"},
+		{name: "scalar stdin", args: []string{"-f", "-"}, stdin: secret, wantErr: "input is not an object", wantExit: gcxerrors.ExitGeneralError},
+		{
+			name:     "unknown anchor in stdin",
+			args:     []string{"-f", "-"},
+			stdin:    "route: *" + secret,
+			wantErr:  "unknown anchor referenced",
+			wantExit: gcxerrors.ExitGeneralError,
+		},
+		{
+			name:     "template value has an invalid integer tag",
+			args:     []string{"-f", "-"},
+			stdin:    "template_files: {a.tmpl: !!int " + secret + "}\nalertmanager_config: 'route: {}'\n",
+			wantErr:  "template_files must map template file names to their contents",
+			wantExit: gcxerrors.ExitGeneralError,
+		},
 		{
 			name:     "duplicate template name",
 			args:     []string{"-f", "-"},
@@ -520,6 +536,34 @@ func TestAlertmanagerImportUpsert_RejectsInvalidInputBeforeAPICall(t *testing.T)
 			args:     []string{"-f", "-"},
 			stdin:    "alertmanager_config: 'route: {}'\nalertmanager_config: 'receivers: []'\n",
 			wantErr:  `mapping key "alertmanager_config" already defined at line 1`,
+			wantExit: gcxerrors.ExitGeneralError,
+		},
+		{
+			name:     "alias key repeats alertmanager_config",
+			args:     []string{"-f", "-"},
+			stdin:    "{&k alertmanager_config: first, *k : second}",
+			wantErr:  "line 1: field alertmanager_config already set",
+			wantExit: gcxerrors.ExitGeneralError,
+		},
+		{
+			name:     "alias key repeats alertmanager_config after an invalid template value",
+			args:     []string{"-f", "-"},
+			stdin:    "template_files: {a.tmpl: !!int " + secret + "}\n&k alertmanager_config: " + secret + "\n*k : second\n",
+			wantErr:  "line 3: field alertmanager_config already set",
+			wantExit: gcxerrors.ExitGeneralError,
+		},
+		{
+			name:     "alias key repeats alertmanager_config after a valid template value",
+			args:     []string{"-f", "-"},
+			stdin:    "template_files: {a.tmpl: " + secret + "}\n&k alertmanager_config: " + secret + "\n*k : second\n",
+			wantErr:  "line 3: field alertmanager_config already set",
+			wantExit: gcxerrors.ExitGeneralError,
+		},
+		{
+			name:     "alias key repeats template_files alongside a value error",
+			args:     []string{"-f", "-"},
+			stdin:    "alertmanager_config: 'route: {}'\n&k template_files: " + secret + "\n*k : {}\n",
+			wantErr:  "line 3: field template_files already set",
 			wantExit: gcxerrors.ExitGeneralError,
 		},
 		{
@@ -564,10 +608,11 @@ func TestAlertmanagerImportUpsert_RejectsInvalidInputBeforeAPICall(t *testing.T)
 			setAgentMode(t, false)
 
 			args := append([]string{"alertmanager-imports", "upsert"}, tt.args...)
-			stdout, _, err := runCmdSplit(t, alert.NewAlertmanagerImportsCommandsForTest(rejectAPICalls(t)), args, tt.stdin)
+			stdout, stderr, err := runCmdSplit(t, alert.NewAlertmanagerImportsCommandsForTest(rejectAPICalls(t)), args, tt.stdin)
 
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), tt.wantErr)
+			require.ErrorContains(t, err, tt.wantErr)
+			assert.NotContains(t, err.Error(), secret)
+			assert.NotContains(t, stderr, secret)
 			if tt.wantExit != 0 {
 				// Cobra argument-count errors get exit code 2 at the root, not here.
 				assert.Equal(t, tt.wantExit, exitCodeOf(err))
