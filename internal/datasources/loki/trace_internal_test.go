@@ -1,10 +1,15 @@
 package loki
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"io"
+	"strings"
 	"testing"
+	"time"
 
+	"github.com/grafana/gcx/internal/gcxerrors"
 	"github.com/grafana/gcx/internal/query/loki"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -247,5 +252,47 @@ func TestGuardPerSelector(t *testing.T) {
 		for _, q := range queried {
 			assert.Contains(t, q, `{b="2"}`)
 		}
+	})
+}
+
+func TestRunTraceQuery_GuardRefusal(t *testing.T) {
+	blocked := gcxerrors.DetailedError{Summary: gcxerrors.SummaryQueryBlocked, Details: "too broad"}
+	hit := func(_ context.Context, e string) (*loki.QueryResponse, error) {
+		if strings.Contains(e, `traceID=`) && strings.HasPrefix(e, `{job=`) {
+			return &loki.QueryResponse{Data: loki.QueryResultData{Result: []loki.StreamEntry{{Values: []loki.LogEntry{{Timestamp: "1", Line: "line"}}}}}}, nil
+		}
+		return &loki.QueryResponse{}, nil
+	}
+	refuseServiceName := func(_ context.Context, sel string) error {
+		if strings.HasPrefix(sel, "{service_name=") {
+			return blocked
+		}
+		return nil
+	}
+
+	t.Run("refused selector is reported and others still match", func(t *testing.T) {
+		var stderr bytes.Buffer
+		m, err := runTraceQuery(context.Background(), &stderr, nil, "uid", traceOpts{TraceID: "abc", Service: "app"}, "", time.Time{}, time.Time{}, refuseServiceName, hit)
+		require.NoError(t, err)
+		assert.True(t, m.Found)
+		assert.Contains(t, stderr.String(), "skipping selector {service_name=")
+		assert.Contains(t, stderr.String(), "too broad")
+	})
+
+	t.Run("all selectors refused returns the guardrail error with trace advice", func(t *testing.T) {
+		_, err := runTraceQuery(context.Background(), io.Discard, nil, "uid", traceOpts{TraceID: "abc"}, `{a="b"}`, time.Time{}, time.Time{},
+			func(context.Context, string) error { return blocked }, hit)
+		de, ok := guardRefusal(err)
+		require.True(t, ok)
+		assert.Contains(t, de.Suggestions[0], "--trace-service")
+	})
+
+	t.Run("other detailed errors are not treated as guardrail refusals", func(t *testing.T) {
+		other := gcxerrors.DetailedError{Summary: "Something else"}
+		_, err := runTraceQuery(context.Background(), io.Discard, nil, "uid", traceOpts{TraceID: "abc"}, `{a="b"}`, time.Time{}, time.Time{}, nil,
+			func(context.Context, string) (*loki.QueryResponse, error) { return nil, other })
+		require.ErrorContains(t, err, "query failed")
+		_, ok := guardRefusal(err)
+		assert.False(t, ok)
 	})
 }

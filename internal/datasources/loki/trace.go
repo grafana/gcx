@@ -276,14 +276,16 @@ func guardPerSelector(candidates []traceCandidate, guard guardFunc, run queryFun
 	}
 }
 
+// guardRefusal returns the cost guardrail's refusal inside err, if any.
+func guardRefusal(err error) (gcxerrors.DetailedError, bool) {
+	de, ok := errors.AsType[gcxerrors.DetailedError](err)
+	return de, ok && de.Summary == gcxerrors.SummaryQueryBlocked
+}
+
 // withGuardSuggestion adds a trace-specific way out to a cost guardrail refusal:
 // the catch-all selectors discovered from labels are the broadest a caller can
 // trigger, and a scoped selector or service avoids them.
-func withGuardSuggestion(err error) error {
-	de, ok := errors.AsType[gcxerrors.DetailedError](err)
-	if !ok {
-		return err
-	}
+func withGuardSuggestion(de gcxerrors.DetailedError) error {
 	de.Suggestions = append([]string{"Scope the trace search: pass --trace-service or a narrower stream selector together with --trace-id"}, de.Suggestions...)
 	return de
 }
@@ -316,10 +318,23 @@ func runTraceQuery(ctx context.Context, stderr io.Writer, client *loki.Client, d
 	// may follow rather than staying silent until the first match.
 	cmdio.EmitHint(stderr, fmt.Sprintf("trying up to %d candidate queries for trace %s (stops at the first that returns logs)", len(candidates), opts.TraceID), "")
 
-	match, err := probeTraceCandidates(ctx, candidates, guardPerSelector(candidates, guard, run))
+	// A refused selector only fails its own candidates, so tell the user which
+	// one was skipped and why; otherwise it shows up as a bare failure count.
+	var warnGuard guardFunc
+	if guard != nil {
+		warnGuard = func(ctx context.Context, sel string) error {
+			err := guard(ctx, sel)
+			if de, ok := guardRefusal(err); ok {
+				cmdio.Warning(stderr, "skipping selector %s: %s", sel, de.Details)
+			}
+			return err
+		}
+	}
+
+	match, err := probeTraceCandidates(ctx, candidates, guardPerSelector(candidates, warnGuard, run))
 	if err != nil {
-		if _, ok := errors.AsType[gcxerrors.DetailedError](err); ok {
-			return nil, withGuardSuggestion(err)
+		if de, ok := guardRefusal(err); ok {
+			return nil, withGuardSuggestion(de)
 		}
 		return nil, fmt.Errorf("query failed: %w", err)
 	}
