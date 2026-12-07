@@ -146,15 +146,16 @@ func TestReviewWorkflowPreviousReview(t *testing.T) {
 			}
 			sha, rest, ok := strings.Cut(string(output), "\n")
 			count, rest, hasCount := strings.Cut(rest, "\n")
-			nodeIDs, block, hasNodeIDs := strings.Cut(rest, "\n")
+			nodeIDs, rest, hasNodeIDs := strings.Cut(rest, "\n")
+			shouldReview, block, hasShouldReview := strings.Cut(rest, "\n")
 			header, content, hasHeader := strings.Cut(block, "\n")
 			delim, hasDelim := strings.CutPrefix(header, "findings<<")
 			findings, closed := strings.CutSuffix(content, delim+"\n")
-			if !ok || !hasCount || !hasNodeIDs || !hasHeader || !hasDelim || delim == "" || delim == "EOF" || !closed {
+			if !ok || !hasCount || !hasNodeIDs || !hasShouldReview || !hasHeader || !hasDelim || delim == "" || delim == "EOF" || !closed {
 				t.Fatalf("invalid output block: %q", output)
 			}
-			if sha != "sha="+tt.sha || count != "count="+tt.count || nodeIDs != "node_ids="+tt.nodeIDs || findings != tt.findings {
-				t.Errorf("outputs = (%q, %q, %q, %q), want (%q, %q, %q, %q)", sha, count, nodeIDs, findings, "sha="+tt.sha, "count="+tt.count, "node_ids="+tt.nodeIDs, tt.findings)
+			if sha != "sha="+tt.sha || count != "count="+tt.count || nodeIDs != "node_ids="+tt.nodeIDs || shouldReview != "should_review=true" || findings != tt.findings {
+				t.Errorf("outputs = (%q, %q, %q, %q, %q), want (%q, %q, %q, %q, %q)", sha, count, nodeIDs, shouldReview, findings, "sha="+tt.sha, "count="+tt.count, "node_ids="+tt.nodeIDs, "should_review=true", tt.findings)
 			}
 		})
 	}
@@ -234,6 +235,13 @@ case "$*" in
     encoded="${encoded% -X DELETE}"
     printf '%s\n' "$encoded" >> "$TEST_DIR/labels_deleted"
     ;;
+  "api repos/grafana/gcx/commits/"*"/check-runs --paginate --slurp")
+    if [ -f "$TEST_DIR/check_runs.json" ]; then
+      cat "$TEST_DIR/check_runs.json"
+    else
+      printf '[{"check_runs":[]}]'
+    fi
+    ;;
   *) echo "unexpected gh invocation: $*" >&2; exit 2 ;;
 esac
 `
@@ -274,6 +282,8 @@ type publishCase struct {
 	wantRange     [2]int   // start and end lines of the first inline comment
 	wantSummary   string   // substring of $GITHUB_STEP_SUMMARY
 	wantNoSummary bool     // the step summary must claim nothing
+	eventName     string   // EVENT_NAME env var for Publish review
+	checkRuns     string   // JSON pages returned by GET /commits/<sha>/check-runs
 	currentLabels string   // JSON pages returned by GET /issues/1292/labels
 	wantAdded     []string // expected labels added via POST
 	wantDeleted   []string // expected URL-encoded labels deleted via DELETE
@@ -288,6 +298,15 @@ func publicationCases() []publishCase {
 		wantInBody:  []string{"No findings. The change is clean.", "<!-- gcx-claude-review:123:1 -->"},
 		wantAdded:   []string{"status/needs-reviewer", "rating/ready-to-merge"},
 		wantDeleted: []string{"status%2Fneeds-agent", "rating%2Fneeds-tweaks"},
+	}, {
+		name:   "manual review on red CI keeps rating/ready-to-merge but routes to status/needs-author",
+		output: cleanOutput, post1: submitted(reviewHead),
+		eventName:     "issue_comment",
+		checkRuns:     `[{"check_runs":[{"name":"Tests","conclusion":"failure"},{"name":"claude-review","conclusion":"success"}]}]`,
+		currentLabels: `[[{"name":"status/needs-agent"}]]`,
+		wantPublished: true, wantPosts: 1, wantComments: 0,
+		wantAdded:   []string{"status/needs-author", "rating/ready-to-merge"},
+		wantDeleted: []string{"status%2Fneeds-agent"},
 	}, {
 		name:   "findings publish as inline comments",
 		output: findings, post1: submitted(reviewHead),
@@ -486,6 +505,7 @@ func TestReviewWorkflowPublication(t *testing.T) {
 			write("post_1_exit", tt.post1Exit)
 			write("post_2_exit", tt.post2Exit)
 			write("labels_current.json", tt.currentLabels)
+			write("check_runs.json", tt.checkRuns)
 
 			cmd := exec.CommandContext(t.Context(), "bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script)
 			cmd.Env = append(os.Environ(),
@@ -496,6 +516,7 @@ func TestReviewWorkflowPublication(t *testing.T) {
 				"REVIEW_HEAD="+reviewHead,
 				"REVIEW_MARKER=<!-- gcx-claude-review:123:1 -->",
 				"REVIEW_OUTPUT="+tt.output,
+				"EVENT_NAME="+tt.eventName,
 				"GITHUB_OUTPUT="+filepath.Join(dir, "step_output"),
 				"GITHUB_STEP_SUMMARY="+filepath.Join(dir, "step_summary"),
 			)
@@ -610,16 +631,27 @@ func TestReviewWorkflowLabelReset(t *testing.T) {
 	}
 
 	for _, tt := range []struct {
-		name, action, current string
-		wantAdded             []string
-		wantDeleted           []string
+		name, action, eventSHA, currentHead, current string
+		wantAdded                                    []string
+		wantDeleted                                  []string
 	}{
 		{
 			name:        "synchronize clears stale rating and resets status to needs-agent",
 			action:      "synchronize",
+			eventSHA:    reviewHead,
+			currentHead: reviewHead,
 			current:     `[[{"name":"status/needs-reviewer"},{"name":"rating/ready-to-merge"},{"name":"type/docs"}]]`,
 			wantAdded:   []string{"status/needs-agent"},
 			wantDeleted: []string{"status%2Fneeds-reviewer", "rating%2Fready-to-merge"},
+		},
+		{
+			name:        "stale synchronize event is a no-op",
+			action:      "synchronize",
+			eventSHA:    reviewHead,
+			currentHead: movedHead,
+			current:     `[[{"name":"status/needs-reviewer"},{"name":"rating/ready-to-merge"}]]`,
+			wantAdded:   nil,
+			wantDeleted: nil,
 		},
 		{
 			name:        "converted_to_draft clears all status and rating labels",
@@ -627,13 +659,6 @@ func TestReviewWorkflowLabelReset(t *testing.T) {
 			current:     `[[{"name":"status/needs-author"},{"name":"rating/needs-tweaks"},{"name":"type/feature"}]]`,
 			wantAdded:   nil,
 			wantDeleted: []string{"status%2Fneeds-author", "rating%2Fneeds-tweaks"},
-		},
-		{
-			name:        "opened sets status/needs-agent when none present",
-			action:      "opened",
-			current:     `[[{"name":"type/docs"}]]`,
-			wantAdded:   []string{"status/needs-agent"},
-			wantDeleted: nil,
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -648,6 +673,12 @@ func TestReviewWorkflowLabelReset(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(dir, "labels_current.json"), []byte(tt.current), 0o600); err != nil {
 				t.Fatal(err)
 			}
+			if tt.currentHead != "" {
+				prJSON := `{"head":{"sha":"` + tt.currentHead + `"}}`
+				if err := os.WriteFile(filepath.Join(dir, "pr_default.json"), []byte(prJSON), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
 
 			cmd := exec.CommandContext(t.Context(), "bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script)
 			cmd.Env = append(os.Environ(),
@@ -656,6 +687,7 @@ func TestReviewWorkflowLabelReset(t *testing.T) {
 				"GITHUB_REPOSITORY=grafana/gcx",
 				"PR_NUMBER=1292",
 				"EVENT_ACTION="+tt.action,
+				"EVENT_HEAD_SHA="+tt.eventSHA,
 			)
 			if out, err := cmd.CombinedOutput(); err != nil {
 				t.Fatalf("Reset review labels failed: %v\n%s", err, out)
@@ -801,17 +833,17 @@ func TestReviewWorkflowShape(t *testing.T) {
 		}
 	}
 
-	// '@claude review' is the only retry path: never trigger on unlabeled,
-	// never read a label in the job condition, never bring back the legacy
-	// claude-reviewed label, and never run Claude on synchronize/draft events.
+	// '@claude review' is the only manual retry path; automatic reviews gate on
+	// workflow_run ("CI") rather than pull_request, never read a label in the
+	// job condition, and never bring back the legacy claude-reviewed label.
 	if slices.Contains(workflow.On["pull_request"].Types, "unlabeled") {
 		t.Error("the unlabeled trigger is back; '@claude review' is the retry path")
 	}
 	if strings.Contains(job.If, "label") {
 		t.Error("the job condition reads a label again")
 	}
-	if !strings.Contains(job.If, `["opened","ready_for_review"]`) {
-		t.Error("claude-review must restrict pull_request runs to opened/ready_for_review so synchronize/converted_to_draft never trigger Claude")
+	if !strings.Contains(job.If, "github.event_name == 'workflow_run'") {
+		t.Error("claude-review must gate automatic reviews on workflow_run (CI) rather than pull_request")
 	}
 	for _, step := range job.Steps {
 		if strings.Contains(step.Run, "claude-reviewed") {
