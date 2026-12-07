@@ -71,7 +71,8 @@ Use JSON/YAML for programmatic work and table/wide output for human summaries.
 | Pyroscope label values | `gcx datasources pyroscope labels -d <uid> --label service_name` |
 | Other datasource types | Check `gcx datasources <type> --help` for dedicated subcommands before using `gcx api` |
 | List dashboards | `gcx dashboards list -o wide` |
-| Search by text/tag/folder | `gcx dashboards search "<query>" --tag <tag> --folder <folder-name> -o json` |
+| Find dashboards by topic | `gcx resources search "<topic>" --resource dashboards.dashboard.grafana.app --limit 10 -o json` |
+| Filter dashboards by tag or folder | `gcx dashboards search --tag <tag> --folder <folder-name> -o json` |
 | Get one dashboard | `gcx dashboards get <dashboard-name> -o json` |
 | Create from finished file | `gcx dashboards create -f <dashboard.yaml>` |
 | Update from finished file | `gcx dashboards update <dashboard-name> -f <dashboard.yaml>` |
@@ -134,7 +135,8 @@ review the newest version, and retry only if the restore is still correct.
 |---------|--------|
 | `gcx config check` fails | Use `setup-gcx` before dashboard operations |
 | `gcx resources get datasources` selector error | Use `gcx datasources list` instead — `datasource.grafana.app` is not registered on all instances |
-| Dashboard not found | Search first; confirm `metadata.name`, not just title |
+| Dashboard not found | Search by topic and pass the hit’s `resource.name` to `gcx dashboards get` |
+| Global search endpoint unavailable | Use `gcx dashboards search "<keywords>" --limit 10 -o json` for text search |
 | Folder filter does not work with list | Use `gcx dashboards search --folder <folder-name>` |
 | Push blocked by manager metadata | Ask before `--include-managed` |
 | Validation fails | Fix local file; do not push invalid resources |

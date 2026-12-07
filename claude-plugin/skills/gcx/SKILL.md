@@ -47,7 +47,8 @@ right group:
 
 | Intent | Group | Example |
 |--------|-------|---------|
-| Dashboards, folders, K8s resources | `resources` | `gcx resources get dashboards` |
+| Find dashboards or folders by topic | `resources` | `gcx resources search "indexing delays" --limit 10` |
+| List or get dashboards, folders, or other resources | `resources` | `gcx resources get dashboards` |
 | SLO definitions and reports | `slo` | `gcx slo definitions list` |
 | Alert rule status, notification settings | `alert` | `gcx alert rules list` |
 | Create/modify/delete alert rules | `resources` | `gcx resources pull alertrules -p ./rules`, edit, `gcx resources push -p ./rules` |
@@ -138,7 +139,9 @@ asks for speed.
 
 ## Resource Operations
 
-The `gcx resources` group handles CRUD for Grafana's K8s-tier resources:
+Use `gcx resources` to discover and manage Grafana’s K8s-tier resources.
+
+- `search` — find resources related to a phrase
 - `get` — list or fetch resources
 - `push` — create or update from local files
 - `pull` — export resources to local files
@@ -148,8 +151,8 @@ The `gcx resources` group handles CRUD for Grafana's K8s-tier resources:
 - `list-types` — discover available resource types and their schemas
 - `list-examples` — list example manifests for resource types
 
-All resource commands accept selectors: `gcx resources get dashboards`,
-`gcx resources get dashboards/my-dash`, `gcx resources get dashboards folders`.
+To list or fetch resources by selector, use `gcx resources get dashboards`,
+`gcx resources get dashboards/my-dash`, or `gcx resources get dashboards folders`.
 
 Capture the returned IDs when a later step must reuse or remove resources:
 

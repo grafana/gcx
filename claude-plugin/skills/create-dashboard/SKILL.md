@@ -89,8 +89,9 @@ gcx resources get folders -o json
 
 # Similar live dashboards are better than generic examples for variables,
 # datasource UIDs, tags, units, and team conventions.
-gcx dashboards search "<service-or-team-keyword>" -o json
+gcx resources search "<service-or-team>" --resource dashboards.dashboard.grafana.app --limit 5 -o json
 
+# Use the search hit's resource.name as the dashboard UID.
 # Pin the API version. Without --api-version the server returns its preferred
 # version, which may use a different spec shape (elements/layout/variables
 # instead of panels/templating) — the jq recipes below would then silently
