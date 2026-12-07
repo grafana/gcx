@@ -242,13 +242,23 @@ If you use macOS, a manually downloaded binary might be blocked by Gatekeeper. F
 To install `gcx` with Go, you need:
 
 - [`git`](https://git-scm.com/).
-- [`go`](https://go.dev/) 1.24 or later.
+- A [Go toolchain](https://go.dev/doc/install) that meets the minimum version in the `go.mod` file for the version you're installing.
 
 To install, run:
 
 ```shell
 go install github.com/grafana/gcx/cmd/gcx@latest
 ```
+
+### Build from `main`
+
+To try changes before the next release, build and install from the [`main` branch](https://github.com/grafana/gcx/blob/main/go.mod):
+
+```shell
+go install github.com/grafana/gcx/cmd/gcx@main
+```
+
+Builds from `main` are unreleased. Use them at your own risk: commands and flags can change, and the build can break. For regular use, install a [stable release](https://github.com/grafana/gcx/releases/latest).
 
 ## Shell completion
 
