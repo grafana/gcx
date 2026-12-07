@@ -30,6 +30,7 @@ Grafana Error Tracking speaks Sentry's protocol: any Sentry SDK sends to it, and
 | Fix the new errors: find them, fix one, open a PR, resolve when it ships | [New errors to fix](#new-errors-to-fix) |
 | A fix for an error | [Fix](#fix) |
 | What broke after a deploy or release, or a CI check for it | [Check a release](#check-a-release) |
+| Events per customer, region or other field value across projects, by day | [Heatmaps](#heatmaps) |
 | Resolve, ignore, snooze, reopen, review or assign errors | [Triage](#triage) |
 | The trace or logs behind an error | [Trace](#trace) |
 
@@ -46,7 +47,7 @@ gcx et releases list --project checkout-api --since 7d
 gcx et environments list --project checkout-api
 ```
 
-`errors list` shows open and regressed errors, newest last seen first. "The worst" means regressed first, then the most events in the last day.
+`errors list` shows open and regressed errors, newest last seen first. "The worst" means regressed first, then the most events in the last day. The MCP errors list without a project covers all projects, with each project's events over time.
 
 For one customer, tenant or team:
 
@@ -118,6 +119,20 @@ echo "new: $n, regressed: $r"
 ```
 
 Wait a few minutes after the deploy so traffic reaches the new code. This uses the deploy time, not the release name, so a release with no events yet passes instead of failing.
+
+## Heatmaps
+
+A heatmap sums the events of a set of projects for each value of one custom field, per UTC day, over a window that ends yesterday.
+
+```bash
+gcx et heatmaps list
+gcx et heatmaps report "Checkout by region"
+gcx et heatmaps report "Checkout by region" --day 2026-11-16
+gcx et heatmaps breakdown "Checkout by region" --value eu --from 2026-11-16T00:00:00Z --to 2026-11-17T00:00:00Z
+gcx et heatmaps create --name "Checkout by region" --field region --window-days 14 --projects checkout-api --projects web
+```
+
+`report` keeps the 50 values with the most events, and `--day` shows that day per hour. `breakdown` splits one value's count across the projects. A heatmap is shared by the whole stack, so a change shows for everyone.
 
 ## Triage
 
