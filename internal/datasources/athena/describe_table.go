@@ -3,6 +3,7 @@ package athena
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 
 	"github.com/grafana/gcx/internal/agent"
 	dsquery "github.com/grafana/gcx/internal/datasources/query"
@@ -52,7 +53,7 @@ func DescribeTableCmd(loader *providers.ConfigLoader) *cobra.Command {
 literally and case-insensitively. The Athena resource API has no name filter,
 so the filter and --limit are applied by gcx after the full list is fetched.
 By default every match is returned; with --limit N at most N are, and a
-warning on stderr says when more matched.`,
+list_meta field (and a stderr hint) says when more matched.`,
 		Example: `
   # List columns for a table
   gcx datasources athena describe-table my_table -d UID --database mydb
@@ -113,9 +114,9 @@ warning on stderr says when more matched.`,
 				return fmt.Errorf("failed to parse response: %w", err)
 			}
 
-			columns = filterAndLimit(cmd.ErrOrStderr(), columns, opts.Filter, opts.Limit, "columns")
+			columns, meta := filterAndLimit(columns, opts.Filter, opts.Limit, os.Args)
 
-			return opts.IO.Encode(cmd.OutOrStdout(), athena.StringList{Items: columns, Header: "COLUMN"})
+			return encodeStringList(cmd.OutOrStdout(), cmd.ErrOrStderr(), opts.IO.Encode, columns, "COLUMN", meta)
 		},
 	}
 

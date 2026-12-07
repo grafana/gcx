@@ -3,6 +3,7 @@ package athena
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 
 	"github.com/grafana/gcx/internal/agent"
 	dsquery "github.com/grafana/gcx/internal/datasources/query"
@@ -49,8 +50,8 @@ func ListDatabasesCmd(loader *providers.ConfigLoader) *cobra.Command {
 --filter keeps only databases whose name contains the given text, matched literally
 and case-insensitively. The Athena resource API has no name filter, so the
 filter and --limit are applied by gcx after the full list is fetched. By
-default every match is returned; with --limit N at most N are, and a warning
-on stderr says when more matched.`,
+default every match is returned; with --limit N at most N are, and a list_meta
+field (and a stderr hint) says when more matched.`,
 		Example: `
   # List databases in the default catalog
   gcx datasources athena list-databases -d UID --catalog AwsDataCatalog
@@ -101,9 +102,9 @@ on stderr says when more matched.`,
 				return fmt.Errorf("failed to parse response: %w", err)
 			}
 
-			databases = filterAndLimit(cmd.ErrOrStderr(), databases, opts.Filter, opts.Limit, "databases")
+			databases, meta := filterAndLimit(databases, opts.Filter, opts.Limit, os.Args)
 
-			return opts.IO.Encode(cmd.OutOrStdout(), athena.StringList{Items: databases, Header: "DATABASE"})
+			return encodeStringList(cmd.OutOrStdout(), cmd.ErrOrStderr(), opts.IO.Encode, databases, "DATABASE", meta)
 		},
 	}
 

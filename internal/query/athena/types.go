@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	cmdio "github.com/grafana/gcx/internal/output"
 	querysql "github.com/grafana/gcx/internal/query/sql"
 )
 
@@ -33,6 +34,8 @@ type QueryRequest struct {
 type StringList struct {
 	Items  []string `json:"items"`
 	Header string   `json:"-"`
+	// ListMeta is set only when --limit truncated the listing.
+	ListMeta *cmdio.ListMeta `json:"list_meta,omitempty" yaml:"list_meta,omitempty"`
 }
 
 // FilterNames returns the names that contain filter as a literal,

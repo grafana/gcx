@@ -3,6 +3,7 @@ package athena
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 
 	"github.com/grafana/gcx/internal/agent"
 	dsquery "github.com/grafana/gcx/internal/datasources/query"
@@ -51,8 +52,8 @@ func ListTablesCmd(loader *providers.ConfigLoader) *cobra.Command {
 --filter keeps only tables whose name contains the given text, matched literally
 and case-insensitively. The Athena resource API has no name filter, so the
 filter and --limit are applied by gcx after the full list is fetched. By
-default every match is returned; with --limit N at most N are, and a warning
-on stderr says when more matched.`,
+default every match is returned; with --limit N at most N are, and a list_meta
+field (and a stderr hint) says when more matched.`,
 		Example: `
   # List tables in a database
   gcx datasources athena list-tables -d UID --database mydb
@@ -61,7 +62,7 @@ on stderr says when more matched.`,
   gcx datasources athena list-tables -d UID --database mydb --filter events
 
   # With catalog and region
-  gcx datasources athena list-tables --filter SUBSTRING -d UID --catalog AwsDataCatalog --database mydb --region us-east-1
+  gcx datasources athena list-tables -d UID --catalog AwsDataCatalog --database mydb --region us-east-1
 
   # Output as JSON
   gcx datasources athena list-tables -d UID --database mydb -o json`,
@@ -109,9 +110,9 @@ on stderr says when more matched.`,
 				return fmt.Errorf("failed to parse response: %w", err)
 			}
 
-			tables = filterAndLimit(cmd.ErrOrStderr(), tables, opts.Filter, opts.Limit, "tables")
+			tables, meta := filterAndLimit(tables, opts.Filter, opts.Limit, os.Args)
 
-			return opts.IO.Encode(cmd.OutOrStdout(), athena.StringList{Items: tables, Header: "TABLE"})
+			return encodeStringList(cmd.OutOrStdout(), cmd.ErrOrStderr(), opts.IO.Encode, tables, "TABLE", meta)
 		},
 	}
 
