@@ -56,6 +56,13 @@ func stripBoolFlag(argv []string, flag string) []string {
 	return out
 }
 
+// BuildListContinueCommand returns the original argv with any --limit flag
+// stripped and extraFlag appended, for commands whose continuation is a flag
+// such as --all rather than a larger --limit.
+func BuildListContinueCommand(argv []string, extraFlag string) string {
+	return shellJoin(append(stripFlag(argv, "--limit"), extraFlag))
+}
+
 func stripFlag(argv []string, flag string) []string {
 	out := make([]string, 0, len(argv))
 	for i := 0; i < len(argv); i++ {

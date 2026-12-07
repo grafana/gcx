@@ -109,3 +109,10 @@ func TestShellCommandQuotesWindowsNativeArguments(t *testing.T) {
 		})
 	}
 }
+
+func TestBuildListContinueCommand(t *testing.T) {
+	argv := []string{"gcx", "x", "list", "--team", "t1", "--limit=3", "--limit", "5"}
+	if got, want := output.BuildListContinueCommand(argv, "--all"), "gcx x list --team t1 --all"; got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}

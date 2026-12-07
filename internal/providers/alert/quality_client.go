@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -88,7 +89,7 @@ func (q QualityQuery) values() url.Values {
 	return v
 }
 
-// ListNonCompliantRules returns one page of Non-compliant rules.
+// ListNonCompliantRules returns one page of non-compliant rules.
 func (c *Client) ListNonCompliantRules(ctx context.Context, q QualityQuery) (*QualityList, error) {
 	path := fmt.Sprintf("%s/namespaces/%s/%s", qualityAPIPrefix, url.PathEscape(c.namespace), qualityRoutePath)
 	if params := q.values(); len(params) > 0 {
@@ -111,8 +112,22 @@ func (c *Client) ListNonCompliantRules(ctx context.Context, q QualityQuery) (*Qu
 		return nil, qualityStatusError(resp)
 	}
 
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read response: %w", err)
+	}
+	// The field names are unconfirmed, so a missing one must fail instead of decoding to zero values.
+	var keys map[string]json.RawMessage
+	if err := json.Unmarshal(body, &keys); err != nil {
+		return nil, fmt.Errorf("failed to decode response: %w", err)
+	}
+	for _, k := range []string{"rules", "nonCompliant", "total"} {
+		if _, ok := keys[k]; !ok {
+			return nil, fmt.Errorf("list non-compliant rules: response lacks the %q field, the endpoint may differ from what this command expects", k)
+		}
+	}
 	var list QualityList
-	if err := json.NewDecoder(resp.Body).Decode(&list); err != nil {
+	if err := json.Unmarshal(body, &list); err != nil {
 		return nil, fmt.Errorf("failed to decode response: %w", err)
 	}
 	return &list, nil
@@ -156,7 +171,8 @@ func (c *Client) ListAllNonCompliantRules(ctx context.Context, q QualityQuery) (
 			}
 			all.Rules = append(all.Rules, page.Rules...)
 		}
-		if len(page.Rules) < q.Limit || int64(len(all.Rules)) >= all.NonCompliant {
+		// Only a short page ends the loop.
+		if len(page.Rules) < q.Limit {
 			return all, nil
 		}
 		prevFirst = page.Rules[0].RuleUID

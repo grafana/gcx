@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 
+	"github.com/grafana/gcx/internal/agent"
 	"github.com/grafana/gcx/internal/format"
 	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/spf13/cobra"
@@ -20,10 +22,11 @@ func qualityCommands(loader GrafanaConfigLoader) *cobra.Command {
 		Short: "Check alert rules against the Alert Advisor policy.",
 		Long: `Check alert rules against the Alert Advisor policy (AlertRuleQualityPolicy).
 
-These commands are read-only. A Non-compliant rule misses at least one
+These commands are read-only. A non-compliant rule misses at least one
 annotation or label the policy requires. Use 'list' to see them.`,
 	}
 	cmd.AddCommand(newQualityListCommand(loader))
+	agent.MarkExperimental(cmd)
 	return cmd
 }
 
@@ -51,20 +54,35 @@ func (o *qualityListOpts) setup(flags *pflag.FlagSet) {
 	flags.StringVar(&o.Team, "team", "", "Only rules in folders owned by this team UID.")
 	flags.StringVar(&o.Group, "group", "", "Only rules in this rule group.")
 	flags.StringVar(&o.RuleName, "rule-name", "", "Only rules with this title.")
-	flags.StringVar(&o.Search, "search", "", "Free-text search over rule, folder and group names.")
-	flags.StringArrayVar(&o.Labels, "label", nil, "Label matcher, e.g. team=payments. Repeatable; a rule must match all.")
+	flags.StringVar(&o.Search, "search", "", "Free-text search over rule, folder and group names. Case sensitivity is the endpoint's.")
+	flags.StringArrayVar(&o.Labels, "label", nil, "Label matcher, e.g. team=payments. Repeatable. Matcher syntax, case sensitivity and how repeated matchers combine are the endpoint's.")
 	flags.StringVar(&o.Missing, "missing", "", "Only rules missing this annotation or label key.")
-	flags.StringVar(&o.Enforcement, "enforcement", "", "Only rules with enforced Findings (enforced) or only detect-only ones (detect-only).")
-	flags.IntVar(&o.Limit, "limit", 0, fmt.Sprintf("Rules per page (max %d). 0 uses the endpoint default of %d, not all rules; use --all for every rule.", qualityMaxLimit, qualityDefaultLimit))
+	flags.StringVar(&o.Enforcement, "enforcement", "", "Only rules with enforced findings (enforced) or only detect-only ones (detect-only).")
+	flags.IntVar(&o.Limit, "limit", 0, fmt.Sprintf("Rules per page (max %d, default %d when omitted). Use --all for every rule.", qualityMaxLimit, qualityDefaultLimit))
 	flags.BoolVar(&o.All, "all", false, "Return every matching rule by paging through the endpoint.")
 }
 
-func (o *qualityListOpts) Validate() error {
+func (o *qualityListOpts) Validate(flags *pflag.FlagSet) error {
 	if err := o.IO.Validate(); err != nil {
 		return err
 	}
+	// An explicitly empty filter, such as an unset shell variable, would silently widen the query.
+	for name, val := range map[string]string{
+		"folder": o.Folder, "team": o.Team, "group": o.Group, "rule-name": o.RuleName,
+		"search": o.Search, "missing": o.Missing, "enforcement": o.Enforcement,
+	} {
+		if flags.Changed(name) && val == "" {
+			return fmt.Errorf("--%s must not be empty", name)
+		}
+	}
+	if slices.Contains(o.Labels, "") {
+		return errors.New("--label must not be empty")
+	}
+	if flags.Changed("limit") && o.Limit == 0 {
+		return errors.New("--limit 0 is not supported, use --all to return every rule")
+	}
 	if o.Limit < 0 || o.Limit > qualityMaxLimit {
-		return fmt.Errorf("--limit must be between 0 and %d", qualityMaxLimit)
+		return fmt.Errorf("--limit must be between 1 and %d", qualityMaxLimit)
 	}
 	if o.All && o.Limit != 0 {
 		return errors.New("--all and --limit are mutually exclusive")
@@ -95,23 +113,28 @@ func newQualityListCommand(loader GrafanaConfigLoader) *cobra.Command {
 	opts := &qualityListOpts{}
 	cmd := &cobra.Command{
 		Use:   "list",
-		Short: "List Non-compliant rules with the Compliance score.",
+		Short: "List non-compliant rules with the compliance score.",
 		Long: `List the alert rules that miss a field the Alert Advisor policy requires.
 
-The output carries the Compliance score (0 to 10, over all rules you can see,
-unaffected by filters), the counts, and each Non-compliant rule with its
-manager kind and Findings. A Finding is a missing annotation or label, and is
+The output carries the compliance score (0 to 10, over all rules you can see,
+unaffected by filters), the counts, and each non-compliant rule with its
+manager kind and findings. A finding is a missing annotation or label, and is
 enforced when it blocks rule writes (marked with a trailing "!" in the table).
 Rules are ordered most missing fields first.
 
 Without --limit the endpoint returns its default page (50 rules). Use --all to
 page through every matching rule.`,
-		Example: `  gcx alert quality list
+		Example: `  # List the first page of non-compliant rules
+  gcx alert quality list
+
+  # List rules of one team with enforced findings
   gcx alert quality list --team <team-uid> --enforcement enforced
+
+  # Return every non-compliant rule as JSON
   gcx alert quality list --all -o json`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := opts.Validate(); err != nil {
+			if err := opts.Validate(cmd.Flags()); err != nil {
 				return err
 			}
 
@@ -161,30 +184,14 @@ func qualityListMeta(list *QualityList, limit int) *cmdio.ListMeta {
 	}
 	n := len(list.Rules)
 	meta := cmdio.PagedListMeta(n, limit, n >= limit && int64(n) < list.NonCompliant, 0)
-	meta = cmdio.AttachListMeta(meta, os.Args)
 	if meta != nil {
-		meta.Continue = qualityAllCommand(os.Args)
+		meta.Continue = cmdio.BuildListContinueCommand(os.Args, "--all")
 	}
 	return meta
 }
 
-// qualityAllCommand rewrites argv to fetch every rule: --limit is dropped and --all added.
-func qualityAllCommand(argv []string) string {
-	args := make([]string, 0, len(argv)+1)
-	for i := 0; i < len(argv); i++ {
-		switch {
-		case argv[i] == "--limit":
-			i++
-		case strings.HasPrefix(argv[i], "--limit="):
-		default:
-			args = append(args, argv[i])
-		}
-	}
-	return cmdio.ShellCommand(append(args, "--all"))
-}
-
-// qualityTableCodec renders the Compliance score and counts, then the
-// Non-compliant rules as a table.
+// qualityTableCodec renders the compliance score and counts, then the
+// non-compliant rules as a table.
 type qualityTableCodec struct {
 	wide bool
 }
@@ -228,7 +235,7 @@ func qualityTable() cmdio.Table[QualityRule] {
 	}}
 }
 
-// formatFindings renders "kind:key" per Finding, with "!" marking enforced ones.
+// formatFindings renders "kind:key" per finding, with "!" marking enforced ones.
 func formatFindings(findings []QualityFinding) string {
 	parts := make([]string, 0, len(findings))
 	for _, f := range findings {

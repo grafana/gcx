@@ -6,13 +6,13 @@ import cmdio "github.com/grafana/gcx/internal/output"
 // endpoint. It mirrors alertrulequality.alerting.grafana.app/v0alpha1
 // NonCompliantRuleList.
 type QualityList struct {
-	// Rules is one page of Non-compliant rules.
+	// Rules is one page of non-compliant rules.
 	Rules []QualityRule `json:"rules"`
-	// NonCompliant is the number of Non-compliant rules across all pages.
+	// NonCompliant is the number of non-compliant rules across all pages.
 	NonCompliant int64 `json:"nonCompliant"`
 	// Total is the number of rules checked across all pages.
 	Total int64 `json:"total"`
-	// ComplianceScore is the share of Compliant rules on a 0 to 10 scale. It is
+	// ComplianceScore is the share of compliant rules on a 0 to 10 scale. It is
 	// absent when the policy requires nothing.
 	ComplianceScore *float64 `json:"complianceScore,omitempty"`
 	// ListMeta discloses a partial page. It is set by the command, never by the endpoint.
@@ -40,6 +40,6 @@ type QualityFinding struct {
 	// Kind is "annotation" or "label".
 	Kind string `json:"kind"`
 	Key  string `json:"key"`
-	// Enforced Findings block rule writes, the others are detect-only.
+	// Enforced findings block rule writes, the others are detect-only.
 	Enforced bool `json:"enforced"`
 }
