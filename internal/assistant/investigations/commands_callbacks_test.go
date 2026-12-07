@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -16,6 +17,9 @@ import (
 
 	"github.com/grafana/gcx/internal/assistant/investigations"
 	"github.com/grafana/gcx/internal/gcxerrors"
+	"github.com/grafana/gcx/internal/httputils"
+	"github.com/grafana/gcx/internal/logs"
+	"github.com/grafana/grafana-app-sdk/logging"
 	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -135,6 +139,25 @@ func runWithStdin(t *testing.T, handler http.Handler, stdin string, args ...stri
 	cmd.SetArgs(args)
 	err := cmd.Execute()
 	return stdout.String(), stderr.String(), err
+}
+
+// runWithPayloadLog runs the command as --insecure-log-http-payload -vvv would
+// and returns the debug log.
+func runWithPayloadLog(t *testing.T, handler http.Handler, stdin string, args ...string) (string, error) {
+	t.Helper()
+	var log bytes.Buffer
+	level := new(slog.LevelVar)
+	level.Set(slog.LevelDebug)
+	logger := logging.NewSLogLogger(logs.NewHandler(&log, &logs.Options{Level: level}))
+	ctx := httputils.WithPayloadLogging(logging.Context(t.Context(), logger), true)
+
+	cmd := investigations.Commands(newGetLoader(t, handler))
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+	cmd.SetIn(strings.NewReader(stdin))
+	cmd.SetArgs(args)
+	err := cmd.ExecuteContext(ctx)
+	return log.String(), err
 }
 
 func writeTempFile(t *testing.T, content string) string {
@@ -646,4 +669,52 @@ func TestCreate_CallbackFlagsAreExperimental(t *testing.T) {
 		}
 	})
 	assert.Equal(t, 9, seen)
+}
+
+func TestCallbacks_PayloadLogLeavesOutCredentials(t *testing.T) {
+	setAgentMode(t, false)
+	t.Setenv("GCX_ASSISTANT_API_VERSION", "v2")
+	t.Setenv("TEST_CALLBACK_SECRET", testSecret)
+	const hookURL = "https://hooks.example.com/private-path"
+	tests := []struct {
+		name    string
+		handler func(t *testing.T) http.Handler
+		args    []string
+	}{
+		{"create", func(*testing.T) http.Handler { return seededCallbacks() }, []string{
+			"callbacks", "create", "--name", "CI", "--source", "api", "--url", hookURL,
+			"--signing-secret-env", "TEST_CALLBACK_SECRET", "--bearer-token-file", "-",
+		}},
+		{"update", func(*testing.T) http.Handler { return seededCallbacks() }, []string{
+			"callbacks", "update", "Pager bridge", "--url", hookURL,
+			"--signing-secret-env", "TEST_CALLBACK_SECRET", "--bearer-token-file", "-",
+		}},
+		{"test", func(*testing.T) http.Handler {
+			fake := seededCallbacks()
+			fake.test = investigations.CallbackTestResult{Success: true, StatusCode: 200}
+			return fake
+		}, []string{
+			"callbacks", "test", "--url", hookURL,
+			"--signing-secret-env", "TEST_CALLBACK_SECRET", "--bearer-token-file", "-",
+		}},
+		{"investigation with a callback", func(t *testing.T) http.Handler {
+			t.Helper()
+			var got map[string]any
+			return createHandler(t, &got)
+		}, []string{
+			"create", "--instruction", "x", "--callback-url", hookURL,
+			"--callback-signing-secret-env", "TEST_CALLBACK_SECRET", "--callback-bearer-token-file", "-",
+		}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			log, err := runWithPayloadLog(t, tc.handler(t), testToken, tc.args...)
+			require.NoError(t, err)
+			require.Contains(t, log, "http response dump", "payload logging must be on for this test to mean anything")
+			assert.Contains(t, log, "[body omitted: it carries secrets]")
+			for _, secret := range []string{testSecret, testToken, "private-path"} {
+				assert.NotContains(t, log, secret)
+			}
+		})
+	}
 }

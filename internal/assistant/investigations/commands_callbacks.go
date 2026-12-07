@@ -39,8 +39,9 @@ func newCallbacksCommand(loader *providers.ConfigLoader) *cobra.Command {
 		Short: "Manage stack-wide investigation completion callbacks.",
 		Long: `Manage the stack-wide callbacks that receive an investigation's result when it
 finishes. Assistant POSTs a versioned JSON body to each callback's HTTPS
-endpoint, signed when the callback has a signing secret, choosing investigations by what started them: alerts, incidents,
-watchers or the API. Investigations people start themselves are never sent.
+endpoint, signed when the callback has a signing secret. A callback chooses
+investigations by what started them: alerts, incidents, watchers or the API.
+Investigations people start themselves are never sent.
 
 Callback URLs, signing secrets and bearer tokens are write-only: the server
 returns only the URL's scheme and host and whether each credential is saved.

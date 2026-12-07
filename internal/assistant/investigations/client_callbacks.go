@@ -9,6 +9,7 @@ import (
 
 	"github.com/grafana/gcx/internal/assistant/assistanthttp"
 	"github.com/grafana/gcx/internal/gcxerrors"
+	"github.com/grafana/gcx/internal/httputils"
 	"github.com/grafana/gcx/internal/retry"
 )
 
@@ -73,7 +74,7 @@ func (c *Client) CheckCallbacksSupported(ctx context.Context) error {
 // POST saves a new callback with a new ID, so a retry after a lost response
 // could register the endpoint twice.
 func (c *Client) CreateCallback(ctx context.Context, body CallbackBody) (*InvestigationCallback, error) {
-	saved, err := assistanthttp.DoEnvelopeRequest[InvestigationCallback](c.base, retry.WithoutRetries(ctx), http.MethodPost, callbacksBasePath, body, "create investigation callback")
+	saved, err := assistanthttp.DoEnvelopeRequest[InvestigationCallback](c.base, secretWrite(ctx), http.MethodPost, callbacksBasePath, body, "create investigation callback")
 	switch {
 	case err != nil && createOutcomeUnknown(err):
 		return nil, callbackMayExistError(err)
@@ -108,7 +109,7 @@ func callbackMayExistError(err error) error {
 // UpdateCallback replaces a stack-wide callback's settings.
 func (c *Client) UpdateCallback(ctx context.Context, id string, body CallbackBody) (*InvestigationCallback, error) {
 	path := fmt.Sprintf(callbackPathFmt, url.PathEscape(id))
-	saved, err := assistanthttp.DoEnvelopeRequest[InvestigationCallback](c.base, ctx, http.MethodPut, path, body, "update investigation callback")
+	saved, err := assistanthttp.DoEnvelopeRequest[InvestigationCallback](c.base, httputils.WithSecretRequestBody(ctx), http.MethodPut, path, body, "update investigation callback")
 	return saved, withPermission(err, callbackWritePermission)
 }
 
@@ -136,7 +137,7 @@ func (c *Client) DeleteCallback(ctx context.Context, id string) error {
 // TestCallback sends one signed test delivery and reports the endpoint's
 // answer. It is not retried, so the endpoint gets one delivery per call.
 func (c *Client) TestCallback(ctx context.Context, req CallbackTestRequest) (*CallbackTestResult, error) {
-	result, err := assistanthttp.DoEnvelopeRequest[CallbackTestResult](c.base, retry.WithoutRetries(ctx), http.MethodPost, callbacksTestPath, req, "test investigation callback")
+	result, err := assistanthttp.DoEnvelopeRequest[CallbackTestResult](c.base, secretWrite(ctx), http.MethodPost, callbacksTestPath, req, "test investigation callback")
 	return result, withPermission(err, callbackWritePermission)
 }
 
@@ -150,4 +151,11 @@ func (c *Client) PreviewCallback(ctx context.Context, sources []string) (*Callba
 		preview.Recent = []CallbackPreviewMatch{}
 	}
 	return preview, nil
+}
+
+// secretWrite prepares a request whose body carries callback credentials and
+// whose side effect must not repeat: it is sent once, and the payload debug
+// log leaves its body out.
+func secretWrite(ctx context.Context) context.Context {
+	return httputils.WithSecretRequestBody(retry.WithoutRetries(ctx))
 }

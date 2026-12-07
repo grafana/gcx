@@ -10,7 +10,6 @@ import (
 
 	"github.com/grafana/gcx/internal/assistant/assistanthttp"
 	"github.com/grafana/gcx/internal/gcxerrors"
-	"github.com/grafana/gcx/internal/retry"
 )
 
 // v2-standard endpoint paths. Introduced by grafana-assistant-app#6645 as the
@@ -35,7 +34,7 @@ func (c *Client) CreateLodestone(ctx context.Context, req CreateLodestoneRequest
 	if req.Callback == nil {
 		return assistanthttp.DoEnvelopeRequest[CreateLodestoneResponse](c.base, ctx, http.MethodPost, v2InvestigationsBase, req, "create investigation")
 	}
-	resp, err := assistanthttp.DoEnvelopeRequest[CreateLodestoneResponse](c.base, retry.WithoutRetries(ctx), http.MethodPost, v2InvestigationsBase, req, "create investigation")
+	resp, err := assistanthttp.DoEnvelopeRequest[CreateLodestoneResponse](c.base, secretWrite(ctx), http.MethodPost, v2InvestigationsBase, req, "create investigation")
 	if err != nil && createOutcomeUnknown(err) {
 		return nil, gcxerrors.DetailedError{
 			Summary:     "Investigation may have been started",
