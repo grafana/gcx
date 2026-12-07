@@ -16,11 +16,13 @@ import (
 )
 
 const (
-	workflowPath = "../.github/workflows/claude-code-review.yml"
-	skillPath    = "../.agents/skills/review-pr/SKILL.md"
-	publishStep  = "Publish review"
-	reviewHead   = "abc1230000000000000000000000000000000000"
-	movedHead    = "def4560000000000000000000000000000000000"
+	workflowPath   = "../.github/workflows/claude-code-review.yml"
+	reviewDocPath  = "../REVIEW.md"
+	skillPath      = "../.agents/skills/review-pr/SKILL.md"
+	selfReviewPath = "../.agents/skills/contribute/references/self-review.md"
+	publishStep    = "Publish review"
+	reviewHead     = "abc1230000000000000000000000000000000000"
+	movedHead      = "def4560000000000000000000000000000000000"
 )
 
 // The review job, as the workflow declares it.
@@ -766,6 +768,62 @@ func TestReviewSkillPostsJSONOnStdin(t *testing.T) {
 	files, err := os.ReadDir(dir)
 	if err != nil || len(files) != 1 || files[0].Name() != "gh" {
 		t.Fatalf("posting example created files: %v (error: %v)", files, err)
+	}
+}
+
+func TestReviewSkillDocMaintenanceWiring(t *testing.T) {
+	skillData, err := os.ReadFile(skillPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(skillData), "../../../REVIEW.md") {
+		t.Error("review-pr skill must point to root REVIEW.md as the single home for review policy")
+	}
+
+	reviewDocData, err := os.ReadFile(reviewDocPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reviewDoc := string(reviewDocData)
+	if !strings.Contains(reviewDoc, ".agents/skills/contribute/references/self-review.md#t11-docs-rfcs-and-skills") {
+		t.Error("REVIEW.md must link to self-review T11 for non-mechanisable doc-maintenance checks")
+	}
+	doNotReport := section(reviewDoc, "## Do not report")
+	if doNotReport == "" {
+		t.Fatal("REVIEW.md is missing '## Do not report'")
+	}
+	for _, want := range []string{"docdrift_test.go", "optionspattern_test.go", "PR title", "PR body"} {
+		if !strings.Contains(doNotReport, want) {
+			t.Errorf("Do not report must exclude CI-enforced check %q", want)
+		}
+	}
+	reportShape := section(reviewDoc, "## Report shape")
+	if reportShape == "" {
+		t.Fatal("REVIEW.md is missing '## Report shape'")
+	}
+	for _, want := range []string{"**Risk**", "**Complexity**", "**Taste**", "**Recommendation**", "## Summary", "## Codify suggestions"} {
+		if !strings.Contains(reportShape, want) {
+			t.Errorf("Report shape must define %q for human reviewer screening", want)
+		}
+	}
+
+	selfReviewData, err := os.ReadFile(selfReviewPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t11 := section(string(selfReviewData), "## T11: Docs, RFCs, and skills")
+	if t11 == "" {
+		t.Fatal("self-review.md is missing '## T11: Docs, RFCs, and skills'")
+	}
+	for _, anchor := range []string{
+		"docs/contributing/doc-maintenance.md#provider-vs-core-placement",
+		"docs/rfcs/README.md#amendments",
+		"docs/contributing/doc-maintenance.md#style-for-humans-and-agents",
+		"docs/contributing/doc-maintenance.md#what-to-update",
+	} {
+		if !strings.Contains(t11, anchor) {
+			t.Errorf("T11 must link to canonical contract %q instead of restating it", anchor)
+		}
 	}
 }
 
