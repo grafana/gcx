@@ -10,6 +10,7 @@ import (
 	"github.com/grafana/gcx/internal/auth"
 	"github.com/grafana/gcx/internal/config"
 	"github.com/grafana/gcx/internal/credentials"
+	"github.com/grafana/gcx/internal/gcxerrors"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -743,6 +744,30 @@ func TestCloudLoginOptsValidateRejectsManualWithToken(t *testing.T) {
 				return
 			}
 			require.ErrorContains(t, err, tt.wantErr)
+		})
+	}
+}
+
+// Flag validation failures are usage errors (exit 2), not generic failures.
+func TestCloudLoginOptsValidateReturnsUsageError(t *testing.T) {
+	t.Parallel()
+
+	base := func() *loginOpts {
+		return &loginOpts{oauthURL: "https://grafana.com", apiURL: "https://grafana.com", scopes: auth.DefaultGCOMScopes()}
+	}
+	tests := map[string]func(*loginOpts){
+		"empty oauth-url":  func(o *loginOpts) { o.oauthURL = "" },
+		"empty api-url":    func(o *loginOpts) { o.apiURL = "" },
+		"empty scope":      func(o *loginOpts) { o.scopes = nil },
+		"manual and token": func(o *loginOpts) { o.cloudToken = "glc_x"; o.oauthManual = true },
+	}
+	for name, mutate := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			opts := base()
+			mutate(opts)
+			var usageErr *gcxerrors.UsageError
+			require.ErrorAs(t, opts.Validate(), &usageErr)
 		})
 	}
 }
