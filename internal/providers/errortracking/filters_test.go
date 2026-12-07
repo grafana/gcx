@@ -107,7 +107,7 @@ func TestFilters(t *testing.T) {
 		{name: "errors timeline bucket", args: append([]string{"errors", "timeline", "42", "--project", "314", "--step", "15m", "-o", "json"}, window()...),
 			calls: []string{"GET projects/314/errors/42/timeline"}, query: map[string][]string{"from": {from}, "to": {to}, "bucket": {"15m"}}},
 		{name: "--since-release starts the window at the release's first event", args: list("--status", "regressed", "--since-release", "v1.2.3", "-o", "json"),
-			calls: []string{"GET projects/314/releases", "GET projects/314/errors"}, query: map[string][]string{"status": {"regressed"}, "from": {"2026-11-16T08:00:00Z"}, "sort": {"lastSeen"}, "limit": {"50"}}},
+			calls: []string{"GET projects/314/releases", "GET projects/314/errors"}, query: map[string][]string{"status": {"regressed"}, "regressedFrom": {"2026-11-16T08:00:00Z"}, "sort": {"lastSeen"}, "limit": {"50"}}},
 		{name: "an unknown --since-release", args: list("--since-release", "v9"),
 			calls: []string{"GET projects/314/releases"}, exit: gcxerrors.ExitGeneralError, err: `project 314 has no release "v9" among its latest 100. Counts can lag a minute or two behind new events`,
 			check: func(t *testing.T, _ string, err error, _ []etCall) {
@@ -156,6 +156,7 @@ func TestFilters(t *testing.T) {
 		list("--custom-field", ""),
 		list(strings.Split(strings.Repeat("--custom-field a:b ", 9), " ")[:18]...),
 		list("--sort", "events-in-range"),
+		list("--status", "new", "--since", "1h", "--sort", "events-in-range"),
 		[]string{"projects", "timeline", "314", "--step", "2h"},
 		[]string{"projects", "timeline", "314", "--status", "new"},
 		[]string{"projects", "timeline", "314", "--status", "all", "--status", "open"},

@@ -108,7 +108,7 @@ gcx et errors list --project checkout-api --status regressed --since-release v1.
 
 `releases status` shows the release's new, regressed and latest errors in one go. If the release has no events, either nothing failed or the SDK doesn't send that release name; compare it with `releases list`.
 
-For a CI step after a deploy, use a service account token (`GRAFANA_SERVER` and `GRAFANA_TOKEN`, as `setup-gcx` shows), record when the deploy ran in `DEPLOYED_AT` (RFC 3339, UTC), and fail the job on *New* or regressed errors with events since then:
+For a CI step after a deploy, use a service account token (`GRAFANA_SERVER` and `GRAFANA_TOKEN`, as `setup-gcx` shows), record when the deploy ran in `DEPLOYED_AT` (RFC 3339, UTC), and fail the job on *New* errors first seen since then or errors that came back since then:
 
 ```bash
 n=$(gcx et errors list --project checkout-api --status new --from "$DEPLOYED_AT" --to now --limit 0 --jq '.items | length')
