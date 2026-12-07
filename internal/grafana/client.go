@@ -140,7 +140,7 @@ func GetVersion(ctx context.Context, cfgCtx *config.Context) (*semver.Version, s
 
 	raw := health.Version
 	logging.FromContext(ctx).Debug("grafana health response",
-		"server", cfgCtx.Grafana.Server,
+		"server", config.DisplayServer(cfgCtx.Grafana.Server),
 		"raw_version", raw,
 		"commit", health.Commit,
 		"database", health.Database,

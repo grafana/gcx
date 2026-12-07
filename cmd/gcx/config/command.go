@@ -360,10 +360,17 @@ func viewCmd(configOpts *Options) *cobra.Command {
 					return fmt.Errorf("could not redact secrets from configuration: %w", err)
 				}
 
-				registered := providers.All()
 				for _, stack := range cfg.Stacks {
+					if stack != nil && stack.Grafana != nil {
+						stack.Grafana.Server = config.DisplayServer(stack.Grafana.Server)
+					}
 					if stack != nil && stack.Providers != nil {
-						providers.RedactSecrets(stack.Providers, registered)
+						providers.RedactSecrets(stack.Providers, providers.All())
+					}
+				}
+				for _, gCtx := range cfg.Contexts {
+					if gCtx != nil && gCtx.Grafana != nil {
+						gCtx.Grafana.Server = config.DisplayServer(gCtx.Grafana.Server)
 					}
 				}
 			}
@@ -523,7 +530,7 @@ func listContextsCmd(configOpts *Options) *cobra.Command {
 			for _, name := range names {
 				server := ""
 				if gCtx := cfg.Contexts[name]; gCtx.Grafana != nil {
-					server = gCtx.Grafana.Server
+					server = config.DisplayServer(gCtx.Grafana.Server)
 				}
 
 				entries = append(entries, contextListEntry{
@@ -1123,6 +1130,9 @@ PROPERTY_VALUE is the new value to set.`,
 }
 
 func setConfigValue(cfg *config.Config, path, value string) error {
+	if strings.HasSuffix(path, ".grafana.server") && config.LooksLikeToken(value) {
+		return config.TokenAsServerError{Source: "The server value"}
+	}
 	mutationPaths := []string{path}
 	clearPaths := []string{}
 	parts := strings.Split(path, ".")
