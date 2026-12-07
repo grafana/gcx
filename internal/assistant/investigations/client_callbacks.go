@@ -8,6 +8,8 @@ import (
 	"net/url"
 
 	"github.com/grafana/gcx/internal/assistant/assistanthttp"
+	"github.com/grafana/gcx/internal/gcxerrors"
+	"github.com/grafana/gcx/internal/retry"
 )
 
 // Stack-wide completion callback routes, on the plugin's /api/v1 settings
@@ -46,10 +48,36 @@ func (c *Client) ListCallbacks(ctx context.Context) (*CallbackList, error) {
 	return list, nil
 }
 
-// CreateCallback saves a new stack-wide callback.
+// CheckCallbacksSupported reports whether this stack's Assistant serves
+// completion callbacks. Assistant versions before callbacks accept a
+// per-request callback field and drop it, so check before sending one. A 403
+// means the routes exist and the caller only lacks the read permission, which
+// create does not need, so it counts as supported.
+func (c *Client) CheckCallbacksSupported(ctx context.Context) error {
+	_, err := c.ListCallbacks(ctx)
+	if _, forbidden := errors.AsType[*assistanthttp.ForbiddenError](err); forbidden {
+		return nil
+	}
+	return err
+}
+
+// CreateCallback saves a new stack-wide callback. It is not retried: each
+// POST saves a new callback with a new ID, so a retry after a lost response
+// could register the endpoint twice.
 func (c *Client) CreateCallback(ctx context.Context, body CallbackBody) (*InvestigationCallback, error) {
-	saved, err := assistanthttp.DoEnvelopeRequest[InvestigationCallback](c.base, ctx, http.MethodPost, callbacksBasePath, body, "create investigation callback")
-	return saved, withPermission(err, callbackWritePermission)
+	saved, err := assistanthttp.DoEnvelopeRequest[InvestigationCallback](c.base, retry.WithoutRetries(ctx), http.MethodPost, callbacksBasePath, body, "create investigation callback")
+	if err != nil {
+		if _, answered := errors.AsType[*gcxerrors.HTTPStatusError](err); !answered {
+			return nil, gcxerrors.DetailedError{
+				Summary:     "Investigation callback may have been created",
+				Details:     "The request was sent but no usable answer came back, so the callback may have been saved.",
+				Suggestions: []string{"Check before trying again: gcx assistant investigations callbacks list"},
+				Parent:      err,
+			}
+		}
+		return nil, withPermission(err, callbackWritePermission)
+	}
+	return saved, nil
 }
 
 // UpdateCallback replaces a stack-wide callback's settings.
@@ -80,9 +108,10 @@ func (c *Client) DeleteCallback(ctx context.Context, id string) error {
 	return nil
 }
 
-// TestCallback sends one signed test delivery and reports the endpoint's answer.
+// TestCallback sends one signed test delivery and reports the endpoint's
+// answer. It is not retried, so the endpoint gets one delivery per call.
 func (c *Client) TestCallback(ctx context.Context, req CallbackTestRequest) (*CallbackTestResult, error) {
-	result, err := assistanthttp.DoEnvelopeRequest[CallbackTestResult](c.base, ctx, http.MethodPost, callbacksTestPath, req, "test investigation callback")
+	result, err := assistanthttp.DoEnvelopeRequest[CallbackTestResult](c.base, retry.WithoutRetries(ctx), http.MethodPost, callbacksTestPath, req, "test investigation callback")
 	return result, withPermission(err, callbackWritePermission)
 }
 

@@ -124,9 +124,11 @@ func (s *secretInput) readEnv() (string, error) {
 	if s.env == "" {
 		return "", fmt.Errorf("--%s-env must name an environment variable", s.name)
 	}
+	// Never quote s.env or s.file in an error: a mistyped
+	// --NAME-env "$TOKEN" passes the secret itself as the name.
 	raw, ok := os.LookupEnv(s.env)
 	if !ok {
-		return "", fmt.Errorf("environment variable %q (from --%s-env) is not set", s.env, s.name)
+		return "", fmt.Errorf("the environment variable named by --%s-env is not set; pass the variable's name, not $NAME", s.name)
 	}
 	if len(raw) > maxSecretInputBytes {
 		return "", fmt.Errorf("the %s exceeds %d bytes", s.label, maxSecretInputBytes)
@@ -150,12 +152,12 @@ func (s *secretInput) readFile(stdin io.Reader) (string, error) {
 	}
 	f, err := os.Open(s.file)
 	if err != nil {
-		return "", fmt.Errorf("opening the %s file: %w", s.label, err)
+		return "", fmt.Errorf("opening the %s file from --%s-file: %w", s.label, s.name, withoutPath(err))
 	}
 	defer f.Close()
 	value, err := s.read(f)
 	if err != nil {
-		return "", fmt.Errorf("reading the %s file %q: %w", s.label, s.file, err)
+		return "", fmt.Errorf("reading the %s file from --%s-file: %w", s.label, s.name, withoutPath(err))
 	}
 	return value, nil
 }
@@ -182,6 +184,15 @@ func (s *secretInput) check(raw string) (string, error) {
 		return "", fmt.Errorf("the %s is empty", s.label)
 	}
 	return value, nil
+}
+
+// withoutPath drops the path an *os.PathError carries, keeping the cause
+// (for example "no such file or directory").
+func withoutPath(err error) error {
+	if pathErr, ok := errors.AsType[*os.PathError](err); ok {
+		return pathErr.Err
+	}
+	return err
 }
 
 // validateSecretInputs checks each input and that at most one reads stdin.

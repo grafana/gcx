@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/grafana/gcx/internal/assistant/investigations"
@@ -221,6 +223,61 @@ func TestCallbacksCreate_SecretFromStdin(t *testing.T) {
 	assert.NotContains(t, body, "authorization")
 }
 
+func TestCallbacksCreate_ErrorsDoNotQuoteSecretFlagArguments(t *testing.T) {
+	setAgentMode(t, false)
+	// A mistyped --bearer-token-env "$TOKEN" or --signing-secret-file "$SECRET"
+	// passes the secret itself as the name.
+	for _, flag := range []string{"--bearer-token-env", "--signing-secret-file"} {
+		t.Run(flag, func(t *testing.T) {
+			fake := seededCallbacks()
+			_, stderr, err := runWithStdin(t, fake, "",
+				"callbacks", "create", "--name", "CI", "--source", "api", "--url", "https://hooks.example.com/a",
+				flag, testToken)
+			require.Error(t, err)
+			assert.NotContains(t, err.Error(), testToken)
+			assert.NotContains(t, stderr, testToken)
+			assert.Contains(t, err.Error(), flag)
+			assert.Empty(t, fake.recorded(http.MethodPost, ""), "nothing is sent")
+		})
+	}
+}
+
+func TestCallbacksCreate_NotRetriedAfterLostResponse(t *testing.T) {
+	setAgentMode(t, false)
+	var posts atomic.Int32
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		posts.Add(1)
+		_, _ = io.Copy(io.Discard, r.Body)
+		// Reset the connection after reading the request, as a lost
+		// response. A reset, unlike a clean close, is what gcx's retry
+		// transport treats as transient.
+		hijacker, ok := w.(http.Hijacker)
+		if !ok {
+			t.Error("response writer cannot hijack")
+			return
+		}
+		conn, _, err := hijacker.Hijack()
+		if err != nil {
+			t.Errorf("hijack: %v", err)
+			return
+		}
+		if tcp, ok := conn.(*net.TCPConn); ok {
+			_ = tcp.SetLinger(0)
+		}
+		_ = conn.Close()
+	})
+
+	_, _, err := runWithStdin(t, handler, "",
+		"callbacks", "create", "--name", "CI", "--source", "api", "--url", "https://hooks.example.com/a")
+	require.Error(t, err)
+	assert.Equal(t, int32(1), posts.Load(), "a retry could save a second callback")
+	assert.Contains(t, err.Error(), "may have been created")
+}
+
 func TestCallbacksCreate_RefusesSecretFromTerminal(t *testing.T) {
 	setAgentMode(t, false)
 	t.Cleanup(investigations.SetStdinIsTerminal(func(io.Reader) bool { return true }))
@@ -426,9 +483,23 @@ func TestCallbacksPreview(t *testing.T) {
 
 // --- per-request callback on investigations create ---
 
-func createHandler(t *testing.T, got *map[string]any) http.Handler {
+// createHandler serves v2 create. The callbacks list, which create checks
+// before it sends a callback, answers listStatus.
+func createHandler(t *testing.T, got *map[string]any, listStatus ...int) http.Handler {
 	t.Helper()
+	status := http.StatusOK
+	if len(listStatus) > 0 {
+		status = listStatus[0]
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/settings/investigations/callbacks") {
+			if status != http.StatusOK {
+				w.WriteHeader(status)
+				return
+			}
+			writeJSON(w, map[string]any{"data": map[string]any{"callbacks": []any{}, "limit": 10}})
+			return
+		}
 		if r.Method != http.MethodPost {
 			w.WriteHeader(http.StatusNotFound)
 			return
@@ -459,6 +530,29 @@ func TestCreate_RequestCallback(t *testing.T) {
 		assert.NotContains(t, stream, testSecret)
 		assert.NotContains(t, stream, testToken)
 	}
+}
+
+func TestCreate_RequestCallbackNeedsCallbackSupport(t *testing.T) {
+	setAgentMode(t, false)
+	t.Setenv("GCX_ASSISTANT_API_VERSION", "v2")
+
+	t.Run("an Assistant without callbacks starts nothing", func(t *testing.T) {
+		// Assistant versions before callbacks drop the field and start the
+		// investigation anyway, so gcx must check first.
+		var got map[string]any
+		_, _, err := runWithStdin(t, createHandler(t, &got, http.StatusNotFound), "",
+			"create", "--instruction", "x", "--callback-url", "https://hooks.example.com/one")
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "completion callbacks are not available")
+		assert.Nil(t, got, "no investigation is started")
+	})
+	t.Run("no permission to list callbacks still creates", func(t *testing.T) {
+		var got map[string]any
+		_, _, err := runWithStdin(t, createHandler(t, &got, http.StatusForbidden), "",
+			"create", "--instruction", "x", "--callback-url", "https://hooks.example.com/one")
+		require.NoError(t, err)
+		assert.Contains(t, got, "callback")
+	})
 }
 
 func TestCreate_NoCallbackByDefault(t *testing.T) {

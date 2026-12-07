@@ -521,6 +521,9 @@ use gcx assistant investigations callbacks.
 			}
 			var callback *RequestCallback
 			if opts.Callback.URL.set(cmd.Flags()) {
+				if err := client.CheckCallbacksSupported(cmd.Context()); err != nil {
+					return callbacksUnavailable(err)
+				}
 				if callback, err = opts.requestCallback(cmd.Flags(), cmd.InOrStdin()); err != nil {
 					return err
 				}
