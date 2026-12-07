@@ -55,7 +55,10 @@ it in your browser after the query succeeds.`,
   gcx datasources influxdb query -d UID 'SELECT mean("value") FROM "cpu"' --from now-1h --to now
 
   # Output as JSON
-  gcx datasources influxdb query -d UID 'SELECT * FROM "cpu" LIMIT 10' -o json`,
+  gcx datasources influxdb query -d UID 'SELECT * FROM "cpu" LIMIT 10' -o json
+
+  # Print the equivalent Grafana Explore URL on stderr
+  gcx datasources influxdb query -d UID 'SELECT * FROM "cpu" LIMIT 10' --share-link`,
 		Args: cobra.RangeArgs(0, 1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := opts.Validate(); err != nil {

@@ -1,11 +1,13 @@
 package infinity_test
 
 import (
+	"encoding/json"
 	"net/url"
 	"testing"
 
 	"github.com/grafana/gcx/internal/datasources/infinity"
 	dsquery "github.com/grafana/gcx/internal/datasources/query"
+	infinityclient "github.com/grafana/gcx/internal/query/infinity"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -66,4 +68,19 @@ func TestQueryExploreURL(t *testing.T) {
 		noUID.DatasourceUID = ""
 		assert.Empty(t, infinity.QueryExploreURL("https://mystack.grafana.net", noUID))
 	})
+}
+
+func TestQueryExploreURL_MatchesClientModel(t *testing.T) {
+	q := dsquery.ExploreQuery{
+		DatasourceUID:  "inf-uid",
+		DatasourceType: "yesoreyeram-infinity-datasource",
+		Expr:           "$.items",
+		OrgID:          1,
+	}
+	u, err := url.Parse(infinity.QueryExploreURL("https://mystack.grafana.net", q))
+	require.NoError(t, err)
+
+	want, err := json.Marshal(infinityclient.BuildQueryModel(q.DatasourceType, q.DatasourceUID, q.Expr))
+	require.NoError(t, err)
+	assert.Contains(t, u.Query().Get("panes"), string(want))
 }

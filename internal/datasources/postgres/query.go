@@ -68,7 +68,10 @@ it in your browser after the query succeeds.`,
   gcx datasources postgres query -d UID 'SELECT 1' -o json
 
   # Disable limit enforcement
-  gcx datasources postgres query 'SELECT * FROM big_table' --limit 0`,
+  gcx datasources postgres query 'SELECT * FROM big_table' --limit 0
+
+  # Print the equivalent Grafana Explore URL on stderr
+  gcx datasources postgres query -d UID 'SELECT 1' --share-link`,
 		Args: cobra.RangeArgs(0, 1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := opts.Validate(); err != nil {

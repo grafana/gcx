@@ -61,7 +61,10 @@ it in your browser after the query succeeds.`,
   gcx datasources infinity query -d UID '$.results' -o json
 
   # Query with a time range
-  gcx datasources infinity query -d UID --from now-24h --to now`,
+  gcx datasources infinity query -d UID --from now-24h --to now
+
+  # Print the equivalent Grafana Explore URL on stderr
+  gcx datasources infinity query -d UID '$.items' --share-link`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := opts.Validate(); err != nil {
