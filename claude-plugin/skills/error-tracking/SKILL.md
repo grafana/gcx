@@ -122,22 +122,16 @@ Wait a few minutes after the deploy so traffic reaches the new code. This uses t
 
 ## Heatmaps
 
-A heatmap sums the events of a set of projects for each value of one custom field, per UTC day, over a window that ends yesterday.
+Use a heatmap when the question spans projects, such as which customers or regions send the most events; `errors list` covers one project. Look in `heatmaps list` for one that fits before you create one.
 
 ```bash
 gcx et heatmaps list
 gcx et heatmaps report "Checkout by region"
-gcx et heatmaps report "Checkout by region" --day 2026-11-16 --json cells
-gcx et heatmaps breakdown "Checkout by region" --value eu --from 2026-11-16T14:00:00Z --to 2026-11-16T15:00:00Z
-gcx et errors list --project checkout-api --custom-field region:eu --from 2026-11-16T14:00:00Z --to 2026-11-16T15:00:00Z --sort events-in-range
 ```
 
-To find what is behind a heatmap:
-
-1. In `report`, look for a value far above the others, a value that jumps on one day, or a new value. `report` keeps only the 50 values with the most events.
-2. Run `report --day` on that day to find the hour. `--day` also shows today, which the window leaves out.
-3. Run `breakdown` for that value and hour to find the project that sends the events.
-4. List that project's errors with that value in that hour, then [Investigate](#investigate) the busiest.
+- A heatmap counts events, not errors, so one noisy error can fill a row. For the errors behind a value, list them in each project that `breakdown` names, over the same time: `gcx et errors list --project checkout-api --custom-field region:eu --since 24h --sort events-in-range`.
+- A value missing from `report` can still have events, because `report` keeps only the 50 values with the most. Check it with `breakdown --value` before you say it has none.
+- The default report leaves out today. For today, pass `--day` with today's date.
 
 A heatmap is shared by the whole stack, so a change shows for everyone. Pick `--field` from `gcx et fields list --project checkout-api`, show the heatmap you will create and wait for a yes:
 
