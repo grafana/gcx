@@ -1,3 +1,33 @@
+## v1.10.0 (2026-12-07)
+
+- **New:** `gcx org` commands to manage users, service accounts, and roles
+- **New:** Error Tracking area (experimental) with an `error-tracking` skill
+- **New:** `gcx assistant github-account` links a GitHub account
+- **New:** Pages: read/write speaker notes and copy a page across stacks
+- **New:** `kg-tune-insights` skill for tuning Knowledge Graph insights
+- **New:** Traces exceptions table for the Drilldown Exceptions tab
+- **New:** SQL datasource query results render with `-o graph`
+- **Breaking:** `kg stats` drops the top-level `insights.byName` field
+- **Breaking:** `kg suppressions upsert` is now strict and accepts list output
+- **Knowledge Graph fixes:**
+  - `kg entities list` follows pages and suggests the right type
+  - `kg stats` excludes catalog records from entity totals and breaks down insights by category
+  - Empty drill-down config answers read as no configs
+  - `suppressions upsert --dry-run` compares `managedBy`
+  - `kg graph query` help states the 5-hop maximum
+- **Pages fixes:**
+  - Pulling a published page fetches its whole project
+  - A draft that fails to start now archives its conversation
+- **Other fixes:**
+  - `login` refuses a Grafana token passed as the server URL
+  - Database Observability reads native Alloy database identities
+  - k6 keeps v6 run identities and results
+  - Faro `create`/`update` accept the one-element list from `apps get`
+  - Linter expands v2 dashboard variables in PromQL rules
+- **Docs:** rebuilt architecture and CLI design guides, new guides for org users and service accounts, adaptive telemetry, and AI agent usage; user reference docs moved under `docs/sources`
+- **Skills:** Packslip discovery metadata published for skills
+
+
 ## v1.9.1 (2026-11-26)
 
 - `gcx api` can now stream server-sent event (SSE) responses.
