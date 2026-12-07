@@ -72,7 +72,7 @@ To help us review your PR, please:
 3. Sign your commits. See Grafana's [signed-commit requirement](https://community.grafana.com/t/action-required-signed-commits-mandatory-for-all-grafana-repositories/163404).
 4. Use a Conventional Commits title such as `fix(traces): handle empty results` or `docs: clarify setup`, and fill in the repository's [PR template](.github/pull_request_template.md).
 
-Before we can merge your PR, the required CI checks need to pass and a code owner needs to approve it. Please work through actionable feedback from automated review and human reviewers, and ask if anything is unclear. If you are contributing from a fork, a maintainer may need to approve the CI runs.
+Before we can merge your PR, the required CI checks need to pass and a code owner needs to approve it. Please work through actionable feedback from automated review and human reviewers, and ask if anything is unclear. See [Pull request review labels](docs/contributing/review-labels.md) for how `status/*` and `rating/*` labels track automated review state. If you are contributing from a fork, a maintainer may need to approve the CI runs.
 
 ### Using AI to contribute
 
