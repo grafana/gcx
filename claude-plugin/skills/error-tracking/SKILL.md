@@ -47,7 +47,7 @@ gcx et releases list --project checkout-api --since 7d
 gcx et environments list --project checkout-api
 ```
 
-`errors list` shows open and regressed errors, newest last seen first. "The worst" means regressed first, then the most events in the last day. The MCP errors list without a project covers all projects.
+`errors list` shows open and regressed errors, newest last seen first. "The worst" means regressed first, then the most events in the last day. The MCP errors list without a project covers all projects, with each project's events over time.
 
 For one customer, tenant or team:
 
