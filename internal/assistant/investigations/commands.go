@@ -350,13 +350,19 @@ func (o *createOpts) setup(flags *pflag.FlagSet) {
 	flags.StringVar(&o.Description, "description", "", "Investigation description (legacy alias of --instruction)")
 	flags.StringSliceVar(&o.Teams, "team", nil, "Team name to scope the investigation to (repeatable, v2 only)")
 	flags.StringVar(&o.ProfileID, "profile-id", "", "Runner profile ID (v2 only)")
+	// Callbacks are public preview, but create is stable: mark each flag so
+	// it stays outside the v1.x compatibility promise.
+	const experimental = "[experimental] "
 	o.Callback = newEndpointFlags("callback-", false)
+	for _, in := range o.Callback.inputs() {
+		in.usagePrefix = experimental
+	}
 	o.Callback.URL.bind(flags, "HTTPS endpoint that receives this investigation's result when a run finishes (write-only, public preview, v2 only). "+
 		"If the URL embeds a credential, use --callback-url-file or --callback-url-env instead")
 	o.Callback.Secret.bind(flags, "")
 	o.Callback.Token.bind(flags, "")
-	flags.StringVar(&o.CallbackNotify, "callback-notify", "", "When to send to the callback: firstCompletion (server default) or everyFinish")
-	flags.BoolVar(&o.CallbackIncludeSummary, "callback-include-summary", true, "Include the report summary in completed callback deliveries")
+	flags.StringVar(&o.CallbackNotify, "callback-notify", "", experimental+"When to send to the callback: firstCompletion (server default) or everyFinish")
+	flags.BoolVar(&o.CallbackIncludeSummary, "callback-include-summary", true, experimental+"Include the report summary in completed callback deliveries")
 }
 
 // callbackFlagNames are every per-request callback flag, for v1 rejection and

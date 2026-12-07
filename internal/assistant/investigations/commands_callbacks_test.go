@@ -14,6 +14,7 @@ import (
 
 	"github.com/grafana/gcx/internal/assistant/investigations"
 	"github.com/grafana/gcx/internal/gcxerrors"
+	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -490,4 +491,18 @@ func TestCreate_RequestCallbackValidation(t *testing.T) {
 		assert.Contains(t, err.Error(), "only supported on stacks with the v2 investigations API")
 		assert.Nil(t, got)
 	})
+}
+
+func TestCreate_CallbackFlagsAreExperimental(t *testing.T) {
+	root := investigations.Commands(newGetLoader(t, seededCallbacks()))
+	create, _, err := root.Find([]string{"create"})
+	require.NoError(t, err)
+	var seen int
+	create.Flags().VisitAll(func(f *pflag.Flag) {
+		if strings.HasPrefix(f.Name, "callback-") {
+			seen++
+			assert.True(t, strings.HasPrefix(f.Usage, "[experimental] "), "--%s is public preview on a stable command", f.Name)
+		}
+	})
+	assert.Equal(t, 9, seen)
 }

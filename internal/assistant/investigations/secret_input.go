@@ -33,6 +33,7 @@ type secretInput struct {
 	label       string // words for messages, e.g. "signing secret"
 	inline      bool
 	clearable   bool
+	usagePrefix string // e.g. "[experimental] " on a stable command
 	inlineValue string
 	file        string
 	env         string
@@ -41,12 +42,12 @@ type secretInput struct {
 
 func (s *secretInput) bind(flags *pflag.FlagSet, inlineUsage string) {
 	if s.inline {
-		flags.StringVar(&s.inlineValue, s.name, "", inlineUsage)
+		flags.StringVar(&s.inlineValue, s.name, "", s.usagePrefix+inlineUsage)
 	}
-	flags.StringVar(&s.file, s.name+"-file", "", fmt.Sprintf("Read the %s from a file (- for standard input)", s.label))
-	flags.StringVar(&s.env, s.name+"-env", "", fmt.Sprintf("Read the %s from this environment variable", s.label))
+	flags.StringVar(&s.file, s.name+"-file", "", s.usagePrefix+fmt.Sprintf("Read the %s from a file (- for standard input)", s.label))
+	flags.StringVar(&s.env, s.name+"-env", "", s.usagePrefix+fmt.Sprintf("Read the %s from this environment variable", s.label))
 	if s.clearable {
-		flags.BoolVar(&s.clear, "clear-"+s.name, false, "Remove the saved "+s.label)
+		flags.BoolVar(&s.clear, "clear-"+s.name, false, s.usagePrefix+"Remove the saved "+s.label)
 	}
 }
 
