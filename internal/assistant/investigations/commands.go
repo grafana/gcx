@@ -73,6 +73,7 @@ func Commands(loader *providers.ConfigLoader) *cobra.Command {
 		newChatCommand(loader),
 		newNarrativeCommand(loader),
 		newToolsCommand(loader),
+		newCallbacksCommand(loader),
 	)
 	return cmd
 }
@@ -333,6 +334,11 @@ type createOpts struct {
 	Teams       []string
 	ProfileID   string
 
+	// Per-request completion callback (v2 only).
+	Callback               endpointFlags
+	CallbackNotify         string
+	CallbackIncludeSummary bool
+
 	setFlags map[string]bool
 }
 
@@ -344,6 +350,23 @@ func (o *createOpts) setup(flags *pflag.FlagSet) {
 	flags.StringVar(&o.Description, "description", "", "Investigation description (legacy alias of --instruction)")
 	flags.StringSliceVar(&o.Teams, "team", nil, "Team name to scope the investigation to (repeatable, v2 only)")
 	flags.StringVar(&o.ProfileID, "profile-id", "", "Runner profile ID (v2 only)")
+	o.Callback = newEndpointFlags("callback-", false)
+	o.Callback.URL.bind(flags, "HTTPS endpoint that receives this investigation's result when a run finishes (write-only, public preview, v2 only). "+
+		"If the URL embeds a credential, use --callback-url-file or --callback-url-env instead")
+	o.Callback.Secret.bind(flags, "")
+	o.Callback.Token.bind(flags, "")
+	flags.StringVar(&o.CallbackNotify, "callback-notify", "", "When to send to the callback: firstCompletion (server default) or everyFinish")
+	flags.BoolVar(&o.CallbackIncludeSummary, "callback-include-summary", true, "Include the report summary in completed callback deliveries")
+}
+
+// callbackFlagNames are every per-request callback flag, for v1 rejection and
+// for requiring a URL when another callback flag is set.
+func (o *createOpts) callbackFlagNames() []string {
+	names := []string{"callback-notify", "callback-include-summary"}
+	for _, in := range o.Callback.inputs() {
+		names = append(names, in.flagNames()...)
+	}
+	return names
 }
 
 func (o *createOpts) captureSetFlags(flags *pflag.FlagSet) {
@@ -353,15 +376,55 @@ func (o *createOpts) captureSetFlags(flags *pflag.FlagSet) {
 
 // Validate runs checks shared by both v1 and v2 paths. Call before the
 // capability-conditional validateForV1 / validateForV2 helpers.
-func (o *createOpts) Validate() error {
+func (o *createOpts) Validate(flags *pflag.FlagSet) error {
 	if o.setFlags["instruction"] && o.setFlags["description"] {
 		return errors.New("--instruction and --description are mutually exclusive")
+	}
+	if err := o.Callback.validate(flags); err != nil {
+		return err
+	}
+	if !o.Callback.URL.set(flags) {
+		for _, name := range o.callbackFlagNames() {
+			if o.setFlags[name] {
+				return fmt.Errorf("--%s needs a callback URL: pass --callback-url, --callback-url-file or --callback-url-env", name)
+			}
+		}
+	}
+	if o.setFlags["callback-notify"] {
+		notify, err := normalizeNotify("callback-notify", o.CallbackNotify)
+		if err != nil {
+			return err
+		}
+		o.CallbackNotify = notify
 	}
 	return nil
 }
 
+// requestCallback reads the per-request callback. Call it only when a
+// callback URL flag is set and after the v2 checks, so nothing is read on v1.
+func (o *createOpts) requestCallback(flags *pflag.FlagSet, stdin io.Reader) (*RequestCallback, error) {
+	endpoint, err := o.Callback.resolve(flags, stdin)
+	if err != nil {
+		return nil, err
+	}
+	if endpoint.URL == nil {
+		return nil, errors.New("a callback URL is required")
+	}
+	cb := &RequestCallback{URL: *endpoint.URL, Notify: o.CallbackNotify}
+	if endpoint.Secret != nil {
+		cb.SigningSecret = *endpoint.Secret
+	}
+	if endpoint.Token != nil {
+		cb.Authorization = *endpoint.Token
+	}
+	if o.setFlags["callback-include-summary"] {
+		cb.IncludeSummary = &o.CallbackIncludeSummary
+	}
+	return cb, nil
+}
+
 func (o *createOpts) validateForV1() error {
-	for _, name := range []string{"team", "profile-id"} {
+	for _, name := range append([]string{"team", "profile-id"}, o.callbackFlagNames()...) {
 		if o.setFlags[name] {
 			return fmt.Errorf("--%s is only supported on stacks with the v2 investigations API enabled", name)
 		}
@@ -395,6 +458,12 @@ Use it when the user requests a Grafana Assistant investigation or continues an
 authorized Assistant workflow; handle an ordinary request to investigate or
 root-cause with direct gcx signal queries.
 
+On v2 stacks, --callback-url (public preview) attaches a completion callback that
+receives only this investigation's result. Assistant accepts it only when you can
+read the investigation you create. The signing secret and bearer token come only
+from a file, standard input or an environment variable. For stack-wide callbacks,
+use gcx assistant investigations callbacks.
+
 ` + investigationBillingNote,
 		Example: `  # Create an investigation on any stack
   gcx assistant investigations create --title="API latency" --instruction="Debug API latency spike"
@@ -403,13 +472,17 @@ root-cause with direct gcx signal queries.
   gcx assistant investigations create --instruction="Debug API latency spike"
 
   # v2 stacks only: scope the investigation to a team
-  gcx assistant investigations create --instruction="Debug API latency spike" --team=sre`,
+  gcx assistant investigations create --instruction="Debug API latency spike" --team=sre
+
+  # v2 stacks only: send the result to an endpoint when it finishes, signed with a secret from a file
+  gcx assistant investigations create --instruction="Debug API latency spike" \
+    --callback-url=https://hooks.example.com/assistant --callback-signing-secret-file=./secret.txt`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := opts.IO.Validate(); err != nil {
 				return err
 			}
 			opts.captureSetFlags(cmd.Flags())
-			if err := opts.Validate(); err != nil {
+			if err := opts.Validate(cmd.Flags()); err != nil {
 				return err
 			}
 			client, mode, err := loadClientAndAPIMode(cmd, loader)
@@ -440,11 +513,18 @@ root-cause with direct gcx signal queries.
 			if instruction == "" {
 				instruction = opts.Description
 			}
+			var callback *RequestCallback
+			if opts.Callback.URL.set(cmd.Flags()) {
+				if callback, err = opts.requestCallback(cmd.Flags(), cmd.InOrStdin()); err != nil {
+					return err
+				}
+			}
 			resp, err := client.CreateLodestone(cmd.Context(), CreateLodestoneRequest{
 				Instruction:    instruction,
 				Title:          opts.Title,
 				TeamNames:      opts.Teams,
 				AgentProfileID: opts.ProfileID,
+				Callback:       callback,
 			})
 			if err != nil {
 				return err

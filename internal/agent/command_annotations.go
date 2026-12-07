@@ -82,6 +82,17 @@ var commandAnnotations = map[string]annotation{
 	"gcx assistant mcp-servers list":               {Cost: "small"},
 	"gcx assistant mcp-servers update":             {Cost: "small"},
 
+	// assistant investigations callbacks
+	"gcx assistant investigations callbacks create":  {Cost: "small", Hint: "--name <name> --source alert,incident,watcher,api --url <https-url> [--signing-secret-file <path>|--signing-secret-env <VAR>] [--bearer-token-file <path>|--bearer-token-env <VAR>]; never pass secrets inline"},
+	"gcx assistant investigations callbacks delete":  {Cost: "small", Hint: "CALLBACK --force; CALLBACK is an ID or exact name"},
+	"gcx assistant investigations callbacks disable": {Cost: "small", Hint: "CALLBACK; keeps its settings, stops deliveries"},
+	"gcx assistant investigations callbacks enable":  {Cost: "small", Hint: "CALLBACK; changes nothing else"},
+	"gcx assistant investigations callbacks get":     {Cost: "small", Hint: "CALLBACK -o yaml; URL host and credential presence only, never their values"},
+	"gcx assistant investigations callbacks list":    {Cost: "small", Hint: "-o json; at most 10 callbacks per stack"},
+	"gcx assistant investigations callbacks preview": {Cost: "small", Hint: "CALLBACK or --source <sources>; count of last-30-day matches plus the newest five"},
+	"gcx assistant investigations callbacks test":    {Cost: "small", Hint: "CALLBACK or --url <https-url>; sends one signed test body, exits 1 when the endpoint fails"},
+	"gcx assistant investigations callbacks update":  {Cost: "small", Hint: "CALLBACK [--source ...] [--notify everyFinish] [--signing-secret-file <path>|--clear-signing-secret]; only set fields change, use enable/disable to toggle"},
+
 	// assistant change-review
 	"gcx assistant change-review checks list":               {Cost: "small", Hint: "Every built-in and custom check with enabled/blocking/paths; use get CHECK for full instructions"},
 	"gcx assistant change-review checks get":                {Cost: "small", Hint: "CHECK -o yaml; output round-trips into update -f"},
