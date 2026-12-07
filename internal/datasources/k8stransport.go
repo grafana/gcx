@@ -12,6 +12,7 @@ import (
 
 	"github.com/grafana/gcx/internal/config"
 	"github.com/grafana/gcx/internal/httputils"
+	"github.com/grafana/grafana-app-sdk/logging"
 	"golang.org/x/sync/errgroup"
 	"k8s.io/client-go/rest"
 )
@@ -184,13 +185,21 @@ func (t *k8sTransport) listAll(ctx context.Context) ([]*Datasource, bool, error)
 		g.Go(func() error {
 			status, body, err := t.do(ctx, http.MethodGet, t.collectionPath(pluginID), nil)
 			if err != nil {
-				return err
+				// do reports a status only when a response arrived; a failure
+				// reading its body (such as the size limit) stays fatal.
+				if ctx.Err() != nil || status != 0 {
+					return err
+				}
+				// No response: the group is unreachable, for example because a
+				// proxy rejected the connection. Treat it like a non-200 below.
+				logging.FromContext(ctx).Debug("datasource group unreachable",
+					"plugin", pluginID, "error", err.Error())
 			}
 			if status != http.StatusOK {
-				// A served group may be inaccessible (403), gone (404), or backed
-				// by a broken/absent plugin (5xx). Any of these makes the
-				// app-platform enumeration incomplete: skip the group and flag it
-				// so List falls back to the permission-aware legacy list for a
+				// A served group may be inaccessible (403), gone (404), backed by
+				// a broken/absent plugin (5xx), or unreachable. Any of these makes
+				// the app-platform enumeration incomplete: skip the group and flag
+				// it so List falls back to the permission-aware legacy list for a
 				// complete view.
 				results[i].incomplete = true
 				return nil
