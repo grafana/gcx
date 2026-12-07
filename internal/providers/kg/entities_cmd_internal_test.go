@@ -351,6 +351,27 @@ func sharedNameFake() *fakeKG {
 	}
 }
 
+func TestEntitiesInspectRequestsTimelineFields(t *testing.T) {
+	tests := []struct {
+		name             string
+		args             string
+		wantHealthStates bool
+	}{
+		{name: "by default asks for the timeline fields without health states", args: "inspect Service--api " + testWindow},
+		{name: "--include-health-states also asks for health states", args: "inspect Service--api --include-health-states " + testWindow, wantHealthStates: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := entitiesFake()
+			_, _, err := runEntities(t, f, tt.args)
+			require.NoError(t, err)
+			require.Len(t, f.llmReq, 1)
+			assert.Equal(t, true, f.llmReq[0]["includeTimelineFields"])
+			assert.Equal(t, tt.wantHealthStates, f.llmReq[0]["includeHealthStates"])
+		})
+	}
+}
+
 func TestEntitiesInspectCommandTypeCheck(t *testing.T) {
 	tests := []struct {
 		name           string

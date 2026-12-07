@@ -2559,7 +2559,20 @@ endpoint and can return large output.
 
 Do not use 'inspect' just to read an entity's identity or properties — for that,
 use 'gcx kg entities list' (optionally with '--property name=<exact-name>' to
-narrow to one entity), which is cheaper and returns those fields directly.`,
+narrow to one entity), which is cheaper and returns those fields directly.
+
+Each top-level insight timeline carries, beside its name, category and labels:
+  onset         when its first firing run in the window started (epoch ms);
+                it can be well before the window
+  until         "windowEnd" if it is still firing at the end of the window,
+                otherwise when it was last seen firing (epoch ms)
+  peakSeverity  the highest severity it reached in the window
+  presence      the share of the window it was firing (0.001 to 1)
+
+Pass --include-health-states to add its healthStates. On a crowded timeline
+those are merged states, so they can differ from the fields. Nested timelines
+keep their healthStates and carry no fields, and a server older than these
+fields returns healthStates only.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := ioOpts.Validate(cmd.Flags()); err != nil {
@@ -2612,6 +2625,8 @@ narrow to one entity), which is cheaper and returns those fields directly.`,
 					HideAssertionsPresentMoreThanPercentageOfTime: hideChronicPct,
 					IncludeSuggestions:                            true,
 					IncludeRcaPatterns:                            false,
+					IncludeHealthStates:                           ioOpts.IncludeHealthStates,
+					IncludeTimelineFields:                         true,
 				}
 				result, err := client.LLMSummary(cmd.Context(), llmReq)
 				if err != nil {
@@ -2701,6 +2716,7 @@ type inspectOpts struct {
 	InsightHideNoise        bool
 	InsightHideOlderThan    time.Duration
 	InsightHideChronicAbove int
+	IncludeHealthStates     bool
 }
 
 func (o *inspectOpts) setup(flags *pflag.FlagSet) {
@@ -2712,6 +2728,7 @@ func (o *inspectOpts) setup(flags *pflag.FlagSet) {
 	flags.BoolVar(&o.InsightHideNoise, "insight-hide-noise", false, "Apply RCA Workbench noise filter: hide insights older than 48h or present >90% of the window")
 	flags.DurationVar(&o.InsightHideOlderThan, "insight-hide-older-than", 0, "Hide insights older than a whole number of hours (e.g. 24h); overrides --insight-hide-noise on this axis")
 	flags.IntVar(&o.InsightHideChronicAbove, "insight-hide-chronic-above", 0, "Hide insights present more than this percent of the window (0-100); overrides --insight-hide-noise on this axis")
+	flags.BoolVar(&o.IncludeHealthStates, "include-health-states", false, "Also include each insight timeline's healthStates (start, end and severity of its states) beside onset, until, peakSeverity and presence")
 }
 
 func (o *inspectOpts) Validate(flags *pflag.FlagSet) error {
