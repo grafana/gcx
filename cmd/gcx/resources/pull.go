@@ -1,7 +1,6 @@
 package resources
 
 import (
-	"errors"
 	"io"
 	"path/filepath"
 	"sort"
@@ -107,7 +106,7 @@ func (opts *pullOpts) Validate() error {
 	}
 
 	if opts.Path == "" {
-		return errors.New("--path is required")
+		return &fail.UsageError{Message: "--path is required"}
 	}
 
 	return opts.OnError.Validate()
