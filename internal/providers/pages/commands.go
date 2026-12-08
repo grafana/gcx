@@ -621,7 +621,7 @@ copied.`,
 			if err != nil {
 				return err
 			}
-			return opts.IO.Encode(cmd.OutOrStdout(), newPushResult(pushed, target.PageID))
+			return opts.IO.Encode(cmd.OutOrStdout(), newPushResult(pushed, target.PageID, opts.Dir))
 		},
 	}
 	agent.MarkExperimental(cmd)
@@ -634,10 +634,12 @@ copied.`,
 type pushResult struct {
 	cmdio.SingleMutation
 	*clientpages.PushResult
+	dir string
 }
 
-func newPushResult(pushed *clientpages.PushResult, pageID string) pushResult {
+func newPushResult(pushed *clientpages.PushResult, pageID, dir string) pushResult {
 	return pushResult{
+		dir:            dir,
 		SingleMutation: mutation(pushed.Status, cmdio.MutationTarget{Kind: pageKind, ID: pageID}, pushed.Status != clientpages.StatusUnchanged),
 		PushResult:     pushed,
 	}
@@ -656,7 +658,7 @@ func renderPush(w io.Writer, value any) error {
 		if len(r.Ignored) > 0 {
 			fmt.Fprintf(w, "Not saved with the page (outside its saved paths): %s\n", strings.Join(r.Ignored, ", "))
 		}
-		writeNotesHint(w, r.Ignored)
+		writeNotesHint(w, r.dir, r.Ignored)
 		fmt.Fprintf(w, "Published page: %s\n", r.URL)
 		return nil
 	}
@@ -671,17 +673,17 @@ func renderPush(w io.Writer, value any) error {
 	if len(r.Ignored) > 0 {
 		fmt.Fprintf(w, "Not saved with the page (outside its saved paths): %s\n", strings.Join(r.Ignored, ", "))
 	}
-	writeNotesHint(w, r.Ignored)
+	writeNotesHint(w, r.dir, r.Ignored)
 	fmt.Fprintf(w, "Draft: %s\n", r.URL)
 	return nil
 }
 
 // writeNotesHint points from a speaker-notes file that push ignored to the
 // command that does send presenter notes.
-func writeNotesHint(w io.Writer, ignored []string) {
+func writeNotesHint(w io.Writer, dir string, ignored []string) {
 	for _, name := range ignored {
 		if base := path.Base(name); strings.Contains(base, "speaker-notes") && strings.HasSuffix(base, ".json") {
-			fmt.Fprintf(w, "Presenter notes aren't pushed; run gcx pages drafts speaker-notes update --dir <dir> --file %s\n", name)
+			fmt.Fprintf(w, "Presenter notes aren't pushed; run gcx pages drafts speaker-notes update --dir %s --file %s\n", dir, filepath.Join(dir, filepath.FromSlash(name)))
 			return
 		}
 	}

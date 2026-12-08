@@ -171,12 +171,12 @@ func TestMutationsUseTheSharedResult(t *testing.T) {
 				"chatId":"chat-1","pageId":"draft-1","title":"Checkout health","url":"https://example.grafana.net/draft","dir":"checkout-health","files":3}`,
 		},
 		"first push of a pulled page": {
-			result: newPushResult(&clientpages.PushResult{Status: clientpages.StatusBuilt, URL: "https://example.grafana.net/draft", ReleaseID: "rel-2", Written: []string{"src/App.tsx"}, Deleted: []string{}, DraftCreated: true}, "draft-1"),
+			result: newPushResult(&clientpages.PushResult{Status: clientpages.StatusBuilt, URL: "https://example.grafana.net/draft", ReleaseID: "rel-2", Written: []string{"src/App.tsx"}, Deleted: []string{}, DraftCreated: true}, "draft-1", "deck"),
 			want: `{"type":"gcx.mutation","schema_version":"1","action":"built","target":{"kind":"Page","id":"draft-1"},"changed":true,
 				"status":"built","url":"https://example.grafana.net/draft","releaseId":"rel-2","written":["src/App.tsx"],"deleted":[],"draftCreated":true}`,
 		},
 		"push with nothing to send": {
-			result: newPushResult(&clientpages.PushResult{Status: clientpages.StatusUnchanged, URL: "https://example.grafana.net/draft", Written: []string{}, Deleted: []string{}}, "draft-1"),
+			result: newPushResult(&clientpages.PushResult{Status: clientpages.StatusUnchanged, URL: "https://example.grafana.net/draft", Written: []string{}, Deleted: []string{}}, "draft-1", "deck"),
 			want: `{"type":"gcx.mutation","schema_version":"1","action":"unchanged","target":{"kind":"Page","id":"draft-1"},"changed":false,
 				"status":"unchanged","url":"https://example.grafana.net/draft","written":[],"deleted":[]}`,
 		},
@@ -208,18 +208,18 @@ func TestMutationsRenderForPeople(t *testing.T) {
 		},
 		"first push of a pulled page": {
 			render: renderPush,
-			result: newPushResult(&clientpages.PushResult{Status: clientpages.StatusBuilt, URL: "https://example.grafana.net/draft", Written: []string{"src/App.tsx"}, DraftCreated: true}, "draft-1"),
+			result: newPushResult(&clientpages.PushResult{Status: clientpages.StatusBuilt, URL: "https://example.grafana.net/draft", Written: []string{"src/App.tsx"}, DraftCreated: true}, "draft-1", "deck"),
 			want:   []string{"Started a draft from the published page", "Built: 1 file(s) written", "Draft: https://example.grafana.net/draft"},
 		},
 		"push of a pulled page with no changes": {
 			render: renderPush,
-			result: newPushResult(&clientpages.PushResult{Status: clientpages.StatusUnchanged, URL: "https://example.grafana.net/pub-1", NoDraft: true}, "pub-1"),
+			result: newPushResult(&clientpages.PushResult{Status: clientpages.StatusUnchanged, URL: "https://example.grafana.net/pub-1", NoDraft: true}, "pub-1", "deck"),
 			want:   []string{"Nothing to push: the directory matches the published page", "Published page: https://example.grafana.net/pub-1"},
 		},
 		"push that ignores a speaker notes file": {
 			render: renderPush,
-			result: newPushResult(&clientpages.PushResult{Status: clientpages.StatusSaved, URL: "https://example.grafana.net/draft", Ignored: []string{"pages.speaker-notes.json"}}, "draft-1"),
-			want:   []string{"Presenter notes aren't pushed; run gcx pages drafts speaker-notes update --dir <dir> --file pages.speaker-notes.json"},
+			result: newPushResult(&clientpages.PushResult{Status: clientpages.StatusSaved, URL: "https://example.grafana.net/draft", Ignored: []string{"pages.speaker-notes.json"}}, "draft-1", "deck"),
+			want:   []string{"Presenter notes aren't pushed; run gcx pages drafts speaker-notes update --dir deck --file deck/pages.speaker-notes.json"},
 		},
 		"publish": {
 			render: renderPublished,
