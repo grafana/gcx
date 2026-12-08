@@ -499,3 +499,12 @@ func TestOutputResponse_EventStreamWrittenAsItArrives(t *testing.T) {
 	require.NoError(t, w.Close())
 	require.NoError(t, <-done)
 }
+
+func TestApiOpts_Validate_InvalidMethodIsUsageError(t *testing.T) {
+	opts := &apiOpts{Method: "INVALID"}
+	opts.IO.DefaultFormat("json")
+	opts.IO.OutputFormat = "json"
+
+	var usageErr *gcxerrors.UsageError
+	require.ErrorAs(t, opts.Validate(), &usageErr)
+}

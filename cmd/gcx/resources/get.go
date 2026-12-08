@@ -136,7 +136,7 @@ func (opts *getOpts) Validate() error {
 	}
 
 	if opts.Limit < 0 {
-		return errors.New("--limit must be a non-negative integer")
+		return &gcxerrors.UsageError{Message: "--limit must be a non-negative integer"}
 	}
 
 	return opts.OnError.Validate()

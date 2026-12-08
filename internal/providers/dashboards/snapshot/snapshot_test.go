@@ -1,9 +1,11 @@
 package snapshot_test
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
+	"github.com/grafana/gcx/internal/gcxerrors"
 	"github.com/grafana/gcx/internal/providers/dashboards/snapshot"
 )
 
@@ -118,6 +120,9 @@ func TestSnapshotOpts_Validate(t *testing.T) {
 			// entries construct opts directly (no BindFlags), so pin a valid
 			// format to keep these cases focused on the render flags.
 			tt.opts.IO.OutputFormat = "json"
+			if tt.opts.Concurrency == 0 {
+				tt.opts.Concurrency = 10
+			}
 			err := tt.opts.Validate()
 
 			if (err != nil) != tt.wantErr {
@@ -146,5 +151,22 @@ func TestSnapshotOpts_Validate(t *testing.T) {
 				t.Errorf("Validate() Height = %d, want %d", tt.opts.Height, tt.wantHeight)
 			}
 		})
+	}
+}
+
+func TestSnapshotOpts_Validate_InvalidConcurrency(t *testing.T) {
+	for _, c := range []int{0, -1} {
+		opts := snapshot.SnapshotOptsForTest{Theme: "dark", Concurrency: c}
+		opts.IO.OutputFormat = "json"
+
+		err := opts.Validate()
+
+		var usageErr *gcxerrors.UsageError
+		if !errors.As(err, &usageErr) {
+			t.Fatalf("Concurrency=%d: Validate() error = %v, want *gcxerrors.UsageError", c, err)
+		}
+		if !strings.Contains(usageErr.Message, "--concurrency must be at least 1") {
+			t.Errorf("Concurrency=%d: message = %q", c, usageErr.Message)
+		}
 	}
 }
