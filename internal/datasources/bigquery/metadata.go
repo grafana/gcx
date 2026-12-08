@@ -1,7 +1,6 @@
 package bigquery
 
 import (
-	"fmt"
 	"io"
 
 	cmdio "github.com/grafana/gcx/internal/output"
@@ -15,15 +14,16 @@ import (
 // reported. Shared by list-datasets, list-tables, and describe-table, which all
 // cap the same INFORMATION_SCHEMA shape the same way.
 //
-// The notice goes out as a typed warn plus a hint carrying the continuation
-// flags, rather than as cmdio.Warning's prose line, so agent-mode stderr stays
-// JSONL like the shared dsquery.SurfaceRowLimits path the other SQL
-// datasources use.
-func warnIfMetadataTruncated(warnw io.Writer, resp *querysql.QueryResponse, noun string, limit int) {
+// The notice goes out as the shared list truncation hint, so agent-mode stderr
+// stays JSONL and the continuation is a runnable command built from argv. The
+// returned metadata is nil for a complete listing; commands whose output is an
+// envelope embed it as list_meta.
+func warnIfMetadataTruncated(warnw io.Writer, resp *querysql.QueryResponse, limit int, argv []string) *cmdio.ListMeta {
 	if limit <= 0 || len(resp.Rows) <= limit {
-		return
+		return nil
 	}
 	resp.Rows = resp.Rows[:limit]
-	cmdio.EmitWarn(warnw, fmt.Sprintf("showing the first %d %s; more %s match", limit, noun, noun))
-	cmdio.EmitHint(warnw, "narrow the listing, or remove the cap", "--filter SUBSTRING / --limit 0")
+	meta := cmdio.AttachListMeta(cmdio.PagedListMeta(limit, limit, true, 0), argv)
+	cmdio.EmitListTruncationHint(warnw, meta)
+	return meta
 }

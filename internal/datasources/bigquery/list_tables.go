@@ -3,6 +3,7 @@ package bigquery
 import (
 	"errors"
 	"fmt"
+	"os"
 
 	"github.com/grafana/gcx/internal/agent"
 	dsquery "github.com/grafana/gcx/internal/datasources/query"
@@ -113,7 +114,7 @@ with --filter, or pass --limit 0 to return every table.`,
 				return fmt.Errorf("query failed: %w", err)
 			}
 
-			warnIfMetadataTruncated(cmd.ErrOrStderr(), resp, "tables", opts.Limit)
+			_ = warnIfMetadataTruncated(cmd.ErrOrStderr(), resp, opts.Limit, os.Args)
 
 			tables := bigquery.ParseTableInfoRows(resp)
 			return opts.IO.Encode(cmd.OutOrStdout(), tables)
