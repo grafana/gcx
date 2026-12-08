@@ -108,6 +108,7 @@ to widen the window, or --from/--to for an explicit time range (RFC3339, Unix se
 		Example: "  gcx annotations list\n" +
 			"  gcx annotations list --since 168h\n" +
 			"  gcx annotations list --tags deploy,prod\n" +
+			"  gcx annotations list --from now-6h --to now\n" +
 			"  gcx annotations list --limit 20",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -464,7 +465,10 @@ An ID and selector flags are mutually exclusive.`,
   gcx annotations delete 1
 
   # Delete annotations for one panel
-  gcx annotations delete --dashboard-uid abcdef123 --panel-id 3`,
+  gcx annotations delete --dashboard-uid abcdef123 --panel-id 3
+
+  # Delete annotations for one panel by numeric dashboard ID, skipping the prompt
+  gcx annotations delete --dashboard-id 12 --panel-id 3 --force`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := opts.Validate(args, cmd.Flags()); err != nil {
@@ -515,7 +519,7 @@ func newTagsCommand(loader RESTConfigLoader) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "list-tags",
 		Short:   "List annotation tags with usage counts.",
-		Example: "  gcx annotations list-tags",
+		Example: "  gcx annotations list-tags\n  gcx annotations list-tags --limit 20",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := opts.Validate(); err != nil {
