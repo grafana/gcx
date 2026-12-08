@@ -2,7 +2,6 @@ package config_test
 
 import (
 	"bytes"
-	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -31,7 +30,7 @@ func TestConfigSetRejectsTokenAsServer(t *testing.T) {
 	require.Error(t, err)
 
 	var tokenErr internalconfig.TokenAsServerError
-	require.True(t, errors.As(err, &tokenErr))
+	require.ErrorAs(t, err, &tokenErr)
 
 	detailed := fail.ErrorToDetailedError(err)
 	require.NotNil(t, detailed)

@@ -2,7 +2,6 @@ package config_test
 
 import (
 	"context"
-	"errors"
 	"testing"
 
 	"github.com/grafana/gcx/internal/config"
@@ -28,6 +27,7 @@ func TestLooksLikeTokenAndDisplayServer(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			assert.Equal(t, tc.want, config.LooksLikeToken(tc.server))
 			if tc.want {
 				assert.Equal(t, "<token hidden>", config.DisplayServer(tc.server))
@@ -53,7 +53,7 @@ func TestContextValidateRejectsTokenAsServerWithoutLeaking(t *testing.T) {
 		err := cfgCtx.Validate(context.Background())
 		require.Error(t, err)
 		var tokenErr config.TokenAsServerError
-		require.True(t, errors.As(err, &tokenErr))
+		require.ErrorAs(t, err, &tokenErr)
 		assert.NotContains(t, err.Error(), secretToken)
 	})
 
@@ -69,7 +69,7 @@ func TestContextValidateRejectsTokenAsServerWithoutLeaking(t *testing.T) {
 		err := cfgCtx.Validate(context.Background())
 		require.Error(t, err)
 		var tokenErr config.TokenAsServerError
-		require.True(t, errors.As(err, &tokenErr))
+		require.ErrorAs(t, err, &tokenErr)
 		assert.Contains(t, err.Error(), "GRAFANA_SERVER")
 		assert.NotContains(t, err.Error(), secretToken)
 	})

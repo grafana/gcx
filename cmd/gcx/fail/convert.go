@@ -176,8 +176,7 @@ func convertCobraUnknownCommandErrors(err error) (*gcxerrors.DetailedError, bool
 }
 
 func convertConfigErrors(err error) (*gcxerrors.DetailedError, bool) {
-	var tokenServerErr config.TokenAsServerError
-	if errors.As(err, &tokenServerErr) {
+	if tokenServerErr, ok := errors.AsType[config.TokenAsServerError](err); ok {
 		return &gcxerrors.DetailedError{
 			Summary:  gcxerrors.SummaryInvalidConfiguration,
 			Details:  tokenServerErr.Error(),
