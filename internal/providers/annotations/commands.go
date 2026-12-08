@@ -108,15 +108,18 @@ to widen the window, or --from/--to for an explicit time range (RFC3339, Unix se
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := opts.Validate(); err != nil {
-				return err
+				return usageError(cmd, err)
 			}
 
 			from, to, err := opts.resolveRange(cmd)
 			if err != nil {
-				return err
+				return usageError(cmd, err)
 			}
-			if opts.Limit < 0 || from < 0 || to < 0 || (to > 0 && from > to) {
-				return errors.New("invalid annotation time range or limit")
+			if opts.Limit < 0 {
+				return usageError(cmd, errors.New("--limit must be zero or positive"))
+			}
+			if from < 0 || to < 0 || (to > 0 && from > to) {
+				return usageError(cmd, errors.New("invalid annotation time range: the start must not be after the end"))
 			}
 
 			ctx := cmd.Context()
@@ -225,13 +228,13 @@ func newGetCommand(loader RESTConfigLoader) *cobra.Command {
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := opts.Validate(); err != nil {
-				return err
+				return usageError(cmd, err)
 			}
 
 			// Validate the ID up front so users get a clear error before we
 			// open a client connection.
 			if err := validateID(args[0]); err != nil {
-				return err
+				return usageError(cmd, err)
 			}
 
 			ctx := cmd.Context()
@@ -276,10 +279,10 @@ func newCreateCommand(loader RESTConfigLoader) *cobra.Command {
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := opts.Validate(); err != nil {
-				return err
+				return usageError(cmd, err)
 			}
 			if opts.File == "" {
-				return errors.New("--file is required")
+				return usageError(cmd, errors.New("--file is required"))
 			}
 
 			a, err := readAnnotationFromFile(cmd.InOrStdin(), opts.File)
@@ -287,7 +290,7 @@ func newCreateCommand(loader RESTConfigLoader) *cobra.Command {
 				return err
 			}
 			if a.Text == "" {
-				return errors.New("annotation text is required")
+				return usageError(cmd, errors.New("annotation text is required"))
 			}
 
 			ctx := cmd.Context()
@@ -337,13 +340,13 @@ func newUpdateCommand(loader RESTConfigLoader) *cobra.Command {
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := opts.Validate(); err != nil {
-				return err
+				return usageError(cmd, err)
 			}
 			if err := validateID(args[0]); err != nil {
-				return err
+				return usageError(cmd, err)
 			}
 			if opts.File == "" {
-				return errors.New("--file is required")
+				return usageError(cmd, errors.New("--file is required"))
 			}
 
 			var patch map[string]any
@@ -351,11 +354,11 @@ func newUpdateCommand(loader RESTConfigLoader) *cobra.Command {
 				return err
 			}
 			if len(patch) == 0 {
-				return errors.New("annotation patch must be a non-empty JSON object")
+				return usageError(cmd, errors.New("annotation patch must be a non-empty JSON object"))
 			}
 			delete(patch, "id")
 			if len(patch) == 0 {
-				return errors.New("annotation patch must contain a field other than id")
+				return usageError(cmd, errors.New("annotation patch must contain a field other than id"))
 			}
 			ctx := cmd.Context()
 			client, err := clientFromLoader(ctx, loader)
@@ -510,10 +513,10 @@ func newTagsCommand(loader RESTConfigLoader) *cobra.Command {
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := opts.Validate(); err != nil {
-				return err
+				return usageError(cmd, err)
 			}
 			if opts.Limit <= 0 {
-				return errors.New("--limit must be positive")
+				return usageError(cmd, errors.New("--limit must be positive"))
 			}
 
 			ctx := cmd.Context()
@@ -562,6 +565,11 @@ func (c *TagsTableCodec) Decode(_ io.Reader, _ any) error {
 }
 
 // ---- helpers ----
+
+// usageError marks an invalid flag or argument so the CLI exits with code 2.
+func usageError(cmd *cobra.Command, err error) error {
+	return gcxerrors.NewCommandUsageError(cmd, "", err)
+}
 
 func validateID(s string) error {
 	id, err := strconv.ParseInt(s, 10, 64)
