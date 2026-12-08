@@ -145,6 +145,16 @@ Datasource UIDs are copied as they are. Check that each `datasourceUid` in `page
 
 gcx writes text files only, so it can't copy a page with images such as PNG files. Use SVG instead.
 
+A deck's presenter notes don't travel with the copy, because they aren't part of its source. The `speaker-notes` commands follow the stack the directory was pulled from or created on, so they can't write to the copy from this directory. To give the copy its notes, publish the copy, then pull it into its own directory with the other stack's context. Make a change and push it, which builds that directory's draft, then write the notes there. Read the original page's notes first:
+
+```shell
+gcx pages catalog get PAGE --speaker-notes --jq .speakerNotes --context production > notes.json
+gcx pages drafts pull COPY_PAGE --dir ./checkout-health-staging --context staging
+# change a file in ./checkout-health-staging, then:
+gcx pages drafts push --dir ./checkout-health-staging --context staging
+gcx pages drafts speaker-notes update --dir ./checkout-health-staging --file notes.json --context staging
+```
+
 ## Write a deck's presenter notes
 
 A slide deck's presenter notes aren't part of its source, so `push` and `pull` don't carry them. Write them with `speaker-notes`. The draft and its published page share one set of notes, so a change shows in the page's presenter view straight away, without a publish.
@@ -165,7 +175,7 @@ gcx pages drafts speaker-notes get --dir ./q3-review
 
 Slides the file leaves out keep their notes, and an empty string clears a slide's notes. Add `--prune` to clear the notes of every slide the file leaves out. The result lists the slides it `set`, `cleared` and left `unchanged`. A page holds notes for at most 200 slides, 4,000 characters each, and a slide ID is 1 to 64 letters, digits, underscores, dots, or hyphens. If someone else edits the notes in Grafana meanwhile, whoever saves last wins.
 
-The directory needs a draft: for a page you pulled, run `push` first. To read the notes of a published page, use `gcx pages catalog get PAGE --speaker-notes`.
+The directory needs a draft: for a page you pulled, push a change first (a push with no changes makes no draft). To read the notes of a published page, use `gcx pages catalog get PAGE --speaker-notes`.
 
 ## Use Pages with coding agents
 
