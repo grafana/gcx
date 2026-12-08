@@ -521,6 +521,22 @@ func TestPullOnlyReadsThePublishedPage(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, pages.StatusUnchanged, result.Status)
 	assert.NotContains(t, f.requests, "POST /chats", "a push with nothing to build makes no draft")
+	assert.True(t, result.NoDraft)
+	assert.Equal(t, "https://example.grafana.net/a/grafana-assistant-app/pages/pub-1", result.URL, "with no draft, the URL is the published page, not a draft link")
+}
+
+func TestPushRefusesAnImportFormatManifestBeforeMakingADraft(t *testing.T) {
+	f, client := newFake(t)
+	dir := filepath.Join(t.TempDir(), "page")
+	_, err := client.Pull(context.Background(), dir, "pub-1")
+	require.NoError(t, err)
+	write(t, dir, "src/App.tsx", "export const App = () => 'faster';\n")
+	write(t, dir, "page.json", `{"version":1,"title":"Checkout health"}`)
+	before := len(f.requests)
+
+	_, err = client.Push(context.Background(), dir, mustLink(t, dir))
+	require.ErrorContains(t, err, "import format")
+	assert.Len(t, f.requests, before, "the manifest is checked before any request, so no conversation is left behind")
 }
 
 func TestFirstPushOfAPulledPageBuildsADraftAndPublishUpdatesThePage(t *testing.T) {

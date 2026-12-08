@@ -28,19 +28,32 @@ var nonSlug = regexp.MustCompile(`[^a-z0-9]+`)
 
 // errNoDraft reports a pulled directory that has not been pushed: it has no
 // build of its own to capture or publish yet.
-var errNoDraft = errors.New("this directory has no draft yet: push it first, which builds a draft from the pulled page")
+var errNoDraft = errors.New("this directory has no draft yet: push a change first (a push with no changes makes no draft), which builds a draft from the pulled page")
+
+// parseManifest reads page.json and checks that it has the metadata a draft's
+// manifest needs. The import format, which a page's export and its git
+// repository hold, has none.
+func parseManifest(data []byte) (manifest, metadata map[string]any, err error) {
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		return nil, nil, fmt.Errorf("page.json is not valid JSON: %w", err)
+	}
+	metadata, _ = manifest["metadata"].(map[string]any)
+	if metadata != nil {
+		return manifest, metadata, nil
+	}
+	if _, has := manifest["apiVersion"]; !has && (manifest["version"] != nil || manifest["title"] != nil) {
+		return nil, nil, errors.New("page.json is in the import format; push needs the page.json from the pull: restore it, or run gcx pages drafts pull --dir <dir> --force")
+	}
+	return nil, nil, errors.New(`page.json has no metadata; keep {"apiVersion":"grafana.ai/v0alpha1","kind":"Page","metadata":{"name":"…","uid":"…"}}`)
+}
 
 // ownManifest makes page.json name the draft it is written to. A pulled page's
 // manifest names the published page, and a draft whose page.json names another
 // page loses its project.
 func ownManifest(data []byte, pageID string) ([]byte, error) {
-	var manifest map[string]any
-	if err := json.Unmarshal(data, &manifest); err != nil {
-		return nil, fmt.Errorf("page.json is not valid JSON: %w", err)
-	}
-	metadata, _ := manifest["metadata"].(map[string]any)
-	if metadata == nil {
-		return nil, errors.New(`page.json has no metadata; keep {"apiVersion":"grafana.ai/v0alpha1","kind":"Page","metadata":{"name":"…","uid":"…"}}`)
+	manifest, metadata, err := parseManifest(data)
+	if err != nil {
+		return nil, err
 	}
 	if metadata["uid"] == pageID {
 		return data, nil
@@ -95,6 +108,9 @@ type PushResult struct {
 	// published page, the first push after a pull, or the page's copy on
 	// another stack, the first push with that stack's context.
 	DraftCreated bool `json:"draftCreated,omitempty"`
+	// NoDraft reports a push of a pulled directory with no changes: it makes
+	// no draft, and URL is the published page.
+	NoDraft bool `json:"noDraft,omitempty"`
 }
 
 // Create starts a draft page from the Pages template in a new conversation,
@@ -385,6 +401,10 @@ func (c *Client) Push(ctx context.Context, dir string, root *Link) (*PushResult,
 	out := &PushResult{Status: StatusUnchanged, URL: c.DraftURL(link.ChatID, link.PageID), ReleaseID: link.ReleaseID, Written: []string{}, Deleted: []string{}, Ignored: diff.Ignored, DraftCreated: madeCopy}
 	if diff.Empty() {
 		if link.PendingCandidate == "" {
+			if !link.HasDraft() && link.Publication != nil {
+				// There is no draft to link to: point at the published page.
+				out.NoDraft, out.URL = true, c.PageURL(link.Publication.ID)
+			}
 			return out, nil
 		}
 		// An earlier push built a version but stopped before making it the

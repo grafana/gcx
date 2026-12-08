@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	clientpages "github.com/grafana/gcx/internal/assistant/pages"
 	"github.com/grafana/gcx/internal/gcxerrors"
@@ -210,6 +211,16 @@ func TestMutationsRenderForPeople(t *testing.T) {
 			result: newPushResult(&clientpages.PushResult{Status: clientpages.StatusBuilt, URL: "https://example.grafana.net/draft", Written: []string{"src/App.tsx"}, DraftCreated: true}, "draft-1"),
 			want:   []string{"Started a draft from the published page", "Built: 1 file(s) written", "Draft: https://example.grafana.net/draft"},
 		},
+		"push of a pulled page with no changes": {
+			render: renderPush,
+			result: newPushResult(&clientpages.PushResult{Status: clientpages.StatusUnchanged, URL: "https://example.grafana.net/pub-1", NoDraft: true}, "pub-1"),
+			want:   []string{"Nothing to push: the directory matches the published page", "Published page: https://example.grafana.net/pub-1"},
+		},
+		"push that ignores a speaker notes file": {
+			render: renderPush,
+			result: newPushResult(&clientpages.PushResult{Status: clientpages.StatusSaved, URL: "https://example.grafana.net/draft", Ignored: []string{"pages.speaker-notes.json"}}, "draft-1"),
+			want:   []string{"Presenter notes aren't pushed; run gcx pages drafts speaker-notes update --dir <dir> --file pages.speaker-notes.json"},
+		},
 		"publish": {
 			render: renderPublished,
 			result: newPublishResult(&clientpages.Entry{ID: "pub-1", Title: "Checkout health", Version: 4, URL: "https://example.grafana.net/pub-1"}),
@@ -391,4 +402,25 @@ func TestSendNotesReportsWhatLandedBeforeAFailure(t *testing.T) {
 	// A first request that fails reports the bare error: nothing landed.
 	err = sendNotes(context.Background(), func(context.Context, map[string]string) error { return errors.New("boom") }, send)
 	require.EqualError(t, err, "boom")
+}
+
+func TestListSaysWhatTheDefaultSectionCovers(t *testing.T) {
+	var out bytes.Buffer
+	require.NoError(t, renderList(&out, listResult{Items: []clientpages.Entry{}}))
+	assert.Contains(t, out.String(), "try --section mine")
+
+	out.Reset()
+	require.NoError(t, renderList(&out, listResult{Section: "mine", Items: []clientpages.Entry{}}))
+	assert.NotContains(t, out.String(), "try --section mine")
+}
+
+func TestRenderContentShowsWhenTheSharedLinkExpires(t *testing.T) {
+	expires := time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC)
+	var out bytes.Buffer
+	require.NoError(t, renderContent(&out, &clientpages.Content{Page: clientpages.Entry{Title: "Checkout health", LinkExpiresAt: &expires}}))
+	assert.Contains(t, out.String(), "Shared link expires:")
+
+	out.Reset()
+	require.NoError(t, renderContent(&out, &clientpages.Content{Page: clientpages.Entry{Title: "Checkout health"}}))
+	assert.NotContains(t, out.String(), "expires")
 }

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -146,7 +147,7 @@ const maxListed = 1000
 
 func (o *listOpts) setup(flags *pflag.FlagSet) {
 	bindIO(&o.IO, flags, renderList)
-	flags.StringVar(&o.Section, "section", "", "Which pages: "+strings.Join(sections, ", ")+". Default lists every page you can find")
+	flags.StringVar(&o.Section, "section", "", "Which pages: "+strings.Join(sections, ", ")+". Default: discover, the pages in folders you can open; use mine or unlisted for your unlisted pages")
 	flags.StringVar(&o.Search, "search", "", "Only pages whose title or description match")
 	o.IO.BindListLimit(flags, &o.Limit, "pages", 30)
 }
@@ -162,6 +163,9 @@ func (o *listOpts) Validate() error {
 }
 
 type listResult struct {
+	// Section is the --section the list was asked for; it only shapes the
+	// text output.
+	Section string `json:"-" yaml:"-"`
 	// Type and SchemaVersion mark a partial result, as Error does.
 	Type          string              `json:"type,omitempty" yaml:"type,omitempty"`
 	SchemaVersion string              `json:"schema_version,omitempty" yaml:"schema_version,omitempty"`
@@ -231,7 +235,7 @@ func listPages(ctx context.Context, client pageLister, opts *listOpts, argv []st
 	if limit == 0 || limit > maxListed {
 		limit = maxListed
 	}
-	result := listResult{Items: []clientpages.Entry{}}
+	result := listResult{Section: opts.Section, Items: []clientpages.Entry{}}
 	cursor := ""
 	var more bool
 	for {
@@ -269,6 +273,9 @@ func renderList(w io.Writer, value any) error {
 	}
 	if len(result.Items) == 0 {
 		_, err := fmt.Fprintln(w, "No pages found.")
+		if err == nil && result.Section == "" {
+			_, err = fmt.Fprintln(w, "The default lists the pages in folders you can open; try --section mine for your own pages.")
+		}
 		return err
 	}
 	tb := style.NewTable("ID", "TITLE", "CATEGORY", "VERSION", "UPDATED", "URL")
@@ -332,6 +339,9 @@ func renderContent(w io.Writer, value any) error {
 		audience = "unlisted"
 	}
 	fmt.Fprintf(w, "%s (version %d, %s, %s)\n%s\n", c.Page.Title, c.Page.Version, c.Page.Category, audience, c.Page.URL)
+	if c.Page.LinkExpiresAt != nil {
+		fmt.Fprintf(w, "Shared link expires: %s\n", assistanthttp.FormatTime(*c.Page.LinkExpiresAt))
+	}
 	if c.Page.Description != "" {
 		fmt.Fprintf(w, "\n%s\n", c.Page.Description)
 	}
@@ -641,6 +651,15 @@ func renderPush(w io.Writer, value any) error {
 	if r.DraftCreated {
 		fmt.Fprintf(w, "Started a draft from the published page; publishing it makes these changes the page's next version.\n")
 	}
+	if r.NoDraft {
+		fmt.Fprintf(w, "Nothing to push: the directory matches the published page, so there is no draft to publish. Change a file, then push.\n")
+		if len(r.Ignored) > 0 {
+			fmt.Fprintf(w, "Not saved with the page (outside its saved paths): %s\n", strings.Join(r.Ignored, ", "))
+		}
+		writeNotesHint(w, r.Ignored)
+		fmt.Fprintf(w, "Published page: %s\n", r.URL)
+		return nil
+	}
 	switch r.Status {
 	case clientpages.StatusUnchanged:
 		fmt.Fprintf(w, "Nothing to build: no files changed since the last push.\n")
@@ -652,8 +671,20 @@ func renderPush(w io.Writer, value any) error {
 	if len(r.Ignored) > 0 {
 		fmt.Fprintf(w, "Not saved with the page (outside its saved paths): %s\n", strings.Join(r.Ignored, ", "))
 	}
+	writeNotesHint(w, r.Ignored)
 	fmt.Fprintf(w, "Draft: %s\n", r.URL)
 	return nil
+}
+
+// writeNotesHint points from a speaker-notes file that push ignored to the
+// command that does send presenter notes.
+func writeNotesHint(w io.Writer, ignored []string) {
+	for _, name := range ignored {
+		if base := path.Base(name); strings.Contains(base, "speaker-notes") && strings.HasSuffix(base, ".json") {
+			fmt.Fprintf(w, "Presenter notes aren't pushed; run gcx pages drafts speaker-notes update --dir <dir> --file %s\n", name)
+			return
+		}
+	}
 }
 
 type snapshotOpts struct {

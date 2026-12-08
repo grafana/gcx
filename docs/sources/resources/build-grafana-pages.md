@@ -145,6 +145,13 @@ Datasource UIDs are copied as they are. Check that each `datasourceUid` in `page
 
 gcx writes text files only, so it can't copy a page with images such as PNG files. Use SVG instead.
 
+A deck's presenter notes don't travel with the copy, because they aren't part of its source. Read them from the original page and write them to the copy after its first push, with the other stack's context:
+
+```shell
+gcx pages catalog get PAGE --speaker-notes --jq .speakerNotes --context production > notes.json
+gcx pages drafts speaker-notes update --dir ./checkout-health --file notes.json --context staging
+```
+
 ## Write a deck's presenter notes
 
 A slide deck's presenter notes aren't part of its source, so `push` and `pull` don't carry them. Write them with `speaker-notes`. The draft and its published page share one set of notes, so a change shows in the page's presenter view straight away, without a publish.

@@ -314,6 +314,12 @@ func Changes(dir string, link *Link) (Diff, error) {
 		if len(data) > maxPushBytes || !utf8.Valid(data) || slices.Contains(data, 0) {
 			return fmt.Errorf("%s cannot be pushed: gcx writes text files of at most %d KiB. Shrink it, or use an SVG or text format", name, maxPushBytes>>10)
 		}
+		if name == "page.json" {
+			// Refuse before any draft is made.
+			if _, _, err := parseManifest(data); err != nil {
+				return err
+			}
+		}
 		diff.Changed = append(diff.Changed, Change{Path: name, Content: data})
 		return nil
 	})
