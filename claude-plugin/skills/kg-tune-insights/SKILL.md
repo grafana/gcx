@@ -80,9 +80,9 @@ V="${TMPDIR:-/tmp}/kg-tune-insights"; mkdir -p "$V"
 cat > "$V/vars.sh" <<'EOF'
 V="${TMPDIR:-/tmp}/kg-tune-insights"
 INSIGHT="LatencyP95Anomaly"
-W="7d"
-WM=$(( ${W%d} * 1440 ))                                 # minutes in the window
-AON=$(( WM * 9 / 10 ))                                  # always on: flagged at least 90% of the window
+W="7d"                                                  # whole hours, days or weeks: 24h, 7d, 1w
+case "$W" in *h) WM=$(( ${W%h} * 60 ));; *d) WM=$(( ${W%d} * 1440 ));; *w) WM=$(( ${W%w} * 10080 ));; *) echo "W=$W: use 24h, 7d or 1w" >&2;; esac   # minutes in the window
+AON=${WM:+$(( WM * 9 / 10 ))}                           # always on: flagged at least 90% of the window
 A="asserts:alerts{alertname=\"$INSIGHT\", asserts_source_entity_type=\"\"}"
 q(){ gcx metrics query "$1" -o table; }                 # add --context <ctx> -d <uid> when needed
 qt(){ gcx metrics query "$1" --time "${T:?pin T in Step 2}" -o table; }    # T is pinned in Step 2
@@ -91,6 +91,7 @@ qv(){ gcx metrics query "$1" --time "$(( ${C:?set C, the change time} + 86400 ))
 starts(){ local s="$1"; echo "count_over_time((last_over_time(${s}[2m]) unless last_over_time(${s}[2m] offset 1m))[${2}:1m]${3:+ offset $3})"; }
 ON=$(starts "$A" "$W")                                  # flags per series over the window
 DAYS="count_over_time(max_over_time(${A}[1d])[$W:1d])"  # calendar days (UTC) with a flag
+AO="(count_over_time(last_over_time(${A}[2m])[$W:1m]) >= $AON)"   # always-on series; 2m bridges sample gaps, as in starts
 EOF
 ```
 
@@ -134,12 +135,12 @@ q "sum by (alertname) ($(starts 'asserts:alerts{asserts_source_entity_type=""}' 
 # flagged entities per insight: distinct services, pods, resources and so on
 q "count by (alertname) (count by (alertname, asserts_entity_type, asserts_entity_name) (max_over_time(asserts:alerts{asserts_source_entity_type=\"\"}[$W])))"
 # always-on entities per insight: entities with a series flagged at least 90% of the window
-q "count by (alertname) (count by (alertname, asserts_entity_type, asserts_entity_name) (count_over_time(last_over_time(asserts:alerts{asserts_source_entity_type=\"\"}[1m])[$W:1m]) >= $AON))"
+q "count by (alertname) (count by (alertname, asserts_entity_type, asserts_entity_name) (count_over_time(last_over_time(asserts:alerts{asserts_source_entity_type=\"\"}[2m])[$W:1m]) >= $AON))"
 ```
 
-If the first query times out or hits a query limit, change the `W=` line in `vars.sh` to
-`W="1d"` in place (do not append a new line: `ON` and `DAYS` are built from the `W` line above
-them, and so are `WM` and `AON`), rerun the ranking, and say it covers one day. Then set `W` back to `7d` for Steps 1–6. If
+If any ranking query times out or hits a query limit, change the `W=` line in `vars.sh` to
+`W="1d"` in place. Do not append a new line: `WM`, `AON`, `ON`, `DAYS` and `AO` are all built from
+the `W` line. Rerun the ranking, and say it covers one day. Then set `W` back to `7d` for Steps 1–6. If
 those queries also hit limits, keep `1d`, say every figure covers one day, and skip the
 "5 or more days" count.
 
@@ -324,8 +325,8 @@ qt "count($ON == 1)"             # series flagged only once
 qt "count($ON >= 10)"            # repeat flaggers
 qt "sum($ON >= 10)"              # flags from repeat flaggers
 qt "count($DAYS >= 5)"           # series with a flag on at least 5 calendar days (about 70% of a 7d window)
-qt "count(count_over_time(last_over_time(${A}[1m])[$W:1m]) >= $AON)"   # always-on series: flagged at least 90% of the window
-qt "count(count by (asserts_entity_type, asserts_entity_name) (count_over_time(last_over_time(${A}[1m])[$W:1m]) >= $AON))"   # always-on entities
+qt "count($AO)"                   # always-on series: flagged at least 90% of the window
+qt "count(count by (asserts_entity_type, asserts_entity_name) ($AO))"   # always-on entities
 ```
 
 Read the results:
@@ -339,11 +340,11 @@ Read the results:
   a scoped change.
 - **Daily repeaters** are series flagged on most days. They are usually a stable pattern in the
   traffic, such as a daily batch job, not a one-off event.
-- **Always-on series** stay flagged for at least 90% of the window. When they make up most of the
+- **Always-on series** stay flagged for at least 90% of the window. When they are at least half of the
   flagged entities, ask the user whether anyone acts on them. If the condition is real and wanted,
   such as a database kept idle on purpose, a scoped suppression fits. If someone should fix it, the
-  report says so and suggests no change. Group them by scope with the lists below, adding
-  `>= $AON` in place of `$ON`.
+  report says so and suggests no change. Group them by scope with `$AO`, for example
+  `qt "topk(10, count by (job, asserts_request_type) ($AO))"`, or by the scope labels below.
 
 Find where the volume concentrates. Step 4 uses these lists for scoped fixes:
 
@@ -396,7 +397,7 @@ gcx kg suppressions list --jq '.[]? | select((.matchLabels.alertname // ".*") as
 | Finding | Lever | Reach | gcx command |
 |---|---|---|---|
 | Flags concentrated in a few jobs or sources (Step 3b `topk`) | Suppress the insight for those scopes | scoped | `gcx kg suppressions upsert` |
-| Always-on entities (Step 3b) that the user knows about and does not act on | Suppress the insight for those scopes, or for the whole stack when every flagged entity is always on | scoped | `gcx kg suppressions upsert` |
+| Always-on entities (Step 3b) that the user knows about and does not act on | Suppress the insight for those scopes, or for the whole stack when every flagged entity is always on | scoped; **tenant-wide** for the whole stack | `gcx kg suppressions upsert` |
 | Anomaly flags spread across the stack | Widen the band: raise `K` (volatile series) or `M` (stable series). Do not propose the covar knob: it cannot be simulated | **tenant-wide** | `gcx kg thresholds upsert` |
 | Breach fires on a scope whose normal level sits above the default | Custom Breach threshold for that scope | scoped | `gcx kg thresholds upsert` with an `asserts_threshold_level` label |
 | Error-ratio Breach flags come mostly from operations above the automatic threshold's cap | Raise the cap | **tenant-wide** | `gcx kg thresholds upsert` |
@@ -441,12 +442,15 @@ Units are in the catalog: seconds for latency, a ratio from 0 to 1 for errors.
 
 **Suppressions.** The expected cut is that scope's share of times flagged, using `ON` from Step 3b.
 For always-on entities, times flagged understates the effect. Report the scope's share of flagged
-entities instead: `qt "count(count by (asserts_entity_type, asserts_entity_name) (max_over_time(${AS}[$W]))) / count(count by (asserts_entity_type, asserts_entity_name) (max_over_time(${A}[$W])))"`.
+entities instead, with the last query:
 
 ```bash
 AS="asserts:alerts{alertname=\"$INSIGHT\", asserts_source_entity_type=\"\", job=\"<job>\", asserts_request_type=\"<type>\"}"   # the scope to suppress
 ONS=$(starts "$AS" "$W")
 qt "sum($ONS) / sum($ON)"
+# always-on entities: the scope's share of flagged entities
+E2='asserts_entity_type, asserts_entity_name'
+qt "count(count by ($E2) (max_over_time(${AS}[$W]))) / count(count by ($E2) (max_over_time(${A}[$W])))"
 ```
 
 ### 4d. Apply (only after the user confirms)
@@ -592,7 +596,8 @@ gcx metrics query "max_over_time(count(${A})[1h:5m])" --since "$W" --step 1h -o 
 State each change's effect in the figure it was simulated in:
 
 - A suppression: "about N% fewer flags", where N is the scope's share of times flagged (Step 4c).
-  For always-on entities: "about N% fewer flagged services", from the share of flagged entities.
+  For always-on entities: "about N% fewer flagged <entities>", named by
+  `asserts_entity_type` (services, RDS instances and so on), from the share of flagged entities.
 - A band or threshold change: "about N% fewer flagged at a typical moment", where N is the
   what-if's cut.
 - A notification `for:` change: no change in flags. Say which configs now wait longer before they

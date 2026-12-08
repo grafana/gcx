@@ -98,8 +98,8 @@ what it shows. Never leave this line as a placeholder.>
   <p90> or more times). Each flag lasted about <N> minutes.
 - **Flagged again and again:** <P>% of operations were flagged 10 or more times, producing <P>% of
   all flags. The most frequent, <name>, was flagged <N> times, about <N> a day.
-- **Flagged nearly all the time** (when any): <N> of <N> services stayed flagged for at least 90%
-  of the window, such as <name>.
+- **Flagged nearly all the time** (when any): <N> of <N> <entities, by type> stayed flagged for
+  at least 90% of the window, such as <name>.
 - **Where it concentrates:** <top job or service> accounts for <P>% of all flags.
 - **Early warning** (optional, SKILL.md Step 6b): this insight was already flagging the service up
   to 30 minutes before <P>% of <Breach in plain words> alerts started.
