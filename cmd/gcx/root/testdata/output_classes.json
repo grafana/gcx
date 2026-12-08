@@ -292,6 +292,7 @@
  "gcx datasources influxdb list-tag-values": "finite",
  "gcx datasources influxdb query": "finite",
  "gcx datasources list": "finite",
+ "gcx datasources onboard gcp": "finite",
  "gcx datasources loki labels": "finite",
  "gcx datasources loki metrics": "finite",
  "gcx datasources loki query": "finite",
