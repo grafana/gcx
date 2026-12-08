@@ -218,6 +218,29 @@ case "$*" in
     request="$*"
     jq -r "${request#api repos/grafana/gcx/pulls/1292 --jq }" "$body"
     ;;
+  "api repos/grafana/gcx/issues/1292/labels --paginate --slurp")
+    if [ -f "$TEST_DIR/labels_current.json" ]; then
+      cat "$TEST_DIR/labels_current.json"
+    else
+      printf '[[]]'
+    fi
+    ;;
+  "api repos/grafana/gcx/issues/1292/labels -X POST --input -")
+    cat | jq -r '.labels[]' >> "$TEST_DIR/labels_added"
+    ;;
+  "api repos/grafana/gcx/issues/1292/labels/"*" -X DELETE")
+    request="$*"
+    encoded="${request#api repos/grafana/gcx/issues/1292/labels/}"
+    encoded="${encoded% -X DELETE}"
+    printf '%s\n' "$encoded" >> "$TEST_DIR/labels_deleted"
+    ;;
+  "api repos/grafana/gcx/commits/"*"/check-runs --paginate --slurp")
+    if [ -f "$TEST_DIR/check_runs.json" ]; then
+      cat "$TEST_DIR/check_runs.json"
+    else
+      printf '[{"check_runs":[]}]'
+    fi
+    ;;
   *) echo "unexpected gh invocation: $*" >&2; exit 2 ;;
 esac
 `
@@ -225,13 +248,14 @@ esac
 // The payload the reviewer returns. A finding spans lines to prove the
 // fallback keeps multi-line bodies readable.
 const (
-	cleanOutput = `{"review":{"body":"No findings. The change is clean.","comments":[]}}`
-	findings    = `{"review":{"body":"**Intent.** Adds a command.","comments":[` +
+	cleanOutput = `{"review":{"body":"No findings. The change is clean.","recommendation":"ready_to_merge","comments":[]}}`
+	findings    = `{"review":{"body":"**Intent.** Adds a command.","recommendation":"needs_tweaks","comments":[` +
 		`{"path":"cmd/gcx/a.go","line":12,"side":"RIGHT","body":"**required** — drops the error\nsecond line"},` +
 		`{"path":"internal/b.go","line":90,"side":"RIGHT","body":"**nit** — rename this"}]}}`
-	rangeFinding = `{"review":{"body":"**Intent.** Adds a command.","comments":[` +
+	rangeFinding = `{"review":{"body":"**Intent.** Adds a command.","recommendation":"needs_tweaks","comments":[` +
 		`{"path":"cmd/gcx/a.go","line":52,"side":"RIGHT","start_line":40,"start_side":"RIGHT",` +
 		`"body":"**required** — the whole block"}]}}`
+	discussionOutput = `{"review":{"body":"Open taste question on flag name.","recommendation":"needs_discussion","comments":[]}}`
 )
 
 // One publication scenario: what the session returned, how GitHub answered,
@@ -257,19 +281,46 @@ type publishCase struct {
 	wantRange     [2]int   // start and end lines of the first inline comment
 	wantSummary   string   // substring of $GITHUB_STEP_SUMMARY
 	wantNoSummary bool     // the step summary must claim nothing
+	eventName     string   // EVENT_NAME env var for Publish review
+	checkRuns     string   // JSON pages returned by GET /commits/<sha>/check-runs
+	currentLabels string   // JSON pages returned by GET /issues/1292/labels
+	wantAdded     []string // expected labels added via POST
+	wantDeleted   []string // expected URL-encoded labels deleted via DELETE
 }
 
 func publicationCases() []publishCase {
 	return []publishCase{{
 		name:   "clean review publishes a summary with no comments",
 		output: cleanOutput, post1: submitted(reviewHead),
+		currentLabels: `[[{"name":"status/needs-agent"},{"name":"rating/needs-tweaks"},{"name":"type/docs"}]]`,
 		wantPublished: true, wantPosts: 1, wantComments: 0,
-		wantInBody: []string{"No findings. The change is clean.", "<!-- gcx-claude-review:123:1 -->"},
+		wantInBody:  []string{"No findings. The change is clean.", "<!-- gcx-claude-review:123:1 -->"},
+		wantAdded:   []string{"status/needs-reviewer", "rating/ready-to-merge"},
+		wantDeleted: []string{"status%2Fneeds-agent", "rating%2Fneeds-tweaks"},
+	}, {
+		name:   "manual review on red CI keeps rating/ready-to-merge but routes to status/needs-author",
+		output: cleanOutput, post1: submitted(reviewHead),
+		eventName:     "issue_comment",
+		checkRuns:     `[{"check_runs":[{"name":"Tests","conclusion":"failure"},{"name":"claude-review","conclusion":"success"}]}]`,
+		currentLabels: `[[{"name":"status/needs-agent"}]]`,
+		wantPublished: true, wantPosts: 1, wantComments: 0,
+		wantAdded:   []string{"status/needs-author", "rating/ready-to-merge"},
+		wantDeleted: []string{"status%2Fneeds-agent"},
 	}, {
 		name:   "findings publish as inline comments",
 		output: findings, post1: submitted(reviewHead),
+		currentLabels: `[[{"name":"status/needs-agent"}]]`,
 		wantPublished: true, wantPosts: 1, wantComments: 2,
-		wantInBody: []string{"**Intent.** Adds a command."},
+		wantInBody:  []string{"**Intent.** Adds a command."},
+		wantAdded:   []string{"status/needs-author", "rating/needs-tweaks"},
+		wantDeleted: []string{"status%2Fneeds-agent"},
+	}, {
+		name:   "needs_discussion routes to status/needs-reviewer",
+		output: discussionOutput, post1: submitted(reviewHead),
+		currentLabels: `[[{"name":"status/needs-agent"}]]`,
+		wantPublished: true, wantPosts: 1, wantComments: 0,
+		wantAdded:   []string{"status/needs-reviewer", "rating/needs-discussion"},
+		wantDeleted: []string{"status%2Fneeds-agent"},
 	}, {
 		name:          "a reversed same-side range is normalized before publication",
 		output:        strings.NewReplacer(`"line":52`, `"line":4`, `"start_line":40`, `"start_line":7`).Replace(rangeFinding),
@@ -452,6 +503,8 @@ func TestReviewWorkflowPublication(t *testing.T) {
 			write("post_2_response", tt.post2)
 			write("post_1_exit", tt.post1Exit)
 			write("post_2_exit", tt.post2Exit)
+			write("labels_current.json", tt.currentLabels)
+			write("check_runs.json", tt.checkRuns)
 
 			cmd := exec.CommandContext(t.Context(), "bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script)
 			cmd.Env = append(os.Environ(),
@@ -462,6 +515,7 @@ func TestReviewWorkflowPublication(t *testing.T) {
 				"REVIEW_HEAD="+reviewHead,
 				"REVIEW_MARKER=<!-- gcx-claude-review:123:1 -->",
 				"REVIEW_OUTPUT="+tt.output,
+				"EVENT_NAME="+tt.eventName,
 				"GITHUB_OUTPUT="+filepath.Join(dir, "step_output"),
 				"GITHUB_STEP_SUMMARY="+filepath.Join(dir, "step_summary"),
 			)
@@ -523,6 +577,126 @@ func TestReviewWorkflowPublication(t *testing.T) {
 					t.Errorf("posted body is missing %q:\n%s", want, review.Body)
 				}
 			}
+			checkReviewLabels(t, dir, tt.wantAdded, tt.wantDeleted)
+		})
+	}
+}
+
+func checkReviewLabels(t *testing.T, dir string, wantAdded, wantDeleted []string) {
+	t.Helper()
+	if wantAdded != nil {
+		if got := readLines(filepath.Join(dir, "labels_added")); !slices.Equal(got, wantAdded) {
+			t.Errorf("labels added = %v, want %v", got, wantAdded)
+		}
+	}
+	if wantDeleted != nil {
+		if got := readLines(filepath.Join(dir, "labels_deleted")); !slices.Equal(got, wantDeleted) {
+			t.Errorf("labels deleted = %v, want %v", got, wantDeleted)
+		}
+	}
+}
+
+func readLines(path string) []string {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for line := range strings.SplitSeq(strings.TrimSpace(string(data)), "\n") {
+		if line != "" {
+			out = append(out, line)
+		}
+	}
+	return out
+}
+
+func TestReviewWorkflowLabelReset(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("workflow runs on ubuntu-latest")
+	}
+	if _, err := exec.LookPath("jq"); err != nil {
+		t.Skip("jq is not installed")
+	}
+
+	workflow := loadWorkflow(t)
+	var script string
+	for _, step := range workflow.Jobs["pr-review-labels"].Steps {
+		if step.Name == "Reset review labels" {
+			script = step.Run
+		}
+	}
+	if script == "" {
+		t.Fatal("Reset review labels step not found in pr-review-labels job")
+	}
+
+	for _, tt := range []struct {
+		name, action, eventSHA, currentHead, current string
+		wantAdded                                    []string
+		wantDeleted                                  []string
+	}{
+		{
+			name:        "synchronize clears stale rating and resets status to needs-agent",
+			action:      "synchronize",
+			eventSHA:    reviewHead,
+			currentHead: reviewHead,
+			current:     `[[{"name":"status/needs-reviewer"},{"name":"rating/ready-to-merge"},{"name":"type/docs"}]]`,
+			wantAdded:   []string{"status/needs-agent"},
+			wantDeleted: []string{"status%2Fneeds-reviewer", "rating%2Fready-to-merge"},
+		},
+		{
+			name:        "stale synchronize event is a no-op",
+			action:      "synchronize",
+			eventSHA:    reviewHead,
+			currentHead: movedHead,
+			current:     `[[{"name":"status/needs-reviewer"},{"name":"rating/ready-to-merge"}]]`,
+			wantAdded:   nil,
+			wantDeleted: nil,
+		},
+		{
+			name:        "converted_to_draft clears all status and rating labels",
+			action:      "converted_to_draft",
+			current:     `[[{"name":"status/needs-author"},{"name":"rating/needs-tweaks"},{"name":"type/feature"}]]`,
+			wantAdded:   nil,
+			wantDeleted: []string{"status%2Fneeds-author", "rating%2Fneeds-tweaks"},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			ghPath := filepath.Join(dir, "gh")
+			if err := os.WriteFile(ghPath, []byte(mockGH), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(ghPath, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "labels_current.json"), []byte(tt.current), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if tt.currentHead != "" {
+				prJSON := `{"head":{"sha":"` + tt.currentHead + `"}}`
+				if err := os.WriteFile(filepath.Join(dir, "pr_default.json"), []byte(prJSON), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			cmd := exec.CommandContext(t.Context(), "bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script)
+			cmd.Env = append(os.Environ(),
+				"PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"),
+				"TEST_DIR="+dir,
+				"GITHUB_REPOSITORY=grafana/gcx",
+				"PR_NUMBER=1292",
+				"EVENT_ACTION="+tt.action,
+				"EVENT_HEAD_SHA="+tt.eventSHA,
+			)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("Reset review labels failed: %v\n%s", err, out)
+			}
+			if got := readLines(filepath.Join(dir, "labels_added")); !slices.Equal(got, tt.wantAdded) {
+				t.Errorf("labels added = %v, want %v", got, tt.wantAdded)
+			}
+			if got := readLines(filepath.Join(dir, "labels_deleted")); !slices.Equal(got, tt.wantDeleted) {
+				t.Errorf("labels deleted = %v, want %v", got, tt.wantDeleted)
+			}
 		})
 	}
 }
@@ -568,8 +742,13 @@ func TestReviewPayloadContract(t *testing.T) {
 		Properties struct {
 			Review struct {
 				AnyOf []struct {
-					Type       string `json:"type"`
+					Type       string   `json:"type"`
+					Required   []string `json:"required"`
 					Properties struct {
+						Recommendation struct {
+							Type string   `json:"type"`
+							Enum []string `json:"enum"`
+						} `json:"recommendation"`
 						Comments struct {
 							Items struct {
 								Required   []string                   `json:"required"`
@@ -593,6 +772,13 @@ func TestReviewPayloadContract(t *testing.T) {
 	}
 	if variants[0].Type != "null" {
 		t.Error(`the schema must admit {"review": null} for a review that did not complete`)
+	}
+	if !slices.Contains(variants[1].Required, "recommendation") {
+		t.Error("a complete review must require recommendation for deterministic label sync")
+	}
+	wantRecs := []string{"ready_to_merge", "needs_tweaks", "needs_discussion", "needs_rework", "does_not_fit"}
+	if !slices.Equal(variants[1].Properties.Recommendation.Enum, wantRecs) {
+		t.Errorf("recommendation enum = %v, want %v", variants[1].Properties.Recommendation.Enum, wantRecs)
 	}
 	item := variants[1].Properties.Comments.Items
 	for _, field := range []string{"path", "line", "side", "body"} {
@@ -646,20 +832,21 @@ func TestReviewWorkflowShape(t *testing.T) {
 		}
 	}
 
-	// Publication is the workflow's job and '@claude review' is the retry, so
-	// no review-outcome label survives. Read the parsed workflow, not its text:
-	// a comment may name the label it explains the absence of.
+	// '@claude review' is the only retry path: never trigger on unlabeled,
+	// never read a label in the job condition, never bring back the legacy
+	// claude-reviewed label, and never run Claude on synchronize/draft events.
 	if slices.Contains(workflow.On["pull_request"].Types, "unlabeled") {
 		t.Error("the unlabeled trigger is back; '@claude review' is the retry path")
 	}
 	if strings.Contains(job.If, "label") {
 		t.Error("the job condition reads a label again")
 	}
+	if !strings.Contains(job.If, `["opened","ready_for_review"]`) {
+		t.Error("claude-review must restrict pull_request runs to opened/ready_for_review so synchronize/converted_to_draft never trigger Claude")
+	}
 	for _, step := range job.Steps {
-		for _, gone := range []string{"claude-reviewed", "add-label", "remove-label"} {
-			if strings.Contains(step.Run, gone) {
-				t.Errorf("step %q carries review-outcome label work: found %q", step.Name, gone)
-			}
+		if strings.Contains(step.Run, "claude-reviewed") {
+			t.Errorf("step %q references legacy claude-reviewed label", step.Name)
 		}
 	}
 

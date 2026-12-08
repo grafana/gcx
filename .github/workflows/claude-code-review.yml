@@ -3,13 +3,84 @@ name: Claude Code Review
 on:
   pull_request:
     types:
-      - opened           # Non-draft PR opened
-      - ready_for_review  # Draft PR marked ready
+      - opened              # Non-draft PR opened
+      - ready_for_review    # Draft PR marked ready
+      - synchronize         # New commits pushed (resets stale review labels only)
+      - converted_to_draft  # Draft PR (clears status/* and rating/* labels only)
   issue_comment:
     types:
-      - created          # Re-review on '@claude review'
+      - created             # Re-review on '@claude review'
 
 jobs:
+  # Clear stale status/* and rating/* labels on push or draft conversion without
+  # touching Vault/Anthropic secrets. Never runs on opened/ready_for_review or
+  # '@claude review' — those transitions run sequentially inside claude-review
+  # so a queued reset can never overwrite a published verdict.
+  pr-review-labels:
+    if: |
+      github.repository == 'grafana/gcx' &&
+      github.event_name == 'pull_request' &&
+      (github.event.pull_request.user.type != 'Bot' ||
+        github.event.pull_request.user.login == 'grafana-assistant-ops[bot]') &&
+      (github.event.action == 'converted_to_draft' ||
+        (github.event.action == 'synchronize' && github.event.pull_request.draft == false))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: pr-review-labels-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+    permissions:
+      issues: write
+      pull-requests: write
+    steps:
+      - name: Reset review labels
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          EVENT_ACTION: ${{ github.event.action }}
+          EVENT_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+
+          # Ignore stale synchronize events so a delayed run can never wipe
+          # labels written for a newer commit.
+          if [ "$EVENT_ACTION" = "synchronize" ] && [ -n "${EVENT_HEAD_SHA:-}" ]; then
+            current_head=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" --jq '.head.sha // empty')
+            if [ -n "$current_head" ] && [ "$current_head" != "$EVENT_HEAD_SHA" ]; then
+              echo "Skipping stale synchronize event (${EVENT_HEAD_SHA} != ${current_head})."
+              exit 0
+            fi
+          fi
+
+          target_status="status/needs-agent"
+          if [ "$EVENT_ACTION" = "converted_to_draft" ]; then
+            target_status=""
+          fi
+
+          current_labels=$(gh api "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/labels" --paginate --slurp |
+            jq -r '[.[][].name] | .[]')
+
+          has_target=false
+          while IFS= read -r label; do
+            [ -n "$label" ] || continue
+            if [ -n "$target_status" ] && [ "$label" = "$target_status" ]; then
+              has_target=true
+              continue
+            fi
+            case "$label" in
+              status/*|rating/*)
+                encoded=$(jq -rn --arg l "$label" '$l | @uri')
+                gh api "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/labels/${encoded}" -X DELETE >/dev/null 2>&1 || true
+                ;;
+            esac
+          done <<< "$current_labels"
+
+          if [ -n "$target_status" ] && [ "$has_target" = false ]; then
+            jq -cn --arg l "$target_status" '{labels: [$l]}' |
+              gh api "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/labels" -X POST --input - >/dev/null
+          fi
+
   claude-review:
     # Two entry points.
     #
@@ -17,7 +88,8 @@ jobs:
     # (Renovate, etc.) — user.type is 'Bot' for GitHub App accounts, 'User'
     # for humans. The one exception is grafana-assistant-ops[bot], which opens
     # hand-written fix PRs for the team (Grafana Assistant Grots) that need the
-    # same review as a person's.
+    # same review as a person's. synchronize and converted_to_draft are handled
+    # exclusively by pr-review-labels above and never trigger Claude.
     #
     # issue_comment: a top-level '@claude review' on a PR, matching the command
     # people know from the Code Review docs. Without this the comment fell
@@ -26,15 +98,17 @@ jobs:
     # author-association guard as claude.yml: without it any commenter could
     # mint a Vault secret.
     #
-    # '@claude review' is the only re-review path. There is no review-outcome
-    # label to remove: the published review carries the commit it reviewed, so
-    # a second signal would only add a second thing to keep true.
+    # '@claude review' is the only re-review path. After publishing, the
+    # workflow sets mutually exclusive status/* and rating/* labels derived
+    # from the structured recommendation enum (routing red CI to
+    # status/needs-author), and pr-review-labels resets them on synchronize.
     #
     # The Anthropic key lives in Vault under grafana/gcx only, so the review
     # fails in any other repository. Skip it outside the canonical repo.
     if: |
       github.repository == 'grafana/gcx' && (
         (github.event_name == 'pull_request' &&
+          contains(fromJSON('["opened","ready_for_review"]'), github.event.action) &&
           (github.event.pull_request.user.type != 'Bot' ||
             github.event.pull_request.user.login == 'grafana-assistant-ops[bot]') &&
           github.event.pull_request.draft == false) ||
@@ -51,7 +125,9 @@ jobs:
       group: claude-review-${{ github.event.pull_request.number || github.event.issue.number }}
       cancel-in-progress: true
     permissions:
+      checks: read
       contents: read
+      issues: write
       pull-requests: write
       id-token: write
     env:
@@ -63,8 +139,9 @@ jobs:
       REVIEW_SCHEMA: >-
         {"type":"object","required":["review"],"additionalProperties":false,
         "properties":{"review":{"anyOf":[{"type":"null"},
-        {"type":"object","required":["body","comments"],"additionalProperties":false,
+        {"type":"object","required":["body","recommendation","comments"],"additionalProperties":false,
         "properties":{"body":{"type":"string","minLength":1},
+        "recommendation":{"type":"string","enum":["ready_to_merge","needs_tweaks","needs_discussion","needs_rework","does_not_fit"]},
         "comments":{"type":"array","items":{"type":"object",
         "required":["path","line","side","body"],"additionalProperties":false,
         "properties":{"path":{"type":"string","minLength":1},
@@ -87,6 +164,36 @@ jobs:
           echo "number=${PR_NUMBER}" >> "$GITHUB_OUTPUT"
           gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" \
             --json headRefOid --jq '"head_sha=" + .headRefOid' >> "$GITHUB_OUTPUT"
+
+      # Strictly ordered before Claude runs and before Publish review so a
+      # reset can never race with or overwrite a fresh verdict.
+      - name: Set status/needs-agent
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
+        run: |
+          set -euo pipefail
+          current_labels=$(gh api "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/labels" --paginate --slurp |
+            jq -r '[.[][].name] | .[]')
+          has_target=false
+          while IFS= read -r label; do
+            [ -n "$label" ] || continue
+            if [ "$label" = "status/needs-agent" ]; then
+              has_target=true
+              continue
+            fi
+            case "$label" in
+              status/*|rating/*)
+                encoded=$(jq -rn --arg l "$label" '$l | @uri')
+                gh api "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/labels/${encoded}" -X DELETE >/dev/null 2>&1 || true
+                ;;
+            esac
+          done <<< "$current_labels"
+          if [ "$has_target" = false ]; then
+            jq -cn '{labels: ["status/needs-agent"]}' |
+              gh api "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/labels" -X POST --input - >/dev/null
+          fi
 
       # Carry the last reviewed commit and open findings into the next round.
       # This step needs only pull-requests read. Findings come from unresolved
@@ -274,6 +381,7 @@ jobs:
           REVIEW_MARKER: '<!-- gcx-claude-review:${{ github.run_id }}:${{ github.run_attempt }} -->'
           REVIEW_OUTPUT: ${{ steps.claude-review.outputs.structured_output }}
           PREVIOUS_REVIEW_NODE_IDS: ${{ steps.prev.outputs.node_ids }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           set -euo pipefail
 
@@ -403,11 +511,74 @@ jobs:
 
           # The review is published and confirmed against the commit it
           # reviewed. If the head has moved since, that is not a failure of
-          # this run: it only means the newer commits have not been reviewed.
+          # this run: it only means the newer commits have not been reviewed,
+          # so leave status/needs-agent intact instead of applying stale labels.
           current=$(head_sha) || current=""
           if [ -n "$current" ] && [ "$current" != "$REVIEW_HEAD" ]; then
             echo "::warning::Published review ${review_id} on ${REVIEW_HEAD}. The head is now ${current}; those commits are unreviewed. Comment @claude review for a fresh review."
             exit 0
+          fi
+
+          # Sync status/* and rating/* labels from the structured recommendation.
+          # Before handing off to status/needs-reviewer, check if any non-review
+          # CI check has already failed on REVIEW_HEAD — if so, keep rating/* as
+          # Claude's verdict and route status to status/needs-author.
+          # Best-effort: never fail a confirmed publication on a label API error.
+          sync_review_labels() {
+            local rec rating_label status_label current_labels label encoded failed_ci
+            rec=$(jq -r '.recommendation // empty' <<< "$review")
+            case "$rec" in
+              ready_to_merge)   rating_label="rating/ready-to-merge";   status_label="status/needs-reviewer" ;;
+              needs_tweaks)     rating_label="rating/needs-tweaks";     status_label="status/needs-author" ;;
+              needs_discussion) rating_label="rating/needs-discussion"; status_label="status/needs-reviewer" ;;
+              needs_rework)     rating_label="rating/needs-rework";     status_label="status/needs-author" ;;
+              does_not_fit)     rating_label="rating/does-not-fit";     status_label="status/needs-author" ;;
+              *) return 1 ;;
+            esac
+
+            if [ "$status_label" = "status/needs-reviewer" ]; then
+              failed_ci=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${REVIEW_HEAD}/check-runs" --paginate --slurp |
+                jq '[.[].check_runs[]
+                  | select(.name != "claude-review" and .name != "pr-review-labels")
+                  | select(.conclusion == "failure" or .conclusion == "timed_out")] | length') || failed_ci=0
+              if [ "$failed_ci" -gt 0 ]; then
+                status_label="status/needs-author"
+              fi
+            fi
+
+            current_labels=$(gh api "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/labels" --paginate --slurp |
+              jq -r '[.[][].name] | .[]') || return 1
+
+            local has_status=false has_rating=false
+            while IFS= read -r label; do
+              [ -n "$label" ] || continue
+              if [ "$label" = "$status_label" ]; then
+                has_status=true
+                continue
+              fi
+              if [ "$label" = "$rating_label" ]; then
+                has_rating=true
+                continue
+              fi
+              case "$label" in
+                status/*|rating/*)
+                  encoded=$(jq -rn --arg l "$label" '$l | @uri')
+                  gh api "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/labels/${encoded}" -X DELETE >/dev/null 2>&1 || true
+                  ;;
+              esac
+            done <<< "$current_labels"
+
+            local to_add=()
+            [ "$has_status" = true ] || to_add+=("$status_label")
+            [ "$has_rating" = true ] || to_add+=("$rating_label")
+            if [ "${#to_add[@]}" -gt 0 ]; then
+              printf '%s\n' "${to_add[@]}" | jq -Rsc 'split("\n")[:-1] | {labels: .}' |
+                gh api "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/labels" -X POST --input - >/dev/null || return 1
+            fi
+          }
+
+          if ! sync_review_labels; then
+            echo "::warning::Could not update review labels on PR #${PR_NUMBER}."
           fi
 
           echo "Published review ${review_id} on ${REVIEW_HEAD}"
