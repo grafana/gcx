@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -662,11 +663,16 @@ func newResolutionNoteListSubcommand(loader OnCallConfigLoader) *cobra.Command {
 			}
 
 			ctx := cmd.Context()
+			fetchLimit := opts.Limit
+			if opts.Limit > 0 {
+				// Over-fetch by one so TruncatePagedList can detect whether more notes exist.
+				fetchLimit = opts.Limit + 1
+			}
 			crud, namespace, err := newTypedCRUD(
 				ctx,
 				loader,
 				func(ctx context.Context, c OnCallAPI) ([]ResolutionNote, error) {
-					return c.ListResolutionNotes(ctx, opts.AlertGroup, WithLimit(opts.Limit))
+					return c.ListResolutionNotes(ctx, opts.AlertGroup, WithLimit(fetchLimit))
 				},
 				func(ctx context.Context, c OnCallAPI, name string) (*ResolutionNote, error) {
 					return c.GetResolutionNote(ctx, name)
@@ -685,12 +691,19 @@ func newResolutionNoteListSubcommand(loader OnCallConfigLoader) *cobra.Command {
 			for i, obj := range typedObjs {
 				specs[i] = obj.Spec
 			}
+			specs, meta := cmdio.TruncatePagedList(specs, opts.Limit)
+			meta = cmdio.AttachListMeta(meta, os.Args)
+
 			objs, err := itemsToUnstructured(specs, "ResolutionNote", "id", namespace)
 			if err != nil {
 				return err
 			}
 
-			return opts.IO.Encode(cmd.OutOrStdout(), objs)
+			if err := opts.IO.Encode(cmd.OutOrStdout(), objs); err != nil {
+				return err
+			}
+			cmdio.EmitListTruncationHint(cmd.ErrOrStderr(), meta)
+			return nil
 		},
 	}
 	opts.setup(cmd.Flags())
