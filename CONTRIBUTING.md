@@ -67,10 +67,11 @@ Code conventions:
 
 To help us review your PR, please:
 
-1. Add or update tests and documentation for the behavior you changed. [Documentation maintenance](docs/contributing/doc-maintenance.md) says which document to update.
-2. Run `mise run all`; it needs Docker. See [Development environment](#development-environment) for setup. Generated references are updated during releases; leave them unchanged in command PRs.
-3. Sign your commits. See Grafana's [signed-commit requirement](https://community.grafana.com/t/action-required-signed-commits-mandatory-for-all-grafana-repositories/163404).
-4. Use a Conventional Commits title such as `fix(traces): handle empty results` or `docs: clarify setup`, and fill in the repository's [PR template](.github/pull_request_template.md).
+1. Batch small related fixes into one PR, for example several bug fixes in the same provider or the same kind of fix across commands. Use one commit and one test per fix, and list each fix in the PR body. Each PR costs a review and a CI run, so a dozen one-line PRs take far longer to land than one batch. Keep features and unrelated areas in separate PRs.
+2. Add or update tests and documentation for the behavior you changed. [Documentation maintenance](docs/contributing/doc-maintenance.md) says which document to update.
+3. Run `mise run all`; it needs Docker. See [Development environment](#development-environment) for setup. Generated references are updated during releases; leave them unchanged in command PRs.
+4. Sign your commits. See Grafana's [signed-commit requirement](https://community.grafana.com/t/action-required-signed-commits-mandatory-for-all-grafana-repositories/163404).
+5. Use a Conventional Commits title such as `fix(traces): handle empty results` or `docs: clarify setup`, and fill in the repository's [PR template](.github/pull_request_template.md).
 
 Before we can merge your PR, the required CI checks need to pass and a code owner needs to approve it. Please work through actionable feedback from automated review and human reviewers, and ask if anything is unclear. If you are contributing from a fork, a maintainer may need to approve the CI runs.
 
