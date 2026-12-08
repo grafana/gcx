@@ -23,14 +23,24 @@ import (
 	"github.com/grafana/gcx/internal/terminal"
 	"github.com/grafana/gcx/internal/version"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 	"golang.org/x/term"
 )
 
 const disclosure = "Extensions are third-party programs that run with your permissions and have the same access as you, including to the credentials gcx has saved. Grafana Labs does not review or support them. Install only extensions you trust."
 
+// extOpts holds the flags gcx itself reads before running an extension.
+type extOpts struct {
+	ConfigFile string
+}
+
+func (o *extOpts) setup(flags *pflag.FlagSet) {
+	flags.StringVar(&o.ConfigFile, "config", "", "Path to the configuration file to use")
+}
+
 // Command returns the ext command group.
 func Command() *cobra.Command {
-	opts := &cmdconfig.Options{}
+	opts := &extOpts{}
 	cmd := &cobra.Command{
 		Use:   "ext [NAME] [ARGS]...",
 		Short: "Install and run gcx extensions",
@@ -51,7 +61,7 @@ func Command() *cobra.Command {
 	}
 	// Stop parsing flags at the extension name so the rest reach it unchanged.
 	cmd.Flags().SetInterspersed(false)
-	cmd.Flags().StringVar(&opts.ConfigFile, "config", "", "Path to the configuration file to use")
+	opts.setup(cmd.Flags())
 
 	cmd.AddCommand(installCommand(), listCommand(), uninstallCommand(), updateCommand())
 	return cmd
@@ -65,7 +75,7 @@ func newStore() *extensions.Store {
 	}
 }
 
-func run(cmd *cobra.Command, opts *cmdconfig.Options, name string, args []string) error {
+func run(cmd *cobra.Command, opts *extOpts, name string, args []string) error {
 	ext, err := newStore().Get(name)
 	if errors.Is(err, extensions.ErrNotInstalled) {
 		usage := gcxerrors.NewCommandUsageError(cmd, fmt.Sprintf("unknown extension %q", name), err)
@@ -107,9 +117,17 @@ func run(cmd *cobra.Command, opts *cmdconfig.Options, name string, args []string
 	return nil
 }
 
+type installOpts struct {
+	Force bool
+}
+
+func (o *installOpts) setup(flags *pflag.FlagSet) {
+	flags.BoolVar(&o.Force, "force", false, "Install without asking for confirmation (required in agent mode unless GCX_AUTO_APPROVE is set)")
+}
+
 func installCommand() *cobra.Command {
 	out := cmdio.Options{}
-	var force bool
+	opts := &installOpts{}
 	cmd := &cobra.Command{
 		Use:   "install SOURCE",
 		Short: "Install an extension from a git repository or local directory",
@@ -130,7 +148,7 @@ func installCommand() *cobra.Command {
 			cmdio.EmitWarn(cmd.ErrOrStderr(), disclosure)
 			// An extension runs as the user, and an agent could be talked into
 			// installing one, so the install must be confirmed.
-			proceed, err := providers.ConfirmDestructive(cmd.InOrStdin(), cmd.ErrOrStderr(), force,
+			proceed, err := providers.ConfirmDestructive(cmd.InOrStdin(), cmd.ErrOrStderr(), opts.Force,
 				fmt.Sprintf("Install the extension from %s?", args[0]))
 			if errors.Is(err, providers.ErrAgentModeRequiresForce) {
 				usage := gcxerrors.NewCommandUsageError(cmd, "installing an extension in agent mode requires --force", err)
@@ -155,7 +173,7 @@ func installCommand() *cobra.Command {
 		_, err := fmt.Fprintf(w, "Installed %s %s from %s\n", ext.Name, ext.Version, ext.Source)
 		return err
 	}))
-	cmd.Flags().BoolVar(&force, "force", false, "Install without asking for confirmation (required in agent mode unless GCX_AUTO_APPROVE is set)")
+	opts.setup(cmd.Flags())
 	return cmd
 }
 
