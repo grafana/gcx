@@ -110,7 +110,7 @@ current-context: default
 	loader := &providers.ConfigLoader{}
 	loader.SetConfigFile(cfgFile)
 
-	root := &cobra.Command{Use: "test"}
+	root := &cobra.Command{Use: "test", SilenceUsage: true, SilenceErrors: true}
 	root.AddCommand(dsloki.QueryCmd(loader))
 
 	var stdout, stderr bytes.Buffer
@@ -144,21 +144,36 @@ func TestQueryCmd_TraceWithService_ProbesUntilMatch(t *testing.T) {
 	assert.InDelta(t, time.Hour.Milliseconds(), to-from, 1000)
 }
 
-func TestQueryCmd_TraceNoMatchReportsFailedCandidates(t *testing.T) {
+func TestQueryCmd_TraceNoMatchWithFailedCandidatesIsIncomplete(t *testing.T) {
+	// Candidates containing "trace_id" fail (trace_id and otel_trace_id, two selectors each);
+	// none returns lines: that is not "no logs", it is
+	// an incomplete search, and it must not look like a clean empty success.
 	f := &fakeLoki{failExpr: "trace_id"}
 
-	_, stderr, err := execQueryTrace(t, f, "--trace-id", traceTestID, "--trace-service", "app")
-	require.NoError(t, err)
-	assert.Contains(t, stderr, "candidate queries failed)")
-	assert.Contains(t, stderr, "results may be incomplete")
+	stdout, _, err := execQueryTrace(t, f, "--trace-id", traceTestID, "--trace-service", "app", "-o", "json")
+	require.Error(t, err)
+	assert.Empty(t, stdout, "an incomplete search must not print a result that reads as a complete empty one")
+
+	de := fail.ErrorToDetailedError(err)
+	assert.Equal(t, gcxerrors.SummaryPartialFailure, de.Summary)
+	assert.Contains(t, de.Details, "incomplete")
+	assert.Contains(t, de.Details, "4 of 14 candidate queries failed")
+	require.NotNil(t, de.ExitCode)
+	assert.Equal(t, gcxerrors.ExitPartialFailure, *de.ExitCode)
+	distinct := map[string]bool{}
+	for _, e := range f.exprs { // the client retries server errors, so count distinct candidates
+		distinct[e] = true
+	}
+	assert.Len(t, distinct, 14, "every candidate is still tried before giving up")
 }
 
 func TestQueryCmd_TraceMatchReportsFailedCandidates(t *testing.T) {
 	// The first candidate (traceID) errors; the second (trace_id) matches.
 	f := &fakeLoki{failExpr: `traceID="`, matchSubstr: `trace_id="`}
 
-	_, stderr, err := execQueryTrace(t, f, "--trace-id", traceTestID, `{cluster="prod"}`)
-	require.NoError(t, err)
+	stdout, stderr, err := execQueryTrace(t, f, "--trace-id", traceTestID, `{cluster="prod"}`, "-o", "raw")
+	require.NoError(t, err, "a later candidate that finds logs makes the search complete enough to succeed")
+	assert.Contains(t, stdout, "hello trace")
 	assert.Contains(t, stderr, "matched logs for trace")
 	assert.Contains(t, stderr, "(1 candidate query failed)")
 }

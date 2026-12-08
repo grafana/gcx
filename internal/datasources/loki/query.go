@@ -67,7 +67,9 @@ that returns lines. A stream selector in EXPR means 7 queries at most;
 catch-all selectors from the labels seen in the queried time range). Add
 --span-id SPAN_ID to also match a span (falling back to the trace alone), which
 doubles every figure: 28 at most. The number of queries about to run and the
-matched query are reported on stderr. --trace-service and a stream selector are
+matched query are reported on stderr. If no query returns lines and at least
+one failed (for example a timeout), the search is incomplete and the command
+fails with exit code 4 instead of reporting an empty result. --trace-service and a stream selector are
 mutually exclusive. The time range defaults to the last hour; a narrower
 selector or time range makes each query cheaper. The cost guardrail below runs
 once per stream selector; label discovery uses broad catch-all selectors, so on

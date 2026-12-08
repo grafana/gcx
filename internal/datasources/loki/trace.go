@@ -215,6 +215,7 @@ type traceMatch struct {
 	Found    bool
 	Tried    int
 	Failed   int
+	FirstErr error // first candidate failure, kept to explain an incomplete search
 }
 
 // queryFunc runs one LogQL expression.
@@ -250,7 +251,7 @@ func probeTraceCandidates(ctx context.Context, candidates []traceCandidate, run 
 		last = m
 	}
 	if last != nil {
-		last.Tried, last.Failed = tried, failed
+		last.Tried, last.Failed, last.FirstErr = tried, failed, firstErr
 		return last, nil
 	}
 	if firstErr != nil {
@@ -354,16 +355,40 @@ func runTraceQuery(ctx context.Context, stderr io.Writer, client *loki.Client, d
 		return nil, fmt.Errorf("query failed: %w", err)
 	}
 
-	failures := ""
-	if match.Failed > 0 {
-		failures = fmt.Sprintf(" (%d candidate quer%s failed)", match.Failed, plural(match.Failed))
-	}
 	if match.Found {
+		failures := ""
+		if match.Failed > 0 {
+			failures = fmt.Sprintf(" (%d candidate quer%s failed)", match.Failed, plural(match.Failed))
+		}
 		cmdio.EmitHint(stderr, fmt.Sprintf("matched logs for trace %s using %s (query: %s)%s", opts.TraceID, match.Strategy, match.Expr, failures), "")
-	} else {
-		cmdio.EmitHint(stderr, fmt.Sprintf("no logs found for trace %s after %d candidate queries%s; results may be incomplete if any failed; widen --since/--from, or pass --trace-service or a stream selector", opts.TraceID, match.Tried, failures), "")
+		return match, nil
 	}
+
+	// An empty result is only a trustworthy "no logs" when every candidate got an
+	// answer. Report an incomplete search as an error so scripts reading the
+	// exit status and output cannot mistake it for a complete search with no hits.
+	if match.Failed > 0 {
+		return nil, incompleteSearchError(opts.TraceID, match)
+	}
+	cmdio.EmitHint(stderr, fmt.Sprintf("no logs found for trace %s after %d candidate queries; widen --since/--from, or pass --trace-service or a stream selector", opts.TraceID, match.Tried), "")
 	return match, nil
+}
+
+// incompleteSearchError is returned when no candidate found logs and at least one
+// failed (a timeout, a server error, a refused selector): the failed candidates
+// might have matched, so "no logs" cannot be concluded.
+func incompleteSearchError(traceID string, m *traceMatch) error {
+	return gcxerrors.DetailedError{
+		Summary: gcxerrors.SummaryPartialFailure,
+		Details: fmt.Sprintf("the search for trace %s is incomplete: no logs were found, but %d of %d candidate quer%s failed, so the trace may still have logs",
+			traceID, m.Failed, m.Tried, plural(m.Failed)),
+		Parent: m.FirstErr,
+		Suggestions: []string{
+			"Retry the command: the failure may be transient (for example a timeout)",
+			"Narrow the search to make each query cheaper: pass --trace-service or a stream selector, or a smaller --since/--from range",
+		},
+		ExitCode: new(gcxerrors.ExitPartialFailure),
+	}
 }
 
 // defaultTraceSince is the look-back window for --trace-id when no time flags are set.
