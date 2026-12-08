@@ -212,7 +212,7 @@ case "$*" in
     if [ -f "$TEST_DIR/pr_live.json" ]; then
       cat "$TEST_DIR/pr_live.json"
     else
-      printf '{"head":{"sha":"%s"},"state":"open","draft":false}\n' "${REVIEW_HEAD:-deadbeef}"
+      printf '{"head":{"sha":"%s","repo":{"full_name":"grafana/gcx"}},"state":"open","draft":false,"user":{"type":"User","login":"alice"}}\n' "${REVIEW_HEAD:-deadbeef}"
     fi
     ;;
   "api repos/grafana/gcx/pulls/1292 --jq "*)
@@ -317,7 +317,23 @@ func publicationCases() []publishCase {
 	}, {
 		name:   "draft PR skips writing status and rating labels",
 		output: cleanOutput, post1: submitted(reviewHead),
-		prLive:        `{"head":{"sha":"` + reviewHead + `"},"state":"open","draft":true}`,
+		prLive:        `{"head":{"sha":"` + reviewHead + `","repo":{"full_name":"grafana/gcx"}},"state":"open","draft":true,"user":{"type":"User","login":"alice"}}`,
+		currentLabels: `[[]]`,
+		wantPublished: true, wantPosts: 1, wantComments: 0,
+		wantAdded:   []string{},
+		wantDeleted: []string{},
+	}, {
+		name:   "fork PR skips writing status and rating labels",
+		output: cleanOutput, post1: submitted(reviewHead),
+		prLive:        `{"head":{"sha":"` + reviewHead + `","repo":{"full_name":"contributor/gcx"}},"state":"open","draft":false,"user":{"type":"User","login":"contributor"}}`,
+		currentLabels: `[[]]`,
+		wantPublished: true, wantPosts: 1, wantComments: 0,
+		wantAdded:   []string{},
+		wantDeleted: []string{},
+	}, {
+		name:   "non-allowlisted bot PR skips writing status and rating labels",
+		output: cleanOutput, post1: submitted(reviewHead),
+		prLive:        `{"head":{"sha":"` + reviewHead + `","repo":{"full_name":"grafana/gcx"}},"state":"open","draft":false,"user":{"type":"Bot","login":"renovate[bot]"}}`,
 		currentLabels: `[[]]`,
 		wantPublished: true, wantPosts: 1, wantComments: 0,
 		wantAdded:   []string{},

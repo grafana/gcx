@@ -193,8 +193,9 @@ jobs:
             --json headRefOid --jq '"head_sha=" + .headRefOid' >> "$GITHUB_OUTPUT"
 
       # Strictly ordered before Claude runs and before Publish review so a
-      # reset can never race with or overwrite a fresh verdict. Skips draft or
-      # closed PRs (e.g. manual '@claude review' on a draft PR).
+      # reset can never race with or overwrite a fresh verdict. Skips draft,
+      # closed, fork, or non-allowlisted bot PRs so labels are never written to
+      # PRs that pr-review-labels cannot reset.
       - name: Set status/needs-agent
         shell: bash
         env:
@@ -203,8 +204,13 @@ jobs:
         run: |
           set -euo pipefail
           pr_json=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}")
-          if [ "$(jq -r '.state // empty' <<< "$pr_json")" != "open" ] || [ "$(jq -r '.draft' <<< "$pr_json")" = "true" ]; then
-            echo "Skipping status/needs-agent on non-open or draft PR."
+          if ! jq -e --arg repo "$GITHUB_REPOSITORY" '
+            .state == "open"
+            and .draft == false
+            and (.head.repo.full_name // "") == $repo
+            and ((.user.type // "") != "Bot" or (.user.login // "") == "grafana-assistant-ops[bot]")
+          ' <<< "$pr_json" >/dev/null; then
+            echo "Skipping status/needs-agent on ineligible PR (non-open, draft, fork, or bot)."
             exit 0
           fi
           current_labels=$(gh api "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/labels" --paginate --slurp |
@@ -603,13 +609,17 @@ jobs:
               *) return 1 ;;
             esac
 
-            # Skip label writes if the PR was converted to draft or closed while
-            # the review was running (or if '@claude review' was run on a draft).
+            # Skip label writes if the PR is non-open, draft, from a fork, or a
+            # non-allowlisted bot (matches pr-review-labels eligibility so
+            # labels are never stranded on PRs that cannot be reset).
             pr_live=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}") || return 1
-            live_state=$(jq -r '.state // empty' <<< "$pr_live")
-            live_draft=$(jq -r '.draft' <<< "$pr_live")
-            if [ "$live_state" != "open" ] || [ "$live_draft" = "true" ]; then
-              echo "Skipping review labels (state=${live_state}, draft=${live_draft})."
+            if ! jq -e --arg repo "$GITHUB_REPOSITORY" '
+              .state == "open"
+              and .draft == false
+              and (.head.repo.full_name // "") == $repo
+              and ((.user.type // "") != "Bot" or (.user.login // "") == "grafana-assistant-ops[bot]")
+            ' <<< "$pr_live" >/dev/null; then
+              echo "Skipping review labels on ineligible PR (non-open, draft, fork, or bot)."
               return 0
             fi
 
