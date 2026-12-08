@@ -1,6 +1,7 @@
 package alert
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -294,42 +295,41 @@ func alertmanagerImportIdentifierFromDatasourceName(name string) string {
 }
 
 func (o *alertmanagerImportUpsertOpts) readUserConfig(
-	cmd *cobra.Command,
-	loader GrafanaConfigLoader,
+	ctx context.Context,
+	client *Client,
 	explicitIdentifier bool,
-) (*AlertmanagerUserConfig, *Client, string, error) {
-	if o.FromDatasource == "" {
-		cfg, err := readAlertmanagerUserConfig(o.File, cmd.InOrStdin(), o.Templates)
-		if err != nil {
-			return nil, nil, "", err
-		}
-		return &cfg, nil, o.Identifier, nil
-	}
-
-	ctx := cmd.Context()
-	restCfg, err := loader.LoadGrafanaConfig(ctx)
-	if err != nil {
-		return nil, nil, "", err
-	}
-	client, err := NewClient(restCfg)
-	if err != nil {
-		return nil, nil, "", err
-	}
+) (*AlertmanagerUserConfig, string, error) {
 	userConfig, datasourceName, err := client.AlertmanagerConfigFromDatasource(ctx, o.FromDatasource)
 	if err != nil {
-		return nil, nil, "", err
+		return nil, "", err
 	}
 	identifier := o.Identifier
 	if !explicitIdentifier {
 		identifier = alertmanagerImportIdentifierFromDatasourceName(datasourceName)
 	}
-	return userConfig, client, identifier, nil
+	return userConfig, identifier, nil
+}
+
+func (o *alertmanagerImportUpsertOpts) confirmPromotion(cmd *cobra.Command) error {
+	if !o.Promote {
+		return nil
+	}
+	// The confirmation exchange is a diagnostic, not the result.
+	ok, err := providers.ConfirmDestructive(cmd.InOrStdin(), cmd.ErrOrStderr(), o.Force,
+		promotePrompt(o.Identifier))
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return cancelledAlertmanagerImport("upsert --promote", o.Identifier)
+	}
+	return nil
 }
 
 func newAlertmanagerImportUpsertCommand(loader GrafanaConfigLoader) *cobra.Command {
 	opts := &alertmanagerImportUpsertOpts{}
 	cmd := &cobra.Command{
-		Use:   "upsert [IDENTIFIER] (-f FILE | --from-datasource UID)",
+		Use:   "upsert [IDENTIFIER]",
 		Short: "[experimental] Stage or replace an imported Alertmanager configuration.",
 		Long: experimentalPreamble + `
 
@@ -405,30 +405,34 @@ with --promote.`,
 				return err
 			}
 
+			var userConfig *AlertmanagerUserConfig
+			if opts.FromDatasource == "" {
+				// Read and confirm file input before config loading, which can make discovery requests.
+				cfg, err := readAlertmanagerUserConfig(opts.File, cmd.InOrStdin(), opts.Templates)
+				if err != nil {
+					return err
+				}
+				userConfig = new(cfg)
+				if err := opts.confirmPromotion(cmd); err != nil {
+					return err
+				}
+			}
+
 			ctx := cmd.Context()
-			userConfig, client, identifier, err := opts.readUserConfig(cmd, loader, explicitIdentifier)
+			restCfg, err := loader.LoadGrafanaConfig(ctx)
 			if err != nil {
 				return err
 			}
-			opts.Identifier = identifier
-			if opts.Promote {
-				// The confirmation exchange is a diagnostic, not the result.
-				ok, err := providers.ConfirmDestructive(cmd.InOrStdin(), cmd.ErrOrStderr(), opts.Force,
-					promotePrompt(opts.Identifier))
-				if err != nil {
-					return err
-				}
-				if !ok {
-					return cancelledAlertmanagerImport("upsert --promote", opts.Identifier)
-				}
+			client, err := NewClient(restCfg)
+			if err != nil {
+				return err
 			}
-			if client == nil {
-				restCfg, err := loader.LoadGrafanaConfig(ctx)
+			if opts.FromDatasource != "" {
+				userConfig, opts.Identifier, err = opts.readUserConfig(ctx, client, explicitIdentifier)
 				if err != nil {
 					return err
 				}
-				client, err = NewClient(restCfg)
-				if err != nil {
+				if err := opts.confirmPromotion(cmd); err != nil {
 					return err
 				}
 			}

@@ -64,6 +64,7 @@ type datasourceImportFixture struct {
 	datasourceBody   string
 	proxyStatus      int
 	proxyBody        string
+	proxyContentType string
 	convertStatus    int
 	convertBody      string
 	convertRequest   recordedRequest
@@ -86,6 +87,9 @@ func serveDatasourceImportAPI(t *testing.T, fixture *datasourceImportFixture) fa
 			_, _ = w.Write([]byte(fixture.datasourceBody))
 		case strings.HasPrefix(r.URL.Path, "/api/datasources/proxy/uid/"):
 			assert.Equal(t, http.MethodGet, r.Method)
+			if fixture.proxyContentType != "" {
+				w.Header().Set("Content-Type", fixture.proxyContentType)
+			}
 			status := fixture.proxyStatus
 			if status == 0 {
 				status = http.StatusOK
@@ -365,7 +369,7 @@ func TestAlertmanagerImportUpsert_FromDatasourceErrors(t *testing.T) {
 			name:           "datasource not found",
 			datasourceCode: http.StatusNotFound,
 			datasourceBody: `{"message":"not found"}`,
-			wantErr:        "datasource missing not found",
+			wantErr:        `get datasource "missing" failed with status 404: not found`,
 		},
 		{
 			name:           "wrong datasource type",
@@ -399,6 +403,14 @@ func TestAlertmanagerImportUpsert_FromDatasourceErrors(t *testing.T) {
 			wantErr:        "the Alertmanager behind datasource missing has no stored configuration",
 		},
 		{
+			name:           "proxy unauthorized",
+			datasourceBody: `{"name":"AM","type":"alertmanager","jsonData":{}}`,
+			proxyCode:      http.StatusUnauthorized,
+			proxyBody:      `{"message":"unauthorized"}`,
+			wantErr:        "datasource proxy: request failed with status 401: unauthorized",
+			wantExit:       gcxerrors.ExitAuthFailure,
+		},
+		{
 			name:           "proxy forbidden",
 			datasourceBody: `{"name":"AM","type":"alertmanager","jsonData":{}}`,
 			proxyCode:      http.StatusForbidden,
@@ -407,25 +419,25 @@ func TestAlertmanagerImportUpsert_FromDatasourceErrors(t *testing.T) {
 			wantExit:       gcxerrors.ExitAuthFailure,
 		},
 		{
-			name:           "proxy server error",
+			name:           "proxy parses JSON error over 1 KiB",
 			datasourceBody: `{"name":"AM","type":"alertmanager","jsonData":{}}`,
 			proxyCode:      http.StatusBadGateway,
-			proxyBody:      strings.Repeat("x", 2048),
-			wantErr:        "datasource proxy: request failed with status 502: " + strings.Repeat("x", 1024),
+			proxyBody:      fmt.Sprintf(`{"padding":%q,"message":"upstream failed","traceID":"abc123"}`, strings.Repeat("x", 2048)),
+			wantErr:        "datasource proxy: request failed with status 502: upstream failed (traceID abc123)",
 		},
 		{
 			name:           "proxy error does not split UTF-8",
 			datasourceBody: `{"name":"AM","type":"alertmanager","jsonData":{}}`,
 			proxyCode:      http.StatusBadGateway,
 			proxyBody:      strings.Repeat("x", 1023) + "€tail",
-			wantErr:        "datasource proxy: request failed with status 502: " + strings.Repeat("x", 1023),
+			wantErr:        "datasource proxy: request failed with status 502: " + strings.Repeat("x", 1023) + "€tail",
 		},
 		{
-			name:           "proxy JSON 404 is parsed before display truncation",
+			name:           "proxy parses JSON 404 over 1 KiB",
 			datasourceBody: `{"name":"AM","type":"alertmanager","jsonData":{}}`,
 			proxyCode:      http.StatusNotFound,
 			proxyBody:      fmt.Sprintf(`{"message":%q}`, strings.Repeat("x", 2048)),
-			wantErr:        "datasource proxy returned 404: " + strings.Repeat("x", 1024),
+			wantErr:        "datasource proxy returned 404: " + strings.Repeat("x", 2048),
 		},
 		{
 			name:           "non-200 success does not include body",
@@ -462,10 +474,37 @@ func TestAlertmanagerImportUpsert_FromDatasourceErrors(t *testing.T) {
 				wantExit = gcxerrors.ExitGeneralError
 			}
 			assert.Equal(t, wantExit, exitCodeOf(err))
+			if tt.datasourceCode == http.StatusNotFound {
+				detailed := fail.ErrorToDetailedError(err)
+				assert.Equal(t, gcxerrors.SummaryResourceNotFound, detailed.Summary)
+				assert.Contains(t, detailed.Suggestions, "List available datasources: gcx datasources list")
+			}
 			assert.Empty(t, stdout)
 			assert.Empty(t, fixture.convertRequest.body)
 		})
 	}
+}
+
+func TestAlertmanagerImportUpsert_FromDatasourceHTMLResponse(t *testing.T) {
+	setAgentMode(t, false)
+	// A fragment that HTML sniffing does not recognize without the header.
+	fixture := &datasourceImportFixture{
+		datasourceBody:   `{"name":"AM","type":"alertmanager","jsonData":{}}`,
+		proxyStatus:      http.StatusForbidden,
+		proxyBody:        "<form>Sign in</form>",
+		proxyContentType: "text/html; charset=utf-8",
+	}
+	stdout, _, err := runCmdSplit(t, alert.NewAlertmanagerImportsCommandsForTest(serveDatasourceImportAPI(t, fixture)),
+		[]string{"alertmanager-imports", "upsert", "--from-datasource", "am"}, "")
+
+	var statusErr *gcxerrors.HTTPStatusError
+	require.ErrorAs(t, err, &statusErr)
+	assert.Equal(t, fixture.proxyContentType, statusErr.ContentType)
+	detailed := fail.ErrorToDetailedError(err)
+	assert.Equal(t, "datasource proxy: invalid response from server: expected an API response, got an HTML page (HTTP 403 Forbidden)", detailed.Details)
+	assert.Equal(t, gcxerrors.ExitAuthFailure, exitCodeOf(err))
+	assert.Empty(t, stdout)
+	assert.Empty(t, fixture.convertRequest.body)
 }
 
 func TestAlertmanagerImportUpsert_FromDatasourceDryRun(t *testing.T) {
@@ -608,7 +647,7 @@ func TestAlertmanagerImportUpsert_RejectsInvalidInputBeforeAPICall(t *testing.T)
 			setAgentMode(t, false)
 
 			args := append([]string{"alertmanager-imports", "upsert"}, tt.args...)
-			stdout, stderr, err := runCmdSplit(t, alert.NewAlertmanagerImportsCommandsForTest(rejectAPICalls(t)), args, tt.stdin)
+			stdout, stderr, err := runCmdSplit(t, alert.NewAlertmanagerImportsCommandsForTest(unexpectedGrafanaConfigLoad{t: t}), args, tt.stdin)
 
 			require.ErrorContains(t, err, tt.wantErr)
 			assert.NotContains(t, err.Error(), secret)
@@ -718,7 +757,7 @@ func TestAlertmanagerImportUpsert_PromoteAsksForConfirmation(t *testing.T) {
 	t.Run("declined prompt exits as cancelled", func(t *testing.T) {
 		setAgentMode(t, false)
 
-		stdout, stderr, err := runCmdSplit(t, alert.NewAlertmanagerImportsCommandsForTest(rejectAPICalls(t)),
+		stdout, stderr, err := runCmdSplit(t, alert.NewAlertmanagerImportsCommandsForTest(unexpectedGrafanaConfigLoad{t: t}),
 			[]string{"alertmanager-imports", "upsert", "mimir-prod", "-f", alertmanagerFile(t), "--promote"}, "n\n")
 
 		require.Error(t, err)
@@ -1211,7 +1250,7 @@ time_intervals:
 type unexpectedGrafanaConfigLoad struct{ t *testing.T }
 
 func (l unexpectedGrafanaConfigLoad) LoadGrafanaConfig(context.Context) (config.NamespacedRESTConfig, error) {
-	l.t.Fatal("invalid input must not load Grafana config")
+	l.t.Fatal("unexpected Grafana config load")
 	return config.NamespacedRESTConfig{}, nil
 }
 

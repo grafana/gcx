@@ -9,10 +9,10 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/grafana/gcx/internal/datasources"
 	"github.com/grafana/gcx/internal/gcxerrors"
+	"github.com/grafana/gcx/internal/httputils"
 	"github.com/grafana/gcx/internal/providers"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"sigs.k8s.io/yaml"
@@ -24,13 +24,10 @@ import (
 const alertmanagerImportPath = "/api/convert/api/v1/alerts"
 
 // The datasource proxy path exposes the raw Mimir/Cortex Alertmanager user
-// configuration. Error responses are read with a bounded size and displayed
-// with the same 1 KiB limit as Grafana's external Alertmanager sync error.
+// configuration.
 const (
-	alertmanagerDatasourceProxyPath        = "/api/datasources/proxy/uid/"
-	alertmanagerDatasourceConfigPath       = "/api/v1/alerts"
-	alertmanagerDatasourceMaxErrorBodySize = 1 << 20
-	alertmanagerDatasourceErrorDisplaySize = 1 << 10
+	alertmanagerDatasourceProxyPath  = "/api/datasources/proxy/uid/"
+	alertmanagerDatasourceConfigPath = "/api/v1/alerts"
 )
 
 // Request headers of the Alertmanager convert API.
@@ -114,9 +111,6 @@ type AlertmanagerMergeResult struct {
 func (c *Client) AlertmanagerConfigFromDatasource(ctx context.Context, uid string) (*AlertmanagerUserConfig, string, error) {
 	datasource, err := datasources.NewClientWithHTTP(c.host, c.httpClient).GetByUID(ctx, uid)
 	if err != nil {
-		if apiErr, ok := errors.AsType[*datasources.APIError](err); ok && apiErr.StatusCode == http.StatusNotFound {
-			return nil, "", fmt.Errorf("datasource %s not found", uid)
-		}
 		return nil, "", err
 	}
 	if datasource.Type != "alertmanager" {
@@ -165,32 +159,22 @@ func alertmanagerDatasourceProxyError(resp *http.Response, uid string) error {
 		return fmt.Errorf("datasource proxy returned %s", resp.Status)
 	}
 
-	body, err := io.ReadAll(io.LimitReader(resp.Body, alertmanagerDatasourceMaxErrorBodySize))
+	if resp.StatusCode != http.StatusNotFound {
+		return fmt.Errorf("datasource proxy: %w", providers.HandleErrorResponse(resp))
+	}
+
+	// A 404 with a JSON message is a proxy error, not a missing configuration.
+	body, err := httputils.ReadResponseBody(resp.Body, 1<<20)
 	if err != nil {
 		return fmt.Errorf("datasource proxy returned %s and its response body could not be read: %w", resp.Status, err)
 	}
-	if resp.StatusCode == http.StatusNotFound {
-		var proxyError struct {
-			Message string `json:"message"`
-		}
-		if json.Unmarshal(body, &proxyError) == nil && proxyError.Message != "" {
-			message := truncateAlertmanagerDatasourceError([]byte(proxyError.Message))
-			return fmt.Errorf("datasource proxy returned 404: %s", message)
-		}
-		return fmt.Errorf("the Alertmanager behind datasource %s has no stored configuration", uid)
+	var proxyError struct {
+		Message string `json:"message"`
 	}
-	return fmt.Errorf("datasource proxy: %w", providers.FormatError(resp.StatusCode, truncateAlertmanagerDatasourceError(body)))
-}
-
-func truncateAlertmanagerDatasourceError(body []byte) []byte {
-	if len(body) <= alertmanagerDatasourceErrorDisplaySize {
-		return body
+	if json.Unmarshal(body, &proxyError) == nil && proxyError.Message != "" {
+		return fmt.Errorf("datasource proxy returned 404: %s", proxyError.Message)
 	}
-	body = body[:alertmanagerDatasourceErrorDisplaySize]
-	for !utf8.Valid(body) {
-		body = body[:len(body)-1]
-	}
-	return body
+	return fmt.Errorf("the Alertmanager behind datasource %s has no stored configuration", uid)
 }
 
 // ImportAlertmanagerConfig stages, validates (DryRun), or promotes (Promote)
