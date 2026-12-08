@@ -205,6 +205,14 @@ func (o *errorsListOpts) query(sinceRelease string) url.Values {
 	if sinceRelease != "" {
 		q.Set("from", sinceRelease)
 	}
+	// New or regressed errors since a time are the ones first seen or come
+	// back since then, as the releases status sections ask for them.
+	if from := q.Get("from"); from != "" && len(o.Status) == 1 {
+		if key := map[string]string{"new": "firstSeenFrom", "regressed": "regressedFrom"}[o.Status[0]]; key != "" {
+			q.Del("from")
+			q.Set(key, from)
+		}
+	}
 	if o.Search != "" {
 		q.Set("search", o.Search)
 	}
@@ -269,8 +277,9 @@ func (o *errorsListOpts) Validate(cmd *cobra.Command) error {
 	if err := o.Time.validate(cmd); err != nil {
 		return err
 	}
-	if o.sort == "eventsInRange" && o.Time.from == "" && o.Time.to == "" && o.SinceRelease == "" {
-		return usage(cmd, "--sort events-in-range needs a window: add --since, --from/--to or --since-release")
+	alone := len(o.Status) == 1 && (o.Status[0] == "new" || o.Status[0] == "regressed")
+	if o.sort == "eventsInRange" && (alone || o.Time.from == "" && o.Time.to == "" && o.SinceRelease == "") {
+		return usage(cmd, "--sort events-in-range needs a window: add --since, --from/--to or --since-release (not with --status new or regressed alone)")
 	}
 	return validIO(cmd, &o.IO)
 }
@@ -407,7 +416,8 @@ func newErrorsListCommand(loader *providers.ConfigLoader) *cobra.Command {
 first seen in the last 7 days that nobody reviewed). The other flags narrow
 them by text, release, transaction and custom field; by assignee (--mine,
 --assigned and --assignee need a user login); by time (the errors with events
-in the window, for every status); and by count (--limit 0 for all). A list
+in the window, or with --status new or regressed alone, the errors first seen
+or come back since its start); and by count (--limit 0 for all). A list
 cut off at --limit says so in list_meta and on stderr, and an empty one gets a
 hint.`,
 		Example: `  # The noisiest open and regressed errors.
@@ -416,8 +426,8 @@ hint.`,
   # Errors seen in the last day, by project name.
   gcx et errors list --project checkout-api --since 24h
 
-  # New errors, then the regressed errors seen since a release went out.
-  gcx et errors list --project 314 --status new
+  # New and regressed errors since a release went out.
+  gcx et errors list --project 314 --status new --since-release v1.2.3
   gcx et errors list --project 314 --status regressed --since-release v1.2.3
 
   # Unreviewed errors assigned to you, the busiest of the last hour first.

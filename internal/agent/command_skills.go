@@ -39,6 +39,13 @@ var commandSkills = map[string][]string{
 	"gcx setup":            {"setup-gcx"},
 	"gcx login":            {"setup-gcx"},
 	"gcx signup":           {"setup-gcx"},
+	// No bundled skill covers these areas; the empty lists record that decision.
+	// create-dashboard only mentions dashboard annotation settings, not the
+	// annotations API, and no skill covers ML, organization access or SCIM.
+	"gcx annotations": {},
+	"gcx ml":          {},
+	"gcx org":         {},
+	"gcx scim":        {},
 }
 
 // SkillsForCommand returns the bundled skill names mapped to the nearest mapped

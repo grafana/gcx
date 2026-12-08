@@ -145,16 +145,22 @@ func TestErrorsListRequest(t *testing.T) {
 			t.Helper()
 			assert.Equal(t, []string{"regressed", "resolved"}, q["status"])
 		}},
-		{"new is the New label, and the window only keeps errors with events in it", []string{"--status", "new", "--since", "30m"}, func(t *testing.T, q url.Values) {
+		{"new is the New label, first seen since the window start", []string{"--status", "new", "--since", "30m"}, func(t *testing.T, q url.Values) {
 			t.Helper()
 			assert.Equal(t, "true", q.Get("isNew"))
 			assert.NotContains(t, q, "status")
-			assert.NotEmpty(t, q.Get("from"))
-			assert.NotContains(t, q, "firstSeenFrom")
+			assert.NotEmpty(t, q.Get("firstSeenFrom"))
+			assert.NotContains(t, q, "from")
 		}},
-		{"regressed keeps the window as it is", []string{"--status", "regressed", "--since", "1h"}, func(t *testing.T, q url.Values) {
+		{"regressed alone keeps the errors that came back since the window start", []string{"--status", "regressed", "--from", "now-1h", "--to", "now"}, func(t *testing.T, q url.Values) {
 			t.Helper()
 			assert.Equal(t, []string{"regressed"}, q["status"])
+			assert.NotEmpty(t, q.Get("regressedFrom"))
+			assert.NotEmpty(t, q.Get("to"))
+			assert.NotContains(t, q, "from")
+		}},
+		{"regressed with another status keeps the errors with events in the window", []string{"--status", "open", "--status", "regressed", "--since", "1h"}, func(t *testing.T, q url.Values) {
+			t.Helper()
 			assert.NotEmpty(t, q.Get("from"))
 			assert.NotContains(t, q, "regressedFrom")
 		}},

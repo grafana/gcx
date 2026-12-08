@@ -135,3 +135,19 @@ func TestGuardedCmd_AutoApproveDoesNotBypassTheGuard(t *testing.T) {
 	assert.Equal(t, gcxerrors.SummaryQueryBlocked, de.Summary)
 	assert.Zero(t, queries, "GCX_AUTO_APPROVE approves deletes, not expensive queries")
 }
+
+func TestGuardedCmd_TraceQueryIsBlockedBeforeAnyCandidateRuns(t *testing.T) {
+	_, _, queries, err := execGuardedCmd(t, true, enforcePolicy, dsloki.QueryCmd, "query", "-d", "loki-uid", "--trace-id", "0000000000000000237857c3f3e35e37", `{app="foo"}`, "--since", "1h")
+
+	var de gcxerrors.DetailedError
+	require.ErrorAs(t, err, &de)
+	assert.Equal(t, gcxerrors.SummaryQueryBlocked, de.Summary)
+	assert.Contains(t, de.Suggestions[0], "--trace-service")
+	assert.Zero(t, queries, "no candidate may run against a refused selector")
+}
+
+func TestGuardedCmd_TraceQueryForceBypassesTheGuard(t *testing.T) {
+	_, _, queries, err := execGuardedCmd(t, true, enforcePolicy, dsloki.QueryCmd, "query", "-d", "loki-uid", "--trace-id", "0000000000000000237857c3f3e35e37", `{app="foo"}`, "--since", "1h", "--force")
+	require.NoError(t, err)
+	assert.Equal(t, 7, queries, "--force must let every candidate run")
+}

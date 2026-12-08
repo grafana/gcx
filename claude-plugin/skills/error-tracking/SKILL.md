@@ -109,7 +109,7 @@ gcx et errors list --project checkout-api --status regressed --since-release v1.
 
 `releases status` shows the release's new, regressed and latest errors in one go. If the release has no events, either nothing failed or the SDK doesn't send that release name; compare it with `releases list`.
 
-For a CI step after a deploy, use a service account token (`GRAFANA_SERVER` and `GRAFANA_TOKEN`, as `setup-gcx` shows), record when the deploy ran in `DEPLOYED_AT` (RFC 3339, UTC), and fail the job on *New* or regressed errors with events since then:
+For a CI step after a deploy, use a service account token (`GRAFANA_SERVER` and `GRAFANA_TOKEN`, as `setup-gcx` shows), record when the deploy ran in `DEPLOYED_AT` (RFC 3339, UTC), and fail the job on *New* errors first seen since then or errors that came back since then:
 
 ```bash
 n=$(gcx et errors list --project checkout-api --status new --from "$DEPLOYED_AT" --to now --limit 0 --jq '.items | length')
@@ -122,16 +122,16 @@ Wait a few minutes after the deploy so traffic reaches the new code. This uses t
 
 ## Heatmaps
 
-A heatmap sums the events of a set of projects for each value of one custom field, per UTC day, over a window that ends yesterday.
+Use a heatmap when the question spans projects, such as which customers or regions send the most events; `errors list` covers one project. Look in `heatmaps list` for one that fits before you create one.
 
 ```bash
 gcx et heatmaps list
 gcx et heatmaps report "Checkout by region"
-gcx et heatmaps report "Checkout by region" --day 2026-11-16 --json cells
-gcx et heatmaps breakdown "Checkout by region" --value eu --from 2026-11-16T00:00:00Z --to 2026-11-17T00:00:00Z
 ```
 
-`report` keeps the 50 values with the most events, and `--day` shows that day per hour, today included. `breakdown` splits one value's count across the projects.
+- A heatmap counts events, not errors, so one noisy error can fill a row. For the errors behind a value, list them in each project that `breakdown` names, over the same time: `gcx et errors list --project checkout-api --custom-field region:eu --since 24h --sort events-in-range`.
+- A value missing from `report` can still have events, because `report` keeps only the 50 values with the most. Check it with `breakdown --value` before you say it has none.
+- The default report leaves out today. For today, pass `--day` with today's date.
 
 A heatmap is shared by the whole stack, so a change shows for everyone. Pick `--field` from `gcx et fields list --project checkout-api`, show the heatmap you will create and wait for a yes:
 

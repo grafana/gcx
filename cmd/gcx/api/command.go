@@ -54,7 +54,7 @@ func (opts *apiOpts) Validate() error {
 		// that validates here is always one telemetry can record.
 		method := strings.ToUpper(opts.Method)
 		if !telemetry.IsKnownHTTPMethod(method) {
-			return fmt.Errorf("invalid method %q: must be one of %s", opts.Method, strings.Join(telemetry.HTTPMethods(), ", "))
+			return &gcxerrors.UsageError{Message: fmt.Sprintf("invalid method %q: must be one of %s", opts.Method, strings.Join(telemetry.HTTPMethods(), ", "))}
 		}
 	}
 	return nil
