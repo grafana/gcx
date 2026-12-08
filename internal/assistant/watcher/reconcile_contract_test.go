@@ -62,7 +62,7 @@ func TestContractReplacementClearsModeledSettingsPreservesCalibration(t *testing
 		Slack:         &watchers.ChatAction{Enabled: true, Target: &watchers.ChatTarget{Type: "channel", ChannelID: "slack-channel"}, MinSeverity: "critical"},
 		MSTeams:       &watchers.ChatAction{Enabled: true, Target: &watchers.ChatTarget{Type: "channel", ChannelID: "teams-channel"}, MinSeverity: "critical"},
 		Alerting:      &watchers.AlertingAction{Enabled: true},
-		Investigation: &watchers.InvestigationAction{Enabled: true, TeamNames: []string{"team"}},
+		Investigation: &watchers.InvestigationAction{Enabled: true, TeamNames: []string{"team"}, MinSeverity: "warning", MaxPer24Hours: new(5)},
 		Webhook:       &watchers.WebhookAction{Enabled: true, MinSeverity: "critical", SecureFields: &watchers.SecureFields{URL: true, HMACSecret: true, AuthorizationCredentials: true}},
 	}
 	raw.WebhookVersion = "read-version"
@@ -77,7 +77,7 @@ func TestContractReplacementClearsModeledSettingsPreservesCalibration(t *testing
 	require.NoError(t, err)
 	require.NotNil(t, result)
 	require.Equal(t, 1, fixture.MutationCalls())
-	assert.JSONEq(t, `{"name":"Example","description":"","prompt":"Watch errors","triggerIntervalSeconds":600,"sensitivity":"balanced","disableDecisionSkip":false,"datasourceUids":[],"labels":{},"autoStop":{},"actions":{"slack":{"enabled":false,"target":null,"minSeverity":"warning"},"msteams":{"enabled":false,"target":null,"minSeverity":"warning"},"webhook":{"enabled":false,"minSeverity":"warning","version":"read-version"},"alerting":{"enabled":false,"minSeverity":"warning","routingTree":""},"investigation":{"enabled":false,"teamNames":[]}}}`, string(fixture.MutationRequests()[0].Body))
+	assert.JSONEq(t, `{"name":"Example","description":"","prompt":"Watch errors","triggerIntervalSeconds":600,"sensitivity":"balanced","disableDecisionSkip":false,"datasourceUids":[],"labels":{},"autoStop":{},"actions":{"slack":{"enabled":false,"target":null,"minSeverity":"warning"},"msteams":{"enabled":false,"target":null,"minSeverity":"warning"},"webhook":{"enabled":false,"minSeverity":"warning","version":"read-version"},"alerting":{"enabled":false,"minSeverity":"warning","routingTree":""},"investigation":{"enabled":false,"teamNames":[],"minSeverity":"critical","maxPer24Hours":0}}}`, string(fixture.MutationRequests()[0].Body))
 	stored, err := client.Get(t.Context(), raw.ID)
 	require.NoError(t, err)
 	assert.Empty(t, stored.Description)

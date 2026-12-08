@@ -105,9 +105,11 @@ type AlertingAction struct {
 }
 
 type InvestigationAction struct {
-	Enabled     bool     `json:"enabled"`
-	TeamNames   []string `json:"teamNames"`
-	unsupported []string
+	Enabled       bool     `json:"enabled"`
+	TeamNames     []string `json:"teamNames"`
+	MinSeverity   string   `json:"minSeverity,omitempty"`
+	MaxPer24Hours *int     `json:"maxPer24Hours,omitempty"`
+	unsupported   []string
 }
 
 type TokenConsumption struct {

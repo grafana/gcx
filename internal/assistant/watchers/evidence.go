@@ -180,7 +180,7 @@ func (v *InvestigationAction) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &item); err != nil {
 		return err
 	}
-	item.unsupported = unknownConfiguration(data, "investigation settings", "enabled", "teamNames")
+	item.unsupported = unknownConfiguration(data, "investigation settings", "enabled", "teamNames", "minSeverity", "maxPer24Hours")
 	*v = InvestigationAction(item)
 	return nil
 }

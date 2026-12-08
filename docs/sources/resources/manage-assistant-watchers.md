@@ -145,6 +145,20 @@ To select a Slack recipient and an Alerting notification policy tree, follow the
 
 Notification severity defaults to `warning-and-critical`. Set `routingTree: ""` to use the default notification policy tree. Manage notification policy trees and contact points in Grafana Alerting.
 
+## Launch investigations automatically
+
+To let a Watcher start an investigation when it judges one warranted, add the following under `spec` in your complete Watcher manifest:
+
+```yaml
+investigation:
+  enabled: true
+  teamAccess: [example-team]
+  severity: critical
+  maxPer24Hours: 5
+```
+
+`teamAccess` lists the Grafana teams that can see the investigations. `severity` defaults to `critical`; set `warning-and-critical` to launch for warning findings too. `maxPer24Hours` caps automatic launches in a rolling 24 hours, from 1 to 100; `0`, the default, means no limit. At the limit, the Watcher still notifies you. Investigations a Watcher launches consume Grafana Assistant tokens.
+
 ## Supply webhook secrets
 
 Use `fromEnv` or `fromFile` to supply a secret, for example `url: { fromEnv: WATCHER_WEBHOOK_URL }`. Exports use `{ preserve: true }` for saved secrets; omitting a secret on update also preserves it. Use `{ clear: true }` to remove one. You can't use preserve markers when creating a Watcher.

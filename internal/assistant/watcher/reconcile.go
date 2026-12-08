@@ -90,6 +90,7 @@ func (w Watcher) Warnings() []string {
 		{"spec.notifications.alerting.severity", w.Notifications.Alerting.Severity, []string{"warning-and-critical", "critical"}},
 		{"spec.notifications.teams.severity", w.Notifications.Teams.Severity, []string{"warning-and-critical", "critical"}},
 		{"spec.notifications.webhook.severity", w.Notifications.Webhook.Severity, []string{"warning-and-critical", "critical"}},
+		{"spec.investigation.severity", w.Investigation.Severity, []string{"warning-and-critical", "critical"}},
 	}
 	for _, f := range fields {
 		if !slices.Contains(f.known, f.value) {
@@ -309,6 +310,7 @@ func normalized(w Watcher) Watcher {
 	w.Notifications.Teams.Severity = severityToRequest(w.Notifications.Teams.Severity)
 	w.Notifications.Alerting.Severity = severityToRequest(w.Notifications.Alerting.Severity)
 	w.Notifications.Webhook.Severity = severityToRequest(w.Notifications.Webhook.Severity)
+	w.Investigation.Severity = severityToRequest(w.Investigation.Severity)
 	duration, _ := shared.ParseDuration(w.Interval)
 	w.Interval = strconv.Itoa(effectiveCadence(int(duration / time.Second)))
 	if !w.AutoStop.Enabled {
@@ -396,7 +398,7 @@ func configurationRequest(w Watcher) *watchers.ConfigurationRequest {
 	if slack.Enabled || slack.ChannelID != "" || slack.UserID != "" || slack.TeamID != "" || slack.TargetType != "channel" {
 		target = &watchers.ChatTarget{Type: slack.TargetType, ChannelID: slack.ChannelID, UserID: slack.UserID, TeamID: slack.TeamID}
 	}
-	return &watchers.ConfigurationRequest{Name: new(w.Title), Description: new(w.Description), Prompt: new(w.Prompt), TriggerIntervalSeconds: new(effectiveCadence(int(duration / time.Second))), Sensitivity: new(w.Sensitivity), DisableDecisionSkip: new(!w.SkipReviewOnCleanRuns), DatasourceUIDs: new(append([]string{}, w.DatasourceUIDs...)), Labels: new(configurationLabels(w.Labels)), AutoStop: stop, Actions: &watchers.WriteActions{Slack: &watchers.ChatAction{Enabled: slack.Enabled, Target: target, MinSeverity: severityToRequest(slack.Severity)}, MSTeams: channel(w.Notifications.Teams), Alerting: &watchers.AlertingAction{Enabled: w.Notifications.Alerting.Enabled, MinSeverity: severityToRequest(w.Notifications.Alerting.Severity), RoutingTree: new(w.Notifications.Alerting.RoutingTree)}, Investigation: &watchers.InvestigationAction{Enabled: w.Investigation.Enabled, TeamNames: append([]string{}, w.Investigation.TeamAccess...)}, Webhook: &watchers.WebhookWriteAction{Enabled: new(w.Notifications.Webhook.Enabled), MinSeverity: new(severityToRequest(w.Notifications.Webhook.Severity))}}}
+	return &watchers.ConfigurationRequest{Name: new(w.Title), Description: new(w.Description), Prompt: new(w.Prompt), TriggerIntervalSeconds: new(effectiveCadence(int(duration / time.Second))), Sensitivity: new(w.Sensitivity), DisableDecisionSkip: new(!w.SkipReviewOnCleanRuns), DatasourceUIDs: new(append([]string{}, w.DatasourceUIDs...)), Labels: new(configurationLabels(w.Labels)), AutoStop: stop, Actions: &watchers.WriteActions{Slack: &watchers.ChatAction{Enabled: slack.Enabled, Target: target, MinSeverity: severityToRequest(slack.Severity)}, MSTeams: channel(w.Notifications.Teams), Alerting: &watchers.AlertingAction{Enabled: w.Notifications.Alerting.Enabled, MinSeverity: severityToRequest(w.Notifications.Alerting.Severity), RoutingTree: new(w.Notifications.Alerting.RoutingTree)}, Investigation: &watchers.InvestigationAction{Enabled: w.Investigation.Enabled, TeamNames: append([]string{}, w.Investigation.TeamAccess...), MinSeverity: severityToRequest(w.Investigation.Severity), MaxPer24Hours: new(w.Investigation.MaxPer24Hours)}, Webhook: &watchers.WebhookWriteAction{Enabled: new(w.Notifications.Webhook.Enabled), MinSeverity: new(severityToRequest(w.Notifications.Webhook.Severity))}}}
 }
 func secretPairs(desired, current Watcher) [][2]*SecretInput {
 	return [][2]*SecretInput{{desired.Notifications.Webhook.URL, current.Notifications.Webhook.URL}, {desired.Notifications.Webhook.BearerToken, current.Notifications.Webhook.BearerToken}, {desired.Notifications.Webhook.SigningSecret, current.Notifications.Webhook.SigningSecret}}

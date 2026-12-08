@@ -43,6 +43,9 @@ func TestWatcherValidation(t *testing.T) {
 			s["notifications"] = map[string]any{"webhook": map[string]any{"severity": " "}}
 		}, "webhook.severity"},
 		{"unknown nested field", func(s map[string]any) { s["investigation"] = map[string]any{"teams": []string{"example"}} }, "unknown field"},
+		{"investigation severity", func(s map[string]any) { s["investigation"] = map[string]any{"severity": " "} }, "investigation.severity"},
+		{"investigation limit too high", func(s map[string]any) { s["investigation"] = map[string]any{"maxPer24Hours": 101} }, "investigation.maxPer24Hours"},
+		{"negative investigation limit", func(s map[string]any) { s["investigation"] = map[string]any{"maxPer24Hours": -1} }, "investigation.maxPer24Hours"},
 		{"webhook requires URL", func(s map[string]any) {
 			s["notifications"] = map[string]any{"webhook": map[string]any{"enabled": true}}
 		}, "webhook.url"},
@@ -98,7 +101,7 @@ func TestWatcherDefaultsAndCompleteExample(t *testing.T) {
 	assert.Equal(t, "warning-and-critical", minimal.Notifications.Teams.Severity)
 	assert.Equal(t, AlertingNotification{Severity: "warning-and-critical"}, minimal.Notifications.Alerting)
 	assert.NotNil(t, minimal.DatasourceUIDs)
-	assert.NotNil(t, minimal.Investigation.TeamAccess)
+	assert.Equal(t, Investigation{TeamAccess: []string{}, Severity: "critical"}, minimal.Investigation)
 	var example struct {
 		Spec Watcher `json:"spec"`
 	}
@@ -108,6 +111,7 @@ func TestWatcherDefaultsAndCompleteExample(t *testing.T) {
 	assert.Equal(t, "WATCHER_WEBHOOK_URL", example.Spec.Notifications.Webhook.URL.FromEnv)
 	assert.Equal(t, SlackNotification{TargetType: "dm", UserID: "U_EXAMPLE", TeamID: "T_EXAMPLE", Severity: "warning-and-critical"}, example.Spec.Notifications.Slack)
 	assert.Equal(t, AlertingNotification{Severity: "critical", RoutingTree: "example-policy-tree"}, example.Spec.Notifications.Alerting)
+	assert.Equal(t, Investigation{TeamAccess: []string{"example-team"}, Severity: "critical", MaxPer24Hours: 5}, example.Spec.Investigation)
 }
 
 func TestWatcherNotificationTargets(t *testing.T) {
