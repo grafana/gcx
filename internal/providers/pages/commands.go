@@ -635,6 +635,7 @@ type pushResult struct {
 	cmdio.SingleMutation
 
 	*clientpages.PushResult
+
 	dir string
 }
 
