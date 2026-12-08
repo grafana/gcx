@@ -15,6 +15,7 @@ import (
 
 	clientpages "github.com/grafana/gcx/internal/assistant/pages"
 	"github.com/grafana/gcx/internal/gcxerrors"
+	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -219,12 +220,12 @@ func TestMutationsRenderForPeople(t *testing.T) {
 		"push that ignores a speaker notes file": {
 			render: renderPush,
 			result: newPushResult(&clientpages.PushResult{Status: clientpages.StatusSaved, URL: "https://example.grafana.net/draft", Ignored: []string{"pages.speaker-notes.json"}}, "draft-1", "deck"),
-			want:   []string{"Presenter notes aren't pushed; run gcx pages drafts speaker-notes update --dir deck --file deck/pages.speaker-notes.json"},
+			want:   []string{"Presenter notes aren't pushed; run " + notesCommand("deck", "deck/pages.speaker-notes.json")},
 		},
 		"push that ignores a speaker notes file in a directory with a space": {
 			render: renderPush,
 			result: newPushResult(&clientpages.PushResult{Status: clientpages.StatusSaved, URL: "https://example.grafana.net/draft", Ignored: []string{"pages.speaker-notes.json"}}, "draft-1", "Q4 review"),
-			want:   []string{"speaker-notes update --dir 'Q4 review' --file 'Q4 review/pages.speaker-notes.json'"},
+			want:   []string{notesCommand("Q4 review", "Q4 review/pages.speaker-notes.json")},
 		},
 		"publish": {
 			render: renderPublished,
@@ -240,6 +241,12 @@ func TestMutationsRenderForPeople(t *testing.T) {
 			}
 		})
 	}
+}
+
+// notesCommand is the command the hint should print; its quoting depends on
+// the OS, so build it with the CLI's own shell quoting.
+func notesCommand(dir, file string) string {
+	return cmdio.ShellCommand([]string{"gcx", "pages", "drafts", "speaker-notes", "update", "--dir", dir, "--file", file})
 }
 
 func TestPullValidatesForceAgainstPage(t *testing.T) {
