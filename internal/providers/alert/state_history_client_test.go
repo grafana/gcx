@@ -117,3 +117,49 @@ func TestClient_QueryStateHistory_Error(t *testing.T) {
 	_, err := client.QueryStateHistory(context.Background(), alert.StateHistoryOptions{})
 	require.Error(t, err)
 }
+
+// annotationHistoryFrameJSON is the frame Grafana returns when state history
+// is kept as annotations, as on OSS Grafana 13 without a Loki historian:
+// time in epoch microseconds, and the transition spread over text, prev,
+// next and data.
+const annotationHistoryFrameJSON = `{
+  "schema": {
+    "name": "states",
+    "fields": [
+      {"name": "time", "type": "time", "labels": {"from": "state-history", "ruleUID": "box-mem"}},
+      {"name": "text", "type": "string", "labels": {"from": "state-history", "ruleUID": "box-mem"}},
+      {"name": "prev", "type": "string", "labels": {"from": "state-history", "ruleUID": "box-mem"}},
+      {"name": "next", "type": "string", "labels": {"from": "state-history", "ruleUID": "box-mem"}},
+      {"name": "data", "type": "string", "labels": {"from": "state-history", "ruleUID": "box-mem"}}
+    ]
+  },
+  "data": {
+    "values": [
+      [1796430370000000],
+      ["BoxMemory {alertname=BoxMemory, instance=localhost:9100, job=node} - A=52.5, C=1.000000"],
+      ["Normal"],
+      ["Alerting"],
+      ["{\"values\":{\"A\":52.5,\"C\":1}}"]
+    ]
+  }
+}`
+
+func TestClient_QueryStateHistory_Annotations(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(annotationHistoryFrameJSON))
+	}))
+	defer srv.Close()
+
+	transitions, err := newTestClient(t, srv).QueryStateHistory(context.Background(), alert.StateHistoryOptions{RuleUID: "box-mem"})
+	require.NoError(t, err)
+	require.Len(t, transitions, 1)
+	tr := transitions[0]
+	assert.Equal(t, time.UnixMicro(1796430370000000).UTC(), tr.Time)
+	assert.Equal(t, "box-mem", tr.RuleUID)
+	assert.Equal(t, "BoxMemory", tr.RuleTitle)
+	assert.Equal(t, "Normal", tr.Previous)
+	assert.Equal(t, "Alerting", tr.Current)
+	assert.Equal(t, map[string]string{"alertname": "BoxMemory", "instance": "localhost:9100", "job": "node"}, tr.Labels)
+	assert.InDelta(t, 52.5, tr.Values["A"], 0.001)
+}

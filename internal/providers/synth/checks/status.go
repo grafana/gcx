@@ -881,7 +881,7 @@ func ParseCheckTimelineTime(s string, now time.Time) (time.Time, error) {
 	return time.Time{}, fmt.Errorf("unable to parse time: %q", s)
 }
 
-// ParseWindow parses a duration string like "6h", "24h", "7d", "30m".
+// ParseWindow parses a positive duration string like "6h", "24h", "7d", "30m".
 func ParseWindow(s string) (time.Duration, error) {
 	if s == "" {
 		return 0, errors.New("window must not be empty")
@@ -889,6 +889,9 @@ func ParseWindow(s string) (time.Duration, error) {
 
 	// Try standard Go duration first (handles "6h", "30m", "1h30m", etc.).
 	if d, err := time.ParseDuration(s); err == nil {
+		if d <= 0 {
+			return 0, fmt.Errorf("invalid window %q: must be greater than zero", s)
+		}
 		return d, nil
 	}
 
@@ -898,6 +901,12 @@ func ParseWindow(s string) (time.Duration, error) {
 		n, err := strconv.Atoi(numStr)
 		if err != nil {
 			return 0, fmt.Errorf("invalid window %q: %w", s, err)
+		}
+		if n <= 0 {
+			return 0, fmt.Errorf("invalid window %q: must be greater than zero", s)
+		}
+		if int64(n) > int64(math.MaxInt64/(24*time.Hour)) {
+			return 0, fmt.Errorf("invalid window %q: too large", s)
 		}
 		return time.Duration(n) * 24 * time.Hour, nil
 	}

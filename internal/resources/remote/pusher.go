@@ -425,6 +425,7 @@ func (p *Pusher) upsertResource(
 	if nativePolicy {
 		obj = *resources.PrepareNativeCreate(&obj)
 	}
+	grafanameta.GrantCreatorPermissions(&obj)
 	applied, err := p.client.Create(ctx, desc, &obj, metav1.CreateOptions{
 		DryRun: dryRunOpts,
 	})

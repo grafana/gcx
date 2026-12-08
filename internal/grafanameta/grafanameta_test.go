@@ -62,3 +62,36 @@ func TestSourcePropertiesAndSpec(t *testing.T) {
 	_, err = grafanameta.MetaAccessor(nil)
 	require.Error(t, err)
 }
+
+func TestGrantCreatorPermissions(t *testing.T) {
+	const key = "grafana.app/grant-permissions"
+	mk := func(apiVersion, kind string, annos map[string]any) *unstructured.Unstructured {
+		meta := map[string]any{"name": "x"}
+		if annos != nil {
+			meta["annotations"] = annos
+		}
+		return &unstructured.Unstructured{Object: map[string]any{"apiVersion": apiVersion, "kind": kind, "metadata": meta}}
+	}
+	tests := []struct {
+		name    string
+		obj     *unstructured.Unstructured
+		want    string
+		wantSet bool
+	}{
+		{"dashboard", mk("dashboard.grafana.app/v1", "Dashboard", nil), "default", true},
+		{"folder", mk("folder.grafana.app/v1beta1", "Folder", nil), "default", true},
+		{"library panel", mk("dashboard.grafana.app/v1", "LibraryPanel", nil), "", false},
+		{"snapshot", mk("dashboard.grafana.app/v1", "Snapshot", nil), "", false},
+		{"other group", mk("other.grafana.app/v1", "Dashboard", nil), "", false},
+		{"preset empty kept", mk("dashboard.grafana.app/v1", "Dashboard", map[string]any{key: ""}), "", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			grafanameta.GrantCreatorPermissions(tt.obj)
+			got, ok := tt.obj.GetAnnotations()[key]
+			if ok != tt.wantSet || got != tt.want {
+				t.Fatalf("annotation = %q (present=%v), want %q (present=%v)", got, ok, tt.want, tt.wantSet)
+			}
+		})
+	}
+}
