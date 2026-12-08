@@ -70,7 +70,7 @@ an idle resource or a setting that stays out of range. Step 0's third ranking fi
 | insight | ask; offer the Step 0 ranking if the user has none in mind | the `alertname` value on `asserts:alerts` |
 | context | current gcx context | the stack to measure (`--context`) |
 | datasource | the context's default Prometheus datasource | `-d <uid>` when the context has none |
-| window | `7d` | lookback for every step |
+| window | `7d` | lookback for every step; one whole unit, such as `90m`, `24h`, `7d` or `1w` |
 
 Each Bash call starts a fresh shell, so keep every variable and helper in one file and source it at
 the start of every call. Write files there too, not in the user's working directory:
@@ -80,9 +80,12 @@ V="${TMPDIR:-/tmp}/kg-tune-insights"; mkdir -p "$V"
 cat > "$V/vars.sh" <<'EOF'
 V="${TMPDIR:-/tmp}/kg-tune-insights"
 INSIGHT="LatencyP95Anomaly"
-W="7d"                                                  # whole hours, days or weeks: 24h, 7d, 1w
-case "$W" in *h) WM=$(( ${W%h} * 60 ));; *d) WM=$(( ${W%d} * 1440 ));; *w) WM=$(( ${W%w} * 10080 ));; *) echo "W=$W: use 24h, 7d or 1w" >&2;; esac   # minutes in the window
-AON=${WM:+$(( WM * 9 / 10 ))}                           # always on: flagged at least 90% of the window
+W="7d"                                                  # one whole unit: 90m, 24h, 7d or 1w
+WN=${W%[mhdw]}; case "$W" in *m) U=1;; *h) U=60;; *d) U=1440;; *w) U=10080;; *) U=;; esac
+case "$WN" in ''|*[!0-9]*) U=;; esac
+[ -n "$U" ] || { echo "W=$W: use one whole unit, such as 90m, 24h, 7d or 1w" >&2; return 1; }
+WM=$(( WN * U ))                                        # minutes in the window
+AON=$(( WM * 9 / 10 ))                                  # always on: flagged at least 90% of the window
 A="asserts:alerts{alertname=\"$INSIGHT\", asserts_source_entity_type=\"\"}"
 q(){ gcx metrics query "$1" -o table; }                 # add --context <ctx> -d <uid> when needed
 qt(){ gcx metrics query "$1" --time "${T:?pin T in Step 2}" -o table; }    # T is pinned in Step 2
@@ -327,6 +330,7 @@ qt "sum($ON >= 10)"              # flags from repeat flaggers
 qt "count($DAYS >= 5)"           # series with a flag on at least 5 calendar days (about 70% of a 7d window)
 qt "count($AO)"                   # always-on series: flagged at least 90% of the window
 qt "count(count by (asserts_entity_type, asserts_entity_name) ($AO))"   # always-on entities
+qt "count(count by (asserts_entity_type, asserts_entity_name) (max_over_time(${A}[$W])))"   # flagged entities
 ```
 
 Read the results:
@@ -340,8 +344,8 @@ Read the results:
   a scoped change.
 - **Daily repeaters** are series flagged on most days. They are usually a stable pattern in the
   traffic, such as a daily batch job, not a one-off event.
-- **Always-on series** stay flagged for at least 90% of the window. When they are at least half of the
-  flagged entities, ask the user whether anyone acts on them. If the condition is real and wanted,
+- **Always-on series** stay flagged for at least 90% of the window. When always-on entities are at
+  least half of flagged entities (the last two queries), ask the user whether anyone acts on them. If the condition is real and wanted,
   such as a database kept idle on purpose, a scoped suppression fits. If someone should fix it, the
   report says so and suggests no change. Group them by scope with `$AO`, for example
   `qt "topk(10, count by (job, asserts_request_type) ($AO))"`, or by the scope labels below.
@@ -441,16 +445,16 @@ drives the flags, then follow the [catalog](references/insight-catalog.md#breach
 Units are in the catalog: seconds for latency, a ratio from 0 to 1 for errors.
 
 **Suppressions.** The expected cut is that scope's share of times flagged, using `ON` from Step 3b.
-For always-on entities, times flagged understates the effect. Report the scope's share of flagged
-entities instead, with the last query:
+For always-on entities, times flagged understates the effect. Report the share of flagged entities
+the suppression removes instead, with the last query. An entity that also has flagged series
+outside the scope stays flagged, so it does not count:
 
 ```bash
 AS="asserts:alerts{alertname=\"$INSIGHT\", asserts_source_entity_type=\"\", job=\"<job>\", asserts_request_type=\"<type>\"}"   # the scope to suppress
 ONS=$(starts "$AS" "$W")
 qt "sum($ONS) / sum($ON)"
-# always-on entities: the scope's share of flagged entities
-E2='asserts_entity_type, asserts_entity_name'
-qt "count(count by ($E2) (max_over_time(${AS}[$W]))) / count(count by ($E2) (max_over_time(${A}[$W])))"
+# always-on entities: share of flagged entities whose every flagged series is in the scope
+qt "(count(count by (asserts_entity_type, asserts_entity_name) (max_over_time(${AS}[$W])) unless count by (asserts_entity_type, asserts_entity_name) (max_over_time(${A}[$W]) unless max_over_time(${AS}[$W]))) or vector(0)) / count(count by (asserts_entity_type, asserts_entity_name) (max_over_time(${A}[$W])))"
 ```
 
 ### 4d. Apply (only after the user confirms)

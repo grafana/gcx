@@ -60,13 +60,13 @@ Always give the entity count next to the series count, because entities are what
 
 Open the summary with one of these lines. Pick the first that fits:
 
-1. **Always on**: always-on entities (Step 3b) are at least half of the entities flagged over the
-   window. Name the condition that stays true and the services it covers. Then ask whether anyone
+1. **Always on**: always-on entities are at least half of flagged entities, both counted in
+   SKILL.md Step 3b. Name the condition that stays true and the services it covers. Then ask whether anyone
    acts on it, before suggesting a suppression.
 2. **Mostly driven by spikes**: the peak is at least 10× the typical moment (Step 2), and the top
    hour's drill-down shows the spike spread across many environments or jobs at once.
-3. **Tuning recommended**: at least one change simulates a cut of 20% or more, in flags or in
-   flagged at a typical moment.
+3. **Tuning recommended**: at least one change simulates a cut of 20% or more: in flags, in
+   flagged at a typical moment, or in flagged entities for a suppression of always-on entities.
 4. **Fits your traffic well**: no change simulates a cut of 20% or more. Say so plainly, and do not
    invent changes.
 
