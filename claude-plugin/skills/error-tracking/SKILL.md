@@ -1,7 +1,7 @@
 ---
 name: error-tracking
 description: >-
-  (Experimental) Moves an app from Sentry to Grafana Error Tracking or adds a Sentry SDK, then fixes and triages its errors. Use for Sentry SDKs or DSNs, an Error Tracking error or its ID, or the Error Tracking errors a release added or reopened. For metrics, logs and traces use debug-with-grafana.
+  (Experimental) Moves an app from Sentry to Grafana Error Tracking or adds a Sentry SDK, then fixes and triages its errors. Use for Sentry SDKs or DSNs, an Error Tracking error or its ID, the Error Tracking errors a release added or reopened, or events per custom field value across projects. For metrics, logs and traces use debug-with-grafana.
 allowed-tools: Bash, Read, Write, Edit, Grep, Glob, WebFetch
 ---
 
@@ -30,6 +30,7 @@ Grafana Error Tracking speaks Sentry's protocol: any Sentry SDK sends to it, and
 | Fix the new errors: find them, fix one, open a PR, resolve when it ships | [New errors to fix](#new-errors-to-fix) |
 | A fix for an error | [Fix](#fix) |
 | What broke after a deploy or release, or a CI check for it | [Check a release](#check-a-release) |
+| Events per customer, region or other field value across projects, by day | [Heatmaps](#heatmaps) |
 | Resolve, ignore, snooze, reopen, review or assign errors | [Triage](#triage) |
 | The trace or logs behind an error | [Trace](#trace) |
 
@@ -46,7 +47,7 @@ gcx et releases list --project checkout-api --since 7d
 gcx et environments list --project checkout-api
 ```
 
-`errors list` shows open and regressed errors, newest last seen first. "The worst" means regressed first, then the most events in the last day.
+`errors list` shows open and regressed errors, newest last seen first. "The worst" means regressed first, then the most events in the last day. It covers one project, and gcx has no list across projects. For all projects at once, call the MCP tool `error_tracking_errors_read` with operation `list` and no project; it also returns each project's events over time.
 
 For one customer, tenant or team:
 
@@ -118,6 +119,25 @@ echo "new: $n, regressed: $r"
 ```
 
 Wait a few minutes after the deploy so traffic reaches the new code. This uses the deploy time, not the release name, so a release with no events yet passes instead of failing.
+
+## Heatmaps
+
+Use a heatmap when the question spans projects, such as which customers or regions send the most events; `errors list` covers one project. Look in `heatmaps list` for one that fits before you create one.
+
+```bash
+gcx et heatmaps list
+gcx et heatmaps report "Checkout by region"
+```
+
+- A heatmap counts events, not errors, so one noisy error can fill a row. For the errors behind a value, list them in each project that `breakdown` names, over the same time: `gcx et errors list --project checkout-api --custom-field region:eu --since 24h --sort events-in-range`.
+- A value missing from `report` can still have events, because `report` keeps only the 50 values with the most. Check it with `breakdown --value` before you say it has none.
+- The default report leaves out today. For today, pass `--day` with today's date.
+
+A heatmap is shared by the whole stack, so a change shows for everyone. Pick `--field` from `gcx et fields list --project checkout-api`, show the heatmap you will create and wait for a yes:
+
+```bash
+gcx et heatmaps create --name "Checkout by region" --field region --window-days 14 --projects checkout-api --projects web
+```
 
 ## Triage
 
