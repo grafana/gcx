@@ -2,12 +2,14 @@ package onboard
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"charm.land/huh/v2"
 	cmdconfig "github.com/grafana/gcx/cmd/gcx/config"
@@ -58,6 +60,7 @@ type gcpOpts struct {
 	AllSteps       bool
 	DryRun         bool
 	Adopt          bool
+	Execute        bool
 	prompter       *prompter
 }
 
@@ -70,6 +73,7 @@ func (o *gcpOpts) setup(flags *pflag.FlagSet) {
 	flags.BoolVar(&o.PrintSetup, "print-setup", false, "Print the GCP setup steps for --project and exit; gcx runs none of them")
 	flags.BoolVar(&o.DryRun, "dry-run", false, "Discover and show the plan without changing any datasource")
 	flags.BoolVar(&o.Adopt, "adopt", false, "Update existing datasources that use this service account or default project instead of skipping them (replaces their credentials)")
+	flags.BoolVar(&o.Execute, "execute", false, "Execute the setup steps (enable APIs, create service account, grant roles) using gcloud. The key must be created manually")
 	// People get readable text; -o json/yaml and agent mode get the document.
 	o.IO.RegisterCustomCodec("text", &gcpTextCodec{})
 	o.IO.DefaultFormat("text")
@@ -87,21 +91,51 @@ func (o *gcpOpts) Validate() error {
 }
 
 // handleSetup processes the GCP setup flow: printing or walking through setup steps.
-func (o *gcpOpts) handleSetup(cmd *cobra.Command) error {
+// If --execute is set, it also runs onboarding with the created key.
+func (o *gcpOpts) handleSetup(ctx context.Context, cmd *cobra.Command, configOpts *cmdconfig.Options) error {
 	stderr := cmd.ErrOrStderr()
 
-	first := ""
-	if len(o.GrantProjects) > 0 {
-		first = strings.TrimSpace(o.GrantProjects[0])
-	}
-	project, err := o.resolveProject(o.Project, first,
-		"--project or --grant-project is required to print the setup steps (or pass --key-file to onboard with an existing key)")
-	if errors.Is(err, huh.ErrUserAborted) {
-		fmt.Fprintln(stderr, "Aborted.")
-		return nil
-	}
-	if err != nil {
-		return err
+	// Special handling for --execute: get account and list projects before requiring project selection
+	var project string
+	var err error
+
+	//nolint:nestif // execute flow has multiple nested checks for account, project, confirmation
+	if o.Execute {
+		executor := newGcloudExecutor(ctx, stderr)
+
+		// Show logged-in account and ask for confirmation
+		account, err := executor.GetActiveAccount()
+		if err != nil {
+			return fmt.Errorf("could not verify gcloud account: %w", err)
+		}
+
+		cmdio.Info(stderr, "You are logged in as: %s", account)
+
+		// Resolve project: use flag, or list and let user pick if <= 15 available
+		if o.Project != "" {
+			project = o.Project
+		} else {
+			var selectErr error
+			project, selectErr = o.selectProjectForExecute(stderr, executor)
+			if selectErr != nil {
+				return selectErr
+			}
+		}
+	} else {
+		// Non-execute path: original flow
+		first := ""
+		if len(o.GrantProjects) > 0 {
+			first = strings.TrimSpace(o.GrantProjects[0])
+		}
+		project, err = o.resolveProject(o.Project, first,
+			"--project or --grant-project is required to print the setup steps (or pass --key-file to onboard with an existing key)")
+		if errors.Is(err, huh.ErrUserAborted) {
+			fmt.Fprintln(stderr, "Aborted.")
+			return nil
+		}
+		if err != nil {
+			return err
+		}
 	}
 
 	projects, err := gcp.Projects(project, o.GrantProjects)
@@ -111,6 +145,90 @@ func (o *gcpOpts) handleSetup(cmd *cobra.Command) error {
 
 	keyFile := gcp.DefaultKeyFile(project, o.ServiceAccount)
 	steps := gcp.SetupSteps(projects, o.ServiceAccount, keyFile)
+
+	// If --execute, ask for final confirmation before running gcloud commands
+	//nolint:nestif // execute flow continues nested for confirmation and execution
+	if o.Execute {
+		// Ask for final confirmation before running
+		continueSetup := false
+		err = huh.NewConfirm().
+			Title("Proceed with setup?").
+			Description("This will enable APIs, create a service account, and set up datasources in project: " + project).
+			Value(&continueSetup).
+			Run()
+		if err != nil {
+			if errors.Is(err, huh.ErrUserAborted) {
+				fmt.Fprintln(stderr, "Cancelled.")
+				return nil
+			}
+			return err
+		}
+		if !continueSetup {
+			fmt.Fprintln(stderr, "Setup cancelled.")
+			return nil
+		}
+
+		executor := newGcloudExecutor(ctx, stderr)
+
+		if err := executor.ExecuteSetupSteps(steps); err != nil {
+			return fmt.Errorf("setup failed: %w", err)
+		}
+
+		cmdio.Success(stderr, "Setup complete. Key created at %s", keyFile)
+
+		// Now onboard with the key that was just created.
+		path, err := expandHome(keyFile)
+		if err != nil {
+			return err
+		}
+
+		// Verify the key file exists and is readable before onboarding
+		if err := verifyKeyFile(path); err != nil {
+			cmdio.Info(stderr, "")
+			cmdio.Info(stderr, "⚠ Key file verification failed: %v", err)
+			cmdio.Info(stderr, "")
+			cmdio.Info(stderr, "Troubleshooting:")
+			cmdio.Info(stderr, "1. The key file should exist at: %s", path)
+			cmdio.Info(stderr, "2. Verify it was created: ls -lh %s", path)
+			cmdio.Info(stderr, "3. Check gcloud keys: gcloud iam service-accounts keys list --iam-account %s", o.ServiceAccount+"@"+project+".iam.gserviceaccount.com")
+			cmdio.Info(stderr, "4. If not found, create manually: gcloud iam service-accounts keys create %s --iam-account %s", path, o.ServiceAccount+"@"+project+".iam.gserviceaccount.com")
+			return fmt.Errorf("key file verification failed: %w", err)
+		}
+
+		cmdio.Info(stderr, "Starting onboarding with the new key...")
+		cmdio.Info(stderr, "⏳ Waiting for GCP to propagate the key (this may take a few seconds)...")
+
+		// Give GCP a moment to propagate the new key
+		select {
+		case <-time.After(2 * time.Second):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+
+		// Call onboarding directly for --execute (don't set o.KeyFile to avoid double execution in main RunE)
+		onboardingOpts := *o
+		onboardingOpts.KeyFile = path
+		onboardingOpts.DryRun = false
+		if err := onboardingOpts.handleOnboarding(ctx, stderr, cmd.OutOrStdout(), configOpts); err != nil {
+			// If JWT signature error, provide helpful troubleshooting
+			if strings.Contains(err.Error(), "Invalid JWT Signature") || strings.Contains(err.Error(), "invalid_grant") {
+				cmdio.Info(stderr, "")
+				cmdio.Info(stderr, "⚠ JWT signature error detected. This usually means:")
+				cmdio.Info(stderr, "")
+				cmdio.Info(stderr, "1. Your system clock might be wrong:")
+				cmdio.Info(stderr, "   date")
+				cmdio.Info(stderr, "   ntpdate -s time.nist.gov  # to sync")
+				cmdio.Info(stderr, "")
+				cmdio.Info(stderr, "2. The key might not have propagated yet. Try again in a moment:")
+				cmdio.Info(stderr, "   ./gcx datasources onboard gcp --key-file %s --project %s", path, project)
+				cmdio.Info(stderr, "")
+				cmdio.Info(stderr, "3. Verify the key file is valid:")
+				cmdio.Info(stderr, "   cat %s | jq .", path)
+			}
+			return err
+		}
+		return nil
+	}
 
 	if !o.walkthrough() {
 		if !o.PrintSetup {
@@ -269,21 +387,24 @@ another datasource of the same type already uses the service account or the
 same default project, it is skipped. --adopt updates it instead, replacing its
 credentials with the key.
 
-gcx never changes GCP. Without --key-file it prints the one-time setup steps
-(enable APIs, create a service account, grant read-only roles, create a key).
-After a run, nextSteps lists anything left to do, such as a missing role or a
-disabled API, with the gcloud command that fixes it.`,
+Without --key-file, gcx prints the one-time setup steps (enable APIs, create
+a service account, grant read-only roles). With --execute, it runs those steps
+using gcloud (you create the key manually). With --key-file, it discovers
+access and creates datasources. After a run, nextSteps lists anything left to do.`,
 		Example: `
 	# Print the GCP setup steps for a project
 	gcx datasources onboard gcp --project my-project
 
-	# Setup for several projects: the account lives in team-a, no prompt
-	gcx datasources onboard gcp --grant-project team-a --grant-project team-b
+	# Execute the setup steps (you must create the key manually afterward)
+	gcx datasources onboard gcp --project my-project --execute
 
-	# Preview the plan (no datasource is changed; secrets are not printed)
+	# Setup for several projects with execution
+	gcx datasources onboard gcp --grant-project team-a --grant-project team-b --execute
+
+	# Preview the plan with an existing key
 	gcx datasources onboard gcp --key-file sa.json --dry-run
 
-	# Create the datasources
+	# Create the datasources with an existing key
 	gcx datasources onboard gcp --key-file sa.json --project my-project
 
 	# Take over datasources set up elsewhere with the same service account
@@ -298,7 +419,7 @@ disabled API, with the gcloud command that fixes it.`,
 
 			// If no key file or explicit setup request, handle the setup path.
 			if opts.PrintSetup || opts.KeyFile == "" {
-				if err := opts.handleSetup(cmd); err != nil {
+				if err := opts.handleSetup(ctx, cmd, configOpts); err != nil {
 					return err
 				}
 			}
@@ -406,6 +527,90 @@ func (o *gcpOpts) resolveProject(flag, fallback, missing string) (string, error)
 	return o.prompter.promptProjectID()
 }
 
+// promptProjectSelection shows available projects and lets user pick one.
+// If only one project, it's auto-selected. Otherwise shows a select menu.
+func (o *gcpOpts) promptProjectSelection(projects []ProjectInfo, currentProject string) (string, error) {
+	if len(projects) == 0 {
+		return "", nil
+	}
+
+	// Build options for the select menu
+	options := make([]huh.Option[string], len(projects))
+	for i, proj := range projects {
+		label := proj.ID
+		if proj.Name != "" {
+			label = fmt.Sprintf("%s (%s)", proj.ID, proj.Name)
+		}
+		options[i] = huh.NewOption(label, proj.ID)
+	}
+
+	// Find the current project in the list to pre-select it
+	var selected string
+	for _, proj := range projects {
+		if proj.ID == currentProject {
+			selected = proj.ID
+			break
+		}
+	}
+	if selected == "" && len(projects) > 0 {
+		selected = projects[0].ID
+	}
+
+	// If only one project, auto-select it
+	if len(projects) == 1 {
+		return projects[0].ID, nil
+	}
+
+	// Show select menu
+	err := huh.NewSelect[string]().
+		Title("Select project").
+		Options(options...).
+		Value(&selected).
+		Run()
+
+	return selected, err
+}
+
+// selectProjectForExecute handles project selection for --execute flag.
+func (o *gcpOpts) selectProjectForExecute(stderr io.Writer, executor *gcloudExecutor) (string, error) {
+	// Try to list available projects
+	availableProjects, _ := executor.ListProjects(15)
+	switch {
+	case len(availableProjects) > 0 && len(availableProjects) <= 15:
+		selected, err := o.promptProjectSelection(availableProjects, "")
+		if err != nil {
+			if errors.Is(err, huh.ErrUserAborted) {
+				fmt.Fprintln(stderr, "Cancelled.")
+				return "", nil
+			}
+			return "", err
+		}
+		return selected, nil
+	case len(availableProjects) > 15:
+		cmdio.Info(stderr, "More than 15 projects available. Enter project ID:")
+		project, err := o.prompter.promptProjectID()
+		if err != nil {
+			if errors.Is(err, huh.ErrUserAborted) {
+				fmt.Fprintln(stderr, "Cancelled.")
+				return "", nil
+			}
+			return "", err
+		}
+		return project, nil
+	default:
+		cmdio.Info(stderr, "Could not list projects. Enter project ID:")
+		project, err := o.prompter.promptProjectID()
+		if err != nil {
+			if errors.Is(err, huh.ErrUserAborted) {
+				fmt.Fprintln(stderr, "Cancelled.")
+				return "", nil
+			}
+			return "", err
+		}
+		return project, nil
+	}
+}
+
 // expandHome turns a leading ~/ into the home directory, as the shell does
 // for the printed commands.
 func expandHome(p string) (string, error) {
@@ -418,4 +623,44 @@ func expandHome(p string) (string, error) {
 		return "", err
 	}
 	return filepath.Join(home, rest), nil
+}
+
+// verifyKeyFile checks that the key file exists, is readable, and contains valid JSON.
+func verifyKeyFile(path string) error {
+	info, err := os.Stat(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return fmt.Errorf("key file does not exist at %s", path)
+		}
+		return fmt.Errorf("cannot access key file at %s: %w", path, err)
+	}
+
+	if info.IsDir() {
+		return fmt.Errorf("key path is a directory, not a file: %s", path)
+	}
+
+	if info.Size() == 0 {
+		return fmt.Errorf("key file is empty: %s", path)
+	}
+
+	// Try to read and parse the key file as JSON
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("cannot read key file: %w", err)
+	}
+
+	var keyData map[string]any
+	if err := json.Unmarshal(data, &keyData); err != nil {
+		return fmt.Errorf("key file is not valid JSON: %w", err)
+	}
+
+	// Check for required JWT fields
+	requiredFields := []string{"type", "private_key", "client_email", "token_uri"}
+	for _, field := range requiredFields {
+		if _, ok := keyData[field]; !ok {
+			return fmt.Errorf("key file missing required field: %s", field)
+		}
+	}
+
+	return nil
 }
