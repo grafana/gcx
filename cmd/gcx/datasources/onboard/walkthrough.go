@@ -18,8 +18,8 @@ const (
 	choiceQuit
 )
 
-// chooseStep asks what to do after step i of n. Tests replace it.
-var chooseStep = func(i, n int) (stepChoice, error) {
+// defaultChooseStep returns the standard step chooser that prompts the user.
+func defaultChooseStep(i, n int) (stepChoice, error) {
 	var c stepChoice
 	var opts []huh.Option[stepChoice]
 	if i == n-1 {
@@ -44,8 +44,9 @@ var chooseStep = func(i, n int) (stepChoice, error) {
 // plain text, outside the prompt, so they can be copied. gcx runs none of
 // them. It reports whether the user asked to run the final command. ready
 // checks that the final command can run (the key exists); while it fails, the
-// last step is offered again instead of ending the walk-through.
-func walkSetup(w io.Writer, steps []gcp.NextStep, ready func() error) (runNow bool, err error) {
+// last step is offered again instead of ending the walk-through. choose is the
+// function to ask what to do after each step (injected for testing).
+func walkSetup(w io.Writer, steps []gcp.NextStep, ready func() error, choose func(int, int) (stepChoice, error)) (bool, error) {
 	fmt.Fprintln(w, "Set up GCP one step at a time. Run each command in another terminal; gcx runs none of them.")
 	for i, s := range steps {
 		fmt.Fprintf(w, "\nStep %d of %d: %s\n", i+1, len(steps), s.Issue)
@@ -54,7 +55,7 @@ func walkSetup(w io.Writer, steps []gcp.NextStep, ready func() error) (runNow bo
 		}
 		fmt.Fprintln(w)
 		for {
-			c, err := chooseStep(i, len(steps))
+			c, err := choose(i, len(steps))
 			if err != nil {
 				return false, err
 			}

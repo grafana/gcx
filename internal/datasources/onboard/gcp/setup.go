@@ -78,7 +78,7 @@ func Projects(defaultProject string, others []string) ([]string, error) {
 func SetupSteps(projects []string, saName, keyFile string) []NextStep {
 	home := projects[0]
 	email := ServiceAccountEmail(saName, home)
-	var grants []string
+	grants := make([]string, 0, 3*len(projects)+1)
 	for _, p := range projects {
 		for _, role := range []string{RoleMonitoringViewer, RoleBigQueryViewer, RoleBrowser} {
 			grants = append(grants, grantRole(p, email, role))
@@ -92,10 +92,12 @@ func SetupSteps(projects []string, saName, keyFile string) []NextStep {
 	if len(projects) > 1 {
 		enableIssue += fmt.Sprintf(" in %s, which API calls are billed to; discovery reports any other project that needs them", home)
 	}
-	run := fmt.Sprintf("gcx datasources onboard gcp --key-file %s --project %s", keyFile, home)
+	var runCmd strings.Builder
+	fmt.Fprintf(&runCmd, "gcx datasources onboard gcp --key-file %s --project %s", keyFile, home)
 	for _, p := range projects[1:] {
-		run += " --grant-project " + p
+		fmt.Fprintf(&runCmd, " --grant-project %s", p)
 	}
+	run := runCmd.String()
 	return []NextStep{
 		{Issue: enableIssue,
 			Commands: []string{fmt.Sprintf("gcloud services enable %s %s %s --project %s", APIMonitoring, APIBigQuery, APIResourceManager, home)}},
@@ -200,8 +202,8 @@ func serviceFollowUp(name string, s ServiceStatus, project, identity, api string
 	case s.Status == http.StatusNotFound:
 		return &NextStep{Issue: fmt.Sprintf("%s: project %s was not found; check --project", name, project)}
 	case s.Status == http.StatusUnauthorized:
-		return &NextStep{Issue: fmt.Sprintf("%s: GCP rejected the key; it may be deleted or disabled. Create a new one", name),
-			Commands: []string{fmt.Sprintf("gcloud iam service-accounts keys create <new-key.json> --iam-account %s", identity)}}
+		return &NextStep{Issue: name + ": GCP rejected the key; it may be deleted or disabled. Create a new one",
+			Commands: []string{"gcloud iam service-accounts keys create <new-key.json> --iam-account " + identity}}
 	default:
 		return &NextStep{Issue: fmt.Sprintf("%s: %s", name, s.Error)}
 	}

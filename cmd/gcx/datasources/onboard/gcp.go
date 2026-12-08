@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"charm.land/huh/v2"
-
 	cmdconfig "github.com/grafana/gcx/cmd/gcx/config"
 	"github.com/grafana/gcx/internal/agent"
 	dsclient "github.com/grafana/gcx/internal/datasources"
@@ -22,6 +21,33 @@ import (
 	"golang.org/x/term"
 )
 
+// prompter provides test injection points for user interaction.
+type prompter struct {
+	canPrompt       func() bool
+	promptProjectID func() (string, error)
+}
+
+// defaultPrompter returns the standard prompter that asks for input at a terminal.
+func defaultPrompter() *prompter {
+	return &prompter{
+		canPrompt: func() bool {
+			return term.IsTerminal(int(os.Stdin.Fd())) && !agent.IsAgentMode()
+		},
+		promptProjectID: func() (string, error) {
+			var id string
+			err := huh.NewForm(huh.NewGroup(
+				huh.NewInput().
+					Title("GCP project ID").
+					Description("The project the service account lives in and the datasources default to.\n" +
+						"Find it with: gcloud projects list --format=\"value(projectId)\"").
+					Validate(func(s string) error { return gcp.ValidateProjectID(strings.TrimSpace(s)) }).
+					Value(&id),
+			)).Run()
+			return strings.TrimSpace(id), err
+		},
+	}
+}
+
 type gcpOpts struct {
 	IO             cmdio.Options
 	Project        string
@@ -32,6 +58,7 @@ type gcpOpts struct {
 	AllSteps       bool
 	DryRun         bool
 	Adopt          bool
+	prompter       *prompter
 }
 
 func (o *gcpOpts) setup(flags *pflag.FlagSet) {
@@ -52,11 +79,148 @@ func (o *gcpOpts) setup(flags *pflag.FlagSet) {
 // walkthrough reports whether setup is shown one step at a time: a person at
 // a terminal asked for the default text output and not for every step.
 func (o *gcpOpts) walkthrough() bool {
-	return !o.PrintSetup && !o.AllSteps && (o.IO.OutputFormat == "" || o.IO.OutputFormat == "text") && canPrompt()
+	return !o.PrintSetup && !o.AllSteps && (o.IO.OutputFormat == "" || o.IO.OutputFormat == "text") && o.prompter.canPrompt()
 }
 
 func (o *gcpOpts) Validate() error {
 	return o.IO.Validate()
+}
+
+// handleSetup processes the GCP setup flow: printing or walking through setup steps.
+func (o *gcpOpts) handleSetup(cmd *cobra.Command) error {
+	stderr := cmd.ErrOrStderr()
+
+	first := ""
+	if len(o.GrantProjects) > 0 {
+		first = strings.TrimSpace(o.GrantProjects[0])
+	}
+	project, err := o.resolveProject(o.Project, first,
+		"--project or --grant-project is required to print the setup steps (or pass --key-file to onboard with an existing key)")
+	if errors.Is(err, huh.ErrUserAborted) {
+		fmt.Fprintln(stderr, "Aborted.")
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+
+	projects, err := gcp.Projects(project, o.GrantProjects)
+	if err != nil {
+		return err
+	}
+
+	keyFile := gcp.DefaultKeyFile(project, o.ServiceAccount)
+	steps := gcp.SetupSteps(projects, o.ServiceAccount, keyFile)
+
+	if !o.walkthrough() {
+		if !o.PrintSetup {
+			cmdio.Info(stderr, "No --key-file given. Run these steps in GCP (gcx runs none of them), then onboard with the key.")
+		}
+		return o.IO.Encode(cmd.OutOrStdout(), gcpResult{Setup: steps, NextSteps: []gcp.NextStep{}})
+	}
+
+	path, err := expandHome(keyFile)
+	if err != nil {
+		return err
+	}
+
+	runNow, err := walkSetup(stderr, steps, func() error {
+		if _, err := os.Stat(path); err != nil {
+			return fmt.Errorf("%s does not exist yet. Finish the key step (step 4), then choose Run it now again", keyFile)
+		}
+		return nil
+	}, defaultChooseStep)
+	if errors.Is(err, huh.ErrUserAborted) {
+		fmt.Fprintln(stderr, "Aborted. Run the command again to resume.")
+		return nil
+	}
+	if err != nil || !runNow {
+		return err
+	}
+
+	// Continue with the key, as the last step's command would.
+	o.KeyFile, o.Project, o.DryRun = path, project, true
+	return nil
+}
+
+// handleOnboarding processes the onboarding flow with an existing key.
+func (o *gcpOpts) handleOnboarding(ctx context.Context, stderr, stdout io.Writer, configOpts *cmdconfig.Options) error {
+	key, err := gcp.LoadServiceAccountKey(o.KeyFile)
+	if err != nil {
+		return err
+	}
+
+	project, err := o.resolveProject(o.Project, key.ProjectID(), "--project is required: the key has no project_id")
+	if errors.Is(err, huh.ErrUserAborted) {
+		fmt.Fprintln(stderr, "Aborted.")
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+
+	projects, err := gcp.Projects(project, o.GrantProjects)
+	if err != nil {
+		return err
+	}
+
+	discovery, err := gcp.Discover(ctx, key, project, projects[1:], gcp.DefaultEndpoints())
+	if err != nil {
+		return fmt.Errorf("discover GCP services: %w", err)
+	}
+
+	result := gcpResult{
+		Discovery: discovery, DryRun: o.DryRun, Datasources: []gcpDatasourceResult{},
+		NextSteps: gcp.FollowUps(discovery, key.Identity()),
+	}
+
+	if discovery.Projects.Error == "" && discovery.Projects.Count > 0 {
+		cmdio.Info(stderr, "%s can see %s project(s); one datasource per service queries all of them.",
+			key.Identity(), discovery.Projects)
+	}
+
+	manifests := gcp.BuildManifests(discovery, key)
+	if len(manifests) == 0 {
+		cmdio.Warning(stderr, "%s cannot use any supported service in project %q; no datasources created.", key.Identity(), project)
+		if len(result.NextSteps) == 0 && !o.DryRun {
+			cmdio.Success(stderr, "Onboarding complete; nothing left to do.")
+		}
+		return o.IO.Encode(stdout, result)
+	}
+
+	restCfg, err := configOpts.LoadGrafanaConfig(ctx)
+	if err != nil {
+		return err
+	}
+
+	transport, err := dsclient.NewTransport(restCfg)
+	if err != nil {
+		return err
+	}
+
+	existing, err := transport.List(ctx)
+	if err != nil {
+		return fmt.Errorf("list datasources: %w", err)
+	}
+
+	for _, step := range gcp.Plan(manifests, existing, key, o.Adopt) {
+		r := gcpDatasourceResult{UID: step.UID, Type: step.Manifest.PluginType(), Action: step.Action, Reason: step.Reason}
+		if step.Action != gcp.ActionSkip && !o.DryRun {
+			if err := apply(ctx, transport, step, &r); err != nil {
+				return err
+			}
+		}
+		if next := gcp.ResultFollowUp(step, r.Health, r.Message); next != nil {
+			result.NextSteps = append(result.NextSteps, *next)
+		}
+		result.Datasources = append(result.Datasources, r)
+	}
+
+	if len(result.NextSteps) == 0 && !o.DryRun {
+		cmdio.Success(stderr, "Onboarding complete; nothing left to do.")
+	}
+
+	return o.IO.Encode(stdout, result)
 }
 
 // gcpResult is the command's output document.
@@ -125,129 +289,26 @@ disabled API, with the gcloud command that fixes it.`,
 	# Take over datasources set up elsewhere with the same service account
 	gcx datasources onboard gcp --key-file sa.json --adopt`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			opts.prompter = defaultPrompter()
 			if err := opts.Validate(); err != nil {
 				return err
 			}
 			ctx := cmd.Context()
 			stderr := cmd.ErrOrStderr()
 
+			// If no key file or explicit setup request, handle the setup path.
 			if opts.PrintSetup || opts.KeyFile == "" {
-				first := ""
-				if len(opts.GrantProjects) > 0 {
-					first = strings.TrimSpace(opts.GrantProjects[0])
-				}
-				project, err := resolveProject(opts.Project, first,
-					"--project or --grant-project is required to print the setup steps (or pass --key-file to onboard with an existing key)")
-				if errors.Is(err, huh.ErrUserAborted) {
-					fmt.Fprintln(stderr, "Aborted.")
-					return nil
-				}
-				if err != nil {
+				if err := opts.handleSetup(cmd); err != nil {
 					return err
 				}
-				projects, err := gcp.Projects(project, opts.GrantProjects)
-				if err != nil {
-					return err
-				}
-				keyFile := gcp.DefaultKeyFile(project, opts.ServiceAccount)
-				steps := gcp.SetupSteps(projects, opts.ServiceAccount, keyFile)
-
-				if !opts.walkthrough() {
-					if !opts.PrintSetup {
-						cmdio.Info(stderr, "No --key-file given. Run these steps in GCP (gcx runs none of them), then onboard with the key.")
-					}
-					return opts.IO.Encode(cmd.OutOrStdout(), gcpResult{Setup: steps, NextSteps: []gcp.NextStep{}})
-				}
-				path, err := expandHome(keyFile)
-				if err != nil {
-					return err
-				}
-				runNow, err := walkSetup(stderr, steps, func() error {
-					if _, err := os.Stat(path); err != nil {
-						return fmt.Errorf("%s does not exist yet. Finish the key step (step 4), then choose Run it now again", keyFile)
-					}
-					return nil
-				})
-				if errors.Is(err, huh.ErrUserAborted) {
-					fmt.Fprintln(stderr, "Aborted. Run the command again to resume.")
-					return nil
-				}
-				if err != nil || !runNow {
-					return err
-				}
-				// Continue with the key, as the last step's command would.
-				opts.KeyFile, opts.Project, opts.DryRun = path, project, true
 			}
 
-			key, err := gcp.LoadServiceAccountKey(opts.KeyFile)
-			if err != nil {
-				return err
-			}
-			project, err := resolveProject(opts.Project, key.ProjectID(), "--project is required: the key has no project_id")
-			if errors.Is(err, huh.ErrUserAborted) {
-				fmt.Fprintln(stderr, "Aborted.")
-				return nil
-			}
-			if err != nil {
-				return err
+			// If we have a key file, handle the onboarding path.
+			if opts.KeyFile != "" {
+				return opts.handleOnboarding(ctx, stderr, cmd.OutOrStdout(), configOpts)
 			}
 
-			projects, err := gcp.Projects(project, opts.GrantProjects)
-			if err != nil {
-				return err
-			}
-			discovery, err := gcp.Discover(ctx, key, project, projects[1:], gcp.DefaultEndpoints)
-			if err != nil {
-				return fmt.Errorf("discover GCP services: %w", err)
-			}
-			result := gcpResult{
-				Discovery: discovery, DryRun: opts.DryRun, Datasources: []gcpDatasourceResult{},
-				NextSteps: gcp.FollowUps(discovery, key.Identity()),
-			}
-			if discovery.Projects.Error == "" && discovery.Projects.Count > 0 {
-				cmdio.Info(stderr, "%s can see %s project(s); one datasource per service queries all of them.",
-					key.Identity(), discovery.Projects)
-			}
-			// finish prints what is left and writes the result document.
-			finish := func() error {
-				if len(result.NextSteps) == 0 && !opts.DryRun {
-					cmdio.Success(stderr, "Onboarding complete; nothing left to do.")
-				}
-				return opts.IO.Encode(cmd.OutOrStdout(), result)
-			}
-
-			manifests := gcp.BuildManifests(discovery, key)
-			if len(manifests) == 0 {
-				cmdio.Warning(stderr, "%s cannot use any supported service in project %q; no datasources created.", key.Identity(), project)
-				return finish()
-			}
-
-			restCfg, err := configOpts.LoadGrafanaConfig(ctx)
-			if err != nil {
-				return err
-			}
-			transport, err := dsclient.NewTransport(restCfg)
-			if err != nil {
-				return err
-			}
-			existing, err := transport.List(ctx)
-			if err != nil {
-				return fmt.Errorf("list datasources: %w", err)
-			}
-
-			for _, step := range gcp.Plan(manifests, existing, key, opts.Adopt) {
-				r := gcpDatasourceResult{UID: step.UID, Type: step.Manifest.PluginType(), Action: step.Action, Reason: step.Reason}
-				if step.Action != gcp.ActionSkip && !opts.DryRun {
-					if err := apply(ctx, transport, step, &r); err != nil {
-						return err
-					}
-				}
-				if next := gcp.ResultFollowUp(step, r.Health, r.Message); next != nil {
-					result.NextSteps = append(result.NextSteps, *next)
-				}
-				result.Datasources = append(result.Datasources, r)
-			}
-			return finish()
+			return nil
 		},
 	}
 
@@ -279,7 +340,7 @@ func apply(ctx context.Context, t dsclient.Transport, step gcp.Step, r *gcpDatas
 	health, err := t.Health(ctx, step.UID)
 	if err != nil {
 		r.Health, r.Message = "unknown", err.Error()
-		return nil
+		return err
 	}
 	r.Health, r.Message = health.Status, health.Message
 	return nil
@@ -331,40 +392,18 @@ func writeSteps(w io.Writer, title string, steps []gcp.NextStep, first int) {
 	}
 }
 
-// canPrompt reports whether a person can answer a prompt: stdin is a terminal
-// and gcx is not driven by an agent. Unattended callers get the error instead,
-// so they never hang on stdin.
-var canPrompt = func() bool {
-	return term.IsTerminal(int(os.Stdin.Fd())) && !agent.IsAgentMode()
-}
-
-// promptProjectID asks for the GCP project ID. Tests replace it.
-var promptProjectID = func() (string, error) {
-	var id string
-	err := huh.NewForm(huh.NewGroup(
-		huh.NewInput().
-			Title("GCP project ID").
-			Description("The project the service account lives in and the datasources default to.\n" +
-				"Find it with: gcloud projects list --format=\"value(projectId)\"").
-			Validate(func(s string) error { return gcp.ValidateProjectID(strings.TrimSpace(s)) }).
-			Value(&id),
-	)).Run()
-	return strings.TrimSpace(id), err
-}
-
-// resolveProject returns --project, else fallback, else asks a person at a
-// terminal. Unattended callers get missing as an error.
-func resolveProject(flag, fallback, missing string) (string, error) {
+// resolveProject returns flag, else fallback, else prompts the user.
+func (o *gcpOpts) resolveProject(flag, fallback, missing string) (string, error) {
 	if flag != "" {
 		return flag, gcp.ValidateProjectID(flag)
 	}
 	if fallback != "" {
-		return fallback, nil
+		return fallback, gcp.ValidateProjectID(fallback)
 	}
-	if !canPrompt() {
+	if !o.prompter.canPrompt() {
 		return "", errors.New(missing)
 	}
-	return promptProjectID()
+	return o.prompter.promptProjectID()
 }
 
 // expandHome turns a leading ~/ into the home directory, as the shell does

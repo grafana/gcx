@@ -60,13 +60,13 @@ func fakeGCP(t *testing.T, cfg *fakeConfig) gcp.Endpoints {
 		// Like GCP, only issue a token the Monitoring API accepts when the
 		// signed assertion asks for a Monitoring scope.
 		parts := strings.Split(r.FormValue("assertion"), ".")
-		require.Len(t, parts, 3)
+		assert.Len(t, parts, 3)
 		payload, err := base64.RawURLEncoding.DecodeString(parts[1])
-		require.NoError(t, err)
+		assert.NoError(t, err)
 		var claims struct {
 			Scope string `json:"scope"`
 		}
-		require.NoError(t, json.Unmarshal(payload, &claims))
+		assert.NoError(t, json.Unmarshal(payload, &claims))
 		tok := "tok-no-monitoring"
 		if strings.Contains(" "+claims.Scope+" ", " https://www.googleapis.com/auth/monitoring.read ") {
 			tok = "tok"
@@ -429,7 +429,7 @@ func TestResultFollowUp(t *testing.T) {
 
 func TestValidateProjectID(t *testing.T) {
 	for _, ok := range []string{"sriram-dev", "my-project-123", "abcdef"} {
-		assert.NoError(t, gcp.ValidateProjectID(ok), ok)
+		require.NoError(t, gcp.ValidateProjectID(ok), ok)
 	}
 	for in, hint := range map[string]string{
 		"":                      "required",
@@ -453,11 +453,11 @@ func TestProjects(t *testing.T) {
 	assert.Equal(t, []string{"team-a", "team-b", "team-c"}, ps, "default first, deduplicated")
 
 	_, err = gcp.Projects("team-a", []string{"Team B"})
-	assert.ErrorContains(t, err, `--grant-project "Team B"`)
+	require.ErrorContains(t, err, `--grant-project "Team B"`)
 
 	// The first --grant-project can become the default, so it is checked too.
 	_, err = gcp.Projects("Bad Name", nil)
-	assert.ErrorContains(t, err, `project "Bad Name"`)
+	require.ErrorContains(t, err, `project "Bad Name"`)
 
 	many := make([]string, gcp.MaxProjects)
 	for i := range many {

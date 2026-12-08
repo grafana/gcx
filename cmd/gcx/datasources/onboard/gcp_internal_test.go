@@ -14,53 +14,61 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func stubPrompt(t *testing.T, interactive bool, answer string, err error) *int {
+func stubPrompt(t *testing.T, interactive bool, answer string, err error) (*prompter, *int) {
 	t.Helper()
 	calls := 0
-	oldCan, oldPrompt := canPrompt, promptProjectID
-	canPrompt = func() bool { return interactive }
-	promptProjectID = func() (string, error) { calls++; return answer, err }
-	t.Cleanup(func() { canPrompt, promptProjectID = oldCan, oldPrompt })
-	return &calls
+	return &prompter{
+		canPrompt: func() bool { return interactive },
+		promptProjectID: func() (string, error) {
+			calls++
+			return answer, err
+		},
+	}, &calls
 }
 
 func TestResolveProject(t *testing.T) {
 	t.Run("flag wins without prompting", func(t *testing.T) {
-		calls := stubPrompt(t, true, "prompted", nil)
-		p, err := resolveProject("from-flag", "from-key", "missing")
+		prompter, calls := stubPrompt(t, true, "prompted", nil)
+		opts := &gcpOpts{prompter: prompter}
+		p, err := opts.resolveProject("from-flag", "from-key", "missing")
 		require.NoError(t, err)
 		assert.Equal(t, "from-flag", p)
 		assert.Zero(t, *calls)
 	})
 	t.Run("invalid flag is rejected", func(t *testing.T) {
-		stubPrompt(t, true, "", nil)
-		_, err := resolveProject("My Project", "", "missing")
+		prompter, _ := stubPrompt(t, true, "", nil)
+		opts := &gcpOpts{prompter: prompter}
+		_, err := opts.resolveProject("My Project", "", "missing")
 		assert.ErrorContains(t, err, "not a project ID")
 	})
 	t.Run("key project without prompting", func(t *testing.T) {
-		calls := stubPrompt(t, true, "prompted", nil)
-		p, err := resolveProject("", "from-key", "missing")
+		prompter, calls := stubPrompt(t, true, "prompted", nil)
+		opts := &gcpOpts{prompter: prompter}
+		p, err := opts.resolveProject("", "from-key", "missing")
 		require.NoError(t, err)
 		assert.Equal(t, "from-key", p)
 		assert.Zero(t, *calls)
 	})
 	t.Run("prompts at a terminal", func(t *testing.T) {
-		calls := stubPrompt(t, true, "sriram-dev", nil)
-		p, err := resolveProject("", "", "missing")
+		prompter, calls := stubPrompt(t, true, "sriram-dev", nil)
+		opts := &gcpOpts{prompter: prompter}
+		p, err := opts.resolveProject("", "", "missing")
 		require.NoError(t, err)
 		assert.Equal(t, "sriram-dev", p)
 		assert.Equal(t, 1, *calls)
 	})
 	t.Run("unattended callers get the error, never a prompt", func(t *testing.T) {
-		calls := stubPrompt(t, false, "prompted", nil)
-		_, err := resolveProject("", "", "--project is required")
-		assert.EqualError(t, err, "--project is required")
+		prompter, calls := stubPrompt(t, false, "prompted", nil)
+		opts := &gcpOpts{prompter: prompter}
+		_, err := opts.resolveProject("", "", "--project is required")
+		require.EqualError(t, err, "--project is required")
 		assert.Zero(t, *calls)
 	})
 	t.Run("abort is passed through", func(t *testing.T) {
-		stubPrompt(t, true, "", huh.ErrUserAborted)
-		_, err := resolveProject("", "", "missing")
-		assert.True(t, errors.Is(err, huh.ErrUserAborted))
+		prompter, _ := stubPrompt(t, true, "", huh.ErrUserAborted)
+		opts := &gcpOpts{prompter: prompter}
+		_, err := opts.resolveProject("", "", "missing")
+		assert.ErrorIs(t, err, huh.ErrUserAborted)
 	})
 }
 
@@ -87,32 +95,32 @@ func TestGCPTextCodec(t *testing.T) {
 	assert.Error(t, (&gcpTextCodec{}).Encode(&b, "not a result"))
 }
 
-func stubChoices(t *testing.T, choices ...stepChoice) *int {
+func stubChoices(t *testing.T, choices ...stepChoice) (func(int, int) (stepChoice, error), *int) {
 	t.Helper()
 	asked := 0
-	old := chooseStep
-	chooseStep = func(i, n int) (stepChoice, error) {
+	choose := func(i, n int) (stepChoice, error) {
 		require.Less(t, asked, len(choices), "asked more often than expected")
 		assert.Equal(t, 3, n)
 		c := choices[asked]
 		asked++
 		return c, nil
 	}
-	t.Cleanup(func() { chooseStep = old })
-	return &asked
+	return choose, &asked
 }
 
-var threeSteps = []gcp.NextStep{
-	{Issue: "Enable APIs", Commands: []string{"gcloud services enable x"}},
-	{Issue: "Create account", Commands: []string{"gcloud iam service-accounts create y"}},
-	{Issue: "Run onboarding", Commands: []string{"gcx datasources onboard gcp --key-file k"}},
+func testSteps() []gcp.NextStep {
+	return []gcp.NextStep{
+		{Issue: "Enable APIs", Commands: []string{"gcloud services enable x"}},
+		{Issue: "Create account", Commands: []string{"gcloud iam service-accounts create y"}},
+		{Issue: "Run onboarding", Commands: []string{"gcx datasources onboard gcp --key-file k"}},
+	}
 }
 
 func TestWalkSetup(t *testing.T) {
 	t.Run("one step at a time, then run", func(t *testing.T) {
-		asked := stubChoices(t, choiceNext, choiceNext, choiceRunNow)
+		choose, asked := stubChoices(t, choiceNext, choiceNext, choiceRunNow)
 		var b strings.Builder
-		runNow, err := walkSetup(&b, threeSteps, func() error { return nil })
+		runNow, err := walkSetup(&b, testSteps(), func() error { return nil }, choose)
 		require.NoError(t, err)
 		assert.True(t, runNow)
 		assert.Equal(t, 3, *asked)
@@ -121,41 +129,39 @@ func TestWalkSetup(t *testing.T) {
 		assert.Contains(t, out, "Step 3 of 3: Run onboarding\n")
 	})
 	t.Run("show all remaining keeps the numbering", func(t *testing.T) {
-		asked := stubChoices(t, choiceShowAll)
+		choose, asked := stubChoices(t, choiceShowAll)
 		var b strings.Builder
-		runNow, err := walkSetup(&b, threeSteps, func() error { return nil })
+		runNow, err := walkSetup(&b, testSteps(), func() error { return nil }, choose)
 		require.NoError(t, err)
 		assert.False(t, runNow)
 		assert.Equal(t, 1, *asked)
 		assert.Contains(t, b.String(), "Remaining steps:\n  2. Create account\n       gcloud iam service-accounts create y\n  3. Run onboarding")
 	})
 	t.Run("quit stops early", func(t *testing.T) {
-		stubChoices(t, choiceNext, choiceQuit)
+		choose, _ := stubChoices(t, choiceNext, choiceQuit)
 		var b strings.Builder
-		runNow, err := walkSetup(&b, threeSteps, func() error { return nil })
+		runNow, err := walkSetup(&b, testSteps(), func() error { return nil }, choose)
 		require.NoError(t, err)
 		assert.False(t, runNow)
 		assert.NotContains(t, b.String(), "Step 3 of 3")
 	})
 	t.Run("ctrl-c is passed through", func(t *testing.T) {
-		old := chooseStep
-		chooseStep = func(int, int) (stepChoice, error) { return 0, huh.ErrUserAborted }
-		t.Cleanup(func() { chooseStep = old })
-		_, err := walkSetup(&strings.Builder{}, threeSteps, func() error { return nil })
+		choose := func(int, int) (stepChoice, error) { return 0, huh.ErrUserAborted }
+		_, err := walkSetup(&strings.Builder{}, testSteps(), func() error { return nil }, choose)
 		assert.ErrorIs(t, err, huh.ErrUserAborted)
 	})
 }
 
 func TestWalkthroughOnlyForPeople(t *testing.T) {
-	stubPrompt(t, true, "", nil)
-	assert.True(t, (&gcpOpts{}).walkthrough(), "terminal, default output")
-	assert.True(t, (&gcpOpts{IO: cmdio.Options{OutputFormat: "text"}}).walkthrough())
-	assert.False(t, (&gcpOpts{AllSteps: true}).walkthrough())
-	assert.False(t, (&gcpOpts{PrintSetup: true}).walkthrough())
-	assert.False(t, (&gcpOpts{IO: cmdio.Options{OutputFormat: "yaml"}}).walkthrough())
+	prompter, _ := stubPrompt(t, true, "", nil)
+	assert.True(t, (&gcpOpts{prompter: prompter}).walkthrough(), "terminal, default output")
+	assert.True(t, (&gcpOpts{prompter: prompter, IO: cmdio.Options{OutputFormat: "text"}}).walkthrough())
+	assert.False(t, (&gcpOpts{prompter: prompter, AllSteps: true}).walkthrough())
+	assert.False(t, (&gcpOpts{prompter: prompter, PrintSetup: true}).walkthrough())
+	assert.False(t, (&gcpOpts{prompter: prompter, IO: cmdio.Options{OutputFormat: "yaml"}}).walkthrough())
 
-	stubPrompt(t, false, "", nil)
-	assert.False(t, (&gcpOpts{}).walkthrough(), "scripts and agents get every step at once")
+	prompter, _ = stubPrompt(t, false, "", nil)
+	assert.False(t, (&gcpOpts{prompter: prompter}).walkthrough(), "scripts and agents get every step at once")
 }
 
 func TestExpandHome(t *testing.T) {
@@ -170,7 +176,7 @@ func TestExpandHome(t *testing.T) {
 }
 
 func TestWalkSetupWaitsForKey(t *testing.T) {
-	asked := stubChoices(t, choiceNext, choiceNext, choiceRunNow, choiceRunNow)
+	choose, asked := stubChoices(t, choiceNext, choiceNext, choiceRunNow, choiceRunNow)
 	checks := 0
 	ready := func() error {
 		checks++
@@ -180,7 +186,7 @@ func TestWalkSetupWaitsForKey(t *testing.T) {
 		return nil
 	}
 	var b strings.Builder
-	runNow, err := walkSetup(&b, threeSteps, ready)
+	runNow, err := walkSetup(&b, testSteps(), ready, choose)
 	require.NoError(t, err)
 	assert.True(t, runNow, "the second try runs once the key exists")
 	assert.Equal(t, 4, *asked, "the last step is offered again")

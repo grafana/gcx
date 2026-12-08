@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 
 	"github.com/grafana/gcx/internal/httputils"
 	"golang.org/x/sync/errgroup"
@@ -30,11 +31,13 @@ type Endpoints struct {
 	ResourceManager string
 }
 
-// DefaultEndpoints are the public GCP API endpoints.
-var DefaultEndpoints = Endpoints{
-	Monitoring:      "https://monitoring.googleapis.com",
-	BigQuery:        "https://bigquery.googleapis.com",
-	ResourceManager: "https://cloudresourcemanager.googleapis.com",
+// DefaultEndpoints are the public GCP API endpoints. Use this in production.
+func DefaultEndpoints() Endpoints {
+	return Endpoints{
+		Monitoring:      "https://monitoring.googleapis.com",
+		BigQuery:        "https://bigquery.googleapis.com",
+		ResourceManager: "https://cloudresourcemanager.googleapis.com",
+	}
 }
 
 // Discovery is what the credential can reach. A check that fails carries its
@@ -75,8 +78,7 @@ type ServiceStatus struct {
 
 func failed(err error) ServiceStatus {
 	s := ServiceStatus{Error: err.Error()}
-	var ae *APIError
-	if errors.As(err, &ae) {
+	if ae, ok := errors.AsType[*APIError](err); ok {
 		s.Status = ae.Status
 	}
 	return s
@@ -104,7 +106,7 @@ func (p ProjectCount) String() string {
 	case p.AtLeast:
 		return fmt.Sprintf("%d+", p.Count)
 	default:
-		return fmt.Sprint(p.Count)
+		return strconv.Itoa(p.Count)
 	}
 }
 

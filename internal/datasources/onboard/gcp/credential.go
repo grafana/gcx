@@ -17,15 +17,8 @@ import (
 	"golang.org/x/oauth2/jwt"
 )
 
+//nolint:gosec
 const defaultTokenURI = "https://oauth2.googleapis.com/token"
-
-// DiscoveryScopes are the OAuth scopes of the discovery token. The Monitoring
-// API rejects cloud-platform.read-only, so it needs its own read scope;
-// BigQuery and Resource Manager accept cloud-platform.read-only.
-var DiscoveryScopes = []string{
-	"https://www.googleapis.com/auth/monitoring.read",
-	"https://www.googleapis.com/auth/cloud-platform.read-only",
-}
 
 // Credential is how gcx authenticates to GCP during discovery and how the
 // created datasource authenticates at query time. Implementations are
@@ -105,7 +98,10 @@ func (k *ServiceAccountKey) HTTPClient(ctx context.Context, base *http.Client) (
 		PrivateKey:   []byte(k.PrivateKey),
 		PrivateKeyID: k.PrivateKeyID,
 		TokenURL:     k.TokenURI,
-		Scopes:       DiscoveryScopes,
+		Scopes: []string{
+			"https://www.googleapis.com/auth/monitoring.read",
+			"https://www.googleapis.com/auth/cloud-platform.read-only",
+		},
 	}
 	// The token exchange uses base too, so it shares gcx's transport.
 	ctx = context.WithValue(ctx, oauth2.HTTPClient, base)
