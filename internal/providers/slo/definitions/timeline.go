@@ -383,15 +383,16 @@ func ParseTimelineTime(s string, now time.Time) (time.Time, error) {
 // ResolveTimelineRange parses --from, --to and --step and validates the
 // resulting range. An empty step is derived with AutoStep. It performs no I/O,
 // so callers can run it before loading config or querying any API.
-func ResolveTimelineRange(from, to, stepStr string, now time.Time) (start, end time.Time, step time.Duration, err error) {
-	start, err = parseTimelineTime(from, now)
+func ResolveTimelineRange(from, to, stepStr string, now time.Time) (time.Time, time.Time, time.Duration, error) {
+	start, err := parseTimelineTime(from, now)
 	if err != nil {
 		return time.Time{}, time.Time{}, 0, fmt.Errorf("invalid --from: %w", err)
 	}
-	end, err = parseTimelineTime(to, now)
+	end, err := parseTimelineTime(to, now)
 	if err != nil {
 		return time.Time{}, time.Time{}, 0, fmt.Errorf("invalid --to: %w", err)
 	}
+	var step time.Duration
 	if stepStr != "" {
 		step, err = time.ParseDuration(stepStr)
 		if err != nil {
