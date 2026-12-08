@@ -11,6 +11,7 @@ import (
 	"github.com/grafana/gcx/internal/config"
 	"github.com/grafana/gcx/internal/format"
 	"github.com/grafana/gcx/internal/gcxerrors"
+	"github.com/grafana/gcx/internal/grafanameta"
 	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/grafana/gcx/internal/providers"
 	"github.com/grafana/gcx/internal/providers/dashboards/descriptor"
@@ -360,6 +361,7 @@ func newCreateCommandWithDeps(deps *mutationDeps) *cobra.Command {
 				return err
 			}
 
+			grafanameta.GrantCreatorPermissions(obj)
 			created, err := client.Create(ctx, desc, obj, metav1.CreateOptions{})
 			if err != nil {
 				return err

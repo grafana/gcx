@@ -136,7 +136,7 @@ review the newest version, and retry only if the restore is still correct.
 | `gcx config check` fails | Use `setup-gcx` before dashboard operations |
 | `gcx resources get datasources` selector error | Use `gcx datasources list` instead — `datasource.grafana.app` is not registered on all instances |
 | Dashboard not found | Search by topic and pass the hit’s `resource.name` to `gcx dashboards get` |
-| Global search endpoint unavailable | Use `gcx dashboards search "<keywords>" --limit 10 -o json` for text search |
+| Global search endpoint unavailable | Use `gcx dashboards search "<keywords>" --limit 10 -o json` and pass `items[].metadata.name` to `gcx dashboards get` |
 | Folder filter does not work with list | Use `gcx dashboards search --folder <folder-name>` |
 | Push blocked by manager metadata | Ask before `--include-managed` |
 | Validation fails | Fix local file; do not push invalid resources |
