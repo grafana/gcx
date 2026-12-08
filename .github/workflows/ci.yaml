@@ -7,6 +7,13 @@ on:
 permissions:
   contents: read
 
+# One run per PR or branch. A new push to a PR cancels its running CI. On main, a
+# running build is never cancelled, so it still saves the Go cache, but merges that
+# queue up behind it collapse into one pending run.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   linters:
     name: Linters
