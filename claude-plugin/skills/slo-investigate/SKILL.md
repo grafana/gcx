@@ -51,7 +51,7 @@ gcx slo definitions status <UUID> -o wide
 
 This shows SLI, ERROR_BUDGET, BURN_RATE, SLI_1H, SLI_1D, BREACHING_GROUPS, and STATUS.
 
-If BREACHING_GROUPS is set, the SLO has more than one SLI series (one per group). Each SLI column shows the worst group for its window, not an overall value, and BREACHING_GROUPS says how many groups are below the objective.
+If BREACHING_GROUPS is set, the SLO has more than one SLI series (one per group). The SLI columns combine every group, as the SLO app does, and BREACHING_GROUPS says how many groups are below the objective on their own. An OK SLO with breaching groups is worth a per-group look on the SLO dashboard.
 
 **Early exit — OK status:** If STATUS is OK, report health metrics and stop:
 ```

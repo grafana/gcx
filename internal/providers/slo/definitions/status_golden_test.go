@@ -14,7 +14,7 @@ func TestStatusTableGolden(t *testing.T) {
 		{Name: "payment-api", UUID: "abc123", Objective: 0.995, Window: "28d", SLI: new(0.9972), Budget: new(0.44), BurnRate: new(1.5), SLI1h: new(0.9991), SLI1d: new(0.998), Status: "OK"},
 		{Name: "checkout", UUID: "def456", Objective: 0.999, Window: "7d", SLI: new(0.9985), Budget: new(-0.5), BurnRate: new(0.0), SLI1h: new(0.0), SLI1d: new(1.0), Status: "BREACHING"},
 		{Name: "new-service", UUID: "ghi789", Objective: 0.99, Window: "28d", Status: "Creating"},
-		{Name: "grouped", UUID: "jkl012", Objective: 0.995, Window: "28d", SLI: new(0.9446), Budget: new(-10.08), Groups: new(12), BreachingGroups: new(2), Status: "BREACHING"},
+		{Name: "grouped", UUID: "jkl012", Objective: 0.995, Window: "28d", SLI: new(0.9947), Budget: new(-0.06), Groups: new(12), BreachingGroups: new(2), Status: "BREACHING"},
 	}
 	for _, name := range []string{"table", "wide"} {
 		for _, tc := range []struct {
