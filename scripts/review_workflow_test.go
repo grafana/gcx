@@ -208,6 +208,13 @@ case "$*" in
     fi
     exit "$code"
     ;;
+  "api repos/grafana/gcx/pulls/1292")
+    if [ -f "$TEST_DIR/pr_live.json" ]; then
+      cat "$TEST_DIR/pr_live.json"
+    else
+      printf '{"head":{"sha":"%s"},"state":"open","draft":false}\n' "${REVIEW_HEAD:-deadbeef}"
+    fi
+    ;;
   "api repos/grafana/gcx/pulls/1292 --jq "*)
     n=$(( $(cat "$TEST_DIR/head_count" 2>/dev/null || echo 0) + 1 ))
     printf '%s' "$n" > "$TEST_DIR/head_count"
@@ -290,6 +297,7 @@ type publishCase struct {
 	wantRange     [2]int   // start and end lines of the first inline comment
 	wantSummary   string   // substring of $GITHUB_STEP_SUMMARY
 	wantNoSummary bool     // the step summary must claim nothing
+	prLive        string   // JSON returned by GET /pulls/1292 for live state/draft check
 	checkRuns     string   // JSON pages returned by GET /commits/<sha>/check-runs
 	checkRunsExit string   // non-zero exit code for GET /commits/<sha>/check-runs
 	currentLabels string   // JSON pages returned by GET /issues/1292/labels
@@ -306,6 +314,14 @@ func publicationCases() []publishCase {
 		wantInBody:  []string{"No findings. The change is clean.", "<!-- gcx-claude-review:123:1 -->"},
 		wantAdded:   []string{"status/needs-reviewer", "rating/ready-to-merge"},
 		wantDeleted: []string{"status%2Fneeds-agent", "rating%2Fneeds-tweaks"},
+	}, {
+		name:   "draft PR skips writing status and rating labels",
+		output: cleanOutput, post1: submitted(reviewHead),
+		prLive:        `{"head":{"sha":"` + reviewHead + `"},"state":"open","draft":true}`,
+		currentLabels: `[[]]`,
+		wantPublished: true, wantPosts: 1, wantComments: 0,
+		wantAdded:   []string{},
+		wantDeleted: []string{},
 	}, {
 		name:   "failed required CI keeps rating/ready-to-merge but routes to status/needs-author",
 		output: cleanOutput, post1: submitted(reviewHead),
@@ -543,6 +559,7 @@ func TestReviewWorkflowPublication(t *testing.T) {
 			write("post_2_response", tt.post2)
 			write("post_1_exit", tt.post1Exit)
 			write("post_2_exit", tt.post2Exit)
+			write("pr_live.json", tt.prLive)
 			write("labels_current.json", tt.currentLabels)
 			write("check_runs.json", tt.checkRuns)
 			write("check_runs_exit", tt.checkRunsExit)
@@ -673,15 +690,15 @@ func TestReviewWorkflowLabelReset(t *testing.T) {
 	}
 
 	for _, tt := range []struct {
-		name, action, eventSHA, currentHead, reviews, current string
-		wantAdded                                             []string
-		wantDeleted                                           []string
+		name, action, eventSHA, prLive, reviews, current string
+		wantAdded                                        []string
+		wantDeleted                                      []string
 	}{
 		{
 			name:        "synchronize clears stale rating and resets status to needs-agent",
 			action:      "synchronize",
 			eventSHA:    reviewHead,
-			currentHead: reviewHead,
+			prLive:      `{"head":{"sha":"` + reviewHead + `"},"state":"open","draft":false}`,
 			current:     `[[{"name":"status/needs-reviewer"},{"name":"rating/ready-to-merge"},{"name":"type/docs"}]]`,
 			wantAdded:   []string{"status/needs-agent"},
 			wantDeleted: []string{"status%2Fneeds-reviewer", "rating%2Fready-to-merge"},
@@ -690,8 +707,17 @@ func TestReviewWorkflowLabelReset(t *testing.T) {
 			name:        "stale synchronize event is a no-op",
 			action:      "synchronize",
 			eventSHA:    reviewHead,
-			currentHead: movedHead,
+			prLive:      `{"head":{"sha":"` + movedHead + `"},"state":"open","draft":false}`,
 			current:     `[[{"name":"status/needs-reviewer"},{"name":"rating/ready-to-merge"}]]`,
+			wantAdded:   nil,
+			wantDeleted: nil,
+		},
+		{
+			name:        "synchronize after conversion to draft is a no-op",
+			action:      "synchronize",
+			eventSHA:    reviewHead,
+			prLive:      `{"head":{"sha":"` + reviewHead + `"},"state":"open","draft":true}`,
+			current:     `[[]]`,
 			wantAdded:   nil,
 			wantDeleted: nil,
 		},
@@ -699,18 +725,27 @@ func TestReviewWorkflowLabelReset(t *testing.T) {
 			name:        "delayed synchronize preserves confirmed review for the same commit",
 			action:      "synchronize",
 			eventSHA:    reviewHead,
-			currentHead: reviewHead,
+			prLive:      `{"head":{"sha":"` + reviewHead + `"},"state":"open","draft":false}`,
 			reviews:     `[[{"id":9,"user":{"login":"github-actions[bot]"},"commit_id":"` + reviewHead + `","body":"<!-- gcx-claude-review:9:1 -->"}]]`,
 			current:     `[[{"name":"status/needs-reviewer"},{"name":"rating/ready-to-merge"}]]`,
 			wantAdded:   nil,
 			wantDeleted: nil,
 		},
 		{
-			name:        "converted_to_draft clears all status and rating labels",
+			name:        "converted_to_draft clears all status and rating labels when still draft",
 			action:      "converted_to_draft",
+			prLive:      `{"head":{"sha":"` + reviewHead + `"},"state":"open","draft":true}`,
 			current:     `[[{"name":"status/needs-author"},{"name":"rating/needs-tweaks"},{"name":"type/feature"}]]`,
 			wantAdded:   nil,
 			wantDeleted: []string{"status%2Fneeds-author", "rating%2Fneeds-tweaks"},
+		},
+		{
+			name:        "stale converted_to_draft on a ready PR is a no-op",
+			action:      "converted_to_draft",
+			prLive:      `{"head":{"sha":"` + reviewHead + `"},"state":"open","draft":false}`,
+			current:     `[[{"name":"status/needs-reviewer"},{"name":"rating/ready-to-merge"}]]`,
+			wantAdded:   nil,
+			wantDeleted: nil,
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -725,9 +760,8 @@ func TestReviewWorkflowLabelReset(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(dir, "labels_current.json"), []byte(tt.current), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			if tt.currentHead != "" {
-				prJSON := `{"head":{"sha":"` + tt.currentHead + `"}}`
-				if err := os.WriteFile(filepath.Join(dir, "pr_default.json"), []byte(prJSON), 0o600); err != nil {
+			if tt.prLive != "" {
+				if err := os.WriteFile(filepath.Join(dir, "pr_live.json"), []byte(tt.prLive), 0o600); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -901,6 +935,12 @@ func TestReviewWorkflowShape(t *testing.T) {
 	}
 	if !strings.Contains(job.If, `["opened","ready_for_review"]`) {
 		t.Error("claude-review must restrict pull_request runs to opened/ready_for_review so synchronize/converted_to_draft never trigger Claude")
+	}
+	if !strings.Contains(job.If, "head.repo.full_name == github.repository") {
+		t.Error("claude-review pull_request branch must guard against fork PRs")
+	}
+	if !strings.Contains(workflow.Jobs["pr-review-labels"].If, "head.repo.full_name == github.repository") {
+		t.Error("pr-review-labels must guard against fork PRs whose GITHUB_TOKEN is read-only")
 	}
 	for _, step := range job.Steps {
 		if strings.Contains(step.Run, "claude-reviewed") {

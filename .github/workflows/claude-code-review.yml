@@ -20,6 +20,7 @@ jobs:
     if: |
       github.repository == 'grafana/gcx' &&
       github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
       (github.event.pull_request.user.type != 'Bot' ||
         github.event.pull_request.user.login == 'grafana-assistant-ops[bot]') &&
       (github.event.action == 'converted_to_draft' ||
@@ -43,23 +44,38 @@ jobs:
         run: |
           set -euo pipefail
 
-          # Ignore stale synchronize events so a delayed run can never wipe
-          # labels written for a newer commit, and preserve any confirmed
-          # Claude review that already published for this exact commit.
-          if [ "$EVENT_ACTION" = "synchronize" ] && [ -n "${EVENT_HEAD_SHA:-}" ]; then
-            current_head=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" --jq '.head.sha // empty')
-            if [ -n "$current_head" ] && [ "$current_head" != "$EVENT_HEAD_SHA" ]; then
+          # Check live PR state before mutating labels so delayed/re-run events
+          # can never re-add labels to a draft/closed PR, clear labels from a
+          # ready PR, or wipe a confirmed review on the same commit.
+          pr_json=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}")
+          current_head=$(jq -r '.head.sha // empty' <<< "$pr_json")
+          current_state=$(jq -r '.state // empty' <<< "$pr_json")
+          current_draft=$(jq -r '.draft' <<< "$pr_json")
+
+          if [ "$EVENT_ACTION" = "converted_to_draft" ]; then
+            if [ "$current_draft" != "true" ]; then
+              echo "Skipping stale converted_to_draft event (PR is no longer a draft)."
+              exit 0
+            fi
+          elif [ "$EVENT_ACTION" = "synchronize" ]; then
+            if [ "$current_state" != "open" ] || [ "$current_draft" = "true" ]; then
+              echo "Skipping synchronize reset (state=${current_state}, draft=${current_draft})."
+              exit 0
+            fi
+            if [ -n "${EVENT_HEAD_SHA:-}" ] && [ -n "$current_head" ] && [ "$current_head" != "$EVENT_HEAD_SHA" ]; then
               echo "Skipping stale synchronize event (${EVENT_HEAD_SHA} != ${current_head})."
               exit 0
             fi
-            reviewed_same_sha=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/reviews" --paginate --slurp |
-              jq --arg sha "$EVENT_HEAD_SHA" '[.[][]
-                | select(.user.login == "github-actions[bot]")
-                | select(.commit_id == $sha)
-                | select((.body // "") | contains("<!-- gcx-claude-review:"))] | length')
-            if [ "$reviewed_same_sha" -gt 0 ]; then
-              echo "Skipping synchronize reset: confirmed Claude review already exists for ${EVENT_HEAD_SHA}."
-              exit 0
+            if [ -n "${EVENT_HEAD_SHA:-}" ]; then
+              reviewed_same_sha=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/reviews" --paginate --slurp |
+                jq --arg sha "$EVENT_HEAD_SHA" '[.[][]
+                  | select(.user.login == "github-actions[bot]")
+                  | select(.commit_id == $sha)
+                  | select((.body // "") | contains("<!-- gcx-claude-review:"))] | length')
+              if [ "$reviewed_same_sha" -gt 0 ]; then
+                echo "Skipping synchronize reset: confirmed Claude review already exists for ${EVENT_HEAD_SHA}."
+                exit 0
+              fi
             fi
           fi
 
@@ -118,6 +134,7 @@ jobs:
     if: |
       github.repository == 'grafana/gcx' && (
         (github.event_name == 'pull_request' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
           contains(fromJSON('["opened","ready_for_review"]'), github.event.action) &&
           (github.event.pull_request.user.type != 'Bot' ||
             github.event.pull_request.user.login == 'grafana-assistant-ops[bot]') &&
@@ -176,7 +193,8 @@ jobs:
             --json headRefOid --jq '"head_sha=" + .headRefOid' >> "$GITHUB_OUTPUT"
 
       # Strictly ordered before Claude runs and before Publish review so a
-      # reset can never race with or overwrite a fresh verdict.
+      # reset can never race with or overwrite a fresh verdict. Skips draft or
+      # closed PRs (e.g. manual '@claude review' on a draft PR).
       - name: Set status/needs-agent
         shell: bash
         env:
@@ -184,6 +202,11 @@ jobs:
           PR_NUMBER: ${{ steps.pr.outputs.number }}
         run: |
           set -euo pipefail
+          pr_json=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}")
+          if [ "$(jq -r '.state // empty' <<< "$pr_json")" != "open" ] || [ "$(jq -r '.draft' <<< "$pr_json")" = "true" ]; then
+            echo "Skipping status/needs-agent on non-open or draft PR."
+            exit 0
+          fi
           current_labels=$(gh api "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/labels" --paginate --slurp |
             jq -r '[.[][].name] | .[]')
           has_target=false
@@ -569,7 +592,7 @@ jobs:
           # Advisory checks (e.g. PR body follows template) are ignored.
           # Best-effort: never fail a confirmed publication on a label API error.
           sync_review_labels() {
-            local rec rating_label status_label current_labels label encoded ci_state waited max_wait poll_sec moved
+            local rec rating_label status_label current_labels label encoded ci_state waited max_wait poll_sec pr_live live_head live_state live_draft
             rec=$(jq -r '.recommendation // empty' <<< "$review")
             case "$rec" in
               ready_to_merge)   rating_label="rating/ready-to-merge";   status_label="status/needs-reviewer" ;;
@@ -580,6 +603,16 @@ jobs:
               *) return 1 ;;
             esac
 
+            # Skip label writes if the PR was converted to draft or closed while
+            # the review was running (or if '@claude review' was run on a draft).
+            pr_live=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}") || return 1
+            live_state=$(jq -r '.state // empty' <<< "$pr_live")
+            live_draft=$(jq -r '.draft' <<< "$pr_live")
+            if [ "$live_state" != "open" ] || [ "$live_draft" = "true" ]; then
+              echo "Skipping review labels (state=${live_state}, draft=${live_draft})."
+              return 0
+            fi
+
             if [ "$status_label" = "status/needs-reviewer" ]; then
               max_wait="${REQUIRED_CI_MAX_WAIT_SECONDS:-600}"
               poll_sec="${REQUIRED_CI_POLL_SECONDS:-30}"
@@ -588,10 +621,19 @@ jobs:
               while [ "$ci_state" = "pending" ] && [ "$waited" -lt "$max_wait" ]; do
                 sleep "$poll_sec"
                 waited=$((waited + poll_sec))
-                moved=$(head_sha) || moved=""
-                if [ -n "$moved" ] && [ "$moved" != "$REVIEW_HEAD" ]; then
-                  echo "::warning::Head moved (${REVIEW_HEAD} -> ${moved}) while waiting for required CI; skipping label sync."
-                  return 0
+                pr_live=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}") || pr_live=""
+                if [ -n "$pr_live" ]; then
+                  live_head=$(jq -r '.head.sha // empty' <<< "$pr_live")
+                  live_state=$(jq -r '.state // empty' <<< "$pr_live")
+                  live_draft=$(jq -r '.draft' <<< "$pr_live")
+                  if [ "$live_state" != "open" ] || [ "$live_draft" = "true" ]; then
+                    echo "Skipping review labels after CI poll (state=${live_state}, draft=${live_draft})."
+                    return 0
+                  fi
+                  if [ -n "$live_head" ] && [ "$live_head" != "$REVIEW_HEAD" ]; then
+                    echo "::warning::Head moved (${REVIEW_HEAD} -> ${live_head}) while waiting for required CI; skipping label sync."
+                    return 0
+                  fi
                 fi
                 ci_state=$(required_ci_state)
               done

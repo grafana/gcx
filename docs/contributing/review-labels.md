@@ -6,7 +6,7 @@ Automated review in [`.github/workflows/claude-code-review.yml`](../../.github/w
 
 ### Status (`status/*`)
 
-Exactly one `status/*` label is present on an active non-draft PR (bot PRs other than `grafana-assistant-ops[bot]` are skipped):
+Exactly one `status/*` label is present on an active non-draft same-repo PR (bot PRs other than `grafana-assistant-ops[bot]` and fork `pull_request` events — which receive a read-only `GITHUB_TOKEN` — are skipped):
 
 | Label | Meaning |
 | --- | --- |
@@ -55,7 +55,7 @@ Any state ──(converted_to_draft)──► clears status/* and rating/*
 
 ## Edge cases
 
-- **No parallel race:** Setting `status/needs-agent` before a review runs sequentially inside `claude-review` before `Publish review`. `pr-review-labels` only runs on `synchronize` and `converted_to_draft`; on `synchronize` it skips if the head SHA has moved **or** if a confirmed Claude review already exists for that exact SHA.
+- **No parallel race & live draft checks:** Setting `status/needs-agent` before a review runs sequentially inside `claude-review` before `Publish review`, and both jobs inspect live PR `.state` and `.draft` before mutating labels so draft/closed PRs never receive review labels and delayed `converted_to_draft` or `synchronize` events cannot wipe labels on ready or already-reviewed PRs.
 - **Required CI gate:** Before applying `status/needs-reviewer`, `Publish review` evaluates the latest run of each required check (`Documentation`, `Linters`, `Tests`) on `REVIEW_HEAD`, polling briefly if they are still running. Advisory checks (such as `PR body follows template`) never block `status/needs-reviewer`; failed required checks route to `status/needs-author`; pending/unreadable required checks stay on `status/needs-agent`.
 - **New push during an active review:** `synchronize` clears `rating/*` and sets `status/needs-agent`. When the in-flight review finishes on the older commit, the workflow still posts the review with a warning but skips writing labels so stale ratings never overwrite `status/needs-agent`.
 - **Unrelated labels:** Labels outside `status/*` and `rating/*` (such as `type/*`, `no-assign`, `no-shuffle`) are never modified.
