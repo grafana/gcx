@@ -172,7 +172,7 @@ gcx pages drafts speaker-notes get --dir ./q3-review
 
 Slides the file leaves out keep their notes, and an empty string clears a slide's notes. Add `--prune` to clear the notes of every slide the file leaves out. The result lists the slides it `set`, `cleared` and left `unchanged`. A page holds notes for at most 200 slides, 4,000 characters each, and a slide ID is 1 to 64 letters, digits, underscores, dots, or hyphens. If someone else edits the notes in Grafana meanwhile, whoever saves last wins.
 
-The directory needs a draft: for a page you pulled, run `push` first. To read the notes of a published page, use `gcx pages catalog get PAGE --speaker-notes`.
+The directory needs a draft: for a page you pulled, push a change first (a push with no changes makes no draft). To read the notes of a published page, use `gcx pages catalog get PAGE --speaker-notes`.
 
 ## Use Pages with coding agents
 
