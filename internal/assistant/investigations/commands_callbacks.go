@@ -41,7 +41,9 @@ func newCallbacksCommand(loader *providers.ConfigLoader) *cobra.Command {
 finishes. Assistant POSTs a versioned JSON body to each callback's HTTPS
 endpoint, signed when the callback has a signing secret. A callback chooses
 investigations by what started them: alerts, incidents, watchers or the API.
-Investigations people start themselves are never sent.
+The api source covers investigations a service account starts. Investigations
+people start themselves, including with gcx under a user login, are never
+sent; attach a per-request callback to those instead.
 
 Callback URLs, signing secrets and bearer tokens are write-only: the server
 returns only the URL's scheme and host and whether each credential is saved.
@@ -404,7 +406,7 @@ func (o *callbackEditOpts) setup(flags *pflag.FlagSet, create bool) {
 	o.IO.BindFlags(flags)
 	o.Endpoint = newEndpointFlags("", !create)
 	flags.StringVar(&o.Name, "name", "", "Callback name, shown in settings and sent in each delivery")
-	flags.StringSliceVar(&o.Sources, "source", nil, "Launch source to match: alert, incident, watcher or api (repeatable or comma-separated)")
+	flags.StringSliceVar(&o.Sources, "source", nil, "Launch source to match: alert, incident, watcher or api (started by a service account); repeatable or comma-separated")
 	flags.StringVar(&o.Notify, "notify", "", "When to send: firstCompletion (server default) or everyFinish")
 	flags.BoolVar(&o.IncludeSummary, "include-summary", true, "Include the report summary in completed deliveries")
 	if create {
@@ -448,7 +450,7 @@ most 10 callbacks. There is no --dry-run; use preview to see what would match.
 The signing secret and bearer token are optional and come only from a file,
 standard input or an environment variable. Send the bearer token without the
 "Bearer " prefix; Assistant adds it.`,
-		Example: `  # Send API-started investigations to an endpoint
+		Example: `  # Send investigations that service accounts start through the API
   gcx assistant investigations callbacks create --name "CI results" --source api \
     --url https://ci.example.com/hooks/assistant
 
@@ -811,7 +813,7 @@ func (o *callbacksPreviewOpts) setup(flags *pflag.FlagSet) {
 	o.IO.RegisterCustomCodec(cmdio.FormatText, &CallbackPreviewTextCodec{})
 	o.IO.DefaultFormat(cmdio.FormatText)
 	o.IO.BindFlags(flags)
-	flags.StringSliceVar(&o.Sources, "source", nil, "Launch source to match: alert, incident, watcher or api (repeatable or comma-separated)")
+	flags.StringSliceVar(&o.Sources, "source", nil, "Launch source to match: alert, incident, watcher or api (started by a service account); repeatable or comma-separated")
 }
 
 func newCallbacksPreviewCommand(loader *providers.ConfigLoader) *cobra.Command {
