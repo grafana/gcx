@@ -55,7 +55,7 @@ Check every existing command, flag and file path against the code or command hel
 
 ## Review and file
 
-Show the full draft with its title, issue type (`Feature`), labels (`action/needs-triage`) and any proposed assignees. Revise until it is ready for approval.
+Show the full draft with its title, issue type (`Feature`), labels (`status/needs-triage`) and any proposed assignees. Revise until it is ready for approval.
 
 Publish only when the user's instructions authorize the concrete issue and destination; reuse authorization already given for the same action. Until then, hand back the private draft. Apply the same authorization boundary to assignments, links and changes to other shared records.
 
