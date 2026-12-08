@@ -28,7 +28,7 @@ Set deterministically from the structured `recommendation` enum saved in the lat
 
 ## Reconciliation model
 
-Every label write goes through the single `pr-review-labels` job (no PR checkout, no Vault secrets). Event-driven runs serialize per PR (`pr-review-labels-<number>`); the scheduled sweep runs under `pr-review-labels-sweep` and re-checks `.head.sha` immediately before writing labels so it cannot overwrite a concurrent `synchronize` reset. Each run recomputes desired labels from scratch using live GitHub state:
+Every label write goes through the single `pr-review-labels` job under one per-PR concurrency group (`pr-review-labels-<number>`, no PR checkout, no Vault secrets). Each run recomputes desired labels from scratch using live GitHub state and re-checks `.head.sha` immediately before mutating labels:
 
 ```text
 Live PR state (.state, .draft, .head.sha, .head.repo.full_name, .user)
@@ -46,8 +46,8 @@ Live PR state (.state, .draft, .head.sha, .head.repo.full_name, .user)
                     └──► pending/unreadable ──► status/needs-agent    + rating/<value>
 ```
 
-## Triggers and late CI
+## Triggers and manual refresh
 
 - **Immediate events:** `pr-review-labels` runs after `claude-review` completes on `opened`, `ready_for_review`, and `@claude review`, and immediately on `synchronize` and `converted_to_draft`. Closing or merging a PR does not trigger the workflow (labels on closed PRs are cleared only if reconciled via `workflow_dispatch`).
-- **Late CI & flaky re-run sweep:** A scheduled sweep runs every 15 minutes (`schedule`) over open PRs with `rating/ready-to-merge` or `rating/needs-discussion` that are not yet on `status/needs-reviewer`. This picks up both late CI completion (`status/needs-agent`) and flaky CI re-runs that turned green (`status/needs-author`) without re-running Claude. Maintainers can also trigger `workflow_dispatch` (for a specific `pr_number`, or blank to run the sweep immediately).
+- **Late CI or flaky re-runs:** When Claude finishes before required CI checks complete (or after a flaky check is re-run green on the same commit), run `workflow_dispatch` with `pr_number` to recompute labels from the saved review marker and current CI checks without re-running Claude.
 - **Unrelated labels:** Labels outside `status/*` and `rating/*` (such as `type/*`, `no-assign`, `no-shuffle`) are never modified.
