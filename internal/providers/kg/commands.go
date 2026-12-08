@@ -2571,7 +2571,8 @@ Each top-level insight timeline carries, beside its name, category and labels:
 
 onset to until can span several separate runs. A presence well below that
 span's share of the window means the insight came and went, not that it fired
-throughout.
+throughout. A timeline that did not fire inside the window, such as one that
+resolved at its start, carries none of the four.
 
 Pass --include-health-states to add its healthStates. On a crowded timeline
 those are merged states, so they can differ from the fields. Nested timelines
