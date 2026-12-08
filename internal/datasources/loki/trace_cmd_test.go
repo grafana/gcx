@@ -13,7 +13,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/grafana/gcx/cmd/gcx/fail"
 	dsloki "github.com/grafana/gcx/internal/datasources/loki"
+	"github.com/grafana/gcx/internal/gcxerrors"
 	"github.com/grafana/gcx/internal/providers"
 	"github.com/grafana/gcx/internal/testutils"
 	"github.com/spf13/cobra"
@@ -168,6 +170,7 @@ func TestQueryCmd_EmptyTraceFlagsRejected(t *testing.T) {
 			_, _, err := execQueryTrace(t, f, `{a="b"}`, flag, "")
 			require.ErrorContains(t, err, "value is empty")
 			assert.Empty(t, f.exprs)
+			assert.Equal(t, gcxerrors.ExitUsageError, *fail.ErrorToDetailedError(err).ExitCode)
 		})
 	}
 }
@@ -231,6 +234,13 @@ func TestQueryCmd_TraceFlagValidation(t *testing.T) {
 			_, _, err := execQueryTrace(t, f, tc.args...)
 			require.ErrorContains(t, err, tc.wantErr)
 			assert.Empty(t, f.exprs, "no query must be sent on invalid flags")
+
+			// Bad flags are the caller's mistake: exit 2 with a corrected invocation, not "Unexpected error".
+			de := fail.ErrorToDetailedError(err)
+			require.NotNil(t, de.ExitCode)
+			assert.Equal(t, gcxerrors.ExitUsageError, *de.ExitCode)
+			assert.Equal(t, gcxerrors.SummaryInvalidCommandUsage, de.Summary)
+			assert.Contains(t, strings.Join(de.Suggestions, "\n"), "gcx logs query --trace-id")
 		})
 	}
 }

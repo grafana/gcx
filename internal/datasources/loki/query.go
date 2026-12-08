@@ -132,7 +132,7 @@ syntax error. Self-hosted Grafana targets are not guarded.`,
 				return err
 			}
 
-			expr, err := prepareQuery(shared, trace, cmd.Flags(), args)
+			expr, err := prepareQuery(cmd, shared, trace, args)
 			if err != nil {
 				return err
 			}

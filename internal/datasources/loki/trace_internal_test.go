@@ -11,6 +11,7 @@ import (
 
 	"github.com/grafana/gcx/internal/gcxerrors"
 	"github.com/grafana/gcx/internal/query/loki"
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -33,7 +34,7 @@ func TestTraceOpts_Validate(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			err := tc.opts.validate(tc.exprProvided)
+			err := tc.opts.validate(&cobra.Command{Use: "query"}, tc.exprProvided)
 			if tc.wantErr == "" {
 				require.NoError(t, err)
 				return
@@ -56,15 +57,15 @@ func TestServiceSelectors(t *testing.T) {
 }
 
 func TestCheckSelector(t *testing.T) {
-	require.NoError(t, checkSelector(`{service_name="app"}`))
-	require.NoError(t, checkSelector(`{a="b", c=~"d.*"}`))
-	require.Error(t, checkSelector(`{a="b"} |= "x"`))
-	require.Error(t, checkSelector(`{a="b"} | json`))
-	require.Error(t, checkSelector(`rate({a="b"}[1m])`))
-	require.Error(t, checkSelector(`app`))
-	require.Error(t, checkSelector(`{a="b"} garbage`))
-	require.Error(t, checkSelector(`{a="b"}}`))
-	require.NoError(t, checkSelector(`  {a="b"}  `))
+	require.NoError(t, checkSelector(&cobra.Command{Use: "query"}, `{service_name="app"}`))
+	require.NoError(t, checkSelector(&cobra.Command{Use: "query"}, `{a="b", c=~"d.*"}`))
+	require.Error(t, checkSelector(&cobra.Command{Use: "query"}, `{a="b"} |= "x"`))
+	require.Error(t, checkSelector(&cobra.Command{Use: "query"}, `{a="b"} | json`))
+	require.Error(t, checkSelector(&cobra.Command{Use: "query"}, `rate({a="b"}[1m])`))
+	require.Error(t, checkSelector(&cobra.Command{Use: "query"}, `app`))
+	require.Error(t, checkSelector(&cobra.Command{Use: "query"}, `{a="b"} garbage`))
+	require.Error(t, checkSelector(&cobra.Command{Use: "query"}, `{a="b"}}`))
+	require.NoError(t, checkSelector(&cobra.Command{Use: "query"}, `  {a="b"}  `))
 }
 
 func TestBuildTraceCandidates_Trace(t *testing.T) {

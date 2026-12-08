@@ -15,7 +15,7 @@ import (
 	"github.com/grafana/gcx/internal/gcxerrors"
 	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/grafana/gcx/internal/query/loki"
-	"github.com/spf13/pflag"
+	"github.com/spf13/cobra"
 )
 
 // Trace-to-logs discovery for `query --trace-id`.
@@ -60,26 +60,39 @@ func (o traceOpts) enabled() bool { return o.TraceID != "" }
 
 // validate checks the trace-related flags. Ids are restricted to hex so they can
 // be safely embedded in LogQL string literals.
-func (o traceOpts) validate(exprProvided bool) error {
+func (o traceOpts) validate(cmd *cobra.Command, exprProvided bool) error {
 	if !o.enabled() {
 		switch {
 		case o.SpanID != "":
-			return errors.New("--span-id requires --trace-id")
+			return traceUsageError(cmd, "--span-id requires --trace-id", "Add --trace-id: "+traceExample)
 		case o.Service != "":
-			return errors.New("--trace-service requires --trace-id")
+			return traceUsageError(cmd, "--trace-service requires --trace-id", "Add --trace-id: "+traceExample)
 		}
 		return nil
 	}
 	if !hexID.MatchString(o.TraceID) {
-		return fmt.Errorf("invalid --trace-id %q: expected a hexadecimal trace id", o.TraceID)
+		return traceUsageError(cmd, fmt.Sprintf("invalid --trace-id %q: expected a hexadecimal trace id", o.TraceID), "Pass the hex trace id: "+traceExample)
 	}
 	if o.SpanID != "" && !hexID.MatchString(o.SpanID) {
-		return fmt.Errorf("invalid --span-id %q: expected a hexadecimal span id", o.SpanID)
+		return traceUsageError(cmd, fmt.Sprintf("invalid --span-id %q: expected a hexadecimal span id", o.SpanID), "Pass the hex span id: "+traceExample+" --span-id 46be9af5ba3e6a15")
 	}
 	if o.Service != "" && exprProvided {
-		return errors.New("--trace-service cannot be combined with a stream selector expression; use one or the other")
+		return traceUsageError(cmd, "--trace-service cannot be combined with a stream selector expression; use one or the other",
+			"Drop the expression: "+traceExample+" --trace-service app",
+			"Or drop --trace-service: "+traceExample+` '{service_name="app"}'`)
 	}
 	return nil
+}
+
+// traceExample is the minimal invocation quoted in trace usage suggestions.
+const traceExample = "gcx logs query --trace-id 0000000000000000237857c3f3e35e37"
+
+// traceUsageError builds a usage error (exit code 2) for a bad --trace-id,
+// --span-id or --trace-service invocation, with corrected invocations as suggestions.
+func traceUsageError(cmd *cobra.Command, msg string, suggestions ...string) error {
+	err := gcxerrors.NewCommandUsageError(cmd, msg, nil)
+	err.Suggestions = append(suggestions, err.Suggestions...)
+	return err
 }
 
 // traceCandidate is one query to try, with a human-readable description of the
@@ -101,11 +114,13 @@ func serviceSelectors(service string) []string {
 }
 
 // checkSelector reports whether expr is a bare stream selector (no pipeline).
-func checkSelector(expr string) error {
+func checkSelector(cmd *cobra.Command, expr string) error {
 	expr = strings.TrimSpace(expr)
 	_, filters, ok := loki.ParseStreamSelector(expr)
 	if !ok || len(filters) > 0 {
-		return fmt.Errorf("with --trace-id the expression must be a bare stream selector such as '{service_name=\"app\"}', got %q", expr)
+		return traceUsageError(cmd, fmt.Sprintf("with --trace-id the expression must be a bare stream selector such as '{service_name=\"app\"}', got %q", expr),
+			"Pass only the stream selector: "+traceExample+` '{service_name="app"}'`,
+			"Or omit the expression and let gcx discover one: "+traceExample)
 	}
 	return nil
 }
@@ -358,17 +373,19 @@ const defaultTraceSince = "1h"
 // default, and resolves the expression. Without --trace-id the expression is
 // required; with --trace-id it is an optional bare stream selector and the result
 // is empty when none was given.
-func prepareQuery(shared *dsquery.SharedOpts, trace *traceOpts, flags *pflag.FlagSet, args []string) (string, error) {
+func prepareQuery(cmd *cobra.Command, shared *dsquery.SharedOpts, trace *traceOpts, args []string) (string, error) {
+	flags := cmd.Flags()
 	// Reject an explicitly empty value (unset shell variable) instead of
 	// silently dropping trace mode.
 	for _, name := range []string{"trace-id", "span-id", "trace-service"} {
 		if flags.Changed(name) && flags.Lookup(name).Value.String() == "" {
-			return "", fmt.Errorf("invalid --%s: value is empty (unset shell variable?)", name)
+			return "", traceUsageError(cmd, fmt.Sprintf("invalid --%s: value is empty (unset shell variable?)", name),
+				fmt.Sprintf("Pass a value or drop the flag: --%s <value>", name))
 		}
 	}
 
 	exprProvided := shared.Expr != "" || len(args) > 0
-	if err := trace.validate(exprProvided); err != nil {
+	if err := trace.validate(cmd, exprProvided); err != nil {
 		return "", err
 	}
 
@@ -390,7 +407,7 @@ func prepareQuery(shared *dsquery.SharedOpts, trace *traceOpts, flags *pflag.Fla
 		return "", err
 	}
 	if trace.enabled() {
-		if err := checkSelector(expr); err != nil {
+		if err := checkSelector(cmd, expr); err != nil {
 			return "", err
 		}
 	}
