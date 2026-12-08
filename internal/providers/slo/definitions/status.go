@@ -34,14 +34,16 @@ type StatusResult struct {
 	BurnRate  *float64 `json:"burnRate,omitempty"`
 	SLI1h     *float64 `json:"sli1h,omitempty"`
 	SLI1d     *float64 `json:"sli1d,omitempty"`
-	// Groups and BreachingGroups are set only for SLOs whose SLI has more than one series (groupByLabels).
+	// Groups and BreachingGroups are set only for SLOs whose SLI has more than one series:
+	// groupByLabels, or a freeform query that splits by label.
 	Groups          *int   `json:"groups,omitempty"`
 	BreachingGroups *int   `json:"breachingGroups,omitempty"`
 	Status          string `json:"status"`
 }
 
 // MetricData holds the parsed PromQL results for a single SLO UUID.
-// SLI, SLI1h and SLI1d hold the worst series when an SLO is grouped.
+// SLI, SLI1h and SLI1d each hold the worst series for their window, so they
+// can come from different groups.
 type MetricData struct {
 	SLI       *float64
 	BurnRate  *float64

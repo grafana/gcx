@@ -49,7 +49,9 @@ gcx slo definitions list
 gcx slo definitions status <UUID> -o wide
 ```
 
-This shows SLI, ERROR_BUDGET, BURN_RATE, SLI_1H, SLI_1D, and STATUS.
+This shows SLI, ERROR_BUDGET, BURN_RATE, SLI_1H, SLI_1D, BREACHING_GROUPS, and STATUS.
+
+If BREACHING_GROUPS is set, the SLO has more than one SLI series (one per group). Each SLI column shows the worst group for its window, not an overall value, and BREACHING_GROUPS says how many groups are below the objective.
 
 **Early exit — OK status:** If STATUS is OK, report health metrics and stop:
 ```
