@@ -25,9 +25,12 @@ func newSpeakerNotesCommand(loader *providers.ConfigLoader) *cobra.Command {
 		Long: `Presenter notes belong to a slide deck page, by slide ID. They are stored
 with the draft and shared with its published page, so notes written here show
 in the published page's presenter view straight away, without a publish. push
-and pull do not carry them: use these commands.`,
+and pull do not carry them: use these commands. With another stack's
+context, they read and write the notes of the page's copy there, and update
+--from-context brings the page's notes to that copy.`,
 		Example: `  gcx pages drafts speaker-notes get --dir ./q3-review
-  gcx pages drafts speaker-notes update --dir ./q3-review --file notes.json`,
+  gcx pages drafts speaker-notes update --dir ./q3-review --file notes.json
+  gcx pages drafts speaker-notes update --dir ./q3-review --from-context production --context staging`,
 	}
 	agent.MarkExperimental(cmd)
 	cmd.AddCommand(newNotesGetCommand(loader), newNotesUpdateCommand(loader))
@@ -116,19 +119,24 @@ func newNotesGetCommand(loader *providers.ConfigLoader) *cobra.Command {
 type notesUpdateOpts struct {
 	dirOpts
 
-	File  string
-	Prune bool
+	File        string
+	FromContext string
+	Prune       bool
 }
 
 func (o *notesUpdateOpts) setup(flags *pflag.FlagSet) {
 	o.dirOpts.setup(flags, renderNotesUpdate)
-	flags.StringVar(&o.File, "file", "", "JSON file mapping slide IDs to notes, such as {\"intro\": \"Welcome\"}; \"-\" reads standard input (required)")
-	flags.BoolVar(&o.Prune, "prune", false, "Also clear the notes of slides the file leaves out. Default: slides left out keep their notes")
+	flags.StringVar(&o.File, "file", "", "JSON file mapping slide IDs to notes, such as {\"intro\": \"Welcome\"}; \"-\" reads standard input")
+	flags.StringVar(&o.FromContext, "from-context", "", "Instead of --file, the notes of the directory's page on this context's stack, such as the stack it was pulled from")
+	flags.BoolVar(&o.Prune, "prune", false, "Also clear the notes of slides the file, or the other stack, leaves out. Default: slides left out keep their notes")
 }
 
 func (o *notesUpdateOpts) Validate() error {
-	if o.File == "" {
-		return errors.New("--file is required; try --file notes.json")
+	switch {
+	case o.File == "" && o.FromContext == "":
+		return errors.New("--file or --from-context is required; try --file notes.json")
+	case o.File != "" && o.FromContext != "":
+		return errors.New("--file and --from-context are mutually exclusive")
 	}
 	return o.dirOpts.Validate()
 }
@@ -246,14 +254,24 @@ leaves out too. The published page shares the draft's notes, so a change shows
 in its presenter view without a publish. Whoever saves last wins: update does
 not merge with notes someone else changes meanwhile.
 
+With --from-context instead of --file, the notes come from the directory's
+page on that context's stack: its draft, or for a page pulled but not pushed
+there, its published page. Push copies a page to another stack without its
+notes; run update --from-context with the page's own stack after that first
+push, and again when the notes change.
+
 Limits: 200 slides with notes, 4,000 characters per slide, and slide IDs of 1
 to 64 letters, digits, underscores, dots or hyphens.`,
 		Args: cobra.NoArgs,
 		Example: `  gcx pages drafts speaker-notes update --dir ./q3-review --file notes.json
-  gcx pages drafts speaker-notes update --dir ./q3-review --file notes.json --prune`,
+  gcx pages drafts speaker-notes update --dir ./q3-review --file notes.json --prune
+  gcx pages drafts speaker-notes update --dir ./q3-review --from-context production --context staging`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := opts.Validate(); err != nil {
 				return usageError(cmd, err)
+			}
+			if opts.FromContext != "" {
+				return updateNotesFromContext(cmd, loader, opts)
 			}
 			file, err := readNotesFile(opts.File, cmd.InOrStdin())
 			if err != nil {
@@ -267,15 +285,8 @@ to 64 letters, digits, underscores, dots or hyphens.`,
 			if err != nil {
 				return err
 			}
-			current, err := client.SpeakerNotes(cmd.Context(), link.ChatID, link.PageID)
+			change, err := writeDraftNotes(cmd.Context(), client, link, file, opts.Prune)
 			if err != nil {
-				return err
-			}
-			change := planNotes(current, file, opts.Prune)
-			write := func(ctx context.Context, part map[string]string) error {
-				return client.SetSpeakerNotes(ctx, link.ChatID, link.PageID, part)
-			}
-			if err := sendNotes(cmd.Context(), write, change.send); err != nil {
 				return err
 			}
 			return opts.IO.Encode(cmd.OutOrStdout(), newNotesUpdateResult(link.PageID, change))
@@ -318,4 +329,67 @@ func sendNotes(ctx context.Context, write func(context.Context, map[string]strin
 		landed = append(landed, batch...)
 	}
 	return nil
+}
+
+// writeDraftNotes makes the draft's notes match notes: the slides it names,
+// and with prune, no others.
+func writeDraftNotes(ctx context.Context, client *clientpages.Client, link *clientpages.Link, notes map[string]string, prune bool) (notesChange, error) {
+	current, err := client.SpeakerNotes(ctx, link.ChatID, link.PageID)
+	if err != nil {
+		return notesChange{}, err
+	}
+	change := planNotes(current, notes, prune)
+	write := func(ctx context.Context, part map[string]string) error {
+		return client.SetSpeakerNotes(ctx, link.ChatID, link.PageID, part)
+	}
+	return change, sendNotes(ctx, write, change.send)
+}
+
+// copyNotes reads the directory's notes from one stack and writes them to
+// its draft on another.
+func copyNotes(ctx context.Context, from, to *clientpages.Client, dir string, prune bool) (*clientpages.Link, notesChange, error) {
+	root, err := clientpages.ReadLink(dir)
+	if err != nil {
+		return nil, notesChange{}, err
+	}
+	source, err := from.Stack(root)
+	if err != nil {
+		return nil, notesChange{}, err
+	}
+	target, err := to.Draft(root)
+	if err != nil {
+		return nil, notesChange{}, fmt.Errorf("%w (gcx pages drafts push --dir %s)", err, dir)
+	}
+	if source == target {
+		return nil, notesChange{}, errors.New("--from-context names this context's stack; name the stack to copy the notes from")
+	}
+	notes, err := from.PageNotes(ctx, root)
+	if err != nil {
+		return nil, notesChange{}, err
+	}
+	change, err := writeDraftNotes(ctx, to, target, notes, prune)
+	return target, change, err
+}
+
+// updateNotesFromContext writes the directory's notes on the stack of
+// --from-context to its draft on this context's stack.
+func updateNotesFromContext(cmd *cobra.Command, loader *providers.ConfigLoader, opts *notesUpdateOpts) error {
+	to, err := newClient(cmd, loader)
+	if err != nil {
+		return err
+	}
+	fromLoader := providers.ConfigLoader{}
+	if loader != nil {
+		fromLoader = *loader
+	}
+	fromLoader.SetContextName(opts.FromContext)
+	from, err := newClient(cmd, &fromLoader)
+	if err != nil {
+		return err
+	}
+	target, change, err := copyNotes(cmd.Context(), from, to, opts.Dir, opts.Prune)
+	if err != nil {
+		return err
+	}
+	return opts.IO.Encode(cmd.OutOrStdout(), newNotesUpdateResult(target.PageID, change))
 }

@@ -652,7 +652,11 @@ func renderPush(w io.Writer, value any) error {
 	if !ok {
 		return errors.New("invalid data type for push result")
 	}
-	if r.DraftCreated {
+	switch {
+	case r.Copied:
+		command := cmdio.ShellCommand([]string{"gcx", "pages", "drafts", "speaker-notes", "update", "--dir", r.dir, "--from-context", "CONTEXT"})
+		fmt.Fprintf(w, "Copied the page to this stack as a new draft; publishing it makes a page here. Its speaker notes stay on the other stack: copy them with %s, naming that stack's context.\n", command)
+	case r.DraftCreated:
 		fmt.Fprintf(w, "Started a draft from the published page; publishing it makes these changes the page's next version.\n")
 	}
 	if r.NoDraft {

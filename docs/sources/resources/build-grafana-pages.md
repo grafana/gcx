@@ -139,21 +139,19 @@ gcx pages drafts publish --dir ./checkout-health --context staging --folder FOLD
 
 The first push with another stack's context makes a draft there and writes the directory's files into it. The copy keeps that stack's Pages SDK and agent guidance. `.gcx-page.json` records the copy, so later pushes with that context send only the files you changed, and `publish` with that context publishes the copy as that stack's page.
 
+A deck's presenter notes aren't part of its source, so push copies the page's files without them. Copy the notes after the first push with the other stack's context:
+
+```shell
+gcx pages drafts speaker-notes update --dir ./checkout-health --from-context production --context staging
+```
+
+With `--from-context` instead of `--file`, `update` reads the notes of the page on that context's stack and writes them to the copy. Run it again when the notes change. Add `--prune` to also clear notes the copy has for slides that have none on the other stack.
+
 To keep the stacks in step, edit the directory, then push and publish with each context. Download changes made in Grafana with the page's own stack, the one you pulled it from or created it on; `pull --dir` with another stack's context refuses.
 
 Datasource UIDs are copied as they are. Check that each `datasourceUid` in `pages.bindings.json`, and any UID in the page's code, names the intended datasource on the other stack. A page whose datasources have the same UIDs on both stacks stays in step without changes.
 
 gcx writes text files only, so it can't copy a page with images such as PNG files. Use SVG instead.
-
-A deck's presenter notes don't travel with the copy, because they aren't part of its source. The `speaker-notes` commands follow the stack the directory was pulled from or created on, so they can't write to the copy from this directory. To give the copy its notes, publish the copy, then pull it into its own directory with the other stack's context. Make a change and push it, which builds that directory's draft, then write the notes there. Read the original page's notes first:
-
-```shell
-gcx pages catalog get PAGE --speaker-notes --jq .speakerNotes --context production > notes.json
-gcx pages drafts pull COPY_PAGE --dir ./checkout-health-staging --context staging
-# change a file in ./checkout-health-staging, then:
-gcx pages drafts push --dir ./checkout-health-staging --context staging
-gcx pages drafts speaker-notes update --dir ./checkout-health-staging --file notes.json --context staging
-```
 
 ## Write a deck's presenter notes
 

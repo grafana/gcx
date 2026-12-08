@@ -75,7 +75,7 @@ var commandAnnotations = map[string]annotation{
 	"gcx pages drafts snapshot":                    {Cost: "small", Hint: "--dir <project> [--theme light] [--click <selector>]; writes an image of the latest build. Read the image after each meaningful push"},
 	"gcx pages drafts publish":                     {Cost: "small", Hint: "Shares the page; only when the user asked. New page: --dir <project> --folder <uid> or --unlisted --link-sharing. Pulled or published before: --dir <project>"},
 	"gcx pages drafts speaker-notes get":           {Cost: "small", Hint: "--dir <project> -o json; the draft's presenter notes by slide ID, shared with its published page"},
-	"gcx pages drafts speaker-notes update":        {Cost: "small", Hint: "--dir <project> --file notes.json ({slideId: text}); slides left out keep their notes, \"\" clears one, --prune clears the rest. Shows in the published page at once; push and pull don't carry notes"},
+	"gcx pages drafts speaker-notes update":        {Cost: "small", Hint: "--dir <project> --file notes.json ({slideId: text}); slides left out keep their notes, \"\" clears one, --prune clears the rest. --from-context <stack> instead of --file copies the page's notes from another stack after the first push there. Shows in the published page at once; push and pull don't carry notes"},
 	"gcx assistant mcp-servers create":             {Cost: "small"},
 	"gcx assistant mcp-servers delete":             {Cost: "small"},
 	"gcx assistant mcp-servers get":                {Cost: "small"},

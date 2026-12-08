@@ -227,6 +227,11 @@ func TestMutationsRenderForPeople(t *testing.T) {
 			result: newPushResult(&clientpages.PushResult{Status: clientpages.StatusSaved, URL: "https://example.grafana.net/draft", Ignored: []string{"pages.speaker-notes.json"}}, "draft-1", "Q4 review"),
 			want:   []string{notesCommand("Q4 review", "Q4 review/pages.speaker-notes.json")},
 		},
+		"first push to another stack": {
+			render: renderPush,
+			result: newPushResult(&clientpages.PushResult{Status: clientpages.StatusBuilt, URL: "https://staging.grafana.net/draft", Written: []string{"src/App.tsx"}, DraftCreated: true, Copied: true}, "draft-1", "Q4 review"),
+			want:   []string{"Copied the page to this stack as a new draft", "gcx pages drafts speaker-notes update --dir 'Q4 review' --from-context CONTEXT", "Draft: https://staging.grafana.net/draft"},
+		},
 		"publish": {
 			render: renderPublished,
 			result: newPublishResult(&clientpages.Entry{ID: "pub-1", Title: "Checkout health", Version: 4, URL: "https://example.grafana.net/pub-1"}),

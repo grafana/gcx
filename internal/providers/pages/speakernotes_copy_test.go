@@ -1,4 +1,4 @@
-package pages //nolint:testpackage // Verify draftLink on another stack's context.
+package pages //nolint:testpackage // Verify copyNotes, which update --from-context wraps.
 
 import (
 	"context"
@@ -100,9 +100,47 @@ func TestNotesCommandsUseTheCopyOnTheContextsStack(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "chat-s", link.ChatID, "the copy's draft, not the page's own")
 
-	require.NoError(t, client.SetSpeakerNotes(context.Background(), link.ChatID, link.PageID, map[string]string{"intro": "Welcome"}))
+	_, err = writeDraftNotes(context.Background(), client, link, map[string]string{"intro": "Welcome"}, false)
+	require.NoError(t, err)
 	assert.Equal(t, map[string]string{"intro": "Welcome"}, staging.drafts["chat-s/pages/page-s"])
 
 	_, err = draftLink(clientpages.NewClient(nil, prodHost), dir)
 	require.ErrorContains(t, err, "no draft on https://prod.grafana.net yet", "the page's own stack has no draft until a push there")
+}
+
+func TestCopyNotesBringsTheNotesToTheCopy(t *testing.T) {
+	prod, from := newNotesStack(t, prodHost)
+	prod.published["pub-1"] = map[string]string{"intro": "Welcome", "demo": "Show the graph"}
+	staging, to := newNotesStack(t, stagingHost)
+	staging.drafts["chat-s/pages/page-s"] = map[string]string{"intro": "Welcome", "old": "Gone"}
+	dir := pulledAndCopied(t, true)
+
+	target, change, err := copyNotes(context.Background(), from, to, dir, false)
+	require.NoError(t, err)
+	assert.Equal(t, "page-s", target.PageID)
+	assert.Equal(t, []string{"demo"}, change.Set)
+	assert.Equal(t, []string{"intro"}, change.Unchanged)
+	assert.Empty(t, change.Cleared, "without --prune, slides without notes on prod keep theirs")
+	assert.Equal(t, []map[string]string{{"demo": "Show the graph"}}, staging.writes, "only what changes is sent")
+	assert.Equal(t, []string{"GET /page-catalog/pub-1/content"}, prod.requests, "the other stack is only read")
+
+	staging.writes = nil
+	_, change, err = copyNotes(context.Background(), from, to, dir, true)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"old"}, change.Cleared)
+	assert.Equal(t, []map[string]string{{"old": ""}}, staging.writes)
+}
+
+func TestCopyNotesRefusals(t *testing.T) {
+	_, prod := newNotesStack(t, prodHost)
+	_, staging := newNotesStack(t, stagingHost)
+
+	_, _, err := copyNotes(context.Background(), prod, staging, pulledAndCopied(t, false), false)
+	require.ErrorContains(t, err, "no copy on https://staging.grafana.net yet", "push with staging's context first")
+
+	_, _, err = copyNotes(context.Background(), staging, staging, pulledAndCopied(t, true), false)
+	require.ErrorContains(t, err, "names this context's stack")
+
+	require.ErrorContains(t, bound(&notesUpdateOpts{}, func(o *notesUpdateOpts) { o.Dir = "." }).Validate(), "--file or --from-context is required")
+	require.ErrorContains(t, bound(&notesUpdateOpts{}, func(o *notesUpdateOpts) { o.Dir, o.File, o.FromContext = ".", "notes.json", "production" }).Validate(), "mutually exclusive")
 }

@@ -126,6 +126,9 @@ type PushResult struct {
 	// NoDraft reports a push of a pulled directory with no changes: it makes
 	// no draft, and URL is the published page.
 	NoDraft bool `json:"noDraft,omitempty"`
+	// Copied reports that the draft this push made is the page's copy on
+	// another stack. The copy has its files but not the page's speaker notes.
+	Copied bool `json:"copied,omitempty"`
 }
 
 // pointAtPublishedPage marks a no-change push of a pulled directory, which has
@@ -321,6 +324,30 @@ func (c *Client) Draft(root *Link) (*Link, error) {
 	return link, nil
 }
 
+// PageNotes returns the presenter notes of the directory's page on this
+// client's stack: its draft's, or for a page pulled but not pushed yet, its
+// published page's, which are the same notes.
+func (c *Client) PageNotes(ctx context.Context, root *Link) (map[string]string, error) {
+	link, err := c.Stack(root)
+	if err != nil {
+		return nil, err
+	}
+	if link.ChatID != "" && link.PageID != "" {
+		return c.SpeakerNotes(ctx, link.ChatID, link.PageID)
+	}
+	if link.Publication == nil {
+		return nil, fmt.Errorf("this directory's page on %s has no draft or publication to read notes from", c.host)
+	}
+	content, err := c.Content(ctx, link.Publication.ID, ContentOptions{SpeakerNotes: true})
+	if err != nil {
+		return nil, err
+	}
+	if content.SpeakerNotes == nil {
+		return map[string]string{}, nil
+	}
+	return content.SpeakerNotes, nil
+}
+
 // Refresh downloads the directory's page into it again, for changes made in
 // Grafana: the draft's current version, or for a page pulled but not pushed
 // yet, its published version. It refuses while dir has unpushed changes
@@ -442,7 +469,7 @@ func (c *Client) Push(ctx context.Context, dir string, root *Link) (*PushResult,
 	if err := checkManifest(diff); err != nil {
 		return nil, err
 	}
-	out := &PushResult{Status: StatusUnchanged, URL: c.DraftURL(link.ChatID, link.PageID), ReleaseID: link.ReleaseID, Written: []string{}, Deleted: []string{}, Ignored: diff.Ignored, DraftCreated: madeCopy}
+	out := &PushResult{Status: StatusUnchanged, URL: c.DraftURL(link.ChatID, link.PageID), ReleaseID: link.ReleaseID, Written: []string{}, Deleted: []string{}, Ignored: diff.Ignored, DraftCreated: madeCopy, Copied: madeCopy}
 	if diff.Empty() {
 		if link.PendingCandidate == "" {
 			c.pointAtPublishedPage(out, link)
