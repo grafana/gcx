@@ -6,7 +6,7 @@ on:
       - opened              # Non-draft PR opened
       - ready_for_review    # Draft PR marked ready
       - synchronize         # New commits pushed (reconciles labels only)
-      - converted_to_draft  # Draft PR (clears status/* and rating/* labels only)
+      - converted_to_draft  # Draft PR (reconciles labels only)
   issue_comment:
     types:
       - created             # Re-review on '@claude review'
@@ -512,9 +512,17 @@ jobs:
             exit 0
           fi
 
+          # Closed PRs keep no review labels. An open draft is the author's to
+          # finish, so it carries status/needs-author and no stale rating.
           desired=()
           head_sha=""
-          if jq -e '.state == "open" and .draft == false' <<< "$pr_json" >/dev/null; then
+          pr_state=$(jq -r '
+            if .state != "open" then "closed"
+            elif .draft then "draft"
+            else "ready" end' <<< "$pr_json")
+          if [ "$pr_state" = "draft" ]; then
+            desired=("status/needs-author")
+          elif [ "$pr_state" = "ready" ]; then
             head_sha=$(jq -r '.head.sha // empty' <<< "$pr_json")
             [ -n "$head_sha" ]
             reviews_raw=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${pr}/reviews" --paginate --slurp)
@@ -529,21 +537,24 @@ jobs:
             ' <<< "$reviews_raw")
 
             if [ -z "$rec" ]; then
-              desired=("status/needs-agent")
+              desired=("status/needs-agent-review")
             else
               case "$rec" in
                 ready_to_merge)   rating_label="rating/ready-to-merge";   status_label="status/needs-reviewer" ;;
                 needs_tweaks)     rating_label="rating/needs-tweaks";     status_label="status/needs-author" ;;
                 needs_discussion) rating_label="rating/needs-discussion"; status_label="status/needs-reviewer" ;;
                 needs_rework)     rating_label="rating/needs-rework";     status_label="status/needs-author" ;;
-                does_not_fit)     rating_label="rating/does-not-fit";     status_label="status/needs-author" ;;
+                # The author can't fix fit; a maintainer decides to close or
+                # redirect, whatever CI says.
+                does_not_fit)     rating_label="rating/does-not-fit";     status_label="status/needs-reviewer" ;;
               esac
-              if [ "$status_label" = "status/needs-reviewer" ]; then
+              if [ "$status_label" = "status/needs-reviewer" ] &&
+                [ "$rec" != "does_not_fit" ]; then
                 ci_state=$(required_ci_state "$head_sha")
                 case "$ci_state" in
                   pass) ;;
                   fail) status_label="status/needs-author" ;;
-                  *) status_label="status/needs-agent" ;;
+                  *) status_label="status/needs-agent-review" ;;
                 esac
               fi
               desired=("$status_label" "$rating_label")
@@ -566,7 +577,10 @@ jobs:
           while IFS= read -r label; do
             [ -n "$label" ] || continue
             case "$label" in
-              status/*|rating/*)
+              # status/stale belongs to the stale workflow, and the issue-side
+              # status/* labels aren't ours either: only the review states
+              # and rating/* are reconciled here.
+              status/needs-agent|status/needs-agent-review|status/needs-author|status/needs-reviewer|rating/*)
                 keep=false
                 for d in "${desired[@]}"; do
                   if [ "$label" = "$d" ]; then keep=true; break; fi
