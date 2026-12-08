@@ -25,7 +25,7 @@ func TestParseDuration(t *testing.T) {
 
 	// Text after the day count used to be dropped, so "7dd" and "7dxd"
 	// both silently meant seven days.
-	for _, in := range []string{"7dd", "7dxd", "7d12h", "1.5d", "d", "xd", ""} {
+	for _, in := range []string{"7dd", "7dxd", "7d12h", "1.5d", "d", "xd", "", "-7d", "9223372036854775807d", "106752d"} {
 		t.Run("invalid "+in, func(t *testing.T) {
 			_, err := parseDuration(in)
 			require.Error(t, err)

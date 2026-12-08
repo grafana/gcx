@@ -244,6 +244,7 @@ func (c *Client) ListSourcemaps(ctx context.Context, appID string, limit int) ([
 
 	var allBundles []SourcemapBundle
 	nextPage := ""
+	seen := map[string]struct{}{}
 
 	for {
 		path := fmt.Sprintf(sourcemapsPathFmt, url.PathEscape(appID))
@@ -276,11 +277,13 @@ func (c *Client) ListSourcemaps(ctx context.Context, appID string, limit int) ([
 			break
 		}
 		// A page that claims more results without a usable cursor, or hands
-		// back the cursor we just sent, would otherwise re-request the same page
-		// forever while allBundles grows without bound.
-		if page.Page.Next == "" || page.Page.Next == nextPage {
+		// back any cursor we already followed (including a longer A->B->A
+		// cycle), would otherwise re-request pages forever while allBundles
+		// grows without bound.
+		if _, dup := seen[page.Page.Next]; dup || page.Page.Next == "" || page.Page.Next == nextPage {
 			return nil, fmt.Errorf("faro: list sourcemaps for app %s: server reported another page but returned no new page token", appID)
 		}
+		seen[page.Page.Next] = struct{}{}
 		nextPage = page.Page.Next
 	}
 

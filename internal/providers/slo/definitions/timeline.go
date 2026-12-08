@@ -15,6 +15,7 @@ import (
 	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/grafana/gcx/internal/providers"
 	"github.com/grafana/gcx/internal/query/prometheus"
+	"github.com/grafana/gcx/internal/shared"
 	"github.com/grafana/gcx/internal/style"
 	"github.com/grafana/promql-builder/go/promql"
 	"github.com/spf13/cobra"
@@ -112,6 +113,13 @@ grafana_slo_sli_window metrics.`,
 				opts.To = "now"
 			}
 
+			// Resolve and validate the time range before any config load or
+			// API call, so invalid input never reaches the network.
+			start, end, step, err := ResolveTimelineRange(opts.From, opts.To, opts.Step, time.Now())
+			if err != nil {
+				return err
+			}
+
 			ctx := cmd.Context()
 
 			crud, cfg, err := resource.Load(ctx)
@@ -136,32 +144,6 @@ grafana_slo_sli_window metrics.`,
 				for i := range typedObjs {
 					slos[i] = typedObjs[i].Spec
 				}
-			}
-
-			// Parse time range.
-			now := time.Now()
-			start, err := parseTimelineTime(opts.From, now)
-			if err != nil {
-				return fmt.Errorf("invalid --from: %w", err)
-			}
-			end, err := parseTimelineTime(opts.To, now)
-			if err != nil {
-				return fmt.Errorf("invalid --to: %w", err)
-			}
-
-			// Compute step.
-			var step time.Duration
-			if opts.Step != "" {
-				step, err = time.ParseDuration(opts.Step)
-				if err != nil {
-					return fmt.Errorf("invalid --step: %w", err)
-				}
-			} else {
-				step = AutoStep(start, end)
-			}
-
-			if err := ValidateTimelineRange(start, end, step); err != nil {
-				return err
 			}
 
 			if len(slos) == 0 {
@@ -398,110 +380,40 @@ func ParseTimelineTime(s string, now time.Time) (time.Time, error) {
 	return parseTimelineTime(s, now)
 }
 
-// maxUnixSeconds bounds a numeric timestamp so that converting it to int64
-// seconds, and adding the Unix epoch offset, cannot overflow.
-const maxUnixSeconds = float64(1 << 62)
-
-// parseTimelineTime parses a time string for the timeline command.
-// Supports "now", "now-Xd", "now-Xh", RFC3339, and Unix timestamps.
-func parseTimelineTime(s string, now time.Time) (time.Time, error) {
-	if s == "" {
-		return now, nil
+// ResolveTimelineRange parses --from, --to and --step and validates the
+// resulting range. An empty step is derived with AutoStep. It performs no I/O,
+// so callers can run it before loading config or querying any API.
+func ResolveTimelineRange(from, to, stepStr string, now time.Time) (start, end time.Time, step time.Duration, err error) {
+	start, err = parseTimelineTime(from, now)
+	if err != nil {
+		return time.Time{}, time.Time{}, 0, fmt.Errorf("invalid --from: %w", err)
 	}
-
-	s = strings.TrimSpace(s)
-
-	// Relative time: now, now-1h, now-7d, now+1h, etc.
-	if strings.HasPrefix(s, "now") {
-		return parseRelativeTimelineTime(s, now)
+	end, err = parseTimelineTime(to, now)
+	if err != nil {
+		return time.Time{}, time.Time{}, 0, fmt.Errorf("invalid --to: %w", err)
 	}
-
-	// RFC3339
-	if t, err := time.Parse(time.RFC3339, s); err == nil {
-		return t, nil
-	}
-
-	// Unix timestamp (integer or float)
-	if ts, err := strconv.ParseFloat(s, 64); err == nil {
-		if math.IsNaN(ts) || math.Abs(ts) >= maxUnixSeconds {
-			return time.Time{}, fmt.Errorf("unix timestamp out of range: %q", s)
+	if stepStr != "" {
+		step, err = time.ParseDuration(stepStr)
+		if err != nil {
+			return time.Time{}, time.Time{}, 0, fmt.Errorf("invalid --step: %w", err)
 		}
-		sec := int64(ts)
-		nsec := int64((ts - float64(sec)) * 1e9)
-		return time.Unix(sec, nsec), nil
+	} else {
+		step = AutoStep(start, end)
 	}
-
-	return time.Time{}, fmt.Errorf("unable to parse time: %q", s)
+	if err := ValidateTimelineRange(start, end, step); err != nil {
+		return time.Time{}, time.Time{}, 0, err
+	}
+	return start, end, step, nil
 }
 
-// parseRelativeTimelineTime handles "now", "now-1h", "now+7d", etc.
-func parseRelativeTimelineTime(s string, now time.Time) (time.Time, error) {
-	if s == "now" {
+// parseTimelineTime parses a time string for the timeline command.
+// Supports "now", "now-Xd", "now-Xh", RFC3339, and Unix timestamps. An empty
+// string means now.
+func parseTimelineTime(s string, now time.Time) (time.Time, error) {
+	if strings.TrimSpace(s) == "" {
 		return now, nil
 	}
-
-	// Strip "now" prefix and parse sign + value + unit.
-	rest := s[3:] // characters after "now"
-	if len(rest) == 0 {
-		return now, nil
-	}
-
-	sign := 1
-	switch rest[0] {
-	case '-':
-		sign = -1
-		rest = rest[1:]
-	case '+':
-		rest = rest[1:]
-	default:
-		return time.Time{}, fmt.Errorf("invalid relative time format: %q", s)
-	}
-
-	if len(rest) == 0 {
-		return time.Time{}, fmt.Errorf("invalid relative time format: %q", s)
-	}
-
-	// Extract numeric part.
-	i := 0
-	for i < len(rest) && rest[i] >= '0' && rest[i] <= '9' {
-		i++
-	}
-	if i == 0 {
-		return time.Time{}, fmt.Errorf("invalid relative time format: %q", s)
-	}
-
-	value, err := strconv.Atoi(rest[:i])
-	if err != nil {
-		return time.Time{}, fmt.Errorf("invalid relative time format: %q", s)
-	}
-	unit := rest[i:]
-
-	var unitDur time.Duration
-	switch unit {
-	case "s":
-		unitDur = time.Second
-	case "m":
-		unitDur = time.Minute
-	case "h":
-		unitDur = time.Hour
-	case "d":
-		unitDur = 24 * time.Hour
-	case "w":
-		unitDur = 7 * 24 * time.Hour
-	case "M":
-		unitDur = 30 * 24 * time.Hour
-	case "y":
-		unitDur = 365 * 24 * time.Hour
-	default:
-		return time.Time{}, fmt.Errorf("unknown time unit %q in %q", unit, s)
-	}
-
-	if int64(value) > math.MaxInt64/int64(unitDur) {
-		return time.Time{}, fmt.Errorf("relative time out of range: %q", s)
-	}
-	dur := time.Duration(value) * unitDur
-
-	return now.Add(time.Duration(sign) * dur), nil
+	return shared.ParseTime(s, now)
 }
 
 // ---------------------------------------------------------------------------

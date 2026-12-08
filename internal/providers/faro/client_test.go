@@ -487,6 +487,22 @@ func TestClient_ListSourcemaps(t *testing.T) {
 			wantErrContains: "no new page token",
 		},
 		{
+			name:  "stops when the server cycles through earlier next tokens",
+			appID: "42",
+			limit: 0,
+			handler: func(w http.ResponseWriter, r *http.Request) {
+				next := map[string]string{"": "A", "A": "B", "B": "A"}[r.URL.Query().Get("page")]
+				writeJSON(w, map[string]any{
+					"bundles": []map[string]any{
+						{"ID": "bundle-1", "Created": "2024-01-01T00:00:00Z", "Updated": "2024-01-02T00:00:00Z"},
+					},
+					"page": map[string]any{"hasNext": true, "next": next, "limit": 100, "totalItems": 99},
+				})
+			},
+			wantErr:         true,
+			wantErrContains: "no new page token",
+		},
+		{
 			name:  "propagates server error",
 			appID: "42",
 			limit: 0,

@@ -136,7 +136,23 @@ func (o *createOpts) Validate() error {
 	if o.Name == "" {
 		return errors.New("--name is required")
 	}
+	if _, err := parseLabels(o.Labels); err != nil {
+		return err
+	}
 	return o.IO.Validate()
+}
+
+// parseLabels converts key=value flag values into probe labels.
+func parseLabels(raw []string) ([]ProbeLabel, error) {
+	var labels []ProbeLabel
+	for _, l := range raw {
+		k, v, ok := strings.Cut(l, "=")
+		if !ok || strings.TrimSpace(k) == "" {
+			return nil, fmt.Errorf("invalid label %q: expected key=value", l)
+		}
+		labels = append(labels, ProbeLabel{Name: k, Value: v})
+	}
+	return labels, nil
 }
 
 // probeCreateResult is the finite result document for `probes create`. It is
@@ -201,13 +217,9 @@ func newCreateCommand(loader smcfg.Loader) *cobra.Command {
 				return err
 			}
 
-			var labels []ProbeLabel
-			for _, l := range opts.Labels {
-				k, v, ok := strings.Cut(l, "=")
-				if !ok || strings.TrimSpace(k) == "" {
-					return fmt.Errorf("invalid label %q: expected key=value", l)
-				}
-				labels = append(labels, ProbeLabel{Name: k, Value: v})
+			labels, err := parseLabels(opts.Labels)
+			if err != nil {
+				return err
 			}
 
 			probe := Probe{

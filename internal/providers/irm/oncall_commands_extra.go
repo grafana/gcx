@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"io"
 	"net/http"
 	"net/url"
@@ -951,6 +952,9 @@ func parseDuration(s string) (time.Duration, error) {
 		// Atoi, not Sscanf, so trailing text such as "7dd" is an error
 		// instead of being dropped.
 		if n, err := strconv.Atoi(days); err == nil {
+			if n < 0 || n > int(math.MaxInt64/int64(24*time.Hour)) {
+				return 0, fmt.Errorf("invalid duration %q: day count out of range", s)
+			}
 			return time.Duration(n) * 24 * time.Hour, nil
 		}
 	}
