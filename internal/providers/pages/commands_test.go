@@ -444,3 +444,74 @@ func TestNoDraftPushDoesNotSuggestSpeakerNotesUpdate(t *testing.T) {
 	assert.Contains(t, out.String(), "pages.speaker-notes.json")
 	assert.NotContains(t, out.String(), "speaker-notes update", "with no draft the command would fail")
 }
+
+// fakeHistory serves batches of a page's history by their before cursor.
+type fakeHistory struct {
+	batches map[int]clientpages.HistoryBatch
+	befores []int
+}
+
+func (f *fakeHistory) History(_ context.Context, _ string, before int) (*clientpages.HistoryBatch, error) {
+	f.befores = append(f.befores, before)
+	batch := f.batches[before]
+	return &batch, nil
+}
+
+func versions(from, to int) []clientpages.Version {
+	var out []clientpages.Version
+	for v := from; v >= to; v-- {
+		out = append(out, clientpages.Version{Version: v})
+	}
+	return out
+}
+
+func TestListVersionsFollowsTheCursorUpToTheLimit(t *testing.T) {
+	for name, tt := range map[string]struct {
+		limit       int
+		wantItems   int
+		wantBefores []int
+		truncated   bool
+	}{
+		"one batch covers the limit":  {limit: 20, wantItems: 20, wantBefores: []int{0}, truncated: true},
+		"the limit spans two batches": {limit: 60, wantItems: 60, wantBefores: []int{0, 51}, truncated: true},
+		"zero reads every version":    {limit: 0, wantItems: 70, wantBefores: []int{0, 51}},
+		"a limit above the history":   {limit: 100, wantItems: 70, wantBefores: []int{0, 51}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			history := &fakeHistory{batches: map[int]clientpages.HistoryBatch{
+				0:  {Versions: versions(100, 51), NextBefore: 51},
+				51: {Versions: versions(50, 31)},
+			}}
+			result, err := listVersions(context.Background(), history, "pub-1", tt.limit, []string{"gcx", "pages", "catalog", "list-versions", "pub-1"})
+			require.NoError(t, err)
+			assert.Len(t, result.Items, tt.wantItems)
+			assert.Equal(t, 100, result.Items[0].Version, "newest first")
+			assert.Equal(t, tt.wantBefores, history.befores)
+			assert.Equal(t, tt.truncated, result.ListMeta != nil && result.ListMeta.Truncated)
+		})
+	}
+}
+
+func TestListVersionsOfAPageWithoutHistoryIsEmpty(t *testing.T) {
+	result, err := listVersions(context.Background(), &fakeHistory{batches: map[int]clientpages.HistoryBatch{0: {Versions: []clientpages.Version{}}}}, "pub-1", 20, nil)
+	require.NoError(t, err)
+	assert.NotNil(t, result.Items, "an empty list is [] in JSON")
+	assert.Nil(t, result.ListMeta)
+
+	var out bytes.Buffer
+	require.NoError(t, renderVersions(&out, result))
+	assert.Equal(t, "No versions found.\n", out.String())
+}
+
+func TestRenderVersions(t *testing.T) {
+	result := versionsResult{PageID: "pub-1", Items: []clientpages.Version{
+		{Version: 3, Title: "Checkout health", PublishedBy: "ana", Summary: "Added the latency panel."},
+		{Version: 2, Title: "Checkout health", SummaryPending: true},
+		{Version: 1, Title: "Checkout", RestoredFrom: 0},
+	}}
+	var out bytes.Buffer
+	require.NoError(t, renderVersions(&out, result))
+	for _, want := range []string{"VERSION", "Added the latency panel.", "(summary pending)", "ana", "Checkout"} {
+		assert.Contains(t, out.String(), want)
+	}
+}

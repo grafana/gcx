@@ -62,10 +62,11 @@ func newCatalogCommand(loader *providers.ConfigLoader) *cobra.Command {
 		Short: "Find and read published Grafana Pages.",
 		Long:  "Find and read the pages published to the page catalog: their details, versions and named queries. To change a page, pull it with gcx pages drafts pull.",
 		Example: `  gcx pages catalog list --section mine
-  gcx pages catalog get checkout-health-0a1b2c3d4e5f --source -o json`,
+  gcx pages catalog get checkout-health-0a1b2c3d4e5f --source -o json
+  gcx pages catalog list-versions checkout-health-0a1b2c3d4e5f`,
 	}
 	agent.MarkExperimental(cmd)
-	cmd.AddCommand(newListCommand(loader), newGetCommand(loader))
+	cmd.AddCommand(newListCommand(loader), newGetCommand(loader), newListVersionsCommand(loader))
 	return cmd
 }
 
@@ -362,6 +363,129 @@ func renderContent(w io.Writer, value any) error {
 		writeNotes(w, c.SpeakerNotes)
 	}
 	return nil
+}
+
+type listVersionsOpts struct {
+	IO    cmdio.Options
+	Limit int
+}
+
+func (o *listVersionsOpts) setup(flags *pflag.FlagSet) {
+	bindIO(&o.IO, flags, renderVersions)
+	o.IO.BindListLimit(flags, &o.Limit, "versions", 20)
+}
+
+func (o *listVersionsOpts) Validate() error { return o.IO.Validate() }
+
+// versionsResult is a page's history, newest first.
+type versionsResult struct {
+	PageID   string                `json:"pageId"`
+	Items    []clientpages.Version `json:"items"`
+	ListMeta *cmdio.ListMeta       `json:"list_meta,omitempty" yaml:"list_meta,omitempty"`
+}
+
+// ListItemsKey keeps list_meta when --json selects item fields.
+func (versionsResult) ListItemsKey() string { return "items" }
+
+func newListVersionsCommand(loader *providers.ConfigLoader) *cobra.Command {
+	opts := &listVersionsOpts{}
+	cmd := &cobra.Command{
+		Use:   "list-versions PAGE",
+		Short: "List a published Grafana Page's versions.",
+		Long: `List the versions of a published page by ID or link, newest first: each
+publish, republish and restore, with who published it, when, its title then,
+and a summary of what changed. A draft's pushes are not versions; only
+publishing makes one.`,
+		Args: cobra.ExactArgs(1),
+		Example: `  gcx pages catalog list-versions checkout-health-0a1b2c3d4e5f
+  gcx pages catalog list-versions checkout-health-0a1b2c3d4e5f --limit 0 -o json`,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := opts.Validate(); err != nil {
+				return usageError(cmd, err)
+			}
+			client, err := newClient(cmd, loader)
+			if err != nil {
+				return err
+			}
+			id, err := client.PageID(cmd.Context(), args[0])
+			if err != nil {
+				return err
+			}
+			result, err := listVersions(cmd.Context(), client, id, opts.Limit, os.Args)
+			if err != nil {
+				return err
+			}
+			if err := opts.IO.Encode(cmd.OutOrStdout(), result); err != nil {
+				return err
+			}
+			cmdio.EmitListTruncationHint(cmd.ErrOrStderr(), result.ListMeta)
+			return nil
+		},
+	}
+	agent.MarkExperimental(cmd)
+	opts.setup(cmd.Flags())
+	return cmd
+}
+
+// historyReader reads a page's history.
+type historyReader interface {
+	History(ctx context.Context, id string, before int) (*clientpages.HistoryBatch, error)
+}
+
+// listVersions reads history batches up to limit versions, all of them for 0
+// up to maxListed.
+func listVersions(ctx context.Context, client historyReader, id string, limit int, argv []string) (versionsResult, error) {
+	requested := limit
+	if limit == 0 || limit > maxListed {
+		limit = maxListed
+	}
+	result := versionsResult{PageID: id, Items: []clientpages.Version{}}
+	before := 0
+	var more bool
+	for {
+		batch, err := client.History(ctx, id, before)
+		if err != nil {
+			return versionsResult{}, err
+		}
+		result.Items = append(result.Items, batch.Versions...)
+		more = batch.NextBefore > 0
+		if !more || len(result.Items) >= limit {
+			break
+		}
+		before = batch.NextBefore
+	}
+	if len(result.Items) > limit {
+		result.Items, more = result.Items[:limit], true
+	}
+	result.ListMeta = cmdio.AttachListMeta(cmdio.PagedListMeta(len(result.Items), requested, more, maxListed), argv)
+	return result, nil
+}
+
+func renderVersions(w io.Writer, value any) error {
+	result, ok := value.(versionsResult)
+	if !ok {
+		return errors.New("invalid data type for page versions")
+	}
+	if len(result.Items) == 0 {
+		_, err := fmt.Fprintln(w, "No versions found.")
+		return err
+	}
+	tb := style.NewTable("VERSION", "PUBLISHED", "BY", "TITLE", "SUMMARY")
+	for _, v := range result.Items {
+		summary := v.Summary
+		switch {
+		case summary == "" && v.SummaryPending:
+			summary = "(summary pending)"
+		case summary == "":
+			summary = "-"
+		}
+		by := v.PublishedBy
+		if by == "" {
+			by = "-"
+		}
+		tb.Row(strconv.Itoa(v.Version), assistanthttp.FormatTime(v.PublishedAt), by, v.Title, summary)
+	}
+	return tb.Render(w)
 }
 
 type createOpts struct {

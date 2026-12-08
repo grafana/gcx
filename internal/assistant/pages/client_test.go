@@ -1011,3 +1011,46 @@ func TestChangesAndPublishAcceptAnImportFormatManifest(t *testing.T) {
 	require.NoError(t, err, "only a push that would send the file refuses it")
 	assert.Equal(t, "page.json", diff.Changed[0].Path)
 }
+
+func TestHistoryReadsABatchAndItsCursor(t *testing.T) {
+	var queries []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, base+"/page-catalog/"+pageID+"/history", r.URL.Path)
+		queries = append(queries, r.URL.RawQuery)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":"success","data":{"versions":[{"version":52,"revisionId":"rev-52","publishedAt":"2026-12-01T10:00:00Z","publishedBy":"ana","title":"Checkout health","summary":"Added the latency panel.","restoredFrom":40}],"nextBefore":52}}`))
+	}))
+	t.Cleanup(server.Close)
+	baseClient, err := assistanthttp.NewClient(config.NamespacedRESTConfig{Config: rest.Config{Host: server.URL}})
+	require.NoError(t, err)
+	client := pages.NewClient(baseClient, server.URL)
+
+	batch, err := client.History(context.Background(), pageID, 0)
+	require.NoError(t, err)
+	require.Len(t, batch.Versions, 1)
+	assert.Equal(t, pages.Version{Version: 52, RevisionID: "rev-52", PublishedAt: batch.Versions[0].PublishedAt, PublishedBy: "ana", Title: "Checkout health", Summary: "Added the latency panel.", RestoredFrom: 40}, batch.Versions[0])
+	assert.Equal(t, "2026-12-01T10:00:00Z", batch.Versions[0].PublishedAt.UTC().Format("2006-01-02T15:04:05Z"))
+	assert.Equal(t, 52, batch.NextBefore)
+
+	_, err = client.History(context.Background(), pageID, 52)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"", "before=52"}, queries)
+}
+
+func TestPageIDResolvesAReferenceOnlyWhenItIsNotAnID(t *testing.T) {
+	f, client := newFake(t)
+	id, err := client.PageID(context.Background(), pageID)
+	require.NoError(t, err)
+	assert.Equal(t, pageID, id)
+	assert.Empty(t, f.requests, "an ID needs no request")
+
+	id, err = client.PageID(context.Background(), "https://example.grafana.net/a/grafana-assistant-app/pages/"+pageID)
+	require.NoError(t, err)
+	assert.Equal(t, pageID, id, "a link names the page's ID")
+	assert.Empty(t, f.requests)
+
+	id, err = client.PageID(context.Background(), "pub-1")
+	require.NoError(t, err)
+	assert.Equal(t, "pub-1", id)
+	assert.Equal(t, []string{"GET /page-catalog/pub-1"}, f.requests)
+}

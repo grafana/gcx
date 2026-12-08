@@ -69,6 +69,7 @@ var commandAnnotations = map[string]annotation{
 	"gcx assistant watchers status":                {Cost: "large", Hint: "Read one Watcher runtime view including calibrated checks. Use get for reusable configuration and --json lifecycle,calibration or --jq to select observations."},
 	"gcx pages catalog list":                       {Cost: "small", Hint: "Published pages you can open. --section mine for your own; --search <text>; --limit 0 for all; -o json"},
 	"gcx pages catalog get":                        {Cost: "medium", Hint: "<page-id-or-url> [--source] [--speaker-notes] -o json; details and named queries (bindings). To change a page, pull it instead"},
+	"gcx pages catalog list-versions":              {Cost: "small", Hint: "<page-id-or-url> -o json; published versions newest first, with who, when and a change summary. --limit 0 for all"},
 	"gcx pages drafts create":                      {Cost: "small", Hint: "Start a page as a local React project instead of an HTML artifact: --title \"Checkout health\" --dir ./checkout-health. Then read packages/pages-sdk/README.md in it, write pages.bindings.json and src/App.tsx, push, snapshot"},
 	"gcx pages drafts pull":                        {Cost: "small", Hint: "<page-id-or-url> --dir <new-dir> writes a published page's source (read-only; the first push builds a draft); without PAGE refreshes --dir from Grafana"},
 	"gcx pages drafts push":                        {Cost: "small", Hint: "--dir <project>; builds on the stack. A failed build returns the compiler errors; fix and push again"},
