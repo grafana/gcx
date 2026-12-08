@@ -58,8 +58,7 @@ func (e *flagParseError) Unwrap() error { return e.err }
 // nonzero, which means cobra rejected the invocation before any hook ran.
 // err is what ExecuteContext returned for this invocation.
 func parseFailureTelemetryInfo(rootCmd *cobra.Command, args []string, err error) *TelemetryInfo {
-	var ff *flagParseError
-	if errors.As(err, &ff) {
+	if ff, ok := errors.AsType[*flagParseError](err); ok {
 		return flagFailureTelemetryInfo(ff)
 	}
 
