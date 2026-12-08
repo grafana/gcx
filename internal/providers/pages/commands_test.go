@@ -336,8 +336,8 @@ func TestNotesCommandsNeedADraft(t *testing.T) {
 	link, err := json.Marshal(clientpages.Link{Grafana: "https://example.grafana.net", Title: "Q3", Files: map[string]string{}, Publication: &clientpages.Publication{ID: "pub-1", Version: 1}})
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, clientpages.LinkFile), link, 0o600))
-	_, err = draftLink(dir)
-	require.ErrorContains(t, err, "has no draft yet")
+	_, err = draftLink(clientpages.NewClient(nil, "https://example.grafana.net"), dir)
+	require.ErrorContains(t, err, "has no draft on https://example.grafana.net yet")
 }
 
 func TestNotesUpdateRefusesNullsBeforeAnyRequest(t *testing.T) {

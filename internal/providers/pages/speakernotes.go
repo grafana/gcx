@@ -34,15 +34,17 @@ and pull do not carry them: use these commands.`,
 	return cmd
 }
 
-// draftLink reads the directory's link and requires a draft: notes live
-// with the draft, which a pulled page gets at its first push.
-func draftLink(dir string) (*clientpages.Link, error) {
-	link, err := clientpages.ReadLink(dir)
+// draftLink reads the directory's link and returns its draft on the
+// client's stack: notes live with the draft, which a pulled page gets at its
+// first push, and a copy on another stack at the first push with its context.
+func draftLink(client *clientpages.Client, dir string) (*clientpages.Link, error) {
+	root, err := clientpages.ReadLink(dir)
 	if err != nil {
 		return nil, err
 	}
-	if link.ChatID == "" || link.PageID == "" {
-		return nil, fmt.Errorf("%s has no draft yet; run gcx pages drafts push --dir %s first, which builds one from the page", dir, dir)
+	link, err := client.Draft(root)
+	if err != nil {
+		return nil, fmt.Errorf("%w (gcx pages drafts push --dir %s)", err, dir)
 	}
 	return link, nil
 }
@@ -91,11 +93,11 @@ func newNotesGetCommand(loader *providers.ConfigLoader) *cobra.Command {
 			if err := opts.Validate(); err != nil {
 				return usageError(cmd, err)
 			}
-			link, err := draftLink(opts.Dir)
+			client, err := newClient(cmd, loader)
 			if err != nil {
 				return err
 			}
-			client, err := newClient(cmd, loader)
+			link, err := draftLink(client, opts.Dir)
 			if err != nil {
 				return err
 			}
@@ -257,11 +259,11 @@ to 64 letters, digits, underscores, dots or hyphens.`,
 			if err != nil {
 				return usageError(cmd, err)
 			}
-			link, err := draftLink(opts.Dir)
+			client, err := newClient(cmd, loader)
 			if err != nil {
 				return err
 			}
-			client, err := newClient(cmd, loader)
+			link, err := draftLink(client, opts.Dir)
 			if err != nil {
 				return err
 			}

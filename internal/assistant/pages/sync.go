@@ -307,6 +307,20 @@ func (c *Client) Stack(root *Link) (*Link, error) {
 	return nil, fmt.Errorf("this directory's page is on %s and has no copy on %s yet; push with this context to copy it here", root.Grafana, c.host)
 }
 
+// Draft returns the directory's draft on this client's stack: the page's
+// own draft, or its copy there. A pulled page gets a draft at its first push,
+// and another stack gets a copy at the first push with its context.
+func (c *Client) Draft(root *Link) (*Link, error) {
+	link, err := c.Stack(root)
+	if err != nil {
+		return nil, err
+	}
+	if link.ChatID == "" || link.PageID == "" {
+		return nil, fmt.Errorf("this directory has no draft on %s yet; push it with this context first, which builds one", c.host)
+	}
+	return link, nil
+}
+
 // Refresh downloads the directory's page into it again, for changes made in
 // Grafana: the draft's current version, or for a page pulled but not pushed
 // yet, its published version. It refuses while dir has unpushed changes
