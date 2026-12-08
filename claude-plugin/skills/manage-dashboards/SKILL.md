@@ -75,7 +75,7 @@ Use JSON/YAML for programmatic work and table/wide output for human summaries.
 | Search by text/tag/folder | `gcx dashboards search "<query>" --tag <tag> --folder <folder-name> -o json` |
 | Get one dashboard | `gcx dashboards get <dashboard-name> -o json` |
 | Create from finished file | `gcx dashboards create -f <dashboard.yaml>` |
-| Create published when draft mode is on | `gcx dashboards create -f <dashboard.yaml> --publish` |
+| Create as a draft | `gcx dashboards create -f <dashboard.yaml> --draft` |
 | Update from finished file | `gcx dashboards update <dashboard-name> -f <dashboard.yaml>` |
 | Delete with confirmation | `gcx dashboards delete <dashboard-name>` |
 | Delete non-interactively | `gcx dashboards delete <dashboard-name> --force` |
@@ -104,15 +104,16 @@ also the value accepted by `gcx dashboards snapshot`.
 
 ## Draft Mode
 
-- When the org's draft mode is on, `gcx dashboards create` labels the new
-  dashboard `grafana.app/lifecycle=draft` and notes it on stderr. Drafts stay
-  out of dashboard lists until published; list them with `--include-drafts`.
-  `--include-drafts` warns on stderr when draft mode reads as off.
+- `gcx dashboards create --draft` labels the new dashboard
+  `grafana.app/lifecycle=draft` and notes it on stderr. Without `--draft` the
+  manifest is sent as is, whatever the org's draft mode setting.
+- Pass `--draft` when the user asks for a draft or the dashboard is work in
+  progress they may not keep.
+- Drafts stay out of dashboard lists until published; list them with
+  `--include-drafts`, which warns on stderr when draft mode reads as off.
 - To publish a draft, run `gcx dashboards get <dashboard-name> -o yaml`,
   delete the `grafana.app/lifecycle` label, and apply the file with
   `gcx dashboards update <dashboard-name> -f <dashboard.yaml>`.
-- Pass `--publish` only when the user asks for a published dashboard. A
-  `grafana.app/lifecycle` label already in the manifest is sent as is.
 - `gcx resources push` always creates published dashboards.
 
 ## Snapshots

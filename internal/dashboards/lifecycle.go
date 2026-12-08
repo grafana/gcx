@@ -16,13 +16,13 @@ import (
 const LifecycleSettingName = "default"
 
 // lifecycleSettingTimeout bounds the setting read so a slow or unreachable
-// API never holds up a create.
+// API never holds up a list.
 const lifecycleSettingTimeout = 5 * time.Second
 
 // LifecycleSettingDescriptor describes Grafana Enterprise's org-scoped
 // dashboard lifecycle setting, which holds the org's draft mode switch.
 //
-//nolint:gochecknoglobals // immutable descriptor shared by the create and list commands.
+//nolint:gochecknoglobals // immutable descriptor used by the list command.
 var LifecycleSettingDescriptor = resources.Descriptor{
 	GroupVersion: schema.GroupVersion{Group: "dashboardlifecycle.grafana.app", Version: "v0alpha1"},
 	Kind:         "LifecycleSetting",
@@ -36,8 +36,8 @@ type LifecycleSettingGetter interface {
 	Get(ctx context.Context, desc resources.Descriptor, name string, opts metav1.GetOptions) (*unstructured.Unstructured, error)
 }
 
-// DraftModeEnabled reports whether the org's draft mode is on, so that new
-// dashboards should be created as drafts.
+// DraftModeEnabled reports whether the org's draft mode is on, which tells
+// the list command whether Grafana understands the include-drafts selector.
 //
 // Any failure reads as off, the same as in the Grafana UI. That covers stacks
 // without the setting API (OSS, unlicensed: 404), orgs with the feature flag

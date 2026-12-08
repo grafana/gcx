@@ -51,22 +51,6 @@ type mutationDeps struct {
 	// and loader is never called.
 	client DashboardMutationClient
 	desc   resources.Descriptor
-
-	// draftMode, when set, replaces reading the org's draft mode setting.
-	draftMode func(ctx context.Context) bool
-}
-
-// draftModeEnabled reports whether the org's draft mode is on, reading the
-// setting through client. A client that cannot read it reports off.
-func (d *mutationDeps) draftModeEnabled(ctx context.Context, client DashboardMutationClient) bool {
-	if d.draftMode != nil {
-		return d.draftMode(ctx)
-	}
-	getter, ok := client.(coredashboards.LifecycleSettingGetter)
-	if !ok {
-		return false
-	}
-	return coredashboards.DraftModeEnabled(ctx, getter)
 }
 
 // resolve returns a client and descriptor, either from the pre-built test
@@ -356,7 +340,7 @@ type createOpts struct {
 	IO         cmdio.Options
 	APIVersion string
 	Filename   string
-	Publish    bool
+	Draft      bool
 }
 
 func (o *createOpts) setup(flags *pflag.FlagSet) {
@@ -369,7 +353,7 @@ func (o *createOpts) setup(flags *pflag.FlagSet) {
 
 	flags.StringVarP(&o.Filename, "filename", "f", "", "Path to JSON/YAML manifest file ('-' reads from stdin)")
 	flags.StringVar(&o.APIVersion, "api-version", "", "API version to use (e.g. dashboard.grafana.app/v1); defaults to server preferred version")
-	flags.BoolVar(&o.Publish, "publish", false, "Create the dashboard as published even when the org's draft mode is on")
+	flags.BoolVar(&o.Draft, "draft", false, "Create the dashboard as a draft (adds the grafana.app/lifecycle=draft label)")
 }
 
 func (o *createOpts) Validate() error {
@@ -393,10 +377,10 @@ func newCreateCommandWithDeps(deps *mutationDeps) *cobra.Command {
 		Short: "Create a dashboard from a manifest",
 		Long: `Create a dashboard from a manifest.
 
-When the org's draft mode is on, the dashboard is created as a draft: it gets
-the grafana.app/lifecycle=draft label and stays out of dashboard lists until
-it is published. Pass --publish to create it as published instead. A
-grafana.app/lifecycle label already in the manifest is sent as is.
+Pass --draft to create the dashboard as a draft: it gets the
+grafana.app/lifecycle=draft label, and Grafanas that support drafts keep it
+out of dashboard lists until it is published. Without --draft the manifest is
+sent as is, whatever the org's draft mode setting.
 
 To publish a draft later, fetch it with 'gcx dashboards get <name> -o yaml',
 delete the grafana.app/lifecycle label, and apply it with
@@ -417,20 +401,17 @@ delete the grafana.app/lifecycle label, and apply it with
 				return err
 			}
 
-			if opts.Publish && grafanameta.HasLifecycleLabel(obj) {
-				source := opts.Filename
-				if source == "-" {
-					source = "stdin"
+			if opts.Draft {
+				if err := grafanameta.MarkDraft(obj); err != nil {
+					source := opts.Filename
+					if source == "-" {
+						source = "stdin"
+					}
+					return gcxerrors.NewCommandUsageError(cmd, "", fmt.Errorf("--draft cannot apply to %s: %w", source, err))
 				}
-				return gcxerrors.NewCommandUsageError(cmd, "", fmt.Errorf(
-					"--publish conflicts with the %s label in %s: remove the label from the manifest or drop --publish",
-					grafanameta.LabelKeyLifecycle, source))
 			}
 
 			grafanameta.GrantCreatorPermissions(obj)
-			if !opts.Publish && grafanameta.CanMarkDraft(obj) && deps.draftModeEnabled(ctx, client) {
-				grafanameta.MarkDraft(obj)
-			}
 
 			created, err := client.Create(ctx, desc, obj, metav1.CreateOptions{})
 			if err != nil {
@@ -444,7 +425,7 @@ delete the grafana.app/lifecycle label, and apply it with
 
 			if grafanameta.IsDraft(created) {
 				cmdio.EmitHint(cmd.ErrOrStderr(),
-					fmt.Sprintf("dashboard %q was created as a draft and is hidden from dashboard lists until it is published", created.GetName()),
+					fmt.Sprintf("dashboard %q was created as a draft; dashboard lists leave drafts out by default", created.GetName()),
 					"gcx dashboards list --include-drafts")
 			}
 			return nil
