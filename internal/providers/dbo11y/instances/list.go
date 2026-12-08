@@ -3,6 +3,7 @@ package instances
 import (
 	"fmt"
 	"io"
+	"os"
 
 	"github.com/grafana/gcx/internal/agent"
 	dsquery "github.com/grafana/gcx/internal/datasources/query"
@@ -144,18 +145,9 @@ func runList(loader *providers.ConfigLoader, opts *listOpts) func(*cobra.Command
 			}
 		}
 
-		truncated := false
-		if opts.Limit > 0 && len(items) > opts.Limit {
-			items = items[:opts.Limit]
-			truncated = true
-		}
-		if truncated {
-			cmdio.EmitHint(cmd.ErrOrStderr(),
-				fmt.Sprintf("showing first %d instances", opts.Limit),
-				fmt.Sprintf("gcx dbo11y instances list --limit %d", opts.Limit*2))
-		}
+		items, meta := applyLimit(cmd.ErrOrStderr(), items, opts.Limit, os.Args)
 
-		return opts.IO.Encode(cmd.OutOrStdout(), &InstancesResponse{Items: items})
+		return opts.IO.Encode(cmd.OutOrStdout(), &InstancesResponse{Items: items, ListMeta: meta})
 	}
 }
 
@@ -187,4 +179,15 @@ func orDash(v string) string {
 		return "-"
 	}
 	return v
+}
+
+// applyLimit trims a fully-fetched list to limit rows. When rows were dropped
+// it returns list_meta (with a continuation built from argv, so the caller's
+// filters survive) and writes the shared truncation hint to stderr. A limit of
+// 0 means unlimited and returns the items untouched.
+func applyLimit[T any](stderr io.Writer, items []T, limit int, argv []string) ([]T, *cmdio.ListMeta) {
+	items, meta := cmdio.TruncateCompleteList(items, limit)
+	meta = cmdio.AttachListMeta(meta, argv)
+	cmdio.EmitListTruncationHint(stderr, meta)
+	return items, meta
 }
