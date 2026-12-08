@@ -33,11 +33,12 @@ var errNoDraft = errors.New("this directory has no draft yet: push a change firs
 // parseManifest reads page.json and checks that it has the metadata a draft's
 // manifest needs. The import format, which a page's export and its git
 // repository hold, has none.
-func parseManifest(data []byte) (manifest, metadata map[string]any, err error) {
+func parseManifest(data []byte) (map[string]any, map[string]any, error) {
+	var manifest map[string]any
 	if err := json.Unmarshal(data, &manifest); err != nil {
 		return nil, nil, fmt.Errorf("page.json is not valid JSON: %w", err)
 	}
-	metadata, _ = manifest["metadata"].(map[string]any)
+	metadata, _ := manifest["metadata"].(map[string]any)
 	if metadata != nil {
 		return manifest, metadata, nil
 	}
@@ -111,6 +112,14 @@ type PushResult struct {
 	// NoDraft reports a push of a pulled directory with no changes: it makes
 	// no draft, and URL is the published page.
 	NoDraft bool `json:"noDraft,omitempty"`
+}
+
+// pointAtPublishedPage marks a no-change push of a pulled directory, which has
+// no draft to link to, and points its URL at the published page.
+func (c *Client) pointAtPublishedPage(out *PushResult, link *Link) {
+	if !link.HasDraft() && link.Publication != nil {
+		out.NoDraft, out.URL = true, c.PageURL(link.Publication.ID)
+	}
 }
 
 // Create starts a draft page from the Pages template in a new conversation,
@@ -401,10 +410,7 @@ func (c *Client) Push(ctx context.Context, dir string, root *Link) (*PushResult,
 	out := &PushResult{Status: StatusUnchanged, URL: c.DraftURL(link.ChatID, link.PageID), ReleaseID: link.ReleaseID, Written: []string{}, Deleted: []string{}, Ignored: diff.Ignored, DraftCreated: madeCopy}
 	if diff.Empty() {
 		if link.PendingCandidate == "" {
-			if !link.HasDraft() && link.Publication != nil {
-				// There is no draft to link to: point at the published page.
-				out.NoDraft, out.URL = true, c.PageURL(link.Publication.ID)
-			}
+			c.pointAtPublishedPage(out, link)
 			return out, nil
 		}
 		// An earlier push built a version but stopped before making it the

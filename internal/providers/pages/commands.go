@@ -633,6 +633,7 @@ copied.`,
 // push's status.
 type pushResult struct {
 	cmdio.SingleMutation
+
 	*clientpages.PushResult
 	dir string
 }
@@ -683,7 +684,7 @@ func renderPush(w io.Writer, value any) error {
 func writeNotesHint(w io.Writer, dir string, ignored []string) {
 	for _, name := range ignored {
 		if base := path.Base(name); strings.Contains(base, "speaker-notes") && strings.HasSuffix(base, ".json") {
-			fmt.Fprintf(w, "Presenter notes aren't pushed; run gcx pages drafts speaker-notes update --dir %s --file %s\n", dir, filepath.Join(dir, filepath.FromSlash(name)))
+			fmt.Fprintf(w, "Presenter notes aren't pushed; run gcx pages drafts speaker-notes update --dir %s --file %s\n", dir, path.Join(filepath.ToSlash(dir), name))
 			return
 		}
 	}
