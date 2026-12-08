@@ -234,11 +234,20 @@ case "$*" in
     encoded="${encoded% -X DELETE}"
     printf '%s\n' "$encoded" >> "$TEST_DIR/labels_deleted"
     ;;
+  "api repos/grafana/gcx/pulls/1292/reviews --paginate --slurp")
+    if [ -f "$TEST_DIR/reviews.json" ]; then
+      cat "$TEST_DIR/reviews.json"
+    else
+      printf '[[]]'
+    fi
+    ;;
   "api repos/grafana/gcx/commits/"*"/check-runs --paginate --slurp")
+    code=$(cat "$TEST_DIR/check_runs_exit" 2>/dev/null || echo 0)
+    if [ "$code" != 0 ]; then echo "gh: HTTP 500" >&2; exit "$code"; fi
     if [ -f "$TEST_DIR/check_runs.json" ]; then
       cat "$TEST_DIR/check_runs.json"
     else
-      printf '[{"check_runs":[]}]'
+      printf '[{"check_runs":[{"id":1,"name":"Documentation","status":"completed","conclusion":"success"},{"id":2,"name":"Linters","status":"completed","conclusion":"success"},{"id":3,"name":"Tests","status":"completed","conclusion":"success"}]}]'
     fi
     ;;
   *) echo "unexpected gh invocation: $*" >&2; exit 2 ;;
@@ -281,8 +290,8 @@ type publishCase struct {
 	wantRange     [2]int   // start and end lines of the first inline comment
 	wantSummary   string   // substring of $GITHUB_STEP_SUMMARY
 	wantNoSummary bool     // the step summary must claim nothing
-	eventName     string   // EVENT_NAME env var for Publish review
 	checkRuns     string   // JSON pages returned by GET /commits/<sha>/check-runs
+	checkRunsExit string   // non-zero exit code for GET /commits/<sha>/check-runs
 	currentLabels string   // JSON pages returned by GET /issues/1292/labels
 	wantAdded     []string // expected labels added via POST
 	wantDeleted   []string // expected URL-encoded labels deleted via DELETE
@@ -298,13 +307,44 @@ func publicationCases() []publishCase {
 		wantAdded:   []string{"status/needs-reviewer", "rating/ready-to-merge"},
 		wantDeleted: []string{"status%2Fneeds-agent", "rating%2Fneeds-tweaks"},
 	}, {
-		name:   "manual review on red CI keeps rating/ready-to-merge but routes to status/needs-author",
+		name:   "failed required CI keeps rating/ready-to-merge but routes to status/needs-author",
 		output: cleanOutput, post1: submitted(reviewHead),
-		eventName:     "issue_comment",
-		checkRuns:     `[{"check_runs":[{"name":"Tests","conclusion":"failure"},{"name":"claude-review","conclusion":"success"}]}]`,
+		checkRuns:     `[{"check_runs":[{"id":1,"name":"Documentation","status":"completed","conclusion":"success"},{"id":2,"name":"Linters","status":"completed","conclusion":"success"},{"id":3,"name":"Tests","status":"completed","conclusion":"failure"}]}]`,
 		currentLabels: `[[{"name":"status/needs-agent"}]]`,
 		wantPublished: true, wantPosts: 1, wantComments: 0,
 		wantAdded:   []string{"status/needs-author", "rating/ready-to-merge"},
+		wantDeleted: []string{"status%2Fneeds-agent"},
+	}, {
+		name:   "failed advisory check does not block status/needs-reviewer when required CI passes",
+		output: cleanOutput, post1: submitted(reviewHead),
+		checkRuns:     `[{"check_runs":[{"id":1,"name":"Documentation","status":"completed","conclusion":"success"},{"id":2,"name":"Linters","status":"completed","conclusion":"success"},{"id":3,"name":"Tests","status":"completed","conclusion":"success"},{"id":4,"name":"PR body follows template","status":"completed","conclusion":"failure"}]}]`,
+		currentLabels: `[[{"name":"status/needs-agent"}]]`,
+		wantPublished: true, wantPosts: 1, wantComments: 0,
+		wantAdded:   []string{"status/needs-reviewer", "rating/ready-to-merge"},
+		wantDeleted: []string{"status%2Fneeds-agent"},
+	}, {
+		name:   "pending required CI keeps status/needs-agent instead of handing off to reviewer",
+		output: cleanOutput, post1: submitted(reviewHead),
+		checkRuns:     `[{"check_runs":[{"id":1,"name":"Documentation","status":"completed","conclusion":"success"},{"id":2,"name":"Linters","status":"completed","conclusion":"success"},{"id":3,"name":"Tests","status":"in_progress","conclusion":null}]}]`,
+		currentLabels: `[[{"name":"status/needs-agent"}]]`,
+		wantPublished: true, wantPosts: 1, wantComments: 0,
+		wantAdded:   []string{"rating/ready-to-merge"},
+		wantDeleted: nil,
+	}, {
+		name:   "unreadable check-runs API keeps status/needs-agent instead of handing off to reviewer",
+		output: cleanOutput, post1: submitted(reviewHead),
+		checkRunsExit: "1",
+		currentLabels: `[[{"name":"status/needs-agent"}]]`,
+		wantPublished: true, wantPosts: 1, wantComments: 0,
+		wantAdded:   []string{"rating/ready-to-merge"},
+		wantDeleted: nil,
+	}, {
+		name:   "retried required check uses latest run id",
+		output: cleanOutput, post1: submitted(reviewHead),
+		checkRuns:     `[{"check_runs":[{"id":1,"name":"Documentation","status":"completed","conclusion":"success"},{"id":2,"name":"Linters","status":"completed","conclusion":"success"},{"id":3,"name":"Tests","status":"completed","conclusion":"failure"},{"id":4,"name":"Tests","status":"completed","conclusion":"success"}]}]`,
+		currentLabels: `[[{"name":"status/needs-agent"}]]`,
+		wantPublished: true, wantPosts: 1, wantComments: 0,
+		wantAdded:   []string{"status/needs-reviewer", "rating/ready-to-merge"},
 		wantDeleted: []string{"status%2Fneeds-agent"},
 	}, {
 		name:   "findings publish as inline comments",
@@ -505,6 +545,7 @@ func TestReviewWorkflowPublication(t *testing.T) {
 			write("post_2_exit", tt.post2Exit)
 			write("labels_current.json", tt.currentLabels)
 			write("check_runs.json", tt.checkRuns)
+			write("check_runs_exit", tt.checkRunsExit)
 
 			cmd := exec.CommandContext(t.Context(), "bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script)
 			cmd.Env = append(os.Environ(),
@@ -515,7 +556,9 @@ func TestReviewWorkflowPublication(t *testing.T) {
 				"REVIEW_HEAD="+reviewHead,
 				"REVIEW_MARKER=<!-- gcx-claude-review:123:1 -->",
 				"REVIEW_OUTPUT="+tt.output,
-				"EVENT_NAME="+tt.eventName,
+				`REQUIRED_CHECKS=["Documentation","Linters","Tests"]`,
+				"REQUIRED_CI_MAX_WAIT_SECONDS=0",
+				"REQUIRED_CI_POLL_SECONDS=0",
 				"GITHUB_OUTPUT="+filepath.Join(dir, "step_output"),
 				"GITHUB_STEP_SUMMARY="+filepath.Join(dir, "step_summary"),
 			)
@@ -630,9 +673,9 @@ func TestReviewWorkflowLabelReset(t *testing.T) {
 	}
 
 	for _, tt := range []struct {
-		name, action, eventSHA, currentHead, current string
-		wantAdded                                    []string
-		wantDeleted                                  []string
+		name, action, eventSHA, currentHead, reviews, current string
+		wantAdded                                             []string
+		wantDeleted                                           []string
 	}{
 		{
 			name:        "synchronize clears stale rating and resets status to needs-agent",
@@ -648,6 +691,16 @@ func TestReviewWorkflowLabelReset(t *testing.T) {
 			action:      "synchronize",
 			eventSHA:    reviewHead,
 			currentHead: movedHead,
+			current:     `[[{"name":"status/needs-reviewer"},{"name":"rating/ready-to-merge"}]]`,
+			wantAdded:   nil,
+			wantDeleted: nil,
+		},
+		{
+			name:        "delayed synchronize preserves confirmed review for the same commit",
+			action:      "synchronize",
+			eventSHA:    reviewHead,
+			currentHead: reviewHead,
+			reviews:     `[[{"id":9,"user":{"login":"github-actions[bot]"},"commit_id":"` + reviewHead + `","body":"<!-- gcx-claude-review:9:1 -->"}]]`,
 			current:     `[[{"name":"status/needs-reviewer"},{"name":"rating/ready-to-merge"}]]`,
 			wantAdded:   nil,
 			wantDeleted: nil,
@@ -675,6 +728,11 @@ func TestReviewWorkflowLabelReset(t *testing.T) {
 			if tt.currentHead != "" {
 				prJSON := `{"head":{"sha":"` + tt.currentHead + `"}}`
 				if err := os.WriteFile(filepath.Join(dir, "pr_default.json"), []byte(prJSON), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tt.reviews != "" {
+				if err := os.WriteFile(filepath.Join(dir, "reviews.json"), []byte(tt.reviews), 0o600); err != nil {
 					t.Fatal(err)
 				}
 			}

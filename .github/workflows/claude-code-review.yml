@@ -44,11 +44,21 @@ jobs:
           set -euo pipefail
 
           # Ignore stale synchronize events so a delayed run can never wipe
-          # labels written for a newer commit.
+          # labels written for a newer commit, and preserve any confirmed
+          # Claude review that already published for this exact commit.
           if [ "$EVENT_ACTION" = "synchronize" ] && [ -n "${EVENT_HEAD_SHA:-}" ]; then
             current_head=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" --jq '.head.sha // empty')
             if [ -n "$current_head" ] && [ "$current_head" != "$EVENT_HEAD_SHA" ]; then
               echo "Skipping stale synchronize event (${EVENT_HEAD_SHA} != ${current_head})."
+              exit 0
+            fi
+            reviewed_same_sha=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/reviews" --paginate --slurp |
+              jq --arg sha "$EVENT_HEAD_SHA" '[.[][]
+                | select(.user.login == "github-actions[bot]")
+                | select(.commit_id == $sha)
+                | select((.body // "") | contains("<!-- gcx-claude-review:"))] | length')
+            if [ "$reviewed_same_sha" -gt 0 ]; then
+              echo "Skipping synchronize reset: confirmed Claude review already exists for ${EVENT_HEAD_SHA}."
               exit 0
             fi
           fi
@@ -381,7 +391,9 @@ jobs:
           REVIEW_MARKER: '<!-- gcx-claude-review:${{ github.run_id }}:${{ github.run_attempt }} -->'
           REVIEW_OUTPUT: ${{ steps.claude-review.outputs.structured_output }}
           PREVIOUS_REVIEW_NODE_IDS: ${{ steps.prev.outputs.node_ids }}
-          EVENT_NAME: ${{ github.event_name }}
+          REQUIRED_CHECKS: '["Documentation","Linters","Tests"]'
+          REQUIRED_CI_MAX_WAIT_SECONDS: '600'
+          REQUIRED_CI_POLL_SECONDS: '30'
         run: |
           set -euo pipefail
 
@@ -519,13 +531,45 @@ jobs:
             exit 0
           fi
 
+          # Evaluate only the latest check-run per required check on REVIEW_HEAD.
+          # Prints one of: pass, fail, pending, unreadable.
+          required_ci_state() {
+            local raw
+            raw=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${REVIEW_HEAD}/check-runs" --paginate --slurp) || {
+              echo "unreadable"
+              return 0
+            }
+            jq -r --argjson req "${REQUIRED_CHECKS}" '
+              ([.[].check_runs[]?]
+                | group_by(.name)
+                | map(max_by(.id))
+                | map({key: .name, value: .})
+                | from_entries) as $latest
+              | [ $req[] | $latest[.] ] as $runs
+              | if ($runs | any(. == null or .status != "completed")) then
+                  if ($runs | any(. != null and .status == "completed" and (.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "cancelled" or .conclusion == "action_required"))) then
+                    "fail"
+                  else
+                    "pending"
+                  end
+                elif ($runs | all(.conclusion == "success" or .conclusion == "skipped" or .conclusion == "neutral")) then
+                  "pass"
+                else
+                  "fail"
+                end
+            ' <<< "$raw" || echo "unreadable"
+          }
+
           # Sync status/* and rating/* labels from the structured recommendation.
-          # Before handing off to status/needs-reviewer, check if any non-review
-          # CI check has already failed on REVIEW_HEAD — if so, keep rating/* as
-          # Claude's verdict and route status to status/needs-author.
+          # Before handing off to status/needs-reviewer, gate on the latest
+          # required CI checks (Documentation, Linters, Tests):
+          #   - pass       -> status/needs-reviewer + rating/*
+          #   - fail       -> status/needs-author   + rating/*
+          #   - pending/unreadable -> keep status/needs-agent + rating/*
+          # Advisory checks (e.g. PR body follows template) are ignored.
           # Best-effort: never fail a confirmed publication on a label API error.
           sync_review_labels() {
-            local rec rating_label status_label current_labels label encoded failed_ci
+            local rec rating_label status_label current_labels label encoded ci_state waited max_wait poll_sec moved
             rec=$(jq -r '.recommendation // empty' <<< "$review")
             case "$rec" in
               ready_to_merge)   rating_label="rating/ready-to-merge";   status_label="status/needs-reviewer" ;;
@@ -537,13 +581,28 @@ jobs:
             esac
 
             if [ "$status_label" = "status/needs-reviewer" ]; then
-              failed_ci=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${REVIEW_HEAD}/check-runs" --paginate --slurp |
-                jq '[.[].check_runs[]
-                  | select(.name != "claude-review" and .name != "pr-review-labels")
-                  | select(.conclusion == "failure" or .conclusion == "timed_out")] | length') || failed_ci=0
-              if [ "$failed_ci" -gt 0 ]; then
-                status_label="status/needs-author"
-              fi
+              max_wait="${REQUIRED_CI_MAX_WAIT_SECONDS:-600}"
+              poll_sec="${REQUIRED_CI_POLL_SECONDS:-30}"
+              waited=0
+              ci_state=$(required_ci_state)
+              while [ "$ci_state" = "pending" ] && [ "$waited" -lt "$max_wait" ]; do
+                sleep "$poll_sec"
+                waited=$((waited + poll_sec))
+                moved=$(head_sha) || moved=""
+                if [ -n "$moved" ] && [ "$moved" != "$REVIEW_HEAD" ]; then
+                  echo "::warning::Head moved (${REVIEW_HEAD} -> ${moved}) while waiting for required CI; skipping label sync."
+                  return 0
+                fi
+                ci_state=$(required_ci_state)
+              done
+              case "$ci_state" in
+                pass) ;;
+                fail) status_label="status/needs-author" ;;
+                *)
+                  echo "::warning::Required CI checks are ${ci_state} on ${REVIEW_HEAD}; keeping status/needs-agent instead of handing off to status/needs-reviewer."
+                  status_label="status/needs-agent"
+                  ;;
+              esac
             fi
 
             current_labels=$(gh api "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/labels" --paginate --slurp |
