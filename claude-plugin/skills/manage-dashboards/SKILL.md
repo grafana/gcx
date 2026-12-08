@@ -71,9 +71,11 @@ Use JSON/YAML for programmatic work and table/wide output for human summaries.
 | Pyroscope label values | `gcx datasources pyroscope labels -d <uid> --label service_name` |
 | Other datasource types | Check `gcx datasources <type> --help` for dedicated subcommands before using `gcx api` |
 | List dashboards | `gcx dashboards list -o wide` |
+| List including drafts | `gcx dashboards list --include-drafts -o wide` |
 | Search by text/tag/folder | `gcx dashboards search "<query>" --tag <tag> --folder <folder-name> -o json` |
 | Get one dashboard | `gcx dashboards get <dashboard-name> -o json` |
 | Create from finished file | `gcx dashboards create -f <dashboard.yaml>` |
+| Create published when draft mode is on | `gcx dashboards create -f <dashboard.yaml> --publish` |
 | Update from finished file | `gcx dashboards update <dashboard-name> -f <dashboard.yaml>` |
 | Delete with confirmation | `gcx dashboards delete <dashboard-name>` |
 | Delete non-interactively | `gcx dashboards delete <dashboard-name> --force` |
@@ -99,6 +101,19 @@ also the value accepted by `gcx dashboards snapshot`.
 - Use `--on-error abort` when later resources depend on earlier ones and partial
   progress would be confusing.
 - Dry-run before writing to production unless the user explicitly opts out.
+
+## Draft Mode
+
+- When the org's draft mode is on, `gcx dashboards create` labels the new
+  dashboard `grafana.app/lifecycle=draft` and notes it on stderr. Drafts stay
+  out of dashboard lists until published; list them with `--include-drafts`.
+  `--include-drafts` warns on stderr when draft mode reads as off.
+- To publish a draft, run `gcx dashboards get <dashboard-name> -o yaml`,
+  delete the `grafana.app/lifecycle` label, and apply the file with
+  `gcx dashboards update <dashboard-name> -f <dashboard.yaml>`.
+- Pass `--publish` only when the user asks for a published dashboard. A
+  `grafana.app/lifecycle` label already in the manifest is sent as is.
+- `gcx resources push` always creates published dashboards.
 
 ## Snapshots
 

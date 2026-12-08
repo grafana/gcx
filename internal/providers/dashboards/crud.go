@@ -9,6 +9,7 @@ import (
 	"os"
 
 	"github.com/grafana/gcx/internal/config"
+	coredashboards "github.com/grafana/gcx/internal/dashboards"
 	"github.com/grafana/gcx/internal/format"
 	"github.com/grafana/gcx/internal/gcxerrors"
 	"github.com/grafana/gcx/internal/grafanameta"
@@ -50,6 +51,22 @@ type mutationDeps struct {
 	// and loader is never called.
 	client DashboardMutationClient
 	desc   resources.Descriptor
+
+	// draftMode, when set, replaces reading the org's draft mode setting.
+	draftMode func(ctx context.Context) bool
+}
+
+// draftModeEnabled reports whether the org's draft mode is on, reading the
+// setting through client. A client that cannot read it reports off.
+func (d *mutationDeps) draftModeEnabled(ctx context.Context, client DashboardMutationClient) bool {
+	if d.draftMode != nil {
+		return d.draftMode(ctx)
+	}
+	getter, ok := client.(coredashboards.LifecycleSettingGetter)
+	if !ok {
+		return false
+	}
+	return coredashboards.DraftModeEnabled(ctx, getter)
 }
 
 // resolve returns a client and descriptor, either from the pre-built test
@@ -134,6 +151,7 @@ type listOpts struct {
 	APIVersion    string
 	Limit         int64
 	ContinueToken string
+	IncludeDrafts bool
 }
 
 func (o *listOpts) setup(flags *pflag.FlagSet) {
@@ -145,6 +163,24 @@ func (o *listOpts) setup(flags *pflag.FlagSet) {
 	flags.StringVar(&o.APIVersion, "api-version", "", "API version to use (e.g. dashboard.grafana.app/v1); defaults to server preferred version")
 	flags.Int64Var(&o.Limit, "limit", defaultDashboardListLimit, "Maximum number of dashboards to return in one page (0 fetches all pages)")
 	flags.StringVar(&o.ContinueToken, "continue", "", "Continue token for the next page (requires --limit > 0; use the token shown by a previous limited response)")
+	flags.BoolVar(&o.IncludeDrafts, "include-drafts", false, "Include draft dashboards, which are hidden by default when the org's draft mode is on")
+}
+
+// listOptions builds the list request. --include-drafts adds Grafana's
+// include-drafts selector only when draft mode is on: when it is off nothing
+// is hidden, and a Grafana that predates draft mode would read the selector
+// as a real label filter and match no dashboards. The bool reports that
+// --include-drafts was set but the selector was left out.
+func (o *listOpts) listOptions(draftMode func() bool) (metav1.ListOptions, bool) {
+	listOpts := metav1.ListOptions{Limit: o.Limit, Continue: o.ContinueToken}
+	if !o.IncludeDrafts {
+		return listOpts, false
+	}
+	if !draftMode() {
+		return listOpts, true
+	}
+	listOpts.LabelSelector = grafanameta.LabelKeyIncludeDrafts + "=true"
+	return listOpts, false
 }
 
 func (o *listOpts) Validate() error {
@@ -186,7 +222,15 @@ func newListCommand(loader GrafanaConfigLoader) *cobra.Command {
 				return err
 			}
 
-			list, err := client.List(ctx, desc, metav1.ListOptions{Limit: opts.Limit, Continue: opts.ContinueToken})
+			listOptions, draftsDropped := opts.listOptions(func() bool {
+				return coredashboards.DraftModeEnabled(ctx, client)
+			})
+			if draftsDropped {
+				cmdio.EmitWarn(cmd.ErrOrStderr(),
+					"--include-drafts has no effect: the org's draft mode is off or its setting could not be read, so any drafts stay hidden")
+			}
+
+			list, err := client.List(ctx, desc, listOptions)
 			if err != nil {
 				return err
 			}
@@ -312,6 +356,7 @@ type createOpts struct {
 	IO         cmdio.Options
 	APIVersion string
 	Filename   string
+	Publish    bool
 }
 
 func (o *createOpts) setup(flags *pflag.FlagSet) {
@@ -324,6 +369,7 @@ func (o *createOpts) setup(flags *pflag.FlagSet) {
 
 	flags.StringVarP(&o.Filename, "filename", "f", "", "Path to JSON/YAML manifest file ('-' reads from stdin)")
 	flags.StringVar(&o.APIVersion, "api-version", "", "API version to use (e.g. dashboard.grafana.app/v1); defaults to server preferred version")
+	flags.BoolVar(&o.Publish, "publish", false, "Create the dashboard as published even when the org's draft mode is on")
 }
 
 func (o *createOpts) Validate() error {
@@ -345,6 +391,16 @@ func newCreateCommandWithDeps(deps *mutationDeps) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "create -f <file>",
 		Short: "Create a dashboard from a manifest",
+		Long: `Create a dashboard from a manifest.
+
+When the org's draft mode is on, the dashboard is created as a draft: it gets
+the grafana.app/lifecycle=draft label and stays out of dashboard lists until
+it is published. Pass --publish to create it as published instead. A
+grafana.app/lifecycle label already in the manifest is sent as is.
+
+To publish a draft later, fetch it with 'gcx dashboards get <name> -o yaml',
+delete the grafana.app/lifecycle label, and apply it with
+'gcx dashboards update <name> -f <file>'.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := opts.Validate(); err != nil {
 				return gcxerrors.NewCommandUsageError(cmd, "", err)
@@ -361,14 +417,37 @@ func newCreateCommandWithDeps(deps *mutationDeps) *cobra.Command {
 				return err
 			}
 
+			if opts.Publish && grafanameta.HasLifecycleLabel(obj) {
+				source := opts.Filename
+				if source == "-" {
+					source = "stdin"
+				}
+				return gcxerrors.NewCommandUsageError(cmd, "", fmt.Errorf(
+					"--publish conflicts with the %s label in %s: remove the label from the manifest or drop --publish",
+					grafanameta.LabelKeyLifecycle, source))
+			}
+
 			grafanameta.GrantCreatorPermissions(obj)
+			if !opts.Publish && grafanameta.CanMarkDraft(obj) && deps.draftModeEnabled(ctx, client) {
+				grafanameta.MarkDraft(obj)
+			}
+
 			created, err := client.Create(ctx, desc, obj, metav1.CreateOptions{})
 			if err != nil {
 				return err
 			}
 
 			result := newDashboardMutation("created", desc, created.GetName(), created)
-			return opts.IO.Encode(cmd.OutOrStdout(), result)
+			if err := opts.IO.Encode(cmd.OutOrStdout(), result); err != nil {
+				return err
+			}
+
+			if grafanameta.IsDraft(created) {
+				cmdio.EmitHint(cmd.ErrOrStderr(),
+					fmt.Sprintf("dashboard %q was created as a draft and is hidden from dashboard lists until it is published", created.GetName()),
+					"gcx dashboards list --include-drafts")
+			}
+			return nil
 		},
 	}
 

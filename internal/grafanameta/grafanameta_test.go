@@ -95,3 +95,47 @@ func TestGrantCreatorPermissions(t *testing.T) {
 		})
 	}
 }
+
+func TestMarkDraft(t *testing.T) {
+	const key = "grafana.app/lifecycle"
+	mk := func(apiVersion, kind string, labels map[string]any) *unstructured.Unstructured {
+		meta := map[string]any{"name": "x"}
+		if labels != nil {
+			meta["labels"] = labels
+		}
+		return &unstructured.Unstructured{Object: map[string]any{"apiVersion": apiVersion, "kind": kind, "metadata": meta}}
+	}
+	tests := []struct {
+		name        string
+		obj         *unstructured.Unstructured
+		wantChanged bool
+		want        string
+		wantSet     bool
+	}{
+		{"dashboard without labels", mk("dashboard.grafana.app/v1", "Dashboard", nil), true, "draft", true},
+		{"dashboard v2 keeps other labels", mk("dashboard.grafana.app/v2", "Dashboard", map[string]any{"team": "a"}), true, "draft", true},
+		{"preset draft kept", mk("dashboard.grafana.app/v1", "Dashboard", map[string]any{key: "draft"}), false, "draft", true},
+		{"preset other value kept", mk("dashboard.grafana.app/v1", "Dashboard", map[string]any{key: ""}), false, "", true},
+		{"folder", mk("folder.grafana.app/v1beta1", "Folder", nil), false, "", false},
+		{"library panel", mk("dashboard.grafana.app/v1", "LibraryPanel", nil), false, "", false},
+		{"other group", mk("other.grafana.app/v1", "Dashboard", nil), false, "", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			before := tt.obj.GetLabels()
+			changed := grafanameta.CanMarkDraft(tt.obj)
+			grafanameta.MarkDraft(tt.obj)
+			assert.Equal(t, tt.wantChanged, changed)
+			got, ok := tt.obj.GetLabels()[key]
+			assert.Equal(t, tt.wantSet, ok, "label present")
+			assert.Equal(t, tt.want, got)
+			for k, v := range before {
+				if k != key {
+					assert.Equal(t, v, tt.obj.GetLabels()[k], "label %q must be kept", k)
+				}
+			}
+			assert.Equal(t, tt.want == "draft", grafanameta.IsDraft(tt.obj))
+			assert.Equal(t, ok, grafanameta.HasLifecycleLabel(tt.obj))
+		})
+	}
+}

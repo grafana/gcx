@@ -102,3 +102,53 @@ func TestEmitListPaginationHintStructuredOutput(t *testing.T) {
 		})
 	}
 }
+
+func TestListOptionsIncludeDrafts(t *testing.T) {
+	t.Cleanup(agent.ResetForTesting)
+	t.Setenv("GCX_AGENT_MODE", "false")
+	agent.ResetForTesting()
+
+	tests := []struct {
+		name          string
+		flag          bool
+		draftMode     bool
+		wantSelector  string
+		wantSettingRd bool
+		wantDropped   bool
+	}{
+		{"flag with draft mode on", true, true, "grafana.app/include-drafts=true", true, false},
+		{"flag with draft mode off or unavailable", true, false, "", true, true},
+		{"no flag", false, true, "", false, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			flags := pflag.NewFlagSet("list", pflag.ContinueOnError)
+			opts := dashboards.NewListOptsForTest(flags)
+			args := []string{"--limit", "7", "--continue", "tok"}
+			if tt.flag {
+				args = append(args, "--include-drafts")
+			}
+			if err := flags.Parse(args); err != nil {
+				t.Fatalf("Parse() = %v", err)
+			}
+
+			read := false
+			got, dropped := dashboards.ListOptionsForTest(opts, func() bool {
+				read = true
+				return tt.draftMode
+			})
+			if got.LabelSelector != tt.wantSelector {
+				t.Errorf("LabelSelector = %q, want %q", got.LabelSelector, tt.wantSelector)
+			}
+			if got.Limit != 7 || got.Continue != "tok" {
+				t.Errorf("Limit/Continue = %d/%q, want 7/%q", got.Limit, got.Continue, "tok")
+			}
+			if dropped != tt.wantDropped {
+				t.Errorf("dropped = %v, want %v", dropped, tt.wantDropped)
+			}
+			if read != tt.wantSettingRd {
+				t.Errorf("draft mode setting read = %v, want %v", read, tt.wantSettingRd)
+			}
+		})
+	}
+}

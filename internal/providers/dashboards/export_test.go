@@ -1,12 +1,14 @@
 package dashboards
 
 import (
+	"context"
 	"io"
 
 	"github.com/grafana/gcx/internal/format"
 	"github.com/grafana/gcx/internal/resources"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
@@ -53,6 +55,11 @@ func NewListOptsForTest(flags *pflag.FlagSet) *listOpts {
 	return opts
 }
 
+// ListOptionsForTest exposes how the list command builds its request.
+func ListOptionsForTest(opts *listOpts, draftMode func() bool) (metav1.ListOptions, bool) {
+	return opts.listOptions(draftMode)
+}
+
 // EmitListPaginationHintForTest exposes the pagination hint helper.
 func EmitListPaginationHintForTest(w io.Writer, argv []string, list *unstructured.UnstructuredList, opts *listOpts) {
 	emitListPaginationHint(w, argv, list, opts)
@@ -68,6 +75,12 @@ func NewTestCreateCommand(client DashboardMutationClient, desc resources.Descrip
 // client and descriptor, bypassing real K8s discovery.
 func NewTestUpdateCommand(client DashboardMutationClient, desc resources.Descriptor) *cobra.Command {
 	return newUpdateCommandWithDeps(&mutationDeps{client: client, desc: desc})
+}
+
+// NewTestCreateCommandWithDraftMode is NewTestCreateCommand with the org's
+// draft mode setting read replaced by draftMode.
+func NewTestCreateCommandWithDraftMode(client DashboardMutationClient, desc resources.Descriptor, draftMode func(context.Context) bool) *cobra.Command {
+	return newCreateCommandWithDeps(&mutationDeps{client: client, desc: desc, draftMode: draftMode})
 }
 
 // NewTestDeleteCommand exposes the delete command with an injected mutation
