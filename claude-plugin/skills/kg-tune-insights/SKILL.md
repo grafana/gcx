@@ -82,7 +82,7 @@ V="${TMPDIR:-/tmp}/kg-tune-insights"
 INSIGHT="LatencyP95Anomaly"
 W="7d"                                                  # one whole unit: 90m, 24h, 7d or 1w
 WN=${W%[mhdw]}; case "$W" in *m) U=1;; *h) U=60;; *d) U=1440;; *w) U=10080;; *) U=;; esac
-case "$WN" in ''|*[!0-9]*) U=;; esac
+case "$WN" in ''|*[!0-9]*|0*) U=;; esac                 # rejects 0d too
 [ -n "$U" ] || { echo "W=$W: use one whole unit, such as 90m, 24h, 7d or 1w" >&2; return 1; }
 WM=$(( WN * U ))                                        # minutes in the window
 AON=$(( WM * 9 / 10 ))                                  # always on: flagged at least 90% of the window
@@ -328,8 +328,8 @@ qt "count($ON == 1)"             # series flagged only once
 qt "count($ON >= 10)"            # repeat flaggers
 qt "sum($ON >= 10)"              # flags from repeat flaggers
 qt "count($DAYS >= 5)"           # series with a flag on at least 5 calendar days (about 70% of a 7d window)
-qt "count($AO)"                   # always-on series: flagged at least 90% of the window
-qt "count(count by (asserts_entity_type, asserts_entity_name) ($AO))"   # always-on entities
+qt "count($AO) or vector(0)"      # always-on series: flagged at least 90% of the window
+qt "count(count by (asserts_entity_type, asserts_entity_name) ($AO)) or vector(0)"   # always-on entities
 qt "count(count by (asserts_entity_type, asserts_entity_name) (max_over_time(${A}[$W])))"   # flagged entities
 ```
 
