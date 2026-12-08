@@ -465,9 +465,17 @@ func TestCreateCommand_Draft(t *testing.T) {
 			if tt.draft {
 				args = append(args, "--draft")
 			}
-			stdout, stderr, err := runMutationCmd(t, buildCommand("create", fc), args, "")
+			read := false
+			cmd := dashboards.NewTestCreateCommandWithDraftMode(fc, mutationTestDesc(), func(context.Context) bool {
+				read = true
+				return true
+			})
+			stdout, stderr, err := runMutationCmd(t, cmd, args, "")
 			if err != nil {
 				t.Fatalf("Execute() = %v", err)
+			}
+			if read != tt.wantLabelSet {
+				t.Errorf("draft mode setting read = %v, want %v (only for drafts)", read, tt.wantLabelSet)
 			}
 			if !strings.Contains(stdout, `dashboard "my-dash" created`) {
 				t.Errorf("stdout = %q, want the created receipt", stdout)
@@ -485,6 +493,45 @@ func TestCreateCommand_Draft(t *testing.T) {
 			}
 			if strings.Contains(stdout, "draft") {
 				t.Errorf("stdout = %q, the draft notice belongs on stderr", stdout)
+			}
+		})
+	}
+}
+
+// Without draft mode the label is still sent, and create warns that the
+// dashboard is not hidden instead of printing the draft hint. The fake client
+// cannot read the setting, which also reads as off.
+func TestCreateCommand_DraftWithoutDraftMode(t *testing.T) {
+	tests := []struct {
+		name string
+		cmd  func(fc *fakeMutationClient) *cobra.Command
+	}{
+		{"draft mode off", func(fc *fakeMutationClient) *cobra.Command {
+			return dashboards.NewTestCreateCommandWithDraftMode(fc, mutationTestDesc(), func(context.Context) bool { return false })
+		}},
+		{"setting unreadable", func(fc *fakeMutationClient) *cobra.Command { return buildCommand("create", fc) }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			agent.SetFlag(false)
+			t.Cleanup(agent.ResetForTesting)
+
+			fc := &fakeMutationClient{}
+			stdout, stderr, err := runMutationCmd(t, tt.cmd(fc), []string{"-f", writeTestManifest(t), "--draft"}, "")
+			if err != nil {
+				t.Fatalf("Execute() = %v", err)
+			}
+			if got := fc.createdObj.GetLabels()["grafana.app/lifecycle"]; got != "draft" {
+				t.Errorf("lifecycle label = %q, want draft", got)
+			}
+			if !strings.Contains(stderr, "draft mode is off or unavailable") {
+				t.Errorf("stderr = %q, want the not-hidden warning", stderr)
+			}
+			if strings.Contains(stderr, "--include-drafts") {
+				t.Errorf("stderr = %q, the draft hint must not print without draft mode", stderr)
+			}
+			if strings.Contains(stdout, "draft") {
+				t.Errorf("stdout = %q, the warning belongs on stderr", stdout)
 			}
 		})
 	}

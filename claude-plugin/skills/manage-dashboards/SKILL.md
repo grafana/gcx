@@ -105,8 +105,9 @@ also the value accepted by `gcx dashboards snapshot`.
 ## Draft Mode
 
 - `gcx dashboards create --draft` labels the new dashboard
-  `grafana.app/lifecycle=draft` and notes it on stderr. Without `--draft` the
-  manifest is sent as is, whatever the org's draft mode setting.
+  `grafana.app/lifecycle=draft` and notes it on stderr. When draft mode is off
+  or unavailable it still sets the label, but warns that the dashboard is not
+  hidden. Without `--draft` the manifest is sent as is.
 - Pass `--draft` when the user asks for a draft or the dashboard is work in
   progress they may not keep.
 - Drafts stay out of dashboard lists until published; list them with

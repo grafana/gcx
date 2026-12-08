@@ -51,6 +51,22 @@ type mutationDeps struct {
 	// and loader is never called.
 	client DashboardMutationClient
 	desc   resources.Descriptor
+
+	// draftMode, when set, replaces reading the org's draft mode setting.
+	draftMode func(ctx context.Context) bool
+}
+
+// draftModeEnabled reports whether the org's draft mode is on, reading the
+// setting through client. A client that cannot read it reports off.
+func (d *mutationDeps) draftModeEnabled(ctx context.Context, client DashboardMutationClient) bool {
+	if d.draftMode != nil {
+		return d.draftMode(ctx)
+	}
+	getter, ok := client.(coredashboards.LifecycleSettingGetter)
+	if !ok {
+		return false
+	}
+	return coredashboards.DraftModeEnabled(ctx, getter)
 }
 
 // resolve returns a client and descriptor, either from the pre-built test
@@ -379,8 +395,10 @@ func newCreateCommandWithDeps(deps *mutationDeps) *cobra.Command {
 
 Pass --draft to create the dashboard as a draft: it gets the
 grafana.app/lifecycle=draft label, and Grafanas that support drafts keep it
-out of dashboard lists until it is published. Without --draft the manifest is
-sent as is, whatever the org's draft mode setting.
+out of dashboard lists until it is published. If the org's draft mode is off
+or unavailable, the label is still set and a warning on stderr says the
+dashboard is not hidden. Without --draft the manifest is sent as is, whatever
+the org's draft mode setting.
 
 To publish a draft later, fetch it with 'gcx dashboards get <name> -o yaml',
 delete the grafana.app/lifecycle label, and apply it with
@@ -423,10 +441,18 @@ delete the grafana.app/lifecycle label, and apply it with
 				return err
 			}
 
+			// The setting only picks the message: what create sends never
+			// depends on it.
 			if grafanameta.IsDraft(created) {
-				cmdio.EmitHint(cmd.ErrOrStderr(),
-					fmt.Sprintf("dashboard %q was created as a draft; dashboard lists leave drafts out by default", created.GetName()),
-					"gcx dashboards list --include-drafts")
+				if deps.draftModeEnabled(ctx, client) {
+					cmdio.EmitHint(cmd.ErrOrStderr(),
+						fmt.Sprintf("dashboard %q was created as a draft; dashboard lists leave drafts out by default", created.GetName()),
+						"gcx dashboards list --include-drafts")
+				} else {
+					cmdio.EmitWarn(cmd.ErrOrStderr(), fmt.Sprintf(
+						"dashboard %q has the %s=%s label, but draft mode is off or unavailable on this stack, so it is not hidden from dashboard lists",
+						created.GetName(), grafanameta.LabelKeyLifecycle, grafanameta.LifecycleDraft))
+				}
 			}
 			return nil
 		},

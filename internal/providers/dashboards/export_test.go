@@ -1,6 +1,7 @@
 package dashboards
 
 import (
+	"context"
 	"io"
 
 	"github.com/grafana/gcx/internal/format"
@@ -74,6 +75,12 @@ func NewTestCreateCommand(client DashboardMutationClient, desc resources.Descrip
 // client and descriptor, bypassing real K8s discovery.
 func NewTestUpdateCommand(client DashboardMutationClient, desc resources.Descriptor) *cobra.Command {
 	return newUpdateCommandWithDeps(&mutationDeps{client: client, desc: desc})
+}
+
+// NewTestCreateCommandWithDraftMode is NewTestCreateCommand with the org's
+// draft mode setting read replaced by draftMode.
+func NewTestCreateCommandWithDraftMode(client DashboardMutationClient, desc resources.Descriptor, draftMode func(context.Context) bool) *cobra.Command {
+	return newCreateCommandWithDeps(&mutationDeps{client: client, desc: desc, draftMode: draftMode})
 }
 
 // NewTestDeleteCommand exposes the delete command with an injected mutation
