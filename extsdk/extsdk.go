@@ -126,7 +126,9 @@ type GCX struct {
 func (g *GCX) AgentMode() bool { return g.agentMode }
 
 // Interactive reports whether gcx's stdin and stdout are both terminals and
-// gcx isn't in agent mode, so the extension can prompt or draw a terminal UI.
+// gcx isn't in agent mode. The extension's own stdout and stderr are always
+// pipes, so to prompt or draw a terminal UI it must open the terminal itself,
+// for example /dev/tty.
 func (g *GCX) Interactive() bool { return g.interactive }
 
 // ContextName returns the name of the context the extension's commands use,

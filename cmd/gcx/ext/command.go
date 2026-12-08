@@ -117,7 +117,7 @@ func installCommand() *cobra.Command {
 			"SOURCE is a git URL (https, ssh or file) or a local directory containing " + extensions.ManifestFile + ". " +
 			"A repository is installed at its latest semantic version tag; the release for this OS and architecture is downloaded and its checksum verified. " +
 			"A local directory is installed in place, so rebuilding its executable needs no reinstall. " +
-			"gcx asks for confirmation before installing; --force skips it, and agent mode requires it.",
+			"gcx asks for confirmation before installing; --force or GCX_AUTO_APPROVE skips it, and agent mode requires one of them.",
 		Example: `  gcx ext install https://github.com/example/gcx-hello.git
   gcx ext install git@github.com:example/gcx-hello.git
   gcx ext install .
@@ -155,7 +155,7 @@ func installCommand() *cobra.Command {
 		_, err := fmt.Fprintf(w, "Installed %s %s from %s\n", ext.Name, ext.Version, ext.Source)
 		return err
 	}))
-	cmd.Flags().BoolVar(&force, "force", false, "Install without asking for confirmation (required in agent mode)")
+	cmd.Flags().BoolVar(&force, "force", false, "Install without asking for confirmation (required in agent mode unless GCX_AUTO_APPROVE is set)")
 	return cmd
 }
 

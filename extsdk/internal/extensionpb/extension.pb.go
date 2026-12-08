@@ -80,6 +80,7 @@ type RunRequest struct {
 	// agent's environment.
 	AgentMode bool `protobuf:"varint,3,opt,name=agent_mode,json=agentMode,proto3" json:"agent_mode,omitempty"`
 	// Whether gcx's stdin and stdout are both terminals, outside agent mode.
+	// The extension's own stdout and stderr are pipes either way.
 	Interactive bool `protobuf:"varint,4,opt,name=interactive,proto3" json:"interactive,omitempty"`
 	// The context the extension's commands use and its Grafana server URL,
 	// without credentials. Empty when gcx can't load its configuration.

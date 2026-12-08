@@ -30,7 +30,7 @@ Install an extension from any git repository. `gcx` installs the latest release 
 gcx ext install https://github.com/example/gcx-hello.git
 ```
 
-`gcx ext install` asks you to confirm the install. `--force` skips the question, for example in scripts. In agent mode, `--force` is required, so an agent can't install an extension without explicit confirmation.
+`gcx ext install` asks you to confirm the install. `--force` or `GCX_AUTO_APPROVE` skips the question, for example in scripts. In agent mode, one of them is required, so an agent can't install an extension without explicit confirmation.
 
 `gcx ext` requires git to install extensions. git URLs starting with `https://`, `ssh://` and `user@host:path` are accepted. Flags for `gcx` go before the extension name, and every argument after it is passed to the extension:
 
