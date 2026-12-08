@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -32,6 +33,9 @@ func clientFromLoader(ctx context.Context, loader RESTConfigLoader) (*Client, er
 }
 
 // ---- list ----
+
+// defaultListLimit is the page size Grafana applies when no limit is sent.
+const defaultListLimit = 100
 
 type listOpts struct {
 	IO    cmdio.Options
@@ -124,11 +128,18 @@ to widen the window, or --from/--to for an explicit time range (RFC3339, Unix se
 
 			ctx := cmd.Context()
 
+			effectiveLimit := opts.Limit
+			if effectiveLimit == 0 {
+				effectiveLimit = defaultListLimit
+			}
+
+			// Ask for one row more than the page so a spare row proves the
+			// result was cut off; an exact fit is not reported as truncated.
 			base := ListOptions{
 				From:  from,
 				To:    to,
 				Tags:  opts.Tags,
-				Limit: opts.Limit,
+				Limit: effectiveLimit + 1,
 			}
 
 			crud, _, err := newCommandCRUD(ctx, loader, base)
@@ -143,13 +154,8 @@ to widen the window, or --from/--to for an explicit time range (RFC3339, Unix se
 			if err != nil {
 				return err
 			}
-			effectiveLimit := opts.Limit
-			if effectiveLimit == 0 {
-				effectiveLimit = 100
-			}
-			if len(typedObjs) >= effectiveLimit {
-				fmt.Fprintf(cmd.ErrOrStderr(), "warning: results may be incomplete at limit %d; increase --limit or narrow the time range\n", effectiveLimit)
-			}
+			typedObjs, meta := cmdio.TruncatePagedList(typedObjs, effectiveLimit)
+			cmdio.EmitListTruncationHint(cmd.ErrOrStderr(), cmdio.AttachListMeta(meta, os.Args))
 
 			return opts.IO.Encode(cmd.OutOrStdout(), typedObjs)
 		},
@@ -525,13 +531,14 @@ func newTagsCommand(loader RESTConfigLoader) *cobra.Command {
 				return err
 			}
 
-			tags, err := client.Tags(ctx, opts.Limit)
+			// Ask for one tag more than the page to tell a cut-off result
+			// from an exact fit.
+			tags, err := client.Tags(ctx, opts.Limit+1)
 			if err != nil {
 				return err
 			}
-			if len(tags) >= opts.Limit {
-				fmt.Fprintf(cmd.ErrOrStderr(), "warning: tags may be incomplete at limit %d; increase --limit\n", opts.Limit)
-			}
+			tags, meta := cmdio.TruncatePagedList(tags, opts.Limit)
+			cmdio.EmitListTruncationHint(cmd.ErrOrStderr(), cmdio.AttachListMeta(meta, os.Args))
 
 			return opts.IO.Encode(cmd.OutOrStdout(), tags)
 		},
