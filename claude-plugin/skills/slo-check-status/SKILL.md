@@ -45,7 +45,9 @@ This shows SLI, error budget, and health status for all SLOs in a table.
 gcx slo definitions status <UUID> -o wide
 ```
 
-The `-o wide` output includes additional columns: BURN_RATE, SLI_1H, and SLI_1D, which give a richer picture of recent performance.
+The `-o wide` output includes additional columns: BURN_RATE, SLI_1H, SLI_1D, and BREACHING_GROUPS, which give a richer picture of recent performance.
+
+For SLOs with `groupByLabels`, SLI, budget and status report the worst group, and BREACHING_GROUPS (JSON `groups` and `breachingGroups`) shows how many groups are below the objective. BURN_RATE stays aggregated across groups.
 
 ### Step 2: Interpret Status Values
 
