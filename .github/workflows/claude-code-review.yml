@@ -506,8 +506,8 @@ jobs:
           }
 
           reconcile_pr() {
-            local pr="$1" pr_json head_sha rec rating_label status_label ci_state current_labels label encoded
-            pr_json=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${pr}")
+            local pr="$1" pr_json head_sha reviews_raw rec rating_label status_label ci_state current_labels live_head label encoded
+            pr_json=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${pr}") || return 1
 
             # Never write labels to fork PRs or non-allowlisted bot PRs.
             if ! jq -e --arg repo "$GITHUB_REPOSITORY" '
@@ -520,17 +520,18 @@ jobs:
 
             local desired=()
             if jq -e '.state == "open" and .draft == false' <<< "$pr_json" >/dev/null; then
-              head_sha=$(jq -r '.head.sha // empty' <<< "$pr_json")
-              rec=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${pr}/reviews" --paginate --slurp |
-                jq -r --arg sha "$head_sha" '
-                  [.[][]
-                    | select(.user.login == "github-actions[bot]")
-                    | select(.commit_id == $sha)
-                    | select((.body // "") | test("<!-- gcx-claude-review:[0-9]+:[0-9]+:(ready_to_merge|needs_tweaks|needs_discussion|needs_rework|does_not_fit) -->"))
-                  ]
-                  | max_by(.submitted_at) // empty
-                  | (.body | capture("<!-- gcx-claude-review:[0-9]+:[0-9]+:(?<rec>ready_to_merge|needs_tweaks|needs_discussion|needs_rework|does_not_fit) -->").rec)
-                ')
+              head_sha=$(jq -r '.head.sha // empty' <<< "$pr_json") || return 1
+              [ -n "$head_sha" ] || return 1
+              reviews_raw=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${pr}/reviews" --paginate --slurp) || return 1
+              rec=$(jq -r --arg sha "$head_sha" '
+                [.[][]
+                  | select(.user.login == "github-actions[bot]")
+                  | select(.commit_id == $sha)
+                  | select((.body // "") | test("<!-- gcx-claude-review:[0-9]+:[0-9]+:(ready_to_merge|needs_tweaks|needs_discussion|needs_rework|does_not_fit) -->\\s*$"))
+                ]
+                | max_by(.submitted_at) // empty
+                | (.body | capture("<!-- gcx-claude-review:[0-9]+:[0-9]+:(?<rec>ready_to_merge|needs_tweaks|needs_discussion|needs_rework|does_not_fit) -->\\s*$").rec)
+              ' <<< "$reviews_raw") || return 1
 
               if [ -z "$rec" ]; then
                 desired=("status/needs-agent")
@@ -555,7 +556,17 @@ jobs:
             fi
 
             current_labels=$(gh api "repos/${GITHUB_REPOSITORY}/issues/${pr}/labels" --paginate --slurp |
-              jq -r '[.[][].name] | .[]')
+              jq -r '[.[][].name] | .[]') || return 1
+
+            # Re-check head SHA before mutating labels so a sweep run can never
+            # overwrite a newer synchronize reset with labels from an old head.
+            if [ -n "${head_sha:-}" ]; then
+              live_head=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${pr}" --jq '.head.sha // empty') || return 1
+              if [ -n "$live_head" ] && [ "$live_head" != "$head_sha" ]; then
+                echo "PR #${pr}: head moved (${head_sha} -> ${live_head}); skipping stale label write."
+                return 0
+              fi
+            fi
 
             while IFS= read -r label; do
               [ -n "$label" ] || continue
@@ -581,21 +592,29 @@ jobs:
             done
             if [ "${#to_add[@]}" -gt 0 ]; then
               printf '%s\n' "${to_add[@]}" | jq -Rsc 'split("\n")[:-1] | {labels: .}' |
-                gh api "repos/${GITHUB_REPOSITORY}/issues/${pr}/labels" -X POST --input - >/dev/null
+                gh api "repos/${GITHUB_REPOSITORY}/issues/${pr}/labels" -X POST --input - >/dev/null || return 1
             fi
           }
 
           if [ -n "${PR_NUMBER:-}" ]; then
             reconcile_pr "$PR_NUMBER"
           else
-            # Sweep open PRs waiting on late CI (status/needs-agent + rating/*).
-            waiting=$(gh api "repos/${GITHUB_REPOSITORY}/issues?state=open&labels=status/needs-agent&per_page=100" --paginate --slurp |
-              jq -r '[.[][]
-                | select(.pull_request != null)
-                | select(any(.labels[]; .name | startswith("rating/")))
-                | .number] | .[]')
+            # Sweep open PRs with a reviewer-eligible verdict (ready-to-merge or
+            # needs-discussion) that are not yet on status/needs-reviewer — this
+            # catches both late CI completion (status/needs-agent) and flaky CI
+            # re-runs that turned green (status/needs-author).
+            waiting=""
+            for rating in rating/ready-to-merge rating/needs-discussion; do
+              encoded_rating=$(jq -rn --arg l "$rating" '$l | @uri')
+              batch=$(gh api "repos/${GITHUB_REPOSITORY}/issues?state=open&labels=${encoded_rating}&per_page=100" --paginate --slurp |
+                jq -r '[.[][]
+                  | select(.pull_request != null)
+                  | select((any(.labels[]; .name == "status/needs-reviewer")) | not)
+                  | .number] | .[]')
+              waiting+="${batch}"$'\n'
+            done
             while IFS= read -r pr; do
               [ -n "$pr" ] || continue
-              reconcile_pr "$pr" || echo "::warning::Could not reconcile labels on PR #${pr}."
-            done <<< "$waiting"
+              ( set -e; reconcile_pr "$pr" ) || echo "::warning::Could not reconcile labels on PR #${pr}."
+            done <<< "$(printf '%s\n' "$waiting" | sort -u)"
           fi

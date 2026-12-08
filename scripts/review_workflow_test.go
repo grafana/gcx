@@ -221,6 +221,14 @@ case "$*" in
     fi
     ;;
   "api repos/grafana/gcx/pulls/1292 --jq "*)
+    if [ -f "$TEST_DIR/live_head_recheck" ]; then
+      cat "$TEST_DIR/live_head_recheck"
+      exit 0
+    fi
+    if [ -f "$TEST_DIR/pr_live.json" ]; then
+      jq -r '.head.sha // empty' "$TEST_DIR/pr_live.json"
+      exit 0
+    fi
     n=$(( $(cat "$TEST_DIR/head_count" 2>/dev/null || echo 0) + 1 ))
     printf '%s' "$n" > "$TEST_DIR/head_count"
     code=$(cat "$TEST_DIR/head_${n}_exit" 2>/dev/null || echo 0)
@@ -246,14 +254,24 @@ case "$*" in
     encoded="${encoded% -X DELETE}"
     printf '%s\n' "$encoded" >> "$TEST_DIR/labels_deleted"
     ;;
-  "api repos/grafana/gcx/issues?state=open&labels=status/needs-agent&per_page=100 --paginate --slurp")
+  "api repos/grafana/gcx/issues?state=open&labels=rating%2Fready-to-merge&per_page=100 --paginate --slurp")
     if [ -f "$TEST_DIR/sweep_issues.json" ]; then
       cat "$TEST_DIR/sweep_issues.json"
     else
       printf '[[]]'
     fi
     ;;
+  "api repos/grafana/gcx/issues?state=open&labels=rating%2Fneeds-discussion&per_page=100 --paginate --slurp")
+    if [ -f "$TEST_DIR/sweep_discussion_issues.json" ]; then
+      cat "$TEST_DIR/sweep_discussion_issues.json"
+    else
+      printf '[[]]'
+    fi
+    ;;
   "api repos/grafana/gcx/pulls/1292/reviews --paginate --slurp")
+    if [ -f "$TEST_DIR/reviews_exit" ]; then
+      exit "$(cat "$TEST_DIR/reviews_exit")"
+    fi
     if [ -f "$TEST_DIR/reviews.json" ]; then
       cat "$TEST_DIR/reviews.json"
     else
@@ -598,6 +616,173 @@ func readLines(path string) []string {
 	return out
 }
 
+type labelReconcileCase struct {
+	name, prNumber, prLive, liveHeadRecheck, reviews, reviewsExit, checkRuns, checkRunsExit, sweepIssues, current string
+	wantAdded                                                                                                     []string
+	wantDeleted                                                                                                   []string
+}
+
+func labelReconcileCases() []labelReconcileCase {
+	openPR := `{"head":{"sha":"` + reviewHead + `","repo":{"full_name":"grafana/gcx"}},"state":"open","draft":false,"user":{"type":"User","login":"alice"}}`
+	verdictReview := func(rec string) string {
+		return `[[{"id":9,"user":{"login":"github-actions[bot]"},"commit_id":"` + reviewHead + `","submitted_at":"2026-12-07T12:00:00Z","body":"Summary\n\n<!-- gcx-claude-review:9:1:` + rec + ` -->"}]]`
+	}
+
+	return []labelReconcileCase{
+		{
+			name:        "unreviewed head clears stale rating and sets status/needs-agent",
+			prNumber:    "1292",
+			prLive:      openPR,
+			current:     `[[{"name":"status/needs-reviewer"},{"name":"rating/ready-to-merge"},{"name":"type/docs"}]]`,
+			wantAdded:   []string{"status/needs-agent"},
+			wantDeleted: []string{"status%2Fneeds-reviewer", "rating%2Fready-to-merge"},
+		},
+		{
+			name:        "ready_to_merge with green required CI sets status/needs-reviewer and rating",
+			prNumber:    "1292",
+			prLive:      openPR,
+			reviews:     verdictReview("ready_to_merge"),
+			current:     `[[{"name":"status/needs-agent"},{"name":"rating/needs-tweaks"},{"name":"type/docs"}]]`,
+			wantAdded:   []string{"status/needs-reviewer", "rating/ready-to-merge"},
+			wantDeleted: []string{"status%2Fneeds-agent", "rating%2Fneeds-tweaks"},
+		},
+		{
+			name:        "failed required CI keeps rating/ready-to-merge but routes to status/needs-author",
+			prNumber:    "1292",
+			prLive:      openPR,
+			reviews:     verdictReview("ready_to_merge"),
+			checkRuns:   `[{"check_runs":[{"id":1,"name":"Documentation","status":"completed","conclusion":"success"},{"id":2,"name":"Linters","status":"completed","conclusion":"success"},{"id":3,"name":"Tests","status":"completed","conclusion":"failure"}]}]`,
+			current:     `[[{"name":"status/needs-agent"}]]`,
+			wantAdded:   []string{"status/needs-author", "rating/ready-to-merge"},
+			wantDeleted: []string{"status%2Fneeds-agent"},
+		},
+		{
+			name:        "failed advisory check does not block status/needs-reviewer when required CI passes",
+			prNumber:    "1292",
+			prLive:      openPR,
+			reviews:     verdictReview("ready_to_merge"),
+			checkRuns:   `[{"check_runs":[{"id":1,"name":"Documentation","status":"completed","conclusion":"success"},{"id":2,"name":"Linters","status":"completed","conclusion":"success"},{"id":3,"name":"Tests","status":"completed","conclusion":"success"},{"id":4,"name":"PR body follows template","status":"completed","conclusion":"failure"}]}]`,
+			current:     `[[{"name":"status/needs-agent"}]]`,
+			wantAdded:   []string{"status/needs-reviewer", "rating/ready-to-merge"},
+			wantDeleted: []string{"status%2Fneeds-agent"},
+		},
+		{
+			name:        "pending required CI keeps status/needs-agent instead of handing off to reviewer",
+			prNumber:    "1292",
+			prLive:      openPR,
+			reviews:     verdictReview("ready_to_merge"),
+			checkRuns:   `[{"check_runs":[{"id":1,"name":"Documentation","status":"completed","conclusion":"success"},{"id":2,"name":"Linters","status":"completed","conclusion":"success"},{"id":3,"name":"Tests","status":"in_progress","conclusion":null}]}]`,
+			current:     `[[{"name":"status/needs-agent"}]]`,
+			wantAdded:   []string{"rating/ready-to-merge"},
+			wantDeleted: nil,
+		},
+		{
+			name:          "unreadable check-runs API keeps status/needs-agent",
+			prNumber:      "1292",
+			prLive:        openPR,
+			reviews:       verdictReview("ready_to_merge"),
+			checkRunsExit: "1",
+			current:       `[[{"name":"status/needs-agent"}]]`,
+			wantAdded:     []string{"rating/ready-to-merge"},
+			wantDeleted:   nil,
+		},
+		{
+			name:        "retried required check uses latest run id",
+			prNumber:    "1292",
+			prLive:      openPR,
+			reviews:     verdictReview("ready_to_merge"),
+			checkRuns:   `[{"check_runs":[{"id":1,"name":"Documentation","status":"completed","conclusion":"success"},{"id":2,"name":"Linters","status":"completed","conclusion":"success"},{"id":3,"name":"Tests","status":"completed","conclusion":"failure"},{"id":4,"name":"Tests","status":"completed","conclusion":"success"}]}]`,
+			current:     `[[{"name":"status/needs-agent"}]]`,
+			wantAdded:   []string{"status/needs-reviewer", "rating/ready-to-merge"},
+			wantDeleted: []string{"status%2Fneeds-agent"},
+		},
+		{
+			name:        "needs_tweaks routes to status/needs-author",
+			prNumber:    "1292",
+			prLive:      openPR,
+			reviews:     verdictReview("needs_tweaks"),
+			current:     `[[{"name":"status/needs-agent"}]]`,
+			wantAdded:   []string{"status/needs-author", "rating/needs-tweaks"},
+			wantDeleted: []string{"status%2Fneeds-agent"},
+		},
+		{
+			name:        "needs_discussion with green required CI routes to status/needs-reviewer",
+			prNumber:    "1292",
+			prLive:      openPR,
+			reviews:     verdictReview("needs_discussion"),
+			current:     `[[{"name":"status/needs-agent"}]]`,
+			wantAdded:   []string{"status/needs-reviewer", "rating/needs-discussion"},
+			wantDeleted: []string{"status%2Fneeds-agent"},
+		},
+		{
+			name:        "draft PR clears all status and rating labels",
+			prNumber:    "1292",
+			prLive:      `{"head":{"sha":"` + reviewHead + `","repo":{"full_name":"grafana/gcx"}},"state":"open","draft":true,"user":{"type":"User","login":"alice"}}`,
+			reviews:     verdictReview("ready_to_merge"),
+			current:     `[[{"name":"status/needs-reviewer"},{"name":"rating/ready-to-merge"},{"name":"type/feature"}]]`,
+			wantAdded:   nil,
+			wantDeleted: []string{"status%2Fneeds-reviewer", "rating%2Fready-to-merge"},
+		},
+		{
+			name:        "fork PR is skipped without touching labels",
+			prNumber:    "1292",
+			prLive:      `{"head":{"sha":"` + reviewHead + `","repo":{"full_name":"contributor/gcx"}},"state":"open","draft":false,"user":{"type":"User","login":"contributor"}}`,
+			reviews:     verdictReview("ready_to_merge"),
+			current:     `[[]]`,
+			wantAdded:   nil,
+			wantDeleted: nil,
+		},
+		{
+			name:        "non-allowlisted bot PR is skipped without touching labels",
+			prNumber:    "1292",
+			prLive:      `{"head":{"sha":"` + reviewHead + `","repo":{"full_name":"grafana/gcx"}},"state":"open","draft":false,"user":{"type":"Bot","login":"renovate[bot]"}}`,
+			reviews:     verdictReview("ready_to_merge"),
+			current:     `[[]]`,
+			wantAdded:   nil,
+			wantDeleted: nil,
+		},
+		{
+			name:        "sweep reconciles open PR waiting on late CI or flaky CI re-run",
+			prNumber:    "",
+			prLive:      openPR,
+			reviews:     verdictReview("ready_to_merge"),
+			sweepIssues: `[[{"number":1292,"pull_request":{},"labels":[{"name":"status/needs-author"},{"name":"rating/ready-to-merge"}]},{"number":9999,"pull_request":{},"labels":[{"name":"status/needs-reviewer"},{"name":"rating/ready-to-merge"}]}]]`,
+			current:     `[[{"name":"status/needs-author"},{"name":"rating/ready-to-merge"}]]`,
+			wantAdded:   []string{"status/needs-reviewer"},
+			wantDeleted: []string{"status%2Fneeds-author"},
+		},
+		{
+			name:        "sweep does not delete rating label when reviews API transiently fails",
+			prNumber:    "",
+			prLive:      openPR,
+			reviewsExit: "1",
+			sweepIssues: `[[{"number":1292,"pull_request":{},"labels":[{"name":"status/needs-agent"},{"name":"rating/ready-to-merge"}]}]]`,
+			current:     `[[{"name":"status/needs-agent"},{"name":"rating/ready-to-merge"}]]`,
+			wantAdded:   nil,
+			wantDeleted: nil,
+		},
+		{
+			name:        "decoy review marker earlier in body is ignored in favor of trailing marker",
+			prNumber:    "1292",
+			prLive:      openPR,
+			reviews:     `[[{"id":9,"user":{"login":"github-actions[bot]"},"commit_id":"` + reviewHead + `","submitted_at":"2026-12-07T12:00:00Z","body":"Quoted <!-- gcx-claude-review:1:1:ready_to_merge --> in prose\n\n<!-- gcx-claude-review:9:1:needs_rework -->"}]]`,
+			current:     `[[{"name":"status/needs-agent"}]]`,
+			wantAdded:   []string{"status/needs-author", "rating/needs-rework"},
+			wantDeleted: []string{"status%2Fneeds-agent"},
+		},
+		{
+			name:            "head moving before label write aborts stale write",
+			prNumber:        "1292",
+			prLive:          openPR,
+			liveHeadRecheck: movedHead,
+			reviews:         verdictReview("ready_to_merge"),
+			current:         `[[{"name":"status/needs-agent"}]]`,
+			wantAdded:       nil,
+			wantDeleted:     nil,
+		},
+	}
+}
+
 func TestReviewWorkflowLabelReconcile(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("workflow runs on ubuntu-latest")
@@ -617,139 +802,7 @@ func TestReviewWorkflowLabelReconcile(t *testing.T) {
 		t.Fatal("Reconcile review labels step not found in pr-review-labels job")
 	}
 
-	openPR := `{"head":{"sha":"` + reviewHead + `","repo":{"full_name":"grafana/gcx"}},"state":"open","draft":false,"user":{"type":"User","login":"alice"}}`
-	verdictReview := func(sha, rec string) string {
-		return `[[{"id":9,"user":{"login":"github-actions[bot]"},"commit_id":"` + sha + `","submitted_at":"2026-12-07T12:00:00Z","body":"Summary\n\n<!-- gcx-claude-review:9:1:` + rec + ` -->"}]]`
-	}
-
-	for _, tt := range []struct {
-		name, prNumber, prLive, reviews, checkRuns, checkRunsExit, sweepIssues, current string
-		wantAdded                                                                       []string
-		wantDeleted                                                                     []string
-	}{
-		{
-			name:        "unreviewed head clears stale rating and sets status/needs-agent",
-			prNumber:    "1292",
-			prLive:      openPR,
-			current:     `[[{"name":"status/needs-reviewer"},{"name":"rating/ready-to-merge"},{"name":"type/docs"}]]`,
-			wantAdded:   []string{"status/needs-agent"},
-			wantDeleted: []string{"status%2Fneeds-reviewer", "rating%2Fready-to-merge"},
-		},
-		{
-			name:        "ready_to_merge with green required CI sets status/needs-reviewer and rating",
-			prNumber:    "1292",
-			prLive:      openPR,
-			reviews:     verdictReview(reviewHead, "ready_to_merge"),
-			current:     `[[{"name":"status/needs-agent"},{"name":"rating/needs-tweaks"},{"name":"type/docs"}]]`,
-			wantAdded:   []string{"status/needs-reviewer", "rating/ready-to-merge"},
-			wantDeleted: []string{"status%2Fneeds-agent", "rating%2Fneeds-tweaks"},
-		},
-		{
-			name:        "failed required CI keeps rating/ready-to-merge but routes to status/needs-author",
-			prNumber:    "1292",
-			prLive:      openPR,
-			reviews:     verdictReview(reviewHead, "ready_to_merge"),
-			checkRuns:   `[{"check_runs":[{"id":1,"name":"Documentation","status":"completed","conclusion":"success"},{"id":2,"name":"Linters","status":"completed","conclusion":"success"},{"id":3,"name":"Tests","status":"completed","conclusion":"failure"}]}]`,
-			current:     `[[{"name":"status/needs-agent"}]]`,
-			wantAdded:   []string{"status/needs-author", "rating/ready-to-merge"},
-			wantDeleted: []string{"status%2Fneeds-agent"},
-		},
-		{
-			name:        "failed advisory check does not block status/needs-reviewer when required CI passes",
-			prNumber:    "1292",
-			prLive:      openPR,
-			reviews:     verdictReview(reviewHead, "ready_to_merge"),
-			checkRuns:   `[{"check_runs":[{"id":1,"name":"Documentation","status":"completed","conclusion":"success"},{"id":2,"name":"Linters","status":"completed","conclusion":"success"},{"id":3,"name":"Tests","status":"completed","conclusion":"success"},{"id":4,"name":"PR body follows template","status":"completed","conclusion":"failure"}]}]`,
-			current:     `[[{"name":"status/needs-agent"}]]`,
-			wantAdded:   []string{"status/needs-reviewer", "rating/ready-to-merge"},
-			wantDeleted: []string{"status%2Fneeds-agent"},
-		},
-		{
-			name:        "pending required CI keeps status/needs-agent instead of handing off to reviewer",
-			prNumber:    "1292",
-			prLive:      openPR,
-			reviews:     verdictReview(reviewHead, "ready_to_merge"),
-			checkRuns:   `[{"check_runs":[{"id":1,"name":"Documentation","status":"completed","conclusion":"success"},{"id":2,"name":"Linters","status":"completed","conclusion":"success"},{"id":3,"name":"Tests","status":"in_progress","conclusion":null}]}]`,
-			current:     `[[{"name":"status/needs-agent"}]]`,
-			wantAdded:   []string{"rating/ready-to-merge"},
-			wantDeleted: nil,
-		},
-		{
-			name:          "unreadable check-runs API keeps status/needs-agent",
-			prNumber:      "1292",
-			prLive:        openPR,
-			reviews:       verdictReview(reviewHead, "ready_to_merge"),
-			checkRunsExit: "1",
-			current:       `[[{"name":"status/needs-agent"}]]`,
-			wantAdded:     []string{"rating/ready-to-merge"},
-			wantDeleted:   nil,
-		},
-		{
-			name:        "retried required check uses latest run id",
-			prNumber:    "1292",
-			prLive:      openPR,
-			reviews:     verdictReview(reviewHead, "ready_to_merge"),
-			checkRuns:   `[{"check_runs":[{"id":1,"name":"Documentation","status":"completed","conclusion":"success"},{"id":2,"name":"Linters","status":"completed","conclusion":"success"},{"id":3,"name":"Tests","status":"completed","conclusion":"failure"},{"id":4,"name":"Tests","status":"completed","conclusion":"success"}]}]`,
-			current:     `[[{"name":"status/needs-agent"}]]`,
-			wantAdded:   []string{"status/needs-reviewer", "rating/ready-to-merge"},
-			wantDeleted: []string{"status%2Fneeds-agent"},
-		},
-		{
-			name:        "needs_tweaks routes to status/needs-author",
-			prNumber:    "1292",
-			prLive:      openPR,
-			reviews:     verdictReview(reviewHead, "needs_tweaks"),
-			current:     `[[{"name":"status/needs-agent"}]]`,
-			wantAdded:   []string{"status/needs-author", "rating/needs-tweaks"},
-			wantDeleted: []string{"status%2Fneeds-agent"},
-		},
-		{
-			name:        "needs_discussion with green required CI routes to status/needs-reviewer",
-			prNumber:    "1292",
-			prLive:      openPR,
-			reviews:     verdictReview(reviewHead, "needs_discussion"),
-			current:     `[[{"name":"status/needs-agent"}]]`,
-			wantAdded:   []string{"status/needs-reviewer", "rating/needs-discussion"},
-			wantDeleted: []string{"status%2Fneeds-agent"},
-		},
-		{
-			name:        "draft PR clears all status and rating labels",
-			prNumber:    "1292",
-			prLive:      `{"head":{"sha":"` + reviewHead + `","repo":{"full_name":"grafana/gcx"}},"state":"open","draft":true,"user":{"type":"User","login":"alice"}}`,
-			reviews:     verdictReview(reviewHead, "ready_to_merge"),
-			current:     `[[{"name":"status/needs-reviewer"},{"name":"rating/ready-to-merge"},{"name":"type/feature"}]]`,
-			wantAdded:   nil,
-			wantDeleted: []string{"status%2Fneeds-reviewer", "rating%2Fready-to-merge"},
-		},
-		{
-			name:        "fork PR is skipped without touching labels",
-			prNumber:    "1292",
-			prLive:      `{"head":{"sha":"` + reviewHead + `","repo":{"full_name":"contributor/gcx"}},"state":"open","draft":false,"user":{"type":"User","login":"contributor"}}`,
-			reviews:     verdictReview(reviewHead, "ready_to_merge"),
-			current:     `[[]]`,
-			wantAdded:   nil,
-			wantDeleted: nil,
-		},
-		{
-			name:        "non-allowlisted bot PR is skipped without touching labels",
-			prNumber:    "1292",
-			prLive:      `{"head":{"sha":"` + reviewHead + `","repo":{"full_name":"grafana/gcx"}},"state":"open","draft":false,"user":{"type":"Bot","login":"renovate[bot]"}}`,
-			reviews:     verdictReview(reviewHead, "ready_to_merge"),
-			current:     `[[]]`,
-			wantAdded:   nil,
-			wantDeleted: nil,
-		},
-		{
-			name:        "sweep reconciles open PR waiting on late CI",
-			prNumber:    "",
-			prLive:      openPR,
-			reviews:     verdictReview(reviewHead, "ready_to_merge"),
-			sweepIssues: `[[{"number":1292,"pull_request":{},"labels":[{"name":"status/needs-agent"},{"name":"rating/ready-to-merge"}]},{"number":9999,"pull_request":{},"labels":[{"name":"status/needs-agent"}]}]]`,
-			current:     `[[{"name":"status/needs-agent"},{"name":"rating/ready-to-merge"}]]`,
-			wantAdded:   []string{"status/needs-reviewer"},
-			wantDeleted: []string{"status%2Fneeds-agent"},
-		},
-	} {
+	for _, tt := range labelReconcileCases() {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
 			ghPath := filepath.Join(dir, "gh")
@@ -761,7 +814,9 @@ func TestReviewWorkflowLabelReconcile(t *testing.T) {
 			}
 			for name, content := range map[string]string{
 				"pr_live.json":        tt.prLive,
+				"live_head_recheck":   tt.liveHeadRecheck,
 				"reviews.json":        tt.reviews,
+				"reviews_exit":        tt.reviewsExit,
 				"check_runs.json":     tt.checkRuns,
 				"check_runs_exit":     tt.checkRunsExit,
 				"sweep_issues.json":   tt.sweepIssues,

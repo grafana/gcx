@@ -6,11 +6,11 @@ Automated review in [`.github/workflows/claude-code-review.yml`](../../.github/w
 
 ### Status (`status/*`)
 
-Exactly one `status/*` label is present on an active non-draft same-repo PR (bot PRs other than `grafana-assistant-ops[bot]` and fork PRs are skipped):
+Once `pr-review-labels` has run on an active non-draft same-repo PR, it maintains a single `status/*` label (fork PRs and bot PRs other than `grafana-assistant-ops[bot]` are skipped):
 
 | Label | Meaning |
 | --- | --- |
-| `status/needs-agent` | Waiting on automated Claude review for the current head commit, or required CI checks (`Documentation`, `Linters`, `Tests`) had not finished when the review published. |
+| `status/needs-agent` | Head commit has no automated Claude review yet (e.g. after pushing new commits — comment `@claude review` to re-run), or required CI checks (`Documentation`, `Linters`, `Tests`) had not finished when the review published. |
 | `status/needs-author` | Automated review flagged tweaks, rework, or product-fit issues, or a required CI check (`Documentation`, `Linters`, `Tests`) failed on the current head commit. |
 | `status/needs-reviewer` | Automated review passed (or raised an open discussion item) and all required CI checks (`Documentation`, `Linters`, `Tests`) passed on the current head commit; ready for human review. |
 
@@ -28,14 +28,14 @@ Set deterministically from the structured `recommendation` enum saved in the lat
 
 ## Reconciliation model
 
-Every label write goes through the single `pr-review-labels` job (no PR checkout, no Vault secrets, one per-PR concurrency group). Each run recomputes desired labels from scratch using three live reads:
+Every label write goes through the single `pr-review-labels` job (no PR checkout, no Vault secrets). Event-driven runs serialize per PR (`pr-review-labels-<number>`); the scheduled sweep runs under `pr-review-labels-sweep` and re-checks `.head.sha` immediately before writing labels so it cannot overwrite a concurrent `synchronize` reset. Each run recomputes desired labels from scratch using live GitHub state:
 
 ```text
 Live PR state (.state, .draft, .head.sha, .head.repo.full_name, .user)
   ├──► fork or non-allowlisted bot  ──► skip (no label writes)
   ├──► draft or closed              ──► clear all status/* and rating/*
   └──► open non-draft same-repo PR:
-         read latest bot review marker on head.sha
+         read latest bot review marker at end of body on head.sha
            ├──► none for head.sha   ──► status/needs-agent
            ├──► needs_tweaks | needs_rework | does_not_fit
            │      ──► status/needs-author + rating/<value>
@@ -48,6 +48,6 @@ Live PR state (.state, .draft, .head.sha, .head.repo.full_name, .user)
 
 ## Triggers and late CI
 
-- **Immediate events:** `pr-review-labels` runs after `claude-review` on `opened`, `ready_for_review`, and `@claude review`, and immediately on `synchronize` and `converted_to_draft`.
-- **Late CI sweep:** When Claude finishes before required CI checks complete, the PR stays on `status/needs-agent` + `rating/*`. A scheduled sweep runs every 15 minutes (`schedule`) to reconcile open PRs carrying both `status/needs-agent` and a `rating/*` label without re-running Claude. Maintainers can also trigger `workflow_dispatch` (for a specific `pr_number`, or blank to run the sweep immediately).
+- **Immediate events:** `pr-review-labels` runs after `claude-review` completes on `opened`, `ready_for_review`, and `@claude review`, and immediately on `synchronize` and `converted_to_draft`. Closing or merging a PR does not trigger the workflow (labels on closed PRs are cleared only if reconciled via `workflow_dispatch`).
+- **Late CI & flaky re-run sweep:** A scheduled sweep runs every 15 minutes (`schedule`) over open PRs with `rating/ready-to-merge` or `rating/needs-discussion` that are not yet on `status/needs-reviewer`. This picks up both late CI completion (`status/needs-agent`) and flaky CI re-runs that turned green (`status/needs-author`) without re-running Claude. Maintainers can also trigger `workflow_dispatch` (for a specific `pr_number`, or blank to run the sweep immediately).
 - **Unrelated labels:** Labels outside `status/*` and `rating/*` (such as `type/*`, `no-assign`, `no-shuffle`) are never modified.
