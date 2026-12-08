@@ -195,7 +195,7 @@ func TestCreateOptsValidateAcceptsClickHouseTokenHeaderForTenantScope(t *testing
 
 // TestRunListEmitsShowingFirstHintWhenMoreMayExist: the
 // human list path stays bounded and prints a STDERR hint reading "showing
-// first N -- use --limit for more" when more integrations may exist beyond
+// first N; more results are available" when more integrations may exist beyond
 // the page -- never presenting the integration total as an MCP-server count.
 func TestRunListEmitsShowingFirstHintWhenMoreMayExist(t *testing.T) {
 	client := newExistingResultTestClient(t, []map[string]any{
@@ -214,8 +214,39 @@ func TestRunListEmitsShowingFirstHintWhenMoreMayExist(t *testing.T) {
 	cmd.SetErr(&stderr)
 
 	require.NoError(t, runList(cmd, client, "default", opts))
-	assert.Contains(t, stderr.String(), "showing first 1 — use --limit for more")
+	assert.Contains(t, stderr.String(), "showing first 1; more results are available")
 	assert.NotContains(t, stderr.String(), "of 1", "hint must never present the integration total as an MCP-server count")
+}
+
+// TestRunListEnvelopeCarriesListMetaWhenMoreMayExist: the JSON envelope must
+// say the page is partial; a missing list_meta means the list is complete.
+func TestRunListEnvelopeCarriesListMetaWhenMoreMayExist(t *testing.T) {
+	client := newExistingResultTestClient(t, []map[string]any{
+		{"id": "mcp-1", "name": "Remote MCP", "type": "mcp", "enabled": true},
+	})
+	opts := &listOpts{}
+	opts.setup(pflag.NewFlagSet("list", pflag.ContinueOnError))
+	opts.Limit = 1
+	opts.IO.OutputFormat = "json"
+
+	cmd := &cobra.Command{}
+	cmd.SetContext(t.Context())
+	var stdout, stderr bytes.Buffer
+	cmd.SetOut(&stdout)
+	cmd.SetErr(&stderr)
+
+	argv := []string{"gcx", "assistant", "mcp-servers", "list", "--limit", "1", "-o", "json"}
+	require.NoError(t, runListWithArgv(cmd, client, "default", opts, argv))
+
+	var doc struct {
+		ListMeta map[string]any `json:"list_meta"`
+	}
+	require.NoError(t, json.Unmarshal(stdout.Bytes(), &doc))
+	require.NotNil(t, doc.ListMeta, "truncated envelope must carry list_meta: %s", stdout.String())
+	assert.Equal(t, true, doc.ListMeta["truncated"])
+	assert.InDelta(t, 1, doc.ListMeta["returned"], 0)
+	assert.Equal(t, "gcx assistant mcp-servers list -o json --limit 2", doc.ListMeta["continue"])
+	assert.Contains(t, stderr.String(), "gcx assistant mcp-servers list -o json --limit 2")
 }
 
 func TestRunListNoHintWhenPageIsShort(t *testing.T) {

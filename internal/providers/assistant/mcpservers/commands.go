@@ -232,6 +232,8 @@ func isEnvelopeFormat(f string) bool {
 // bare envelope maps, never a bare array.
 type envelopeList struct {
 	Items []map[string]any `json:"items" yaml:"items"`
+	// ListMeta is set only when more integrations exist beyond the page.
+	ListMeta *cmdio.ListMeta `json:"list_meta,omitempty" yaml:"list_meta,omitempty"`
 }
 
 // mcpServerEnvelopes converts already-fetched client Servers into the same
@@ -352,19 +354,30 @@ json, yaml, or agents for machine-readable output.`,
 // envelope shape gcx resources get mcpservers emits instead of the flat
 // Server view; other formats are unaffected.
 func runList(cmd *cobra.Command, client *assistantmcp.Client, namespace string, opts *listOpts) error {
+	return runListWithArgv(cmd, client, namespace, opts, os.Args)
+}
+
+// runListWithArgv is runList with the invocation argv injected, so the
+// continuation command in list_meta can be asserted.
+func runListWithArgv(cmd *cobra.Command, client *assistantmcp.Client, namespace string, opts *listOpts, argv []string) error {
 	result, err := client.ListBounded(cmd.Context(), assistantmcp.ListOptions{Limit: opts.Limit, Offset: opts.Offset})
 	if err != nil {
 		return err
 	}
+	// Returned is the integration page size, not the MCP-server count: the
+	// servers are narrowed client-side, and the doubled continuation limit must
+	// grow from the page the server was actually asked for.
+	var meta *cmdio.ListMeta
 	if result.HasMore {
-		cmdio.EmitHint(cmd.ErrOrStderr(), fmt.Sprintf("showing first %d — use --limit for more", result.Limit), "")
+		meta = cmdio.AttachListMeta(cmdio.PagedListMeta(result.Limit, result.Limit, true, 0), argv)
+		cmdio.EmitListTruncationHint(cmd.ErrOrStderr(), meta)
 	}
 	if isEnvelopeFormat(opts.IO.OutputFormat) {
 		items, err := mcpServerEnvelopes(client, namespace, result.Servers)
 		if err != nil {
 			return err
 		}
-		return opts.IO.Encode(cmd.OutOrStdout(), envelopeList{Items: items})
+		return opts.IO.Encode(cmd.OutOrStdout(), envelopeList{Items: items, ListMeta: meta})
 	}
 	return opts.IO.Encode(cmd.OutOrStdout(), result.Servers)
 }
