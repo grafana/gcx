@@ -313,3 +313,8 @@ func SetStatsMaxSearchPages(n int) func() {
 	statsMaxSearchPages = n
 	return func() { statsMaxSearchPages = old }
 }
+
+// NewDashboardsCommand exposes the dashboards command group for tests.
+func NewDashboardsCommand(loader RESTConfigLoader) *cobra.Command {
+	return newDashboardsCommand(loader)
+}
