@@ -2569,6 +2569,10 @@ Each top-level insight timeline carries, beside its name, category and labels:
   peakSeverity  the highest severity it reached in the window
   presence      the share of the window it was firing (0.001 to 1)
 
+onset to until can span several separate runs. A presence well below that
+span's share of the window means the insight came and went, not that it fired
+throughout.
+
 Pass --include-health-states to add its healthStates. On a crowded timeline
 those are merged states, so they can differ from the fields. Nested timelines
 keep their healthStates and carry no fields, and a server older than these
