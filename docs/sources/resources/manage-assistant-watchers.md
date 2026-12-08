@@ -151,6 +151,8 @@ Use `fromEnv` or `fromFile` to supply a secret, for example `url: { fromEnv: WAT
 
 When supplying or clearing a webhook URL, also supply or clear every saved bearer token and signing secret. Keep resolved secrets out of manifests and version control.
 
+If someone changes the webhook in Grafana after gcx reads the Watcher and before it saves, the API refuses the update so your secrets never apply to settings you haven't seen. Review the new settings in Grafana, then run the command again.
+
 ## Start and pause monitoring
 
 After calibration completes with at least one enabled check, start your Watcher:

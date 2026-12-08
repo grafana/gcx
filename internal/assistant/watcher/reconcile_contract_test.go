@@ -65,6 +65,7 @@ func TestContractReplacementClearsModeledSettingsPreservesCalibration(t *testing
 		Investigation: &watchers.InvestigationAction{Enabled: true, TeamNames: []string{"team"}},
 		Webhook:       &watchers.WebhookAction{Enabled: true, MinSeverity: "critical", SecureFields: &watchers.SecureFields{URL: true, HMACSecret: true, AuthorizationCredentials: true}},
 	}
+	raw.WebhookVersion = "read-version"
 	raw.Status = "running"
 	raw.Queries = []map[string]any{{"id": "query", "type": "logql", "expr": "calibrated expression", "futureParameter": "retained"}}
 	raw.CalibrationContext = "calibrated guidance"
@@ -76,7 +77,7 @@ func TestContractReplacementClearsModeledSettingsPreservesCalibration(t *testing
 	require.NoError(t, err)
 	require.NotNil(t, result)
 	require.Equal(t, 1, fixture.MutationCalls())
-	assert.JSONEq(t, `{"name":"Example","description":"","prompt":"Watch errors","triggerIntervalSeconds":600,"sensitivity":"balanced","disableDecisionSkip":false,"datasourceUids":[],"labels":{},"autoStop":{},"actions":{"slack":{"enabled":false,"target":null,"minSeverity":"warning"},"msteams":{"enabled":false,"target":null,"minSeverity":"warning"},"webhook":{"enabled":false,"minSeverity":"warning"},"alerting":{"enabled":false,"minSeverity":"warning","routingTree":""},"investigation":{"enabled":false,"teamNames":[]}}}`, string(fixture.MutationRequests()[0].Body))
+	assert.JSONEq(t, `{"name":"Example","description":"","prompt":"Watch errors","triggerIntervalSeconds":600,"sensitivity":"balanced","disableDecisionSkip":false,"datasourceUids":[],"labels":{},"autoStop":{},"actions":{"slack":{"enabled":false,"target":null,"minSeverity":"warning"},"msteams":{"enabled":false,"target":null,"minSeverity":"warning"},"webhook":{"enabled":false,"minSeverity":"warning","version":"read-version"},"alerting":{"enabled":false,"minSeverity":"warning","routingTree":""},"investigation":{"enabled":false,"teamNames":[]}}}`, string(fixture.MutationRequests()[0].Body))
 	stored, err := client.Get(t.Context(), raw.ID)
 	require.NoError(t, err)
 	assert.Empty(t, stored.Description)

@@ -259,7 +259,7 @@ func reconcile(ctx context.Context, client *watchers.Client, desired Watcher, id
 	desired.serverID = id
 	desired.mutation = MutationOutcome{Configuration: "unchanged", Enrollment: "unchanged", Readback: "not-required"}
 	if configChanged || secretChanged {
-		saved, err := saveConfiguration(ctx, client, desired, current, id)
+		saved, err := saveConfiguration(ctx, client, desired, current, id, webhookVersion(raw))
 		if err != nil {
 			return nil, err
 		}
@@ -498,7 +498,7 @@ func mutationIndex(ctx context.Context, client *watchers.Client) (map[string][]C
 	return IdentityIndex(ctx, client)
 }
 
-func saveConfiguration(ctx context.Context, client *watchers.Client, desired, current Watcher, id string) (*watchers.Watcher, error) {
+func saveConfiguration(ctx context.Context, client *watchers.Client, desired, current Watcher, id, webhookVersion string) (*watchers.Watcher, error) {
 	request := configurationRequest(desired)
 	if err := attachSecrets(request, desired, current); err != nil {
 		return nil, err
@@ -506,5 +506,18 @@ func saveConfiguration(ctx context.Context, client *watchers.Client, desired, cu
 	if id == "" {
 		return client.Create(ctx, request)
 	}
+	// Every update writes the webhook settings, so echo the version read before
+	// the diff: the API then refuses the write with 409 if someone changed the
+	// webhook in between, instead of applying this manifest's secrets to it.
+	if webhookVersion != "" && request.Actions != nil && request.Actions.Webhook != nil {
+		request.Actions.Webhook.Version = &webhookVersion
+	}
 	return client.Update(ctx, id, request)
+}
+
+func webhookVersion(raw *watchers.Watcher) string {
+	if raw == nil {
+		return ""
+	}
+	return raw.WebhookVersion
 }

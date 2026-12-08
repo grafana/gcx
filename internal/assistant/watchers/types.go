@@ -42,6 +42,7 @@ type Watcher struct {
 	CreatedAt              time.Time         `json:"createdAt"`
 	UpdatedAt              time.Time         `json:"updatedAt"`
 	DefinitionVersion      int64             `json:"definitionVersion"`
+	WebhookVersion         string            `json:"webhookVersion,omitempty"`
 	Temporary              *Temporary        `json:"temporary,omitempty"`
 	StaticLogPolicies      map[string]any    `json:"staticLogPolicies,omitempty"`
 }
