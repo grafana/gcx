@@ -660,7 +660,6 @@ func renderPush(w io.Writer, value any) error {
 		if len(r.Ignored) > 0 {
 			fmt.Fprintf(w, "Not saved with the page (outside its saved paths): %s\n", strings.Join(r.Ignored, ", "))
 		}
-		writeNotesHint(w, r.dir, r.Ignored)
 		fmt.Fprintf(w, "Published page: %s\n", r.URL)
 		return nil
 	}
@@ -685,7 +684,8 @@ func renderPush(w io.Writer, value any) error {
 func writeNotesHint(w io.Writer, dir string, ignored []string) {
 	for _, name := range ignored {
 		if base := path.Base(name); strings.Contains(base, "speaker-notes") && strings.HasSuffix(base, ".json") {
-			fmt.Fprintf(w, "Presenter notes aren't pushed; run gcx pages drafts speaker-notes update --dir %s --file %s\n", dir, path.Join(filepath.ToSlash(dir), name))
+			command := cmdio.ShellCommand([]string{"gcx", "pages", "drafts", "speaker-notes", "update", "--dir", dir, "--file", path.Join(filepath.ToSlash(dir), name)})
+			fmt.Fprintf(w, "Presenter notes aren't pushed; run %s\n", command)
 			return
 		}
 	}

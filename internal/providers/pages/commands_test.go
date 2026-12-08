@@ -221,6 +221,11 @@ func TestMutationsRenderForPeople(t *testing.T) {
 			result: newPushResult(&clientpages.PushResult{Status: clientpages.StatusSaved, URL: "https://example.grafana.net/draft", Ignored: []string{"pages.speaker-notes.json"}}, "draft-1", "deck"),
 			want:   []string{"Presenter notes aren't pushed; run gcx pages drafts speaker-notes update --dir deck --file deck/pages.speaker-notes.json"},
 		},
+		"push that ignores a speaker notes file in a directory with a space": {
+			render: renderPush,
+			result: newPushResult(&clientpages.PushResult{Status: clientpages.StatusSaved, URL: "https://example.grafana.net/draft", Ignored: []string{"pages.speaker-notes.json"}}, "draft-1", "Q4 review"),
+			want:   []string{"speaker-notes update --dir 'Q4 review' --file 'Q4 review/pages.speaker-notes.json'"},
+		},
 		"publish": {
 			render: renderPublished,
 			result: newPublishResult(&clientpages.Entry{ID: "pub-1", Title: "Checkout health", Version: 4, URL: "https://example.grafana.net/pub-1"}),
@@ -423,4 +428,12 @@ func TestRenderContentShowsWhenTheSharedLinkExpires(t *testing.T) {
 	out.Reset()
 	require.NoError(t, renderContent(&out, &clientpages.Content{Page: clientpages.Entry{Title: "Checkout health"}}))
 	assert.NotContains(t, out.String(), "expires")
+}
+
+func TestNoDraftPushDoesNotSuggestSpeakerNotesUpdate(t *testing.T) {
+	var out bytes.Buffer
+	result := newPushResult(&clientpages.PushResult{Status: clientpages.StatusUnchanged, URL: "https://example.grafana.net/pub-1", NoDraft: true, Ignored: []string{"pages.speaker-notes.json"}}, "pub-1", "deck")
+	require.NoError(t, renderPush(&out, result))
+	assert.Contains(t, out.String(), "pages.speaker-notes.json")
+	assert.NotContains(t, out.String(), "speaker-notes update", "with no draft the command would fail")
 }

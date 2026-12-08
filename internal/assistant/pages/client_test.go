@@ -536,6 +536,7 @@ func TestPushRefusesAnImportFormatManifestBeforeMakingADraft(t *testing.T) {
 
 	_, err = client.Push(context.Background(), dir, mustLink(t, dir))
 	require.ErrorContains(t, err, "import format")
+	assert.NotContains(t, err.Error(), "--force", "the recovery must not discard other edits")
 	assert.Len(t, f.requests, before, "the manifest is checked before any request, so no conversation is left behind")
 }
 
@@ -997,4 +998,16 @@ func TestValidateSpeakerNotes(t *testing.T) {
 			require.ErrorContains(t, err, tt.err)
 		})
 	}
+}
+
+func TestChangesAndPublishAcceptAnImportFormatManifest(t *testing.T) {
+	_, client := newFake(t)
+	dir := filepath.Join(t.TempDir(), "page")
+	_, err := client.Create(context.Background(), dir, "Checkout health", "")
+	require.NoError(t, err)
+	write(t, dir, "page.json", `{"version":1,"title":"Checkout health"}`)
+
+	diff, err := pages.Changes(dir, mustLink(t, dir))
+	require.NoError(t, err, "only a push that would send the file refuses it")
+	assert.Equal(t, "page.json", diff.Changed[0].Path)
 }

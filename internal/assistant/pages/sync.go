@@ -43,9 +43,23 @@ func parseManifest(data []byte) (map[string]any, map[string]any, error) {
 		return manifest, metadata, nil
 	}
 	if _, has := manifest["apiVersion"]; !has && (manifest["version"] != nil || manifest["title"] != nil) {
-		return nil, nil, errors.New("page.json is in the import format; push needs the page.json from the pull: restore it, or run gcx pages drafts pull --dir <dir> --force")
+		return nil, nil, errors.New("page.json is in the import format; push needs the page.json from the pull: restore just that file, or pull the page into a separate directory and copy its page.json here")
 	}
 	return nil, nil, errors.New(`page.json has no metadata; keep {"apiVersion":"grafana.ai/v0alpha1","kind":"Page","metadata":{"name":"…","uid":"…"}}`)
+}
+
+// checkManifest refuses a page.json that push would send but could not write,
+// so the push fails before it makes a draft or writes any file. Publish and
+// Refresh don't send files, so they keep working with such a file.
+func checkManifest(diff Diff) error {
+	for _, change := range diff.Changed {
+		if change.Path == "page.json" {
+			if _, _, err := parseManifest(change.Content); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // ownManifest makes page.json name the draft it is written to. A pulled page's
@@ -191,7 +205,11 @@ func (c *Client) buildStarter(ctx context.Context, chatID, title, style string) 
 // deletes the template's others. The copy keeps its stack's SDK and agent
 // guidance. Files gcx cannot write fail before anything is created.
 func (c *Client) startCopy(ctx context.Context, dir string, root *Link) (*Link, error) {
-	if _, err := Changes(dir, &Link{Files: map[string]string{}, isCopy: true}); err != nil {
+	diff, err := Changes(dir, &Link{Files: map[string]string{}, isCopy: true})
+	if err == nil {
+		err = checkManifest(diff)
+	}
+	if err != nil {
 		return nil, fmt.Errorf("copy the page to %s: %w", c.host, err)
 	}
 	page, err := c.newDraft(ctx, root.Title, "")
@@ -405,6 +423,9 @@ func (c *Client) Push(ctx context.Context, dir string, root *Link) (*PushResult,
 	}
 	diff, err := Changes(dir, link)
 	if err != nil {
+		return nil, err
+	}
+	if err := checkManifest(diff); err != nil {
 		return nil, err
 	}
 	out := &PushResult{Status: StatusUnchanged, URL: c.DraftURL(link.ChatID, link.PageID), ReleaseID: link.ReleaseID, Written: []string{}, Deleted: []string{}, Ignored: diff.Ignored, DraftCreated: madeCopy}
