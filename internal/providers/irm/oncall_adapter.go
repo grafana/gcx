@@ -406,7 +406,7 @@ func buildOnCallRegistrations(loader OnCallConfigLoader) []adapter.Registration 
 	meta.Example = resolutionNoteExample()
 	regs = append(regs, adapter.BuildRegistration(loader.LoadOnCallClient, meta,
 		func(ctx context.Context, c OnCallAPI) ([]ResolutionNote, error) {
-			return c.ListResolutionNotes(ctx, "")
+			return c.ListResolutionNotes(ctx, "", WithLimit(resolutionNoteListDefaultLimit))
 		},
 		func(ctx context.Context, c OnCallAPI, name string) (*ResolutionNote, error) {
 			return c.GetResolutionNote(ctx, name)

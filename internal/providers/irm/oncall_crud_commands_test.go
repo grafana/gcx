@@ -425,3 +425,58 @@ func TestOptionalOnCallNumericFieldsMarshal(t *testing.T) {
 		})
 	}
 }
+
+type fakeResolutionNotesAPI struct {
+	OnCallAPI
+
+	gotAlertGroup string
+	gotLimit      int
+}
+
+func (f *fakeResolutionNotesAPI) ListResolutionNotes(_ context.Context, alertGroupID string, opts ...ListOption) ([]ResolutionNote, error) {
+	f.gotAlertGroup = alertGroupID
+	f.gotLimit = ApplyListOpts(opts).Limit
+	return []ResolutionNote{{ID: "M1", AlertGroup: alertGroupID, Text: "done"}}, nil
+}
+
+func TestResolutionNotesListCommandFlags(t *testing.T) {
+	resetAgentMode(t)
+
+	for _, tc := range []struct {
+		name           string
+		args           []string
+		wantAlertGroup string
+		wantLimit      int
+		wantErr        bool
+	}{
+		{"defaults", []string{"list", "-o", "json"}, "", resolutionNoteListDefaultLimit, false},
+		{"alert-group and limit", []string{"list", "--alert-group", "I123", "--limit", "10", "-o", "json"}, "I123", 10, false},
+		{"unlimited", []string{"list", "--limit", "0", "-o", "json"}, "", 0, false},
+		{"negative limit rejected", []string{"list", "--limit", "-1"}, "", 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := &fakeResolutionNotesAPI{}
+			cmd := newResolutionNotesCmd(&fakeLoader{client: fake})
+			out := &bytes.Buffer{}
+			cmd.SetOut(out)
+			cmd.SetErr(out)
+			cmd.SetArgs(tc.args)
+			err := cmd.ExecuteContext(context.Background())
+			if tc.wantErr {
+				if err == nil {
+					t.Fatal("expected error, got nil")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v\n%s", err, out.String())
+			}
+			if fake.gotAlertGroup != tc.wantAlertGroup {
+				t.Errorf("alertGroup = %q, want %q", fake.gotAlertGroup, tc.wantAlertGroup)
+			}
+			if fake.gotLimit != tc.wantLimit {
+				t.Errorf("limit = %d, want %d", fake.gotLimit, tc.wantLimit)
+			}
+		})
+	}
+}
