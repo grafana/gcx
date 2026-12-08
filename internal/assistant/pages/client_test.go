@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/grafana/gcx/internal/assistant/assistanthttp"
 	"github.com/grafana/gcx/internal/assistant/pages"
@@ -1058,4 +1059,26 @@ func TestPageIDResolvesAReferenceOnlyWhenItIsNotAnID(t *testing.T) {
 	f.catalog.ID = ""
 	_, err = client.PageID(context.Background(), "pub-1")
 	require.ErrorContains(t, err, `no published page "pub-1"`, "an entry without an ID is no page to read")
+}
+
+func TestShareSendsTheWholeSharingAndReadsThePageBack(t *testing.T) {
+	var got map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, http.MethodPut, r.Method)
+		assert.Equal(t, base+"/page-catalog/"+pageID+"/sharing", r.URL.Path)
+		assert.Equal(t, pages.ClientVersion, r.Header.Get(pages.ClientHeader))
+		assert.NoError(t, json.NewDecoder(r.Body).Decode(&got))
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":"success","data":{"page":{"id":"` + pageID + `","title":"Q3 review","unlisted":true,"linkSharing":true,"linkExpiresAt":"2027-01-31T00:00:00Z","sharedWith":[{"userId":7,"login":"ana","role":"editor"}]}}}`))
+	}))
+	t.Cleanup(server.Close)
+	baseClient, err := assistanthttp.NewClient(config.NamespacedRESTConfig{Config: rest.Config{Host: server.URL}})
+	require.NoError(t, err)
+	expires := time.Date(2027, 1, 31, 0, 0, 0, 0, time.UTC)
+	entry, err := pages.NewClient(baseClient, "https://example.grafana.net").Share(context.Background(), pageID, pages.Sharing{Users: []pages.Share{{UserID: 7, Login: "ana", Role: "editor"}}, LinkSharing: true, LinkExpiresAt: &expires})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]any{"users": []any{map[string]any{"userId": float64(7), "login": "ana", "role": "editor"}}, "linkSharing": true, "linkExpiresAt": "2027-01-31T00:00:00Z"}, got)
+	require.NotNil(t, entry.LinkExpiresAt)
+	assert.True(t, expires.Equal(*entry.LinkExpiresAt))
+	assert.Equal(t, "https://example.grafana.net/a/grafana-assistant-app/pages/"+pageID, entry.URL)
 }

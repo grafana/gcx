@@ -125,7 +125,25 @@ Everyone who can view the folder can open the page. To publish without a folder,
 
 Publishing uses the draft's last successful build, not your local files. If the directory has changes you haven't pushed, `publish` warns you and publishes the earlier build, so push first.
 
-A page you pulled, or published before, keeps its folder and sharing, and earlier versions stay in its history. To change its folder or sharing, use Grafana, then publish without `--folder`, `--unlisted`, or `--link-sharing`.
+A page you pulled, or published before, keeps its folder and sharing, and earlier versions stay in its history. Publish it without `--folder`, `--unlisted`, or `--link-sharing`. To move it to another folder, use Grafana.
+
+## Change who can open an unlisted page
+
+An unlisted page opens for you, the people you share it with, and, with link sharing, anyone in your organization who has its link. To see its sharing:
+
+```shell
+gcx pages catalog sharing get PAGE
+```
+
+To change it, name what changes; people and settings you leave out keep their sharing:
+
+```shell
+gcx pages catalog sharing update PAGE --add-user LOGIN --role editor
+gcx pages catalog sharing update PAGE --link-sharing --link-expires 2027-01-31 --dry-run
+gcx pages catalog sharing update PAGE --link-sharing=false --remove-user LOGIN
+```
+
+Replace `PAGE` with the page's ID and `LOGIN` with a person's Grafana login. A viewer can open the page; an editor can also change its content. A link can expire within 365 days, or `never`. Add `--dry-run` to see the result without changing anything. Only the page's author can change its sharing, and the change takes effect without a publish. The folder's permissions share a page in a folder.
 
 To see a published page's versions, including who published each version and what changed, starting with the newest one, run:
 

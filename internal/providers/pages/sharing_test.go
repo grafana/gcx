@@ -1,0 +1,250 @@
+package pages //nolint:testpackage // Verify sharing plans on unexported options.
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	clientpages "github.com/grafana/gcx/internal/assistant/pages"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+var sharingNow = time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC) //nolint:gochecknoglobals // Fixed clock shared by the sharing tests.
+
+// fakeUsers is an organization's logins and user IDs.
+type fakeUsers struct {
+	ids     map[string]int64
+	lookups []string
+}
+
+func (f *fakeUsers) FindUser(_ context.Context, login string) (clientpages.Share, error) {
+	f.lookups = append(f.lookups, login)
+	id, ok := f.ids[login]
+	if !ok {
+		return clientpages.Share{}, fmt.Errorf("no user with the login %s in this organization", login)
+	}
+	return clientpages.Share{UserID: id, Login: login}, nil
+}
+
+func unlistedPage() *clientpages.Entry {
+	return &clientpages.Entry{ID: "pub-1", Title: "Q3 review", Unlisted: true, SharedWith: []clientpages.Share{{UserID: 7, Login: "ana", Role: clientpages.RoleEditor}}}
+}
+
+func sharingOpts(set func(*sharingUpdateOpts)) *sharingUpdateOpts {
+	opts := bound(&sharingUpdateOpts{clock: func() time.Time { return sharingNow }}, set)
+	return opts
+}
+
+func at(value string) *time.Time {
+	t, err := time.Parse(time.RFC3339, value)
+	if err != nil {
+		panic(err)
+	}
+	return &t
+}
+
+func TestSharingUpdateValidation(t *testing.T) {
+	for name, tt := range map[string]struct {
+		set  func(*sharingUpdateOpts)
+		want string
+	}{
+		"nothing to change":        {func(*sharingUpdateOpts) {}, "nothing to change"},
+		"unknown role":             {func(o *sharingUpdateOpts) { o.AddUsers, o.Role = []string{"ben"}, "owner" }, "--role must be"},
+		"role without people":      {func(o *sharingUpdateOpts) { o.Role, o.LinkSharingSet, o.LinkSharing = "editor", true, true }, "--role applies to --add-user"},
+		"add and remove":           {func(o *sharingUpdateOpts) { o.AddUsers, o.RemoveUsers = []string{"ben"}, []string{"Ben"} }, "both --add-user and --remove-user"},
+		"expiry with the link off": {func(o *sharingUpdateOpts) { o.LinkSharingSet, o.LinkExpires = true, "2027-01-31" }, "--link-expires needs link sharing"},
+		"expiry that passed":       {func(o *sharingUpdateOpts) { o.LinkExpires = "2026-12-01" }, "has passed"},
+		"expiry too far":           {func(o *sharingUpdateOpts) { o.LinkExpires = "2028-01-01" }, "more than 365 days"},
+		"expiry not a date":        {func(o *sharingUpdateOpts) { o.LinkExpires = "next week" }, "must be never, a date"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.ErrorContains(t, sharingOpts(tt.set).Validate(), tt.want)
+		})
+	}
+	opts := sharingOpts(func(o *sharingUpdateOpts) { o.LinkSharingSet, o.LinkSharing, o.LinkExpires = true, true, "2027-01-31" })
+	require.NoError(t, opts.Validate())
+	assert.Equal(t, at("2027-01-31T00:00:00Z"), opts.expires, "a date is the start of that day in UTC")
+	require.NoError(t, sharingOpts(func(o *sharingUpdateOpts) { o.LinkSharingSet, o.LinkExpires = true, "never" }).Validate(), "never needs no link")
+}
+
+func TestSharingPlanKeepsWhatTheFlagsLeaveOut(t *testing.T) {
+	page := unlistedPage()
+	page.LinkSharing, page.LinkExpiresAt = true, at("2027-02-01T00:00:00Z")
+	users := &fakeUsers{ids: map[string]int64{"ben": 9}}
+	opts := sharingOpts(func(o *sharingUpdateOpts) { o.AddUsers = []string{"ben"} })
+	require.NoError(t, opts.Validate())
+
+	change, err := opts.plan(context.Background(), page, users)
+	require.NoError(t, err)
+	assert.Equal(t, clientpages.Sharing{
+		Users:         []clientpages.Share{{UserID: 7, Login: "ana", Role: clientpages.RoleEditor}, {UserID: 9, Login: "ben", Role: clientpages.RoleViewer}},
+		LinkSharing:   true,
+		LinkExpiresAt: at("2027-02-01T00:00:00Z"),
+	}, change.send, "the whole list goes, with the link as it was")
+	assert.Equal(t, []string{"ben"}, change.Added)
+	assert.True(t, change.changed())
+}
+
+func TestSharingPlan(t *testing.T) {
+	for name, tt := range map[string]struct {
+		page    func(*clientpages.Entry)
+		set     func(*sharingUpdateOpts)
+		want    clientpages.Sharing
+		lookups []string
+		changed bool
+	}{
+		"remove a person": {
+			set:     func(o *sharingUpdateOpts) { o.RemoveUsers = []string{"ANA"} },
+			want:    clientpages.Sharing{Users: []clientpages.Share{}},
+			changed: true,
+		},
+		"promote someone already shared without a lookup": {
+			page:    func(p *clientpages.Entry) { p.SharedWith[0].Role = clientpages.RoleViewer },
+			set:     func(o *sharingUpdateOpts) { o.AddUsers, o.Role = []string{"ana"}, clientpages.RoleEditor },
+			want:    clientpages.Sharing{Users: []clientpages.Share{{UserID: 7, Login: "ana", Role: clientpages.RoleEditor}}},
+			changed: true,
+		},
+		"adding someone already shared changes nothing": {
+			set:  func(o *sharingUpdateOpts) { o.AddUsers = []string{"ana"} },
+			want: clientpages.Sharing{Users: []clientpages.Share{{UserID: 7, Login: "ana", Role: clientpages.RoleEditor}}},
+		},
+		"turn the link on until a date": {
+			set: func(o *sharingUpdateOpts) {
+				o.LinkSharingSet, o.LinkSharing, o.LinkExpires = true, true, "2027-01-31T17:00:00Z"
+			},
+			want:    clientpages.Sharing{Users: []clientpages.Share{{UserID: 7, Login: "ana", Role: clientpages.RoleEditor}}, LinkSharing: true, LinkExpiresAt: at("2027-01-31T17:00:00Z")},
+			changed: true,
+		},
+		"never clears the expiry": {
+			page:    func(p *clientpages.Entry) { p.LinkSharing, p.LinkExpiresAt = true, at("2027-01-31T17:00:00Z") },
+			set:     func(o *sharingUpdateOpts) { o.LinkExpires = "never" },
+			want:    clientpages.Sharing{Users: []clientpages.Share{{UserID: 7, Login: "ana", Role: clientpages.RoleEditor}}, LinkSharing: true},
+			changed: true,
+		},
+		"turning the link off drops its expiry": {
+			page:    func(p *clientpages.Entry) { p.LinkSharing, p.LinkExpiresAt = true, at("2027-01-31T17:00:00Z") },
+			set:     func(o *sharingUpdateOpts) { o.LinkSharingSet = true },
+			want:    clientpages.Sharing{Users: []clientpages.Share{{UserID: 7, Login: "ana", Role: clientpages.RoleEditor}}},
+			changed: true,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			page := unlistedPage()
+			if tt.page != nil {
+				tt.page(page)
+			}
+			users := &fakeUsers{}
+			opts := sharingOpts(tt.set)
+			require.NoError(t, opts.Validate())
+			change, err := opts.plan(context.Background(), page, users)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, change.send)
+			assert.Equal(t, tt.lookups, users.lookups)
+			assert.Equal(t, tt.changed, change.changed())
+		})
+	}
+}
+
+func TestSharingPlanRefusals(t *testing.T) {
+	folderPage := &clientpages.Entry{ID: "pub-2", Title: "Ops", FolderUID: "ops"}
+	for name, tt := range map[string]struct {
+		page *clientpages.Entry
+		set  func(*sharingUpdateOpts)
+		want string
+	}{
+		"a page in a folder":          {folderPage, func(o *sharingUpdateOpts) { o.AddUsers = []string{"ben"} }, "folder's permissions"},
+		"removing someone not shared": {unlistedPage(), func(o *sharingUpdateOpts) { o.RemoveUsers = []string{"ben"} }, "isn't shared with ben"},
+		"an unknown login":            {unlistedPage(), func(o *sharingUpdateOpts) { o.AddUsers = []string{"zoe"} }, "no user with the login zoe"},
+		"an expiry with the link off": {unlistedPage(), func(o *sharingUpdateOpts) { o.LinkExpires = "2027-01-31" }, "link sharing, which is off"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			opts := sharingOpts(tt.set)
+			require.NoError(t, opts.Validate())
+			_, err := opts.plan(context.Background(), tt.page, &fakeUsers{ids: map[string]int64{"ben": 9}})
+			require.ErrorContains(t, err, tt.want)
+		})
+	}
+
+	crowded := unlistedPage()
+	for i := range clientpages.MaxShares - 1 {
+		crowded.SharedWith = append(crowded.SharedWith, clientpages.Share{UserID: int64(100 + i), Login: fmt.Sprintf("user%d", i)})
+	}
+	opts := sharingOpts(func(o *sharingUpdateOpts) { o.AddUsers = []string{"ben"} })
+	require.NoError(t, opts.Validate())
+	_, err := opts.plan(context.Background(), crowded, &fakeUsers{ids: map[string]int64{"ben": 9}})
+	require.ErrorContains(t, err, "at most 50 people")
+}
+
+func TestOrgUsersMatchesTheLoginExactly(t *testing.T) {
+	var queries []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/api/org/users/lookup", r.URL.Path)
+		queries = append(queries, r.URL.Query().Get("query"))
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode([]map[string]any{{"userId": 8, "login": "anabel"}, {"userId": 7, "login": "Ana"}})
+	}))
+	t.Cleanup(server.Close)
+	users := orgUsers{http: server.Client(), host: server.URL}
+
+	share, err := users.FindUser(context.Background(), "ana")
+	require.NoError(t, err)
+	assert.Equal(t, clientpages.Share{UserID: 7, Login: "Ana"}, share)
+
+	_, err = users.FindUser(context.Background(), "an")
+	require.ErrorContains(t, err, "no user with the login an")
+	assert.Equal(t, []string{"ana", "an"}, queries)
+}
+
+func TestSharingUpdateResult(t *testing.T) {
+	page := unlistedPage()
+	opts := sharingOpts(func(o *sharingUpdateOpts) { o.LinkSharingSet, o.LinkSharing = true, true })
+	require.NoError(t, opts.Validate())
+	change, err := opts.plan(context.Background(), page, &fakeUsers{})
+	require.NoError(t, err)
+
+	dry := newSharingUpdateResult(change, true)
+	assert.False(t, *dry.Changed, "a dry run changes nothing")
+	var out bytes.Buffer
+	require.NoError(t, renderSharingUpdate(&out, dry))
+	assert.Contains(t, out.String(), "Dry run, nothing changed")
+	assert.Contains(t, out.String(), "Link sharing: on, no expiry")
+
+	data, err := json.Marshal(newSharingUpdateResult(change, false))
+	require.NoError(t, err)
+	var decoded map[string]any
+	require.NoError(t, json.Unmarshal(data, &decoded))
+	assert.Equal(t, "updated", decoded["action"])
+	assert.Equal(t, true, decoded["changed"])
+	assert.Contains(t, decoded, "before")
+	assert.Contains(t, decoded, "after")
+}
+
+func TestRenderSharing(t *testing.T) {
+	for name, tt := range map[string]struct {
+		entry *clientpages.Entry
+		want  []string
+	}{
+		"folder": {&clientpages.Entry{Title: "Ops", FolderUID: "ops"}, []string{"Ops is in folder ops"}},
+		"unlisted": {func() *clientpages.Entry {
+			p := unlistedPage()
+			p.LinkSharing, p.LinkExpiresAt = true, at("2027-01-31T17:00:00Z")
+			return p
+		}(), []string{"Q3 review is unlisted.", "until 2027-01-31T17:00:00Z", "ana (editor)"}},
+		"no one": {&clientpages.Entry{Title: "Draft", Unlisted: true}, []string{"Link sharing: off", "Shared with: no one"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var out bytes.Buffer
+			require.NoError(t, renderSharing(&out, newSharingResult(tt.entry)))
+			for _, want := range tt.want {
+				assert.Contains(t, out.String(), want)
+			}
+			assert.NotContains(t, out.String(), "<nil>")
+		})
+	}
+}

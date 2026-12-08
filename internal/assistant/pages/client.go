@@ -224,11 +224,27 @@ type Metadata struct {
 	Unlisted    bool     `json:"unlisted,omitempty"`
 }
 
+// Share roles: a viewer opens an unlisted page; an editor can also update
+// its content.
+const (
+	RoleViewer = "viewer"
+	RoleEditor = "editor"
+)
+
 // Sharing is who can open an unlisted page besides its author.
 type Sharing struct {
 	Users       []Share `json:"users"`
 	LinkSharing bool    `json:"linkSharing"`
+	// LinkExpiresAt is when the link stops opening the page, within 365 days;
+	// nil keeps it working until link sharing is turned off.
+	LinkExpiresAt *time.Time `json:"linkExpiresAt,omitempty"`
 }
+
+// MaxShares is the most people an unlisted page is shared with.
+const MaxShares = 50
+
+// MaxLinkLifetime bounds how far ahead a shared link can expire.
+const MaxLinkLifetime = 365 * 24 * time.Hour
 
 // PublishRequest publishes a draft page's release. ID and Version name the
 // publication to update; leave them empty for a first publish.
@@ -431,6 +447,24 @@ func (c *Client) PublishedSource(ctx context.Context, ref string) (*PublishedSou
 	}
 	out.Page.URL = c.PageURL(out.Page.ID)
 	return &out, nil
+}
+
+// Share replaces who an unlisted published page is shared with: the people
+// in sharing.Users and its link. Only the page's author can share it, and a
+// folder's permissions share a page in a folder instead. It returns the page
+// as shared.
+func (c *Client) Share(ctx context.Context, id string, sharing Sharing) (*Entry, error) {
+	if sharing.Users == nil {
+		sharing.Users = []Share{}
+	}
+	var out struct {
+		Page Entry `json:"page"`
+	}
+	if err := c.do(ctx, http.MethodPut, catalogPath+"/"+url.PathEscape(id)+"/sharing", sharing, &out, "share page"); err != nil {
+		return nil, err
+	}
+	out.Page.URL = c.PageURL(out.Page.ID)
+	return &out.Page, nil
 }
 
 // CreateChat opens a new conversation for a page and returns its ID.
