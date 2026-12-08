@@ -8,21 +8,22 @@ Payloads are scrubbed and cut. `[Filtered]` stands for a secret, `[email]` for a
 
 ## Statuses
 
-An error is *unresolved*, *resolved* or *ignored*.
+An error is *open*, *regressed*, *resolved* or *ignored*.
 
 | From | Can go to |
 |------|-----------|
-| unresolved | resolved, ignored |
-| resolved | unresolved |
-| ignored | unresolved, resolved |
+| open | resolved, ignored |
+| regressed | resolved, ignored |
+| resolved | open (a person reopens it), regressed (an event from another release) |
+| ignored | open, resolved |
 
-Resolving means "fixed in the next release". Events from the release it was resolved under keep it resolved; an event from another release reopens it as *regressed*. Without a release on events, nothing can regress.
+Resolving means "fixed in the next release". Events from the release it was resolved under keep it resolved; an event from another release brings it back as *regressed*. Without a release on events, nothing can regress. Only a resolved error regresses, and a regressed error can't be reopened: resolve or ignore it.
 
-*New* means unresolved, first seen recently and not reviewed. Marking an error reviewed removes *New* for everyone and keeps its status.
+*New* is a label, not a status: an open error first seen in the last 7 days that nobody reviewed. The time range never changes which errors are *New*, and a regressed error never carries it. `errors list --status new` lists them. Marking an error reviewed removes *New* for everyone and keeps it open.
 
 ## Snoozes
 
-An ignore without a condition lasts until a regression or a person reopens it. With conditions it is a *snooze*: the first one met reopens the error.
+An ignore without a condition lasts until a person reopens or resolves it. With conditions it is a *snooze*: the first one met reopens the error as *open*.
 
 | Flag | Met when |
 |------|----------|
@@ -31,7 +32,7 @@ An ignore without a condition lasts until a regression or a person reopens it. W
 | `--rate-events` with `--rate-window` | That many events fell inside the window |
 | `--more-users` | About that many more users were affected |
 
-Ignoring an ignored error replaces every condition and restarts the counts. An event from another release still reopens a snoozed error as *regressed*. `errors activity list --type status-change` says which condition reopened it.
+Ignoring an ignored error replaces every condition and restarts the counts. An ignored error never regresses. `errors activity list --type status-change` says which condition reopened it.
 
 ## Users
 
