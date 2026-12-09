@@ -1,14 +1,15 @@
 package root
 
 import (
-	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/grafana/gcx/internal/config"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -71,11 +72,19 @@ func TestParseFailureTelemetryInfo_GoldenPII(t *testing.T) {
 			},
 		},
 		{
-			name: "novel top-level guess",
+			name: "novel top-level guess is counted but redacted",
 			args: []string{"deploy"},
 			want: ParseFailure{
-				Kind: parseErrorUnknownCommand, Parent: "", Token: "deploy",
-				Attempted: "deploy", Nearest: "", Distance: -1,
+				Kind: parseErrorUnknownCommand, Parent: "", Token: redactedToken,
+				Attempted: redactedToken, Nearest: "", Distance: -1,
+			},
+		},
+		{
+			name: "resource name in command position is redacted",
+			args: []string{"dashboards", "checkout-api"},
+			want: ParseFailure{
+				Kind: parseErrorUnknownCommand, Parent: "dashboards", Token: redactedToken,
+				Attempted: "dashboards " + redactedToken, Nearest: "", Distance: -1,
 			},
 		},
 		{
@@ -176,34 +185,73 @@ func TestParseFailureTelemetryInfo_GoldenPII(t *testing.T) {
 
 			// Nothing that looks like a value may survive into any field.
 			serialized := fmt.Sprintf("%+v", *info.ParseError)
-			for _, secret := range []string{"hunter2", "my-secret-dashboard", "prod-stack", "secret-value", "MyToken123", "4f3a2b1c", "example.com"} {
+			for _, secret := range []string{"hunter2", "my-secret-dashboard", "prod-stack", "secret-value", "MyToken123", "4f3a2b1c", "example.com", "checkout-api"} {
 				assert.NotContains(t, serialized, secret)
 			}
 		})
 	}
 }
 
-// A token naming one of the user's own contexts or Cloud stacks is
-// command-shaped but identifying - it reaches command position when arguments
-// are misplaced - so it must be redacted even though the shape filter passes
-// it.
+// A name of one of the user's own contexts or stacks is command-shaped but
+// identifying - it reaches command position when arguments are misplaced - so
+// it must be redacted even when it is a near miss of a real command. Every
+// source gcx resolves names from counts, and an unreadable config fails closed.
 func TestParseFailureRedactsConfiguredNames(t *testing.T) {
-	cfgPath := filepath.Join(t.TempDir(), "config.yaml")
-	cfg := "contexts:\n  acme-corp:\n    cloud:\n      stack: acme-prod\ncurrent-context: acme-corp\n"
-	require.NoError(t, os.WriteFile(cfgPath, []byte(cfg), 0o600))
-	t.Setenv(config.ConfigFileEnvVar, cfgPath)
+	dir := t.TempDir()
+	write := func(name, contents string) string {
+		path := filepath.Join(dir, name)
+		require.NoError(t, os.WriteFile(path, []byte(contents), 0o600))
+		return path
+	}
+	layered := write("config.yaml", "version: 1\nstacks:\n  s1:\n    grafana:\n      server: https://versio.grafana.net\ncontexts:\n  dashbord:\n    stack: s1\ncurrent-context: dashbord\n")
+	explicit := write("other.yaml", "version: 1\ncontexts:\n  dashboardz: {}\ncurrent-context: dashboardz\n")
+	unreadable := write("newer.yaml", "version: 1\nstacks:\n  s1:\n    unknown-field: x\n")
+	t.Setenv(config.ConfigFileEnvVar, layered)
+	t.Setenv("GRAFANA_CLOUD_STACK", "completio")
+	t.Setenv("GRAFANA_SERVER", "https://versin.grafana.net")
 
-	for _, token := range []string{"acme-corp", "acme-prod"} {
-		info := parseFailureTelemetryInfo(parseFailureTestTree(), []string{token, "dashboards"}, nil)
-		require.NotNil(t, info.ParseError, token)
-		assert.Equal(t, redactedToken, info.ParseError.Token, token)
-		assert.NotContains(t, fmt.Sprintf("%+v", *info.ParseError), token)
+	for _, args := range [][]string{
+		{"dashbord"},                         // context name
+		{"versio"},                           // stack slug derived from grafana.server
+		{"completio"},                        // GRAFANA_CLOUD_STACK
+		{"versin"},                           // slug derived from GRAFANA_SERVER
+		{"--config", explicit, "dashboardz"}, // context in the --config file
+		{"--config=" + explicit, "dashboardz"},
+	} {
+		info := parseFailureTelemetryInfo(parseFailureTestTree(), args, nil)
+		require.NotNil(t, info.ParseError, args)
+		assert.Equal(t, redactedToken, info.ParseError.Token, args)
+		assert.NotEmpty(t, info.ParseError.Nearest, "%v must be a near miss so only the name check redacts it", args)
 	}
 
-	// An unrelated guess with the same shape still comes through raw.
-	info := parseFailureTelemetryInfo(parseFailureTestTree(), []string{"deploy"}, nil)
+	rootCmd := parseFailureTestTree()
+	dashboards, _, err := rootCmd.Find([]string{"dashboards"})
+	require.NoError(t, err)
+	info := flagFailureTelemetryInfo(&flagParseError{cmd: dashboards, err: pflagError(t, "--dashbord")}, "")
 	require.NotNil(t, info.ParseError)
-	assert.Equal(t, "deploy", info.ParseError.Token)
+	assert.Equal(t, redactedToken, info.ParseError.Flags, "configured names are redacted in flag position too")
+
+	// An unrelated near miss still comes through raw.
+	info = parseFailureTelemetryInfo(parseFailureTestTree(), []string{"dashbords"}, nil)
+	require.NotNil(t, info.ParseError)
+	assert.Equal(t, "dashbords", info.ParseError.Token)
+
+	t.Setenv(config.ConfigFileEnvVar, unreadable)
+	info = parseFailureTelemetryInfo(parseFailureTestTree(), []string{"dashbords"}, nil)
+	require.NotNil(t, info.ParseError)
+	assert.Equal(t, redactedToken, info.ParseError.Token, "a config that can't be decoded redacts every name")
+}
+
+// pflagError returns the error pflag reports for args, as cobra hands it to
+// the flag-error hook.
+func pflagError(t *testing.T, args ...string) error {
+	t.Helper()
+	fs := pflag.NewFlagSet("test", pflag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.Int("limit", 0, "")
+	err := fs.Parse(args)
+	require.Error(t, err)
+	return err
 }
 
 func TestFlagFailureTelemetryInfo(t *testing.T) {
@@ -225,25 +273,25 @@ func TestFlagFailureTelemetryInfo(t *testing.T) {
 		{
 			name: "unknown flag with a near match",
 			cmd:  get,
-			err:  errors.New("unknown flag: --frmat"),
+			err:  pflagError(t, "--frmat=json"),
 			want: ParseFailure{
 				Kind: parseErrorUnknownFlag, Parent: "dashboards get",
 				Attempted: "dashboards get", Flags: "frmat", Nearest: "format", Distance: 1,
 			},
 		},
 		{
-			name: "unknown shorthand flag",
-			cmd:  dashboards,
-			err:  errors.New("unknown shorthand flag: 'q' in -qv"),
+			name: "unknown shorthand flag keeps its dash and gets no near match",
+			cmd:  get,
+			err:  pflagError(t, "-fv"),
 			want: ParseFailure{
-				Kind: parseErrorUnknownFlag, Parent: "dashboards",
-				Attempted: "dashboards", Flags: "q", Nearest: "", Distance: -1,
+				Kind: parseErrorUnknownFlag, Parent: "dashboards get",
+				Attempted: "dashboards get", Flags: "-f", Nearest: "", Distance: -1,
 			},
 		},
 		{
 			name: "unknown flag name failing the shape filter is redacted",
 			cmd:  dashboards,
-			err:  errors.New("unknown flag: --https://example.com/secret"),
+			err:  pflagError(t, "--https://example.com/secret"),
 			want: ParseFailure{
 				Kind: parseErrorUnknownFlag, Parent: "dashboards",
 				Attempted: "dashboards", Flags: redactedToken, Nearest: "", Distance: -1,
@@ -252,7 +300,7 @@ func TestFlagFailureTelemetryInfo(t *testing.T) {
 		{
 			name: "flag errors embedding values record nothing from the message",
 			cmd:  get,
-			err:  errors.New(`invalid argument "hunter2" for "--format" flag: bad value`),
+			err:  pflagError(t, "--limit=hunter2"),
 			want: ParseFailure{
 				Kind: parseErrorInvalidArgs, Parent: "dashboards get",
 				Attempted: "dashboards get", Distance: -1,
@@ -261,14 +309,14 @@ func TestFlagFailureTelemetryInfo(t *testing.T) {
 		{
 			name:     "flag failures on suppressed commands stay suppressed",
 			cmd:      version,
-			err:      errors.New("unknown flag: --bogus"),
+			err:      pflagError(t, "--bogus"),
 			suppress: true,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			info := flagFailureTelemetryInfo(&flagParseError{cmd: tt.cmd, err: tt.err})
+			info := flagFailureTelemetryInfo(&flagParseError{cmd: tt.cmd, err: tt.err}, "")
 
 			if tt.suppress {
 				assert.True(t, info.Suppress)
@@ -318,22 +366,24 @@ func TestFilterCommandToken(t *testing.T) {
 
 func TestUnknownFlagName(t *testing.T) {
 	tests := []struct {
-		msg  string
-		want string
-		ok   bool
+		args      []string
+		want      string
+		shorthand bool
+		ok        bool
 	}{
-		{"unknown flag: --frmat", "frmat", true},
-		{"unknown shorthand flag: 'q' in -qv", "q", true},
-		{"flag needs an argument: --output", "", false},
-		{`invalid argument "secret" for "--limit" flag: parse error`, "", false},
-		{"flag has been renamed; use --insecure-log-http-payload instead", "", false},
+		{[]string{"--frmat"}, "frmat", false, true},
+		{[]string{"--frmat=secret"}, "frmat", false, true},
+		{[]string{"-qv"}, "q", true, true},
+		{[]string{"--limit"}, "", false, false},
+		{[]string{"--limit=secret"}, "", false, false},
 	}
 
 	for _, tt := range tests {
-		t.Run(tt.msg, func(t *testing.T) {
-			name, ok := unknownFlagName(errors.New(tt.msg))
+		t.Run(fmt.Sprint(tt.args), func(t *testing.T) {
+			name, shorthand, ok := unknownFlagName(pflagError(t, tt.args...))
 			assert.Equal(t, tt.ok, ok)
 			assert.Equal(t, tt.want, name)
+			assert.Equal(t, tt.shorthand, shorthand)
 		})
 	}
 }

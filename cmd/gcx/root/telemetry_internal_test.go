@@ -156,17 +156,17 @@ func TestFallbackTelemetryInfo(t *testing.T) {
 	assert.True(t, info.Help)
 	assert.Equal(t, "resources get", info.Command)
 
-	// `gcx resources bogus` fails with exit code 2: an unknown-command parse
+	// `gcx resources gte` fails with exit code 2: an unknown-command parse
 	// failure under the resources group.
-	info = FallbackTelemetryInfo(rootCmd, []string{"resources", "bogus"}, errors.New(`unknown command "bogus" for "gcx resources"`), 2)
+	info = FallbackTelemetryInfo(rootCmd, []string{"resources", "gte"}, errors.New(`unknown command "gte" for "gcx resources"`), 2)
 	assert.False(t, info.Suppress)
 	require.NotNil(t, info.ParseError)
 	assert.Equal(t, parseErrorUnknownCommand, info.ParseError.Kind)
 	assert.Equal(t, "resources", info.ParseError.Parent)
-	assert.Equal(t, "bogus", info.ParseError.Token)
+	assert.Equal(t, "gte", info.ParseError.Token)
 
 	// A wrapped flag failure classifies from the error itself, not the args.
-	info = FallbackTelemetryInfo(rootCmd, []string{"resources", "get", "--frmat"}, &flagParseError{cmd: get, err: errors.New("unknown flag: --frmat")}, 2)
+	info = FallbackTelemetryInfo(rootCmd, []string{"resources", "get", "--frmat"}, &flagParseError{cmd: get, err: pflagError(t, "--frmat")}, 2)
 	assert.False(t, info.Suppress)
 	require.NotNil(t, info.ParseError)
 	assert.Equal(t, parseErrorUnknownFlag, info.ParseError.Kind)

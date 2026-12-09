@@ -36,7 +36,7 @@ type ParseFailure struct {
 	Parent    string // deepest valid command path reached
 	Token     string // first unknown token. redactedToken if it fails the shape filter
 	Attempted string // Parent plus Token, truncated at the unknown token
-	Flags     string // unknown flag names only
+	Flags     string // unknown flag name only; a shorthand keeps its leading "-"
 	Nearest   string // nearest real command or flag. "" if no near match
 	Distance  int    // Levenshtein distance to Nearest. -1 if no near match
 }
@@ -58,8 +58,9 @@ func (e *flagParseError) Unwrap() error { return e.err }
 // nonzero, which means cobra rejected the invocation before any hook ran.
 // err is what ExecuteContext returned for this invocation.
 func parseFailureTelemetryInfo(rootCmd *cobra.Command, args []string, err error) *TelemetryInfo {
+	configFile := configFlagValue(args)
 	if ff, ok := errors.AsType[*flagParseError](err); ok {
-		return flagFailureTelemetryInfo(ff)
+		return flagFailureTelemetryInfo(ff, configFile)
 	}
 
 	parent, token := deepestCommand(rootCmd, args)
@@ -74,9 +75,11 @@ func parseFailureTelemetryInfo(rootCmd *cobra.Command, args []string, err error)
 		// nothing here takes argument values.
 		pf.Kind = parseErrorUnknownCommand
 		pf.Nearest, pf.Distance = nearestCommand(parent, token)
-		pf.Token = filterCommandToken(token)
-		if pf.Token != redactedToken && isConfiguredName(pf.Token) {
-			pf.Token = redactedToken
+		// Only a near miss of a real command is sent raw: a novel token can
+		// be a resource name or a hostname. It still counts, redacted.
+		pf.Token = redactedToken
+		if pf.Nearest != "" {
+			pf.Token = recordableName(token, configFile)
 		}
 		pf.Attempted = strings.TrimSpace(parentPath + " " + pf.Token)
 	} else {
@@ -89,17 +92,24 @@ func parseFailureTelemetryInfo(rootCmd *cobra.Command, args []string, err error)
 	return &TelemetryInfo{Command: parentPath, ParseError: pf}
 }
 
-func flagFailureTelemetryInfo(ff *flagParseError) *TelemetryInfo {
+func flagFailureTelemetryInfo(ff *flagParseError, configFile string) *TelemetryInfo {
 	if telemetrySuppressed(ff.cmd) {
 		return &TelemetryInfo{Suppress: true}
 	}
 
 	parentPath := trimCommandRoot(ff.cmd)
 	pf := &ParseFailure{Parent: parentPath, Attempted: parentPath, Distance: -1}
-	if name, ok := unknownFlagName(ff.err); ok {
+	if name, shorthand, ok := unknownFlagName(ff.err); ok {
 		pf.Kind = parseErrorUnknownFlag
-		pf.Nearest, pf.Distance = nearestFlag(ff.cmd, name)
-		pf.Flags = filterCommandToken(name)
+		pf.Flags = recordableName(name, configFile)
+		switch {
+		case shorthand && pf.Flags != redactedToken:
+			// Every other single letter is within the near-match distance,
+			// so a shorthand gets no nearest flag.
+			pf.Flags = "-" + pf.Flags
+		case !shorthand:
+			pf.Nearest, pf.Distance = nearestFlag(ff.cmd, name)
+		}
 	} else {
 		// Any other flag parse failure (missing or malformed value on a real
 		// flag). The pflag error message embeds the value, so nothing from it
@@ -109,21 +119,33 @@ func flagFailureTelemetryInfo(ff *flagParseError) *TelemetryInfo {
 	return &TelemetryInfo{Command: parentPath, ParseError: pf}
 }
 
-// unknownFlagName extracts the flag name from pflag's unknown-flag errors:
-// "unknown flag: --frmat" and "unknown shorthand flag: 'q' in -qv". pflag
-// strips any "=value" before building the message. Every other flag error
-// returns false: those messages can embed flag values.
-func unknownFlagName(err error) (string, bool) {
-	msg := err.Error()
-	if name, ok := strings.CutPrefix(msg, "unknown flag: --"); ok {
-		return name, true
+// unknownFlagName returns the name of an unknown flag, without dashes and any
+// "=value", whether it was a shorthand, and whether err was an unknown flag at
+// all. Every other flag error returns false: those messages can embed flag
+// values.
+func unknownFlagName(err error) (string, bool, bool) {
+	nerr, ok := errors.AsType[*pflag.NotExistError](err)
+	if !ok {
+		return "", false, false
 	}
-	if rest, ok := strings.CutPrefix(msg, "unknown shorthand flag: '"); ok {
-		if i := strings.IndexByte(rest, '\''); i > 0 {
-			return rest[:i], true
+	return nerr.GetSpecifiedName(), nerr.GetSpecifiedShortnames() != "", true
+}
+
+// configFlagValue returns the --config path from the raw arguments, so the
+// configured-name check reads the same file the command would have.
+func configFlagValue(args []string) string {
+	for i, arg := range args {
+		if arg == "--" {
+			break
+		}
+		if v, ok := strings.CutPrefix(arg, "--config="); ok {
+			return v
+		}
+		if arg == "--config" && i+1 < len(args) {
+			return args[i+1]
 		}
 	}
-	return "", false
+	return ""
 }
 
 // deepestCommand resolves args against the command tree the way cobra's Find
@@ -296,14 +318,26 @@ func looksLikeURL(token string) bool {
 	return err == nil && u.Scheme != "" && u.Host != ""
 }
 
-// isConfiguredName reports whether the token names one of the user's own
-// contexts or Cloud stacks. Those are command-shaped but identifying - they
-// reach command position when arguments are misplaced (`gcx prod-stack
-// resources get`) - so they are redacted even though the shape filter passes
-// them. The config read is keychain-free and only happens for tokens that
-// survived the shape filter.
-func isConfiguredName(token string) bool {
-	return slices.Contains(config.LoadContextNames(context.Background()), token)
+// recordableName returns name when it may be sent: it passes the command-shape
+// filter and names none of the user's contexts or stacks. Those are
+// command-shaped but identifying - they reach command position when arguments
+// are misplaced (`gcx prod-stack resources get`). Anything else becomes
+// redactedToken, and so does every name when a config file can't be read. The
+// config read is keychain-free and only happens for names that pass the shape
+// filter.
+func recordableName(name, configFile string) string {
+	if filterCommandToken(name) == redactedToken {
+		return redactedToken
+	}
+	var extra []string
+	if configFile != "" {
+		extra = append(extra, configFile)
+	}
+	names, ok := config.LoadContextNames(context.Background(), extra...)
+	if !ok || slices.Contains(names, name) {
+		return redactedToken
+	}
+	return name
 }
 
 // shannonEntropy returns the entropy of the token in bits per character.

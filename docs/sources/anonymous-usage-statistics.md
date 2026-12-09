@@ -153,9 +153,9 @@ When the invocation fails to parse, these additional fields are set. They captur
 | :---- | :---- | :---- |
 | `parse_error_kind` | The kind of parse failure: `unknown_command`, `unknown_flag`, or `invalid_args`. | `unknown_command` |
 | `parse_error_parent` | The deepest valid command reached before the failure. | `dashboards` |
-| `parse_error_token` | The first unknown token. It's only sent if it looks like a command name (short, lowercase, no digits, not a URL, IP address, or UUID) and isn't the name of one of your configured contexts, stacks, or Cloud entries; otherwise it's replaced with `<redacted>`. | `serch` |
+| `parse_error_token` | The first unknown token. It's only sent if it's close to a real command name (a likely typo), looks like a command name (short, lowercase, no digits, not a URL, IP address, or UUID), and isn't the name of one of your configured contexts, stacks, or Cloud entries; otherwise it's replaced with `<redacted>`. If a config file can't be read, every token is redacted. | `serch` |
 | `attempted_command` | The parent command plus the unknown token, truncated at the unknown token so no later arguments are included. | `dashboards serch` |
-| `parse_error_flags` | The **names** of unknown flags. No flag values are sent. | `verbsoe` |
+| `parse_error_flags` | The **name** of the unknown flag, without its value. A shorthand keeps its leading `-`, for example `-q`. The name is redacted by the same rules as `parse_error_token`, except that it doesn't need to be close to a real flag. | `verbsoe` |
 | `parse_error_nearest` | The nearest real command or flag name, if one is close. | `search` |
 | `parse_error_distance` | The edit distance to the nearest real name, or `-1` if there is no near match. | `2` |
 
