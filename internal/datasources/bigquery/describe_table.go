@@ -145,10 +145,10 @@ table with --filter, or pass --limit 0 to return every column.`,
 				return fmt.Errorf("query failed: %w", err)
 			}
 
-			_ = warnIfMetadataTruncated(cmd.ErrOrStderr(), resp, opts.Limit, os.Args)
+			meta := truncateMetadata(resp, opts.Limit, os.Args)
 
 			cols := bigquery.ParseColumnInfoRows(resp)
-			return opts.IO.Encode(cmd.OutOrStdout(), cols)
+			return opts.IO.EncodeListPage(cmd.OutOrStdout(), cmd.ErrOrStderr(), cols, meta)
 		},
 	}
 

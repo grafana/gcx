@@ -114,10 +114,10 @@ with --filter, or pass --limit 0 to return every table.`,
 				return fmt.Errorf("query failed: %w", err)
 			}
 
-			_ = warnIfMetadataTruncated(cmd.ErrOrStderr(), resp, opts.Limit, os.Args)
+			meta := truncateMetadata(resp, opts.Limit, os.Args)
 
 			tables := bigquery.ParseTableInfoRows(resp)
-			return opts.IO.Encode(cmd.OutOrStdout(), tables)
+			return opts.IO.EncodeListPage(cmd.OutOrStdout(), cmd.ErrOrStderr(), tables, meta)
 		},
 	}
 

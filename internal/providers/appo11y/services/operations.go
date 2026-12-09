@@ -207,9 +207,10 @@ func runOperations(loader *providers.ConfigLoader, opts *operationsOpts) func(*c
 			emitNoDataHint(cmd.ErrOrStderr(), namespace, name)
 		}
 
-		response.Items, response.ListMeta = applyLimit(cmd.ErrOrStderr(), response.Items, opts.Limit, os.Args)
+		response.Items, response.ListMeta = cmdio.TruncateCompleteList(response.Items, opts.Limit)
+		response.ListMeta = cmdio.AttachListMeta(response.ListMeta, os.Args)
 
-		if err := opts.IO.Encode(cmd.OutOrStdout(), response); err != nil {
+		if err := opts.IO.EncodeListPage(cmd.OutOrStdout(), cmd.ErrOrStderr(), response, response.ListMeta); err != nil {
 			return err
 		}
 		if notFound {

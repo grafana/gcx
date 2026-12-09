@@ -249,6 +249,95 @@ func TestRunListEnvelopeCarriesListMetaWhenMoreMayExist(t *testing.T) {
 	assert.Contains(t, stderr.String(), "gcx assistant mcp-servers list -o json --limit 2")
 }
 
+// TestRunListReturnedCountsMCPServersNotIntegrations: servers are narrowed
+// client-side, so list_meta.returned must match len(items) while the
+// continuation still doubles the integration page size.
+func TestRunListReturnedCountsMCPServersNotIntegrations(t *testing.T) {
+	client := newExistingResultTestClient(t, []map[string]any{
+		{"id": "mcp-1", "name": "Remote MCP", "type": "mcp", "enabled": true},
+		{"id": "slack-1", "name": "Slack", "type": "slack", "enabled": true},
+		{"id": "git-1", "name": "GitHub", "type": "github", "enabled": true},
+	})
+	opts := &listOpts{}
+	opts.setup(pflag.NewFlagSet("list", pflag.ContinueOnError))
+	opts.Limit = 3
+	opts.IO.OutputFormat = "json"
+
+	cmd := &cobra.Command{}
+	cmd.SetContext(t.Context())
+	var stdout, stderr bytes.Buffer
+	cmd.SetOut(&stdout)
+	cmd.SetErr(&stderr)
+
+	argv := []string{"gcx", "assistant", "mcp-servers", "list", "--limit", "3", "-o", "json"}
+	require.NoError(t, runListWithArgv(cmd, client, "default", opts, argv))
+
+	var doc struct {
+		Items    []map[string]any `json:"items"`
+		ListMeta map[string]any   `json:"list_meta"`
+	}
+	require.NoError(t, json.Unmarshal(stdout.Bytes(), &doc))
+	require.Len(t, doc.Items, 1)
+	require.NotNil(t, doc.ListMeta)
+	assert.InDelta(t, 1, doc.ListMeta["returned"], 0)
+	assert.Equal(t, "gcx assistant mcp-servers list -o json --limit 6", doc.ListMeta["continue"])
+	assert.Contains(t, stderr.String(), "showing first 1; more results are available")
+}
+
+func TestRunListReturnedIsZeroWhenPageHasNoMCPServers(t *testing.T) {
+	client := newExistingResultTestClient(t, []map[string]any{
+		{"id": "slack-1", "name": "Slack", "type": "slack", "enabled": true},
+		{"id": "git-1", "name": "GitHub", "type": "github", "enabled": true},
+	})
+	opts := &listOpts{}
+	opts.setup(pflag.NewFlagSet("list", pflag.ContinueOnError))
+	opts.Limit = 2
+	opts.IO.OutputFormat = "json"
+
+	cmd := &cobra.Command{}
+	cmd.SetContext(t.Context())
+	var stdout bytes.Buffer
+	cmd.SetOut(&stdout)
+	cmd.SetErr(&bytes.Buffer{})
+
+	argv := []string{"gcx", "assistant", "mcp-servers", "list", "--limit", "2", "-o", "json"}
+	require.NoError(t, runListWithArgv(cmd, client, "default", opts, argv))
+
+	var doc struct {
+		ListMeta map[string]any `json:"list_meta"`
+	}
+	require.NoError(t, json.Unmarshal(stdout.Bytes(), &doc))
+	require.NotNil(t, doc.ListMeta)
+	assert.InDelta(t, 0, doc.ListMeta["returned"], 0)
+	assert.Equal(t, "gcx assistant mcp-servers list -o json --limit 4", doc.ListMeta["continue"])
+}
+
+type errWriter struct{}
+
+func (errWriter) Write([]byte) (int, error) { return 0, errors.New("stdout closed") }
+
+// TestRunListNoHintWhenEncodeFails: the hint follows the payload, so a failed
+// encode must not report a truncation for output that was never written.
+func TestRunListNoHintWhenEncodeFails(t *testing.T) {
+	client := newExistingResultTestClient(t, []map[string]any{
+		{"id": "mcp-1", "name": "Remote MCP", "type": "mcp", "enabled": true},
+	})
+	opts := &listOpts{}
+	opts.setup(pflag.NewFlagSet("list", pflag.ContinueOnError))
+	opts.Limit = 1
+	opts.IO.OutputFormat = "json"
+
+	cmd := &cobra.Command{}
+	cmd.SetContext(t.Context())
+	var stderr bytes.Buffer
+	cmd.SetOut(errWriter{})
+	cmd.SetErr(&stderr)
+
+	argv := []string{"gcx", "assistant", "mcp-servers", "list", "--limit", "1", "-o", "json"}
+	require.Error(t, runListWithArgv(cmd, client, "default", opts, argv))
+	assert.Empty(t, stderr.String())
+}
+
 func TestRunListNoHintWhenPageIsShort(t *testing.T) {
 	client := newExistingResultTestClient(t, []map[string]any{
 		{"id": "mcp-1", "name": "Remote MCP", "type": "mcp", "enabled": true},

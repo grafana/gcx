@@ -344,9 +344,10 @@ json, yaml, or agents for machine-readable output.`,
 }
 
 // runList fetches a single bounded page of MCP servers and, when more
-// integrations may exist beyond it, prints a STDERR hint. The hint never
+// integrations may exist beyond it, attaches list_meta to the envelope and
+// prints the shared truncation hint to STDERR after the output. The hint never
 // presents the underlying integration total as an MCP-server count -- it
-// reads "showing first N -- use --limit for more", never "N of TOTAL",
+// reads "showing first N; more results are available", never "N of TOTAL",
 // because MCP servers are narrowed client-side and the total spans all
 // assistant integrations.
 //
@@ -364,22 +365,25 @@ func runListWithArgv(cmd *cobra.Command, client *assistantmcp.Client, namespace 
 	if err != nil {
 		return err
 	}
-	// Returned is the integration page size, not the MCP-server count: the
-	// servers are narrowed client-side, and the doubled continuation limit must
-	// grow from the page the server was actually asked for.
+	// Returned counts the MCP servers in this page. Servers are narrowed
+	// client-side, so the page may hold fewer (or none) than the integration
+	// page size; the continuation still doubles that integration page size,
+	// which is what the server was actually asked for.
 	var meta *cmdio.ListMeta
 	if result.HasMore {
-		meta = cmdio.AttachListMeta(cmdio.PagedListMeta(result.Limit, result.Limit, true, 0), argv)
-		cmdio.EmitListTruncationHint(cmd.ErrOrStderr(), meta)
+		meta = cmdio.PagedListMeta(len(result.Servers), result.Limit, true, 0)
+		if len(argv) > 0 {
+			meta.Continue = cmdio.BuildListLimitCommand(argv, 2*result.Limit)
+		}
 	}
 	if isEnvelopeFormat(opts.IO.OutputFormat) {
 		items, err := mcpServerEnvelopes(client, namespace, result.Servers)
 		if err != nil {
 			return err
 		}
-		return opts.IO.Encode(cmd.OutOrStdout(), envelopeList{Items: items, ListMeta: meta})
+		return opts.IO.EncodeListPage(cmd.OutOrStdout(), cmd.ErrOrStderr(), envelopeList{Items: items, ListMeta: meta}, meta)
 	}
-	return opts.IO.Encode(cmd.OutOrStdout(), result.Servers)
+	return opts.IO.EncodeListPage(cmd.OutOrStdout(), cmd.ErrOrStderr(), result.Servers, meta)
 }
 
 type getOpts struct {

@@ -104,10 +104,10 @@ project with --filter, or pass --limit 0 to return every dataset.`,
 				return fmt.Errorf("query failed: %w", err)
 			}
 
-			meta := warnIfMetadataTruncated(cmd.ErrOrStderr(), resp, opts.Limit, os.Args)
+			meta := truncateMetadata(resp, opts.Limit, os.Args)
 
 			datasets := bigquery.ParseStringColumn(resp)
-			return opts.IO.Encode(cmd.OutOrStdout(), bigquery.StringList{Items: datasets, Header: "DATASET", ListMeta: meta})
+			return opts.IO.EncodeListPage(cmd.OutOrStdout(), cmd.ErrOrStderr(), bigquery.StringList{Items: datasets, Header: "DATASET", ListMeta: meta}, meta)
 		},
 	}
 

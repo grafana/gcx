@@ -1,48 +1,37 @@
-package services //nolint:testpackage // Tests cover the unexported applyLimit helper.
+package services //nolint:testpackage // Tests cover unexported response types.
 
 import (
-	"bytes"
 	"encoding/json"
 	"testing"
 
+	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-func TestApplyLimit_ReportsTruncationInListMeta(t *testing.T) {
+// The list commands trim with TruncateCompleteList and attach the continuation
+// from argv; these pin that each response type serializes list_meta, so
+// dropping the field at a call site fails here.
+func TestResponsesCarryListMeta(t *testing.T) {
 	argv := []string{"gcx", "appo11y", "services", "list-operations", "payments/checkout", "--since", "1h", "--limit", "2"}
-	items := []string{"a", "b", "c", "d"}
-
-	var stderr bytes.Buffer
-	got, meta := applyLimit(&stderr, items, 2, argv)
-
-	assert.Equal(t, []string{"a", "b"}, got)
+	items, meta := cmdio.TruncateCompleteList([]Operation{{}, {}, {}, {}}, 2)
+	meta = cmdio.AttachListMeta(meta, argv)
 	require.NotNil(t, meta)
-	assert.True(t, meta.Truncated)
-	assert.Equal(t, 2, meta.Returned)
-	require.NotNil(t, meta.Total)
-	assert.Equal(t, 4, *meta.Total)
-	// The continuation keeps the service and window the user passed; the old
-	// hint printed the literal "<service>" placeholder and dropped --since.
 	assert.Equal(t, "gcx appo11y services list-operations payments/checkout --since 1h --limit 0", meta.Continue)
-	assert.Contains(t, stderr.String(), meta.Continue)
-	assert.NotContains(t, stderr.String(), "<service>")
 
-	out, err := json.Marshal(&ServicesResponse{Items: nil, ListMeta: meta})
-	require.NoError(t, err)
-	assert.Contains(t, string(out), `"list_meta"`)
-}
-
-func TestApplyLimit_CompleteListHasNoMeta(t *testing.T) {
-	for _, limit := range []int{0, 4, 10} {
-		var stderr bytes.Buffer
-		got, meta := applyLimit(&stderr, []string{"a", "b", "c", "d"}, limit, []string{"gcx"})
-		assert.Len(t, got, 4, "limit %d", limit)
-		assert.Nil(t, meta, "limit %d", limit)
-		assert.Empty(t, stderr.String(), "limit %d", limit)
+	for name, v := range map[string]any{
+		"operations": &OperationsResponse{Items: items, ListMeta: meta},
+		"services":   &ServicesResponse{ListMeta: meta},
+	} {
+		out, err := json.Marshal(v)
+		require.NoError(t, err, name)
+		assert.Contains(t, string(out), `"list_meta"`, name)
+		assert.Contains(t, string(out), `"total":4`, name)
 	}
 
-	out, err := json.Marshal(&ServicesResponse{})
-	require.NoError(t, err)
-	assert.NotContains(t, string(out), "list_meta")
+	for name, v := range map[string]any{"operations": &OperationsResponse{}, "services": &ServicesResponse{}} {
+		out, err := json.Marshal(v)
+		require.NoError(t, err, name)
+		assert.NotContains(t, string(out), "list_meta", name)
+	}
 }

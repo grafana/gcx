@@ -328,8 +328,9 @@ func runList(loader *providers.ConfigLoader, opts *listOpts) func(*cobra.Command
 		if opts.Count {
 			return opts.IO.Encode(cmd.OutOrStdout(), summarizeByLanguage(items))
 		}
-		items, meta := applyLimit(cmd.ErrOrStderr(), items, opts.Limit, os.Args)
-		return opts.IO.Encode(cmd.OutOrStdout(), &ServicesResponse{Items: items, ListMeta: meta})
+		items, meta := cmdio.TruncateCompleteList(items, opts.Limit)
+		meta = cmdio.AttachListMeta(meta, os.Args)
+		return opts.IO.EncodeListPage(cmd.OutOrStdout(), cmd.ErrOrStderr(), &ServicesResponse{Items: items, ListMeta: meta}, meta)
 	}
 }
 
