@@ -42,7 +42,7 @@ func readAlertmanagerUserConfig(file string, stdin io.Reader, templatePaths []st
 		return AlertmanagerUserConfig{}, err
 	}
 
-	cfg, err := parseAlertmanagerUserConfig(data)
+	cfg, err := parseAlertmanagerUserConfig(data, false)
 	if err != nil {
 		return AlertmanagerUserConfig{}, fmt.Errorf("%s: %w", importInputName(file), err)
 	}
@@ -71,15 +71,23 @@ func readImportInput(file string, stdin io.Reader) ([]byte, error) {
 		reader = f
 	}
 
-	data, err := io.ReadAll(io.LimitReader(reader, alertmanagerImportFileLimit+1))
+	data, err := readBoundedAlertmanagerImportInput(reader, importInputName(file), "input")
 	if err != nil {
-		return nil, fmt.Errorf("failed to read input: %w", err)
-	}
-	if len(data) > alertmanagerImportFileLimit {
-		return nil, fmt.Errorf("%s: input exceeds the %d MiB limit", importInputName(file), alertmanagerImportFileLimit>>20)
+		return nil, err
 	}
 	if len(bytes.TrimSpace(data)) == 0 {
 		return nil, errors.New("input is empty")
+	}
+	return data, nil
+}
+
+func readBoundedAlertmanagerImportInput(reader io.Reader, source, readSubject string) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(reader, alertmanagerImportFileLimit+1))
+	if err != nil {
+		return nil, fmt.Errorf("failed to read %s: %w", readSubject, err)
+	}
+	if len(data) > alertmanagerImportFileLimit {
+		return nil, fmt.Errorf("%s: input exceeds the %d MiB limit", source, alertmanagerImportFileLimit>>20)
 	}
 	return data, nil
 }
@@ -93,8 +101,9 @@ func importInputName(file string) string {
 }
 
 // parseAlertmanagerUserConfig detects the input format and returns the user
-// configuration to send.
-func parseAlertmanagerUserConfig(data []byte) (AlertmanagerUserConfig, error) {
+// configuration to send. When requireWrapper is true, empty or unwrapped
+// input returns an empty configuration instead of a plain configuration.
+func parseAlertmanagerUserConfig(data []byte, requireWrapper bool) (AlertmanagerUserConfig, error) {
 	var root yamlv3.Node
 	if err := yamlv3.Unmarshal(data, &root); err != nil {
 		// Unlike scanner and parser diagnostics, the unknown-anchor error quotes input.
@@ -103,7 +112,16 @@ func parseAlertmanagerUserConfig(data []byte) (AlertmanagerUserConfig, error) {
 		}
 		return AlertmanagerUserConfig{}, fmt.Errorf("failed to parse input: %w", err)
 	}
+	if requireWrapper && len(root.Content) == 0 {
+		return AlertmanagerUserConfig{}, nil
+	}
 	if len(root.Content) != 1 || root.Content[0].Kind != yamlv3.MappingNode {
+		if requireWrapper && len(root.Content) == 1 && root.Content[0].ShortTag() == "!!null" {
+			var value any
+			if root.Decode(&value) == nil && value == nil {
+				return AlertmanagerUserConfig{}, nil
+			}
+		}
 		return AlertmanagerUserConfig{}, errors.New("input is not an object")
 	}
 	if err := checkAlertmanagerWrapperKeys(root.Content[0]); err != nil {
@@ -131,6 +149,9 @@ func parseAlertmanagerUserConfig(data []byte) (AlertmanagerUserConfig, error) {
 		if docErr != nil {
 			return AlertmanagerUserConfig{}, errors.New("failed to parse input")
 		}
+		if requireWrapper {
+			return AlertmanagerUserConfig{}, nil
+		}
 		// A plain Alertmanager configuration: keep the bytes the user wrote.
 		return AlertmanagerUserConfig{AlertmanagerConfig: string(data)}, nil
 	}
@@ -141,16 +162,18 @@ func parseAlertmanagerUserConfig(data []byte) (AlertmanagerUserConfig, error) {
 	if duplicateErr := yamlDuplicateKeyError(err); duplicateErr != nil {
 		return AlertmanagerUserConfig{}, fmt.Errorf("failed to parse input: %w", duplicateErr)
 	}
+	var configErr error
 	if err != nil && cfg.AlertmanagerConfig == "" && hasConfig {
 		// A bad template can stop decoding before alertmanager_config is read.
 		var configOnly struct {
 			AlertmanagerConfig string `yaml:"alertmanager_config"`
 		}
-		if root.Decode(&configOnly) == nil {
+		configErr = root.Decode(&configOnly)
+		if configErr == nil {
 			cfg.AlertmanagerConfig = configOnly.AlertmanagerConfig
 		}
 	}
-	if cfg.AlertmanagerConfig == "" {
+	if cfg.AlertmanagerConfig == "" && (!requireWrapper || configErr != nil) {
 		return AlertmanagerUserConfig{}, fmt.Errorf(
 			"%s must be a non-empty string that holds the Alertmanager configuration", userConfigAlertmanagerKey)
 	}

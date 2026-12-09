@@ -255,6 +255,7 @@ func (o *alertmanagerImportUpsertOpts) Validate(cmd *cobra.Command) error {
 		return gcxerrors.NewCommandUsageError(cmd,
 			"--filename / -f or --from-datasource is required (use - to read from stdin)", nil)
 	}
+	o.FromDatasource = strings.TrimSpace(o.FromDatasource)
 	if fromDatasourceSet && o.FromDatasource == "" {
 		return gcxerrors.NewCommandUsageError(cmd, "--from-datasource UID must not be empty", nil)
 	}
@@ -279,8 +280,9 @@ func (o *alertmanagerImportUpsertOpts) action() string {
 // nonIdentifierChars server regular expression.
 var alertmanagerImportIdentifierInvalidCharacters = regexp.MustCompile(`[^a-z0-9]+`)
 
-// alertmanagerImportIdentifierFromDatasourceName copies Grafana's
+// alertmanagerImportIdentifierFromDatasourceName follows Grafana's
 // syncIdentifierFromName rule for external Alertmanager sync identifiers.
+// If the normalized name is empty, gcx uses "imported" instead of "auto-sync".
 func alertmanagerImportIdentifierFromDatasourceName(name string) string {
 	identifier := strings.ToLower(name)
 	identifier = alertmanagerImportIdentifierInvalidCharacters.ReplaceAllString(identifier, "-")
@@ -414,6 +416,11 @@ with --promote.`,
 				}
 				userConfig = new(cfg)
 				if err := opts.confirmPromotion(cmd); err != nil {
+					return err
+				}
+			} else if opts.Promote {
+				// Reject before any request, but wait for the identifier before prompting.
+				if _, err := providers.CheckDestructiveBypass(opts.Force); err != nil {
 					return err
 				}
 			}

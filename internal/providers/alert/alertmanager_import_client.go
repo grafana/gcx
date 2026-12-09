@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -15,7 +14,6 @@ import (
 	"github.com/grafana/gcx/internal/httputils"
 	"github.com/grafana/gcx/internal/providers"
 	"k8s.io/apimachinery/pkg/util/validation"
-	"sigs.k8s.io/yaml"
 )
 
 // alertmanagerImportPath is Grafana's Mimir-compatible Alertmanager convert
@@ -118,6 +116,9 @@ func (c *Client) AlertmanagerConfigFromDatasource(ctx context.Context, uid strin
 	}
 	implementation, _ := datasource.JSONData["implementation"].(string)
 	implementation = strings.ToLower(implementation)
+	// Grafana's Alertmanager datasource editor treats an empty implementation
+	// as Mimir (public/app/plugins/datasource/alertmanager/ConfigEditor.tsx),
+	// so gcx does the same.
 	if implementation == "" {
 		implementation = "mimir"
 	}
@@ -140,13 +141,14 @@ func (c *Client) AlertmanagerConfigFromDatasource(ctx context.Context, uid strin
 		return nil, "", alertmanagerDatasourceProxyError(resp, uid)
 	}
 
-	body, err := io.ReadAll(resp.Body)
+	const source = "Alertmanager datasource configuration"
+	body, err := readBoundedAlertmanagerImportInput(resp.Body, source, source)
 	if err != nil {
-		return nil, "", fmt.Errorf("failed to read Alertmanager datasource configuration: %w", err)
+		return nil, "", err
 	}
-	var userConfig AlertmanagerUserConfig
-	if err := yaml.Unmarshal(body, &userConfig); err != nil {
-		return nil, "", fmt.Errorf("failed to decode Alertmanager datasource configuration: %w", err)
+	userConfig, err := parseAlertmanagerUserConfig(body, true)
+	if err != nil {
+		return nil, "", fmt.Errorf("%s: %w", source, err)
 	}
 	if userConfig.AlertmanagerConfig == "" {
 		return nil, "", fmt.Errorf("the Alertmanager behind datasource %s has no stored configuration", uid)

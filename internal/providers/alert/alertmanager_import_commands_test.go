@@ -295,7 +295,7 @@ func TestAlertmanagerImportUpsert_FromDatasourceExplicitIdentifierWins(t *testin
 	assert.Contains(t, stdout, `Alertmanager configuration "explicit"`)
 }
 
-func TestAlertmanagerImportUpsert_FromDatasourceDerivedIdentifierInTextOutput(t *testing.T) {
+func TestAlertmanagerImportUpsert_FromDatasourceTrimmedUIDAndDerivedIdentifier(t *testing.T) {
 	setAgentMode(t, false)
 	fixture := &datasourceImportFixture{
 		datasourceBody: `{"name":"Derived Name","type":"alertmanager","jsonData":{}}`,
@@ -303,11 +303,30 @@ func TestAlertmanagerImportUpsert_FromDatasourceDerivedIdentifierInTextOutput(t 
 		convertBody:    mergeResponseWithRenames,
 	}
 	stdout, stderr, err := runCmdSplit(t, alert.NewAlertmanagerImportsCommandsForTest(serveDatasourceImportAPI(t, fixture)),
-		[]string{"alertmanager-imports", "upsert", "--from-datasource", "am"}, "")
+		[]string{"alertmanager-imports", "upsert", "--from-datasource", "  uid  "}, "")
 
 	require.NoError(t, err)
 	assert.Empty(t, stderr)
 	assert.Contains(t, stdout, `Alertmanager configuration "derived-name"`)
+	assert.Equal(t, []string{
+		"/api/datasources/uid/uid",
+		"/api/datasources/proxy/uid/uid/api/v1/alerts",
+		"/api/convert/api/v1/alerts",
+	}, fixture.paths)
+}
+
+func TestAlertmanagerImportUpsert_FromDatasourceKeepsTemplateNames(t *testing.T) {
+	setAgentMode(t, false)
+	fixture := &datasourceImportFixture{
+		datasourceBody: `{"name":"AM","type":"alertmanager"}`,
+		proxyBody:      "alertmanager_config: 'route: {}'\ntemplate_files: {yes: first, on: second}\n",
+		convertBody:    mergeResponseWithRenames,
+	}
+	_, _, err := runCmdSplit(t, alert.NewAlertmanagerImportsCommandsForTest(serveDatasourceImportAPI(t, fixture)),
+		[]string{"alertmanager-imports", "upsert", "--from-datasource", "am"}, "")
+
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"alertmanager_config":"route: {}","template_files":{"yes":"first","on":"second"}}`, string(fixture.convertRequest.body))
 }
 
 func TestAlertmanagerImportIdentifierFromDatasourceName(t *testing.T) {
@@ -485,6 +504,62 @@ func TestAlertmanagerImportUpsert_FromDatasourceErrors(t *testing.T) {
 	}
 }
 
+func TestAlertmanagerImportUpsert_FromDatasourceInvalidConfig(t *testing.T) {
+	const (
+		secret   = "fake-secret-token"
+		noConfig = "the Alertmanager behind datasource uid has no stored configuration"
+		badShape = "Alertmanager datasource configuration: input is not an object"
+		badFiles = "Alertmanager datasource configuration: template_files must map template file names to their contents"
+	)
+	tests := []struct {
+		name string
+		body string
+		want string
+	}{
+		{name: "blank", body: " \n", want: noConfig},
+		{name: "comment only", body: "# no config\n", want: noConfig},
+		{name: "top-level null", body: "null", want: noConfig},
+		{name: "null configuration", body: "alertmanager_config: null", want: noConfig},
+		{name: "no wrapper", body: "route: {}", want: noConfig},
+		{name: "scalar", body: secret, want: badShape},
+		{name: "sequence", body: "[" + secret + "]", want: badShape},
+		{
+			name: "wrong configuration type",
+			body: "alertmanager_config: [" + secret + "]",
+			want: "Alertmanager datasource configuration: alertmanager_config must be a non-empty string that holds the Alertmanager configuration",
+		},
+		{
+			name: "invalid template value",
+			body: "template_files: {a.tmpl: !!int " + secret + "}\nalertmanager_config: 'route: {}'",
+			want: badFiles,
+		},
+		{name: "bad templates with empty config", body: "alertmanager_config: ''\ntemplate_files: [" + secret + "]", want: badFiles},
+		{name: "bad templates without config", body: "template_files: [" + secret + "]", want: badFiles},
+		{
+			name: "oversized body",
+			body: "[" + strings.Repeat(" ", 10<<20),
+			want: "Alertmanager datasource configuration: input exceeds the 10 MiB limit",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			setAgentMode(t, false)
+			fixture := &datasourceImportFixture{
+				datasourceBody: `{"name":"AM","type":"alertmanager"}`,
+				proxyBody:      tt.body,
+			}
+			stdout, stderr, err := runCmdSplit(t, alert.NewAlertmanagerImportsCommandsForTest(serveDatasourceImportAPI(t, fixture)),
+				[]string{"alertmanager-imports", "upsert", "--from-datasource", "  uid  "}, "")
+
+			require.EqualError(t, err, tt.want)
+			assert.Equal(t, gcxerrors.ExitGeneralError, exitCodeOf(err))
+			assert.Empty(t, stdout)
+			assert.NotContains(t, stderr, secret)
+			assert.NotContains(t, fixture.paths, "/api/convert/api/v1/alerts")
+		})
+	}
+}
+
 func TestAlertmanagerImportUpsert_FromDatasourceHTMLResponse(t *testing.T) {
 	setAgentMode(t, false)
 	// A fragment that HTML sniffing does not recognize without the header.
@@ -535,6 +610,7 @@ func TestAlertmanagerImportUpsert_RejectsInvalidInputBeforeAPICall(t *testing.T)
 		{name: "datasource with filename", args: []string{"-f", "input.yaml", "--from-datasource", "am"}, wantErr: "mutually exclusive", wantExit: gcxerrors.ExitUsageError},
 		{name: "datasource with template", args: []string{"--from-datasource", "am", "--template", "a.tmpl"}, wantErr: "mutually exclusive", wantExit: gcxerrors.ExitUsageError},
 		{name: "empty datasource UID", args: []string{"--from-datasource", ""}, wantErr: "--from-datasource UID must not be empty", wantExit: gcxerrors.ExitUsageError},
+		{name: "whitespace-only datasource UID", args: []string{"--from-datasource", "  "}, wantErr: "--from-datasource UID must not be empty", wantExit: gcxerrors.ExitUsageError},
 		{name: "empty stdin", args: []string{"-f", "-"}, stdin: "\n", wantErr: "input is empty", wantExit: gcxerrors.ExitGeneralError},
 		{name: "empty identifier", args: []string{" ", "-f", "-"}, stdin: "route: {}", wantErr: "IDENTIFIER must not be empty", wantExit: gcxerrors.ExitUsageError},
 		{name: "identifier with leading space", args: []string{" mimir-prod", "-f", "-"}, stdin: "route: {}", wantErr: "IDENTIFIER must not have leading or trailing whitespace", wantExit: gcxerrors.ExitUsageError},
@@ -743,6 +819,20 @@ func TestAlertmanagerImportUpsert_PromoteAsksForConfirmation(t *testing.T) {
 		assert.Empty(t, stdout)
 	})
 
+	t.Run("agent mode rejects datasource promotion before config load", func(t *testing.T) {
+		setAgentMode(t, true)
+
+		cmd := alert.NewAlertmanagerImportsCommandsForTest(unexpectedGrafanaConfigLoad{t: t})
+		cmd.SetContext(t.Context())
+		stdout, stderr, err := runCmdSplit(t, cmd,
+			[]string{"alertmanager-imports", "upsert", "--from-datasource", "uid", "--promote"}, "")
+
+		require.ErrorIs(t, err, providers.ErrAgentModeRequiresForce)
+		assert.Equal(t, gcxerrors.ExitGeneralError, exitCodeOf(err))
+		assert.Empty(t, stdout)
+		assert.Empty(t, stderr)
+	})
+
 	t.Run("stdin without --force is rejected", func(t *testing.T) {
 		setAgentMode(t, false)
 
@@ -767,6 +857,23 @@ func TestAlertmanagerImportUpsert_PromoteAsksForConfirmation(t *testing.T) {
 		assert.Contains(t, stderr, "Aborted.")
 	})
 
+	t.Run("declined datasource prompt exits as cancelled", func(t *testing.T) {
+		setAgentMode(t, false)
+		fixture := &datasourceImportFixture{
+			datasourceBody: `{"name":"Derived Name","type":"alertmanager"}`,
+			proxyBody:      "alertmanager_config: 'route: {}'\n",
+		}
+		stdout, stderr, err := runCmdSplit(t, alert.NewAlertmanagerImportsCommandsForTest(serveDatasourceImportAPI(t, fixture)),
+			[]string{"alertmanager-imports", "upsert", "--from-datasource", "uid", "--promote"}, "n\n")
+
+		require.Error(t, err)
+		assert.Equal(t, gcxerrors.ExitCancelled, exitCodeOf(err))
+		assert.Empty(t, stdout)
+		assert.Contains(t, stderr, `Promote Alertmanager configuration "derived-name" into the Grafana configuration?`)
+		assert.Contains(t, stderr, "Aborted.")
+		assert.Equal(t, []string{"/api/datasources/uid/uid", "/api/datasources/proxy/uid/uid/api/v1/alerts"}, fixture.paths)
+	})
+
 	t.Run("accepted prompt promotes", func(t *testing.T) {
 		setAgentMode(t, false)
 
@@ -779,6 +886,45 @@ func TestAlertmanagerImportUpsert_PromoteAsksForConfirmation(t *testing.T) {
 		assert.Contains(t, stderr, "[y/N]")
 		assert.Equal(t, "true", got.header.Get(promoteHeader))
 		testutils.Golden(t, "alertmanager_import_promoted", stdout)
+	})
+
+	t.Run("accepted datasource prompt promotes", func(t *testing.T) {
+		setAgentMode(t, false)
+		fixture := &datasourceImportFixture{
+			datasourceBody: `{"name":"Derived Name","type":"alertmanager"}`,
+			proxyBody:      "alertmanager_config: 'route: {}'\n",
+			convertBody:    `{"status":"success"}`,
+		}
+		cmd := alert.NewAlertmanagerImportsCommandsForTest(serveDatasourceImportAPI(t, fixture))
+		cmd.SetContext(t.Context())
+		_, stderr, err := runCmdSplit(t, cmd,
+			[]string{"alertmanager-imports", "upsert", "--from-datasource", "uid", "--promote"}, "y\n")
+
+		require.NoError(t, err)
+		assert.Contains(t, stderr, `Promote Alertmanager configuration "derived-name" into the Grafana configuration?`)
+		assert.Contains(t, stderr, "[y/N]")
+		assert.Equal(t, http.MethodPost, fixture.convertRequest.method)
+		assert.Equal(t, "derived-name", fixture.convertRequest.header.Get(identifierHeader))
+		assert.Equal(t, "true", fixture.convertRequest.header.Get(promoteHeader))
+	})
+
+	t.Run("forced datasource promotion does not prompt", func(t *testing.T) {
+		setAgentMode(t, false)
+		fixture := &datasourceImportFixture{
+			datasourceBody: `{"name":"Derived Name","type":"alertmanager"}`,
+			proxyBody:      "alertmanager_config: 'route: {}'\n",
+			convertBody:    `{"status":"success"}`,
+		}
+		cmd := alert.NewAlertmanagerImportsCommandsForTest(serveDatasourceImportAPI(t, fixture))
+		cmd.SetContext(t.Context())
+		_, stderr, err := runCmdSplit(t, cmd,
+			[]string{"alertmanager-imports", "upsert", "--from-datasource", "uid", "--promote", "--force"}, "")
+
+		require.NoError(t, err)
+		assert.Empty(t, stderr)
+		assert.Equal(t, http.MethodPost, fixture.convertRequest.method)
+		assert.Equal(t, "derived-name", fixture.convertRequest.header.Get(identifierHeader))
+		assert.Equal(t, "true", fixture.convertRequest.header.Get(promoteHeader))
 	})
 
 	for _, agentMode := range []bool{false, true} {
