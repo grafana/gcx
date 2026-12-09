@@ -90,6 +90,7 @@ func (w Watcher) Warnings() []string {
 		{"spec.notifications.alerting.severity", w.Notifications.Alerting.Severity, []string{"warning-and-critical", "critical"}},
 		{"spec.notifications.teams.severity", w.Notifications.Teams.Severity, []string{"warning-and-critical", "critical"}},
 		{"spec.notifications.webhook.severity", w.Notifications.Webhook.Severity, []string{"warning-and-critical", "critical"}},
+		{"spec.investigation.severity", w.Investigation.Severity, []string{"warning-and-critical", "critical"}},
 	}
 	for _, f := range fields {
 		if !slices.Contains(f.known, f.value) {
@@ -259,7 +260,7 @@ func reconcile(ctx context.Context, client *watchers.Client, desired Watcher, id
 	desired.serverID = id
 	desired.mutation = MutationOutcome{Configuration: "unchanged", Enrollment: "unchanged", Readback: "not-required"}
 	if configChanged || secretChanged {
-		saved, err := saveConfiguration(ctx, client, desired, current, id)
+		saved, err := saveConfiguration(ctx, client, desired, current, id, webhookVersion(raw))
 		if err != nil {
 			return nil, err
 		}
@@ -309,6 +310,7 @@ func normalized(w Watcher) Watcher {
 	w.Notifications.Teams.Severity = severityToRequest(w.Notifications.Teams.Severity)
 	w.Notifications.Alerting.Severity = severityToRequest(w.Notifications.Alerting.Severity)
 	w.Notifications.Webhook.Severity = severityToRequest(w.Notifications.Webhook.Severity)
+	w.Investigation.Severity = severityToRequest(w.Investigation.Severity)
 	duration, _ := shared.ParseDuration(w.Interval)
 	w.Interval = strconv.Itoa(effectiveCadence(int(duration / time.Second)))
 	if !w.AutoStop.Enabled {
@@ -396,7 +398,7 @@ func configurationRequest(w Watcher) *watchers.ConfigurationRequest {
 	if slack.Enabled || slack.ChannelID != "" || slack.UserID != "" || slack.TeamID != "" || slack.TargetType != "channel" {
 		target = &watchers.ChatTarget{Type: slack.TargetType, ChannelID: slack.ChannelID, UserID: slack.UserID, TeamID: slack.TeamID}
 	}
-	return &watchers.ConfigurationRequest{Name: new(w.Title), Description: new(w.Description), Prompt: new(w.Prompt), TriggerIntervalSeconds: new(effectiveCadence(int(duration / time.Second))), Sensitivity: new(w.Sensitivity), DisableDecisionSkip: new(!w.SkipReviewOnCleanRuns), DatasourceUIDs: new(append([]string{}, w.DatasourceUIDs...)), Labels: new(configurationLabels(w.Labels)), AutoStop: stop, Actions: &watchers.WriteActions{Slack: &watchers.ChatAction{Enabled: slack.Enabled, Target: target, MinSeverity: severityToRequest(slack.Severity)}, MSTeams: channel(w.Notifications.Teams), Alerting: &watchers.AlertingAction{Enabled: w.Notifications.Alerting.Enabled, MinSeverity: severityToRequest(w.Notifications.Alerting.Severity), RoutingTree: new(w.Notifications.Alerting.RoutingTree)}, Investigation: &watchers.InvestigationAction{Enabled: w.Investigation.Enabled, TeamNames: append([]string{}, w.Investigation.TeamAccess...)}, Webhook: &watchers.WebhookWriteAction{Enabled: new(w.Notifications.Webhook.Enabled), MinSeverity: new(severityToRequest(w.Notifications.Webhook.Severity))}}}
+	return &watchers.ConfigurationRequest{Name: new(w.Title), Description: new(w.Description), Prompt: new(w.Prompt), TriggerIntervalSeconds: new(effectiveCadence(int(duration / time.Second))), Sensitivity: new(w.Sensitivity), DisableDecisionSkip: new(!w.SkipReviewOnCleanRuns), DatasourceUIDs: new(append([]string{}, w.DatasourceUIDs...)), Labels: new(configurationLabels(w.Labels)), AutoStop: stop, Actions: &watchers.WriteActions{Slack: &watchers.ChatAction{Enabled: slack.Enabled, Target: target, MinSeverity: severityToRequest(slack.Severity)}, MSTeams: channel(w.Notifications.Teams), Alerting: &watchers.AlertingAction{Enabled: w.Notifications.Alerting.Enabled, MinSeverity: severityToRequest(w.Notifications.Alerting.Severity), RoutingTree: new(w.Notifications.Alerting.RoutingTree)}, Investigation: &watchers.InvestigationAction{Enabled: w.Investigation.Enabled, TeamNames: append([]string{}, w.Investigation.TeamAccess...), MinSeverity: severityToRequest(w.Investigation.Severity), MaxPer24Hours: new(w.Investigation.MaxPer24Hours)}, Webhook: &watchers.WebhookWriteAction{Enabled: new(w.Notifications.Webhook.Enabled), MinSeverity: new(severityToRequest(w.Notifications.Webhook.Severity))}}}
 }
 func secretPairs(desired, current Watcher) [][2]*SecretInput {
 	return [][2]*SecretInput{{desired.Notifications.Webhook.URL, current.Notifications.Webhook.URL}, {desired.Notifications.Webhook.BearerToken, current.Notifications.Webhook.BearerToken}, {desired.Notifications.Webhook.SigningSecret, current.Notifications.Webhook.SigningSecret}}
@@ -498,7 +500,7 @@ func mutationIndex(ctx context.Context, client *watchers.Client) (map[string][]C
 	return IdentityIndex(ctx, client)
 }
 
-func saveConfiguration(ctx context.Context, client *watchers.Client, desired, current Watcher, id string) (*watchers.Watcher, error) {
+func saveConfiguration(ctx context.Context, client *watchers.Client, desired, current Watcher, id, webhookVersion string) (*watchers.Watcher, error) {
 	request := configurationRequest(desired)
 	if err := attachSecrets(request, desired, current); err != nil {
 		return nil, err
@@ -506,5 +508,18 @@ func saveConfiguration(ctx context.Context, client *watchers.Client, desired, cu
 	if id == "" {
 		return client.Create(ctx, request)
 	}
+	// Every update writes the webhook settings, so echo the version read before
+	// the diff: the API then refuses the write with 409 if someone changed the
+	// webhook in between, instead of applying this manifest's secrets to it.
+	if webhookVersion != "" && request.Actions != nil && request.Actions.Webhook != nil {
+		request.Actions.Webhook.Version = &webhookVersion
+	}
 	return client.Update(ctx, id, request)
+}
+
+func webhookVersion(raw *watchers.Watcher) string {
+	if raw == nil {
+		return ""
+	}
+	return raw.WebhookVersion
 }
