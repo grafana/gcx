@@ -230,7 +230,7 @@ func TestMutationsRenderForPeople(t *testing.T) {
 		"first push to another stack": {
 			render: renderPush,
 			result: newPushResult(&clientpages.PushResult{Status: clientpages.StatusBuilt, URL: "https://staging.grafana.net/draft", Written: []string{"src/App.tsx"}, DraftCreated: true, Copied: true}, "draft-1", "Q4 review"),
-			want:   []string{"Copied the page to this stack as a new draft", "gcx pages drafts speaker-notes update --dir 'Q4 review' --from-context CONTEXT", "Draft: https://staging.grafana.net/draft"},
+			want:   []string{"Copied the page to this stack as a new draft", cmdio.ShellCommand([]string{"gcx", "pages", "drafts", "speaker-notes", "update", "--dir", "Q4 review", "--from-context", "CONTEXT"}), "Draft: https://staging.grafana.net/draft"},
 		},
 		"publish": {
 			render: renderPublished,
