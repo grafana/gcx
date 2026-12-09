@@ -3,6 +3,7 @@ package elasticsearch
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	"github.com/grafana/gcx/internal/config"
 	dsquery "github.com/grafana/gcx/internal/datasources/query"
 	"github.com/grafana/gcx/internal/query/elasticsearch"
+	querysql "github.com/grafana/gcx/internal/query/sql"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -53,6 +55,12 @@ func newTruncationCmd() (*cobra.Command, *bytes.Buffer, *bytes.Buffer) {
 	return cmd, &stdout, &stderr
 }
 
+// Three one-point series, i.e. group-size+1 groups for a group size of 2.
+const metricsGroupsBody = `{"results":{"A":{"frames":[` +
+	`{"schema":{"name":"h1","fields":[]},"data":{"values":[[1784000000000],[1]]}},` +
+	`{"schema":{"name":"h2","fields":[]},"data":{"values":[[1784000000000],[2]]}},` +
+	`{"schema":{"name":"h3","fields":[]},"data":{"values":[[1784000000000],[3]]}}]}}}`
+
 // The server answers with limit+1 documents, as it does when more match than
 // the limit allows; query must trim to the limit and say so on stderr.
 func TestExecuteQuery_WarnsWhenMoreDocumentsMatch(t *testing.T) {
@@ -63,11 +71,15 @@ func TestExecuteQuery_WarnsWhenMoreDocumentsMatch(t *testing.T) {
 	opts.setup(cmd.Flags())
 	opts.Limit = 2
 	opts.Mode = modeDocuments
+	opts.IO.OutputFormat = "json"
 
 	require.NoError(t, executeQuery(cmd, opts, resolved, dsquery.ExploreLinkOpts{}))
 
 	assert.Contains(t, stderr.String(), "showing the first 2 rows; more rows match")
-	assert.NotContains(t, stdout.String(), `"c"`, "the sentinel row must not be printed")
+
+	var got querysql.QueryResponse
+	require.NoError(t, json.Unmarshal(stdout.Bytes(), &got))
+	assert.Equal(t, [][]any{{"a"}, {"b"}}, got.Rows, "the sentinel row must be trimmed")
 }
 
 func TestExecuteQuery_NoWarningWhenEverythingFits(t *testing.T) {
@@ -82,4 +94,44 @@ func TestExecuteQuery_NoWarningWhenEverythingFits(t *testing.T) {
 	require.NoError(t, executeQuery(cmd, opts, resolved, dsquery.ExploreLinkOpts{}))
 
 	assert.NotContains(t, stderr.String(), "more rows match")
+}
+
+// The aggregation answers with group-size+1 series; with --group-by set,
+// metrics must trim to the group size and warn on stderr.
+func TestExecuteMetrics_WarnsWhenMoreGroupsMatch(t *testing.T) {
+	resolved := newTruncationResolved(t, metricsGroupsBody)
+
+	cmd, stdout, stderr := newTruncationCmd()
+	opts := &metricsOpts{}
+	opts.setup(cmd.Flags())
+	opts.GroupBy = "host"
+	opts.GroupSize = 2
+	opts.IO.OutputFormat = "json"
+
+	require.NoError(t, executeMetrics(cmd, opts, resolved, dsquery.ExploreLinkOpts{}))
+
+	assert.Contains(t, stderr.String(), "showing the top 2 groups by count; more groups match")
+
+	var got elasticsearch.MetricsResponse
+	require.NoError(t, json.Unmarshal(stdout.Bytes(), &got))
+	require.Len(t, got.Series, 2, "the sentinel group must be trimmed")
+}
+
+// Without --group-by there is no groups cap, so nothing is trimmed or warned.
+func TestExecuteMetrics_NoSentinelWithoutGroupBy(t *testing.T) {
+	resolved := newTruncationResolved(t, metricsGroupsBody)
+
+	cmd, stdout, stderr := newTruncationCmd()
+	opts := &metricsOpts{}
+	opts.setup(cmd.Flags())
+	opts.GroupSize = 2
+	opts.IO.OutputFormat = "json"
+
+	require.NoError(t, executeMetrics(cmd, opts, resolved, dsquery.ExploreLinkOpts{}))
+
+	assert.NotContains(t, stderr.String(), "more groups match")
+
+	var got elasticsearch.MetricsResponse
+	require.NoError(t, json.Unmarshal(stdout.Bytes(), &got))
+	assert.Len(t, got.Series, 3, "ungrouped responses are left untouched")
 }

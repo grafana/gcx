@@ -33,7 +33,7 @@ func firstSettingsSize(t *testing.T, q map[string]any) string {
 	return size
 }
 
-// TestExecuteQuery_SentinelWiring pins the one thing TruncateRows alone can't:
+// TestExecuteQuery_SentinelWiring pins the one thing Truncate alone can't:
 // which request gets the +1. A reviewer found that swapping sentinelReq for
 // req at the client call (or the reverse at the Explore URL) left the full
 // suite green, since nothing asserted which value either destination received.

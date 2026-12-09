@@ -161,7 +161,7 @@ func executeQuery(cmd *cobra.Command, opts *queryOpts, resolved *resolvedQuery, 
 	if err != nil {
 		return fmt.Errorf("query failed: %w", err)
 	}
-	if elasticsearch.TruncateRows(resp, opts.Limit) {
+	if resp.Truncate(opts.Limit) {
 		cmdio.Warning(cmd.ErrOrStderr(), "showing the first %d rows; more rows match — raise --limit (max %d) to see more", opts.Limit, maxLimit)
 	}
 
