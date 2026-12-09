@@ -281,8 +281,14 @@ func (s *Store) loadManifest(dir string) (*Manifest, error) {
 func (s *Store) commit(ext *Extension, pkg, replacing string) error {
 	dst := filepath.Join(s.Dir, ext.Name)
 	if replacing == "" {
-		if _, err := os.Stat(dst); err == nil {
+		// A directory without a record, e.g. left by an interrupted uninstall,
+		// is replaced: uninstall can't remove it.
+		_, err := s.Get(ext.Name)
+		if err == nil {
 			return fmt.Errorf("extension %s is already installed; uninstall it first", ext.Name)
+		}
+		if !errors.Is(err, ErrNotInstalled) {
+			return err
 		}
 	}
 	if pkg == "" {

@@ -150,6 +150,18 @@ func TestLocalInstallListUninstall(t *testing.T) {
 	require.ErrorIs(t, err, extensions.ErrNotInstalled)
 }
 
+func TestInstallReplacesDirectoryWithoutRecord(t *testing.T) {
+	store := newStore(t)
+	src := localExtension(t, "hello")
+	require.NoError(t, os.MkdirAll(filepath.Join(store.Dir, "hello"), 0o755))
+
+	ext, err := store.Install(t.Context(), src)
+	require.NoError(t, err)
+	got, err := store.Get("hello")
+	require.NoError(t, err)
+	assert.Equal(t, ext, got)
+}
+
 func TestInstallRejectsInvalidManifests(t *testing.T) {
 	sum := strings.Repeat("a", 64)
 	tests := []struct {
