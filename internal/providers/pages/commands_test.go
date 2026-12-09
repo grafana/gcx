@@ -107,6 +107,8 @@ func TestSnapshotAndListFlagValidation(t *testing.T) {
 	require.ErrorContains(t, (&listOpts{Section: "all", Limit: 30}).Validate(), "--section")
 	require.ErrorContains(t, (&listOpts{Limit: -1}).Validate(), "--limit")
 	require.NoError(t, bound(&listOpts{}, func(o *listOpts) { o.Section = "mine" }).Validate())
+	require.ErrorContains(t, (&listVersionsOpts{Limit: -1}).Validate(), "--limit")
+	require.NoError(t, bound(&listVersionsOpts{}, func(o *listVersionsOpts) { o.Limit = 0 }).Validate())
 
 	require.ErrorContains(t, (&createOpts{Title: "  "}).Validate(), "--title is required")
 }

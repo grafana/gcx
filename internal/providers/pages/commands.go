@@ -150,7 +150,7 @@ func (o *listOpts) setup(flags *pflag.FlagSet) {
 	bindIO(&o.IO, flags, renderList)
 	flags.StringVar(&o.Section, "section", "", "Which pages: "+strings.Join(sections, ", ")+". Default: discover, the pages in folders you can open; use mine or unlisted for your unlisted pages")
 	flags.StringVar(&o.Search, "search", "", "Only pages whose title or description match")
-	o.IO.BindListLimit(flags, &o.Limit, "pages", 30)
+	flags.IntVar(&o.Limit, "limit", 30, fmt.Sprintf("Maximum number of pages to return (0 for up to %d, the most this command lists)", maxListed))
 }
 
 func (o *listOpts) Validate() error {
@@ -372,10 +372,15 @@ type listVersionsOpts struct {
 
 func (o *listVersionsOpts) setup(flags *pflag.FlagSet) {
 	bindIO(&o.IO, flags, renderVersions)
-	o.IO.BindListLimit(flags, &o.Limit, "versions", 20)
+	flags.IntVar(&o.Limit, "limit", 20, fmt.Sprintf("Maximum number of versions to return (0 for up to %d, the most this command lists)", maxListed))
 }
 
-func (o *listVersionsOpts) Validate() error { return o.IO.Validate() }
+func (o *listVersionsOpts) Validate() error {
+	if o.Limit < 0 {
+		return errors.New("--limit must not be negative")
+	}
+	return o.IO.Validate()
+}
 
 // versionsResult is a page's history, newest first.
 type versionsResult struct {
@@ -432,8 +437,8 @@ type historyReader interface {
 	History(ctx context.Context, id string, before int) (*clientpages.HistoryBatch, error)
 }
 
-// listVersions reads history batches up to limit versions, all of them for 0
-// up to maxListed.
+// listVersions reads history batches up to limit versions, or up to maxListed
+// for 0.
 func listVersions(ctx context.Context, client historyReader, id string, limit int, argv []string) (versionsResult, error) {
 	requested := limit
 	if limit == 0 || limit > maxListed {

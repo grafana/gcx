@@ -127,13 +127,13 @@ Publishing uses the draft's last successful build, not your local files. If the 
 
 A page you pulled, or published before, keeps its folder and sharing, and earlier versions stay in its history. To change its folder or sharing, use Grafana, then publish without `--folder`, `--unlisted`, or `--link-sharing`.
 
-To see a published page's versions, newest first, with who published each and what changed:
+To see a published page's versions, including who published each version and what changed, starting with the newest one, run:
 
 ```shell
 gcx pages catalog list-versions PAGE
 ```
 
-Add `--limit 0` to list every version.
+Add `--limit 0` to list up to 1,000 versions.
 
 ## Copy a page to another stack
 
