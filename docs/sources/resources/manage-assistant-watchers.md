@@ -2,7 +2,7 @@
 aliases:
   - ../guides/manage-assistant-watchers/ # /docs/grafana/<GRAFANA_VERSION>/ai-tools/grafana-cli/gcx/guides/manage-assistant-watchers/
 title: Manage Watchers
-description: Use gcx to create Watchers, follow calibration, review and update configuration, configure notifications, save reusable manifests, control monitoring, inspect run history, restore definition versions, and delete Watchers in Grafana Cloud.
+description: Use gcx to create Watchers, follow calibration, review and update configuration, configure notifications, configure automatic investigations, save reusable manifests, control monitoring, inspect run history, restore definition versions, and delete Watchers in Grafana Cloud.
 labels:
   products:
     - cloud
@@ -145,19 +145,32 @@ To select a Slack recipient and an Alerting notification policy tree, follow the
 
 Notification severity defaults to `warning-and-critical`. Set `routingTree: ""` to use the default notification policy tree. Manage notification policy trees and contact points in Grafana Alerting.
 
-## Launch investigations automatically
+## Configure automatic investigations
 
-To let a Watcher start an investigation when it judges one warranted, add the following under `spec` in your complete Watcher manifest:
+{{< admonition type="note" >}}
+Investigations that a Watcher launches consume Grafana Assistant tokens. For more information, refer to [Assistant pricing](https://grafana.com/docs/grafana-cloud/platform/pricing-and-usage/assistant/).
+{{< /admonition >}}
 
-```yaml
-investigation:
-  enabled: true
-  teamAccess: [example-team]
-  severity: critical
-  maxPer24Hours: 5
-```
+To let a Watcher launch an investigation when a finding meets the severity you set, follow these steps:
 
-`teamAccess` lists the Grafana teams that can see the investigations. `severity` defaults to `critical`; set `warning-and-critical` to launch for warning findings too. `maxPer24Hours` caps automatic launches in a rolling 24 hours, from 1 to 100; `0`, the default, means no limit. At the limit, the Watcher still notifies you. Investigations a Watcher launches consume Grafana Assistant tokens.
+1. Add the following under `spec` in your complete Watcher manifest. Replace `example-team` with your Grafana team:
+
+   ```yaml
+   investigation:
+     enabled: true
+     teamAccess: [example-team]
+     severity: warning-and-critical
+     maxPer24Hours: 5
+   ```
+
+   - `teamAccess` lists the Grafana teams that can access the investigations.
+   - `severity` defaults to `critical`, unlike notification severity. Set it to `warning-and-critical` to also launch investigations for warning findings.
+   - `maxPer24Hours` limits automatic launches in a rolling 24-hour window. Use a value from 1 to 100, or `0` for no limit. The default is `0`.
+
+1. Apply the complete manifest with `gcx assistant watchers update WATCHER -f watcher.yaml`.
+1. Verify the saved settings with `gcx assistant watchers get WATCHER -o yaml`.
+
+After it reaches the limit, the Watcher keeps sending notifications but doesn't launch more investigations.
 
 ## Supply webhook secrets
 
@@ -165,7 +178,7 @@ Use `fromEnv` or `fromFile` to supply a secret, for example `url: { fromEnv: WAT
 
 When supplying or clearing a webhook URL, also supply or clear every saved bearer token and signing secret. Keep resolved secrets out of manifests and version control.
 
-If someone changes the webhook in Grafana after gcx reads the Watcher and before it saves, the API refuses the update so your secrets never apply to settings you haven't seen. Review the new settings in Grafana, then run the command again.
+If someone changes the webhook in Grafana after gcx reads the Watcher but before gcx saves your changes, Grafana rejects the update so that gcx doesn't overwrite changes you haven't reviewed. Export the current configuration with `gcx assistant watchers get WATCHER -o yaml`, merge the changes you want to keep into your manifest, then reapply it.
 
 ## Start and pause monitoring
 
@@ -245,7 +258,7 @@ To inspect saved definitions before restoring one, follow these steps:
 
 ## Restore a definition version
 
-Restore creates a new current definition version. It requires a non-archived Watcher in `draft`, `paused`, or `ready` state. It retains current notification actions and settings outside the definition; it doesn't copy historical learned state.
+Restore creates a new current definition version. It requires a non-archived Watcher in `draft`, `paused`, or `ready` state. It retains current notification actions and settings outside the definition, but it doesn't copy historical learned state.
 
 1. Inspect the Watcher's lifecycle and current version:
 
@@ -263,7 +276,9 @@ Restore creates a new current definition version. It requires a non-archived Wat
 
    A stale guard is rejected. Inspect status and compare again before choosing a new guard.
 
-The restored Watcher stays inactive and can become a draft that needs calibration. You can restore another version from that draft without pausing it. Review it in Grafana before starting monitoring. If the write outcome is unknown, inspect `status` and `list-versions` before retrying. A confirmed save followed by failed verification returns exit code 4; inspect the saved version instead of repeating the restore.
+The restored Watcher stays inactive and can become a draft that needs calibration. You can restore another version from that draft without pausing it. Review it in Grafana before starting monitoring. If the write outcome is unknown, inspect `status` and `list-versions` before retrying. 
+
+A confirmed save followed by failed verification returns exit code 4. If this happens, inspect the saved version instead of repeating the restore.
 
 ## Delete a Watcher
 
