@@ -75,7 +75,7 @@ func (d *mutationDeps) readDraftMode(ctx context.Context, client DashboardMutati
 
 // draftModeCheck is how an agent or user checks the org's draft mode before
 // passing --draft.
-const draftModeCheck = "gcx resources get lifecyclesettings.dashboardlifecycle.grafana.app/default -o json"
+const draftModeCheck = "gcx resources get lifecyclesettings.dashboardlifecycle.grafana.app/default --jq .spec.draftMode"
 
 // resolve returns a client and descriptor, either from the pre-built test
 // overrides or by calling descriptor.Resolve + dynamic.NewDefaultNamespacedClient.
@@ -411,12 +411,12 @@ Enterprise). When draft mode is off or its setting cannot be read, create
 fails and nothing is created. Without --draft the manifest is sent as is,
 whatever the org's draft mode setting.
 
-To check draft mode before passing --draft, read spec.draftMode from:
+To check draft mode before passing --draft, run:
 
   ` + draftModeCheck + `
 
-Create with --draft only when it is true. When the command fails or the value
-is false, create without --draft.
+Create with --draft only when it prints true. When it fails or prints
+anything else, create without --draft.
 
 To publish a draft later, fetch it with 'gcx dashboards get <name> -o yaml',
 delete the grafana.app/lifecycle label, and apply it with

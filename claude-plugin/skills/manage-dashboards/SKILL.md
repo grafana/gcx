@@ -112,12 +112,12 @@ org's draft mode, which only Grafana Cloud and Enterprise stacks have.
 - Before `gcx dashboards create`, check draft mode:
 
   ```bash
-  gcx resources get lifecyclesettings.dashboardlifecycle.grafana.app/default -o json
+  gcx resources get lifecyclesettings.dashboardlifecycle.grafana.app/default --jq .spec.draftMode
   ```
 
-  If `spec.draftMode` is `true`, create with `--draft` unless the user asks
-  for a published dashboard. If the command fails or the value is `false`,
-  create without `--draft`.
+  If it prints `true`, create with `--draft` unless the user asks for a
+  published dashboard. If it fails or prints anything else, create without
+  `--draft`.
 - `--draft` adds the `grafana.app/lifecycle=draft` label. It fails, and
   creates nothing, when draft mode is off or its setting cannot be read.
   Without `--draft` the manifest is sent as is.
