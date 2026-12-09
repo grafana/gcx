@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -186,6 +187,10 @@ func discoverStackIDWhoami(ctx context.Context, cfg GrafanaConfig, mode grafanaA
 		// Client certificate (if any) is carried by the TLS config.
 	}
 
+	// The whoami request targets the Grafana server itself (or the OAuth proxy
+	// endpoint that fronts it); configured headers are attached by the shared
+	// discovery client's host-scoped transport, which keeps them off any other
+	// host a redirect points at.
 	resp, err := doDiscoveryRequest(client, req)
 	if err != nil {
 		return 0, err
@@ -240,6 +245,10 @@ func DiscoverStackID(ctx context.Context, cfg GrafanaConfig) (int64, error) {
 		return 0, err
 	}
 
+	// The bootdata request targets the Grafana server itself; configured
+	// headers (e.g. behind a gateway that requires one) are attached by the
+	// shared discovery client's host-scoped transport, which keeps them off a
+	// cross-host redirect target.
 	resp, err := doDiscoveryRequest(client, req)
 	if err != nil {
 		return 0, err
@@ -335,5 +344,44 @@ func newDiscoveryHTTPClient(cfg GrafanaConfig) (*http.Client, error) {
 		opts.TLSConfig = tlsCfg
 	}
 
-	return httputils.NewClient(opts), nil
+	client := httputils.NewClient(opts)
+	// Configured gateway headers ride on a host-scoped transport rather than
+	// the request: Go's default redirect policy strips only
+	// Authorization/Cookie-style headers when the host changes, so custom
+	// headers set on the request would follow a discovery redirect to any
+	// host. Each hop re-enters RoundTrip, where the host check scopes them to
+	// the configured server (and, in OAuth mode, the proxy endpoint that
+	// fronts it).
+	if len(cfg.Headers) > 0 {
+		client.Transport = &httputils.HeadersTransport{
+			Base:    client.Transport,
+			Headers: cfg.Headers,
+			Hosts:   discoveryHeaderHosts(cfg),
+		}
+	}
+	return client, nil
+}
+
+// discoveryHeaderHosts returns the lowercase authorities the discovery probes
+// may reach: the Grafana server itself and, in OAuth mode, the proxy endpoint
+// that fronts it (whoami goes through the proxy). Unlike HeaderHosts for the
+// REST config, the proxy endpoint is included because the whoami probe is
+// deliberately routed through it. The port is part of the match so a
+// same-hostname different-port endpoint never receives the credential.
+// Deduplicated.
+func discoveryHeaderHosts(cfg GrafanaConfig) []string {
+	var hosts []string
+	for _, raw := range []string{cfg.Server, cfg.ProxyEndpoint} {
+		if raw == "" {
+			continue
+		}
+		parsed, err := url.Parse(raw)
+		if err != nil {
+			continue
+		}
+		if host := strings.ToLower(parsed.Host); host != "" {
+			hosts = append(hosts, host)
+		}
+	}
+	return slices.Compact(hosts)
 }

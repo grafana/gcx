@@ -14,6 +14,7 @@ import (
 	cmdconfig "github.com/grafana/gcx/cmd/gcx/config"
 	"github.com/grafana/gcx/internal/config"
 	"github.com/grafana/gcx/internal/gcxerrors"
+	"github.com/grafana/gcx/internal/httputils"
 	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/grafana/gcx/internal/telemetry"
 	"github.com/spf13/cobra"
@@ -204,12 +205,25 @@ func doRequest(ctx context.Context, cfg config.NamespacedRESTConfig, method, pat
 		req.Header.Set("Content-Type", "application/json")
 	}
 
-	for _, h := range headers {
-		parts := strings.SplitN(h, ":", 2)
-		if len(parts) != 2 {
-			return nil, fmt.Errorf("invalid header format %q: expected key:value (e.g. Content-Type:application/json)", h)
+	// Ad-hoc headers are attached by a host-scoped transport instead of the
+	// request: Go's default redirect policy strips only Authorization/Cookie-
+	// style headers when the host changes, so custom headers on the request
+	// would follow a redirect to any host. Each hop re-enters RoundTrip, where
+	// the host check keeps them on the configured stack host.
+	if len(headers) > 0 {
+		scoped := make(map[string]string, len(headers))
+		for _, h := range headers {
+			parts := strings.SplitN(h, ":", 2)
+			if len(parts) != 2 {
+				return nil, fmt.Errorf("invalid header format %q: expected key:value (e.g. Content-Type:application/json)", h)
+			}
+			scoped[strings.TrimSpace(parts[0])] = strings.TrimSpace(parts[1])
 		}
-		req.Header.Set(strings.TrimSpace(parts[0]), strings.TrimSpace(parts[1]))
+		var hosts []string
+		if parsed, err := url.Parse(cfg.Host); err == nil && parsed.Host != "" {
+			hosts = []string{strings.ToLower(parsed.Host)}
+		}
+		httpClient.Transport = &httputils.HeadersTransport{Base: httpClient.Transport, Headers: scoped, Hosts: hosts}
 	}
 
 	return httpClient.Do(req)

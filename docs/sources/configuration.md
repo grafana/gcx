@@ -275,6 +275,15 @@ stacks:
       # the plugin is not uninstalled, so the flag is sticky and never cleared
       # automatically. Set automatically by `gcx login`.
       pathfinder-installed: bool
+      # Headers are additional HTTP headers sent with every request to this
+      # Grafana server. Values are redacted in `config view` unless --raw.
+      # Useful when Grafana sits behind a gateway that requires a custom header.
+      # Set them at login time with a repeatable --header Name=Value flag
+      # (`gcx login --header 'X-Auth-Token=abc123'`); on re-login of the same
+      # server the saved headers are reused, and they are never carried to a
+      # different server, since they are a credential for one gateway.
+      headers:
+        X-Auth-Token: string
     # Providers holds per-provider configuration, indexed by provider name.
     # Each provider has a map of string key-value pairs.
     # Secret fields are selectively redacted by providers.RedactSecrets using

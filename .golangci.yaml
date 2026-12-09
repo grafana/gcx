@@ -100,6 +100,11 @@ linters:
       - linters: [gosec]
         text: "G115"
         path: "(terminal|graph)/.*\\.go$"
+      # Test fixtures deliberately redirect between httptest servers; the target
+      # host is a server created in the same test, not user input.
+      - linters: [gosec]
+        text: "G710"
+        path: "_test\\.go$"
       # Tests talk to httptest servers; the shared client stack adds nothing there.
       - linters: [forbidigo]
         text: "httputils.NewClient"

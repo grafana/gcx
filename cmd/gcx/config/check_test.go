@@ -222,6 +222,56 @@ current-context: target
 	}
 }
 
+// TestCheckCommandSendsConfiguredHeaders regresses gateway-protected Grafana:
+// `gcx config check` must attach the configured grafana.headers to every
+// request it makes (the /api/health version probe built by
+// clientFromContextWithTLS, and the REST /api + /apis discovery probes). The
+// server refuses every request missing the gateway header, so a no-error check
+// proves the headers were sent on all three.
+func TestCheckCommandSendsConfiguredHeaders(t *testing.T) {
+	clearConfigCheckEnvironment(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Header.Get("X-Auth-Token") != "secret-tenant" {
+			http.Error(w, `{"message":"missing gateway header"}`, http.StatusForbidden)
+			return
+		}
+		switch r.URL.Path {
+		case "/api/health":
+			_, _ = w.Write([]byte(`{"version":"12.0.0"}`))
+		case "/api":
+			_, _ = w.Write([]byte(`{"kind":"APIVersions","apiVersion":"v1","versions":[]}`))
+		case "/apis":
+			_, _ = w.Write([]byte(`{"kind":"APIGroupList","apiVersion":"v1","groups":[]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	path := writeCheckConfig(t, fmt.Sprintf(`version: 1
+stacks:
+  target:
+    grafana:
+      server: %q
+      org-id: 1
+      auth-method: token
+      token: test-token
+      headers:
+        X-Auth-Token: secret-tenant
+contexts:
+  target:
+    stack: target
+current-context: target
+`, server.URL))
+
+	output, err := runConfigCmd(t, "check", "--config", path)
+
+	require.NoError(t, err)
+	assert.Contains(t, output, "Connectivity: online")
+	assert.Contains(t, output, "Grafana version: 12.0.0")
+}
+
 func checkServerHandler(health func(http.ResponseWriter)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

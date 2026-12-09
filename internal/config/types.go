@@ -10,11 +10,13 @@ import (
 	"maps"
 	"net/url"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/grafana/gcx/internal/credentials"
+	"golang.org/x/net/http/httpguts"
 )
 
 const (
@@ -808,6 +810,11 @@ type GrafanaConfig struct {
 	// TLS contains TLS-related configuration settings.
 	TLS *TLS `json:"tls,omitempty" yaml:"tls,omitempty"`
 
+	// Headers are additional HTTP headers sent with every request to this
+	// Grafana server. Values are redacted in `config view` unless --raw.
+	// Useful when Grafana sits behind a gateway that requires a custom header.
+	Headers map[string]string `datapolicy:"secret" json:"headers,omitempty" yaml:"headers,omitempty"`
+
 	// PathfinderInstalled caches that the Pathfinder plugin was detected as
 	// installed and enabled on this server during `gcx login`. Once true, later
 	// logins skip the detection probe and the one-time guide hint. In practice
@@ -876,6 +883,10 @@ func (grafana GrafanaConfig) validateWithAuthSelection(ctx context.Context, cont
 		}
 	}
 
+	if err := ValidateHeaders(grafana.Headers, contextName); err != nil {
+		return err
+	}
+
 	if err := grafana.validateSelectedAuth(selection, contextName); err != nil {
 		return err
 	}
@@ -889,8 +900,65 @@ func (grafana GrafanaConfig) validateWithAuthSelection(ctx context.Context, cont
 	return nil
 }
 
+// ValidateHeaders rejects header names or values that would be malformed on
+// the wire: names that are not valid HTTP field names (RFC 7230 tokens) or
+// values that contain control characters would fail every request with a
+// "net/http: invalid header field" transport error, so they are rejected here
+// instead. Called at every load boundary that can build a network client,
+// so malformed headers fail closed instead of reaching the transport.
+func ValidateHeaders(headers map[string]string, contextName string) error {
+	if len(headers) == 0 {
+		return nil
+	}
+	path := fmt.Sprintf("$.stacks.'%s'.grafana.headers", contextName)
+	for name, value := range headers {
+		if name == "" {
+			return ValidationError{
+				Path:    path,
+				Message: "header names must not be empty",
+				Suggestions: []string{
+					"Remove the empty header name from stacks.<name>.grafana.headers",
+				},
+			}
+		}
+		if strings.EqualFold(name, "Authorization") {
+			return ValidationError{
+				Path:    path,
+				Message: "Authorization header must not be set in headers",
+				Suggestions: []string{
+					"Remove the Authorization header from stacks.<name>.grafana.headers",
+					"Configure authentication with the dedicated grafana fields (token, oauth-token, or user/password)",
+				},
+			}
+		}
+		if !httpguts.ValidHeaderFieldName(name) {
+			return ValidationError{
+				Path:    path,
+				Message: fmt.Sprintf("header name %q is not a valid HTTP header name", name),
+				Suggestions: []string{
+					"Use a valid field name (letters, digits, and !#$%&'*+-.^_`|~) in stacks.<name>.grafana.headers",
+				},
+			}
+		}
+		if !httpguts.ValidHeaderFieldValue(value) {
+			return ValidationError{
+				Path:    path,
+				Message: fmt.Sprintf("header %q has a value containing control characters", name),
+				Suggestions: []string{
+					"Remove control characters (e.g. newlines, NUL) from header values in stacks.<name>.grafana.headers",
+				},
+			}
+		}
+	}
+	return nil
+}
+
 func (grafana GrafanaConfig) IsEmpty() bool {
-	return grafana == GrafanaConfig{}
+	if len(grafana.Headers) != 0 {
+		return false
+	}
+	grafana.Headers = nil
+	return reflect.DeepEqual(grafana, GrafanaConfig{})
 }
 
 // InferredAuthMethod returns the effective authentication method for this config.
