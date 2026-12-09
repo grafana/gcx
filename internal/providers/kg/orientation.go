@@ -62,7 +62,7 @@ const (
 // existing entity-count and metric-check responses in DiagnoseResult.
 type EntityOverview struct {
 	// Total entities across all types, EXCLUDING catalog meta types
-	// (EntityType, Schema, Env). Those types describe the catalog itself,
+	// (see isCatalogType). Those types describe the catalog itself,
 	// not the user's workloads, and inflate the count without informational
 	// value.
 	Total int64 `json:"total"`
@@ -191,19 +191,6 @@ const (
 // Detection
 // ---------------------------------------------------------------------------
 
-// isMetaEntityType reports whether the given entity type is a catalog-level
-// type that describes the Entity Graph schema itself rather than user
-// workloads. These inflate entity counts without informational value; the
-// EntityOverview excludes them.
-func isMetaEntityType(t string) bool {
-	switch t {
-	case "EntityType", "Schema", "Env":
-		return true
-	default:
-		return false
-	}
-}
-
 // OrientationInput is the raw data the detectors need. It is populated by
 // runDiagnose from the same API responses that drive the per-check table,
 // then passed to computeOrientation. Separating the input from the
@@ -218,6 +205,12 @@ type OrientationInput struct {
 	// CountEntityTypes. Includes meta types; the detector filters them
 	// out when computing the user-facing total.
 	EntityCounts map[string]int64
+
+	// SchemaTypes is the set of entity types the graph schema lists for
+	// the same window (see listedSchemaTypes). It tells the catalog meta
+	// types in EntityCounts apart (see isCatalogType). Nil or empty when the
+	// schema could not be read or lists no types.
+	SchemaTypes map[string]bool
 
 	// Scopes is the ListEntityScopes response (env / site / namespace
 	// dimension values). May include "none" as a literal value for the
@@ -310,7 +303,7 @@ func buildEntityOverview(in OrientationInput) EntityOverview {
 		TracedServiceCount: in.TracesTargetInfoSeries,
 	}
 	for t, n := range in.EntityCounts {
-		if isMetaEntityType(t) {
+		if isCatalogType(t, in.SchemaTypes) {
 			continue
 		}
 		out.ByType[t] = n
@@ -442,7 +435,7 @@ func detectMissingEntities(in OrientationInput, scope *scopeFlags) *MatchedScena
 		Reasoning:  "The scope filter you applied returned no workload entities — either the scope is genuinely empty or the asserts_env mapping does not cover it.",
 		NextCommands: []string{
 			"gcx kg diagnose labels",
-			"gcx kg entities query \"MATCH (n) WHERE n.name CONTAINS 'X' RETURN n LIMIT 10\"",
+			"gcx kg graph query \"MATCH (n) WHERE n.name CONTAINS 'X' RETURN n LIMIT 10\"",
 		},
 	}
 }
@@ -488,7 +481,7 @@ func buildStartingPoints(scope ScopeSummary) []StartingPoint {
 		{
 			ID:      StartingPointByNamePattern,
 			Label:   "By service name pattern",
-			Command: "gcx kg entities query \"MATCH (s:Service) WHERE s.name CONTAINS 'X' RETURN s LIMIT 20\"",
+			Command: "gcx kg graph query \"MATCH (s:Service) WHERE s.name CONTAINS 'X' RETURN s LIMIT 20\"",
 		},
 		{
 			ID:      StartingPointBySingleService,

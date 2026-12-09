@@ -21,6 +21,7 @@ import (
 	"time"
 
 	configcmd "github.com/grafana/gcx/cmd/gcx/config"
+	"github.com/grafana/gcx/cmd/gcx/fail"
 	"github.com/grafana/gcx/internal/agent"
 	internalauth "github.com/grafana/gcx/internal/auth"
 	"github.com/grafana/gcx/internal/config"
@@ -61,7 +62,7 @@ func TestStructuredMissingFieldsError(t *testing.T) {
 			err:            &internallogin.ErrNeedInput{Fields: []string{"server"}},
 			wantSummary:    "Login requires additional input",
 			wantDetailSubs: []string{"server"},
-			wantSuggestSub: []string{"--server", "GRAFANA_SERVER"},
+			wantSuggestSub: []string{"--server", "GRAFANA_SERVER", "--cloud --oauth"},
 		},
 		{
 			name:           "missing_grafana_auth",
@@ -100,7 +101,7 @@ func TestStructuredMissingFieldsError(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			err := structuredMissingFieldsError(tt.err)
+			err := structuredMissingFieldsError(tt.err, false)
 			require.Error(t, err)
 
 			var det gcxerrors.DetailedError
@@ -406,6 +407,194 @@ func TestServerChangeRejectsStoredGrafanaTokenBeforeNetwork(t *testing.T) {
 	err := cmd.ExecuteContext(t.Context())
 	require.ErrorContains(t, err, "Stored Grafana token cannot be reused")
 	assert.Zero(t, requests.Load(), "destination mismatch must fail before any server probe")
+}
+
+func TestLoginRejectsTokenAsServerWithoutPrintingIt(t *testing.T) {
+	const fakeToken = "glsa_FAKE_example"
+	tests := []struct {
+		name       string
+		args       []string
+		env        string
+		stored     string
+		wantSource string
+	}{
+		{name: "flag", args: []string{"--server", fakeToken}, wantSource: "--server"},
+		{name: "flag with scheme", args: []string{"--server", "https://" + fakeToken}, wantSource: "--server"},
+		{name: "cloud token flag", args: []string{"--server", "glc_FAKE_example"}, wantSource: "--server"},
+		{name: "quoted bearer flag", args: []string{"--server", `"Bearer ` + fakeToken + `"`}, wantSource: "--server"},
+		{name: "authorization header flag", args: []string{"--server", "Authorization: Bearer\t" + fakeToken}, wantSource: "--server"},
+		{name: "environment", env: fakeToken, wantSource: "GRAFANA_SERVER"},
+		{name: "saved context", stored: "https://" + fakeToken, wantSource: `context "default"`},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("GCX_AGENT_MODE", "false")
+			t.Setenv("GCX_KEYCHAIN", "off")
+			unsetEnvForTest(t, "GRAFANA_TOKEN")
+			if tc.env != "" {
+				t.Setenv("GRAFANA_SERVER", tc.env)
+			} else {
+				unsetEnvForTest(t, "GRAFANA_SERVER")
+			}
+			agent.ResetForTesting()
+			t.Cleanup(agent.ResetForTesting)
+
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			seed := config.Config{}
+			if tc.stored != "" {
+				seed.SetStack("default", config.StackConfig{Grafana: &config.GrafanaConfig{Server: tc.stored}})
+				seed.SetContext("default", true, config.Context{Stack: "default"})
+			}
+			require.NoError(t, config.Write(t.Context(), config.ExplicitConfigFile(path), seed))
+
+			var out bytes.Buffer
+			cmd := Command()
+			cmd.SilenceErrors = true
+			cmd.SilenceUsage = true
+			cmd.SetOut(&out)
+			cmd.SetErr(&out)
+			cmd.SetArgs(append([]string{"default", "--config", path, "--token", "fake", "--yes"}, tc.args...))
+
+			err := cmd.ExecuteContext(t.Context())
+			require.ErrorContains(t, err, "looks like a Grafana token")
+			require.ErrorContains(t, err, tc.wantSource)
+			assert.NotContains(t, err.Error(), "FAKE_example")
+			assert.NotContains(t, out.String(), "FAKE_example")
+			det := fail.ErrorToDetailedError(err)
+			require.NotNil(t, det)
+			require.NotNil(t, det.ExitCode)
+			assert.Equal(t, gcxerrors.ExitUsageError, *det.ExitCode)
+		})
+	}
+}
+
+func TestLoginRejectsTokenAsServerBeforeInferringContextName(t *testing.T) {
+	t.Setenv("GCX_AGENT_MODE", "false")
+	t.Setenv("GCX_KEYCHAIN", "off")
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	userDir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", userDir)
+	t.Setenv("XDG_CONFIG_DIRS", t.TempDir())
+	t.Setenv("GCX_CONFIG", "")
+	unsetEnvForTest(t, "GRAFANA_SERVER")
+	unsetEnvForTest(t, "GRAFANA_TOKEN")
+	agent.ResetForTesting()
+	t.Cleanup(agent.ResetForTesting)
+	workDir := t.TempDir()
+	t.Chdir(workDir)
+
+	userPath := filepath.Join(userDir, "gcx", "config.yaml")
+	require.NoError(t, os.MkdirAll(filepath.Dir(userPath), 0o755))
+	require.NoError(t, os.WriteFile(userPath, []byte(`version: 1
+stacks:
+  a:
+    grafana:
+      server: https://a.example.invalid
+contexts:
+  a:
+    stack: a
+current-context: a
+`), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(workDir, ".gcx.yaml"), []byte(`version: 1
+stacks:
+  b:
+    grafana:
+      server: https://b.example.invalid
+contexts:
+  b:
+    stack: b
+`), 0o600))
+
+	var out bytes.Buffer
+	cmd := Command()
+	cmd.SilenceErrors = true
+	cmd.SilenceUsage = true
+	cmd.SetOut(&out)
+	cmd.SetErr(&out)
+	cmd.SetArgs([]string{"--server", "glsa_FAKE_example", "--token", "fake", "--yes"})
+
+	err := cmd.ExecuteContext(t.Context())
+	require.ErrorContains(t, err, "looks like a Grafana token")
+	assert.NotContains(t, err.Error(), "FAKE_example")
+	assert.NotContains(t, out.String(), "FAKE_example")
+}
+
+func TestLoginHidesTokenSavedAsServer(t *testing.T) {
+	t.Setenv("GCX_AGENT_MODE", "false")
+	t.Setenv("GCX_KEYCHAIN", "off")
+	unsetEnvForTest(t, "GRAFANA_SERVER")
+	unsetEnvForTest(t, "GRAFANA_TOKEN")
+	agent.ResetForTesting()
+	t.Cleanup(agent.ResetForTesting)
+
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	seed := config.Config{}
+	seed.SetStack("default", config.StackConfig{Grafana: &config.GrafanaConfig{Server: "https://glsa_FAKE_example"}})
+	seed.SetContext("default", true, config.Context{Stack: "default"})
+	require.NoError(t, config.Write(t.Context(), config.ExplicitConfigFile(path), seed))
+
+	server := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(server.Close)
+
+	var out bytes.Buffer
+	cmd := Command()
+	cmd.SilenceErrors = true
+	cmd.SilenceUsage = true
+	cmd.SetOut(&out)
+	cmd.SetErr(&out)
+	cmd.SetArgs([]string{"default", "--config", path, "--server", server.URL, "--token", "fake", "--yes"})
+
+	err := cmd.ExecuteContext(t.Context())
+	require.Error(t, err)
+	assert.Contains(t, out.String(), "<token hidden>")
+	assert.NotContains(t, out.String(), "FAKE_example")
+	assert.NotContains(t, err.Error(), "FAKE_example")
+}
+
+func TestLoginHidesTokenSavedAsContextName(t *testing.T) {
+	tests := []struct {
+		name        string
+		contextName string
+	}{
+		{name: "refreshing", contextName: "glsa_FAKE_example"},
+		{name: "existing contexts list", contextName: "fresh"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("GCX_AGENT_MODE", "false")
+			t.Setenv("GCX_KEYCHAIN", "off")
+			unsetEnvForTest(t, "GRAFANA_SERVER")
+			unsetEnvForTest(t, "GRAFANA_TOKEN")
+			agent.ResetForTesting()
+			t.Cleanup(agent.ResetForTesting)
+
+			server := httptest.NewServer(http.NotFoundHandler())
+			t.Cleanup(server.Close)
+
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			seed := config.Config{}
+			seed.SetStack("default", config.StackConfig{Grafana: &config.GrafanaConfig{Server: server.URL}})
+			seed.SetContext("glsa_FAKE_example", true, config.Context{Stack: "default"})
+			require.NoError(t, config.Write(t.Context(), config.ExplicitConfigFile(path), seed))
+
+			var out bytes.Buffer
+			cmd := Command()
+			cmd.SilenceErrors = true
+			cmd.SilenceUsage = true
+			cmd.SetOut(&out)
+			cmd.SetErr(&out)
+			cmd.SetArgs([]string{tt.contextName, "--config", path, "--server", server.URL, "--token", "fake", "--yes"})
+
+			err := cmd.ExecuteContext(t.Context())
+			require.Error(t, err)
+			assert.Contains(t, out.String(), "<token hidden>")
+			assert.NotContains(t, out.String(), "FAKE_example")
+			assert.NotContains(t, err.Error(), "FAKE_example")
+		})
+	}
 }
 
 func TestProxyOrTLSChangeRejectsStoredGrafanaTokenBeforeNetwork(t *testing.T) {
@@ -729,7 +918,7 @@ func TestRuntimeOnlyDestinationRecoveryHandlesDottedNamesWithoutInvalidDotPaths(
 			assert.Contains(t, detailed.Details, "literal dot-path grammar")
 			assert.Contains(t, detailed.Details, tt.context)
 			assert.Contains(t, detailed.Suggestions,
-				"Open the selected config: gcx config edit --config "+shellQuote(configPath))
+				"Open the selected config: "+editorRecoveryEditCommand(configPath))
 			for _, suggestion := range detailed.Suggestions {
 				assert.NotContains(t, suggestion, "stacks.")
 				assert.NotContains(t, suggestion, "contexts.")
@@ -1047,7 +1236,7 @@ func TestRunLoginLoopReportsDetectedCloudTargetOnCustomDomain(t *testing.T) {
 
 	// Non-interactive, and a Cloud target with no cloud credential, so Run
 	// returns a missing-input error before attempting any network call.
-	err := runLoginLoop(cmd, &loginOpts{}, opts, nil, nil, false, nil, false)
+	_, err := runLoginLoop(cmd, opts, nil, nil, false, nil, false)
 	require.Error(t, err)
 	require.True(t, detected, "detection did not run; the test no longer covers the recapture")
 	assert.Equal(t, "cloud", config.CapturedTargetKind())
@@ -1370,7 +1559,9 @@ func newLoginTLSServer(t *testing.T) (*httptest.Server, string) {
 
 func TestLoginRejectsFreshCredentialForLayeredLocalOwnerBeforeNetwork(t *testing.T) {
 	t.Setenv("GCX_AGENT_MODE", "false")
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	userDir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", userDir)
 	t.Setenv("XDG_CONFIG_DIRS", t.TempDir())
@@ -1427,8 +1618,10 @@ current-context: default
 
 func TestLoginRejectsDifferentGrafanaAndCloudOwnersBeforeNetwork(t *testing.T) {
 	t.Setenv("GCX_AGENT_MODE", "false")
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
 	userDir := t.TempDir()
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", userDir)
 	t.Setenv("XDG_CONFIG_DIRS", t.TempDir())
 	t.Setenv("GCX_CONFIG", "")
@@ -1500,8 +1693,10 @@ contexts:
 
 func TestLoginRejectsSameNamedStackOutsideContextOwnerBeforeNetwork(t *testing.T) {
 	t.Setenv("GCX_AGENT_MODE", "false")
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
 	userDir := t.TempDir()
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", userDir)
 	t.Setenv("XDG_CONFIG_DIRS", t.TempDir())
 	t.Setenv("GCX_CONFIG", "")
@@ -1564,8 +1759,10 @@ contexts:
 func TestLoginCopyOnWritesCloudEntrySharedByAnotherLayer(t *testing.T) {
 	t.Setenv("GCX_AGENT_MODE", "false")
 	t.Setenv("GCX_KEYCHAIN", "off")
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
 	userDir := t.TempDir()
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", userDir)
 	t.Setenv("XDG_CONFIG_DIRS", t.TempDir())
 	t.Setenv("GCX_CONFIG", "")
@@ -1770,8 +1967,10 @@ func TestAutoLocalCredentialPolicyAllowsOnlyBoundKeep(t *testing.T) {
 func isolateAutoLocalLoginEnv(t *testing.T) string {
 	t.Helper()
 	t.Setenv("GCX_AGENT_MODE", "false")
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_DIRS", t.TempDir())
 	t.Setenv("GCX_CONFIG", "")
 	t.Setenv("GRAFANA_TOKEN", "")
@@ -2105,6 +2304,7 @@ func TestPrintResult_TextCodec(t *testing.T) {
 		result         internallogin.Result
 		wantStdout     string
 		wantStderrSubs []string
+		notStderrSubs  []string
 		noStderr       bool
 	}{
 		{
@@ -2149,7 +2349,7 @@ func TestPrintResult_TextCodec(t *testing.T) {
 				"Verify access anytime with: gcx config check",
 				"authenticated for the Grafana API",
 				"requires a Cloud Access Policy (CAP) token.",
-				"grafana.com/docs/grafana-cloud/security-and-account-management",
+				"grafana.com/docs/grafana-cloud/platform/security-and-account-management/security-and-access",
 				"gcx login --context stack --cloud-token",
 			},
 		},
@@ -2171,6 +2371,88 @@ func TestPrintResult_TextCodec(t *testing.T) {
 			wantStderrSubs: []string{
 				"Verify access anytime with: gcx config check",
 			},
+		},
+		{
+			name:   "cloud_with_pathfinder_shows_guide_hint",
+			server: "https://mystack.grafana.net",
+			result: internallogin.Result{
+				ContextName:         "mystack",
+				AuthMethod:          "oauth",
+				IsCloud:             true,
+				HasCloudToken:       true,
+				StackSlug:           "mystack",
+				PathfinderInstalled: true,
+			},
+			wantStdout: `Logged in to https://mystack.grafana.net
+  Context:     mystack
+  Auth method: oauth
+  Grafana Cloud: yes
+  Stack:       mystack
+`,
+			wantStderrSubs: []string{
+				"Interactive guides can help you get started:",
+				"  https://mystack.grafana.net/a/grafana-pathfinder-app\n",
+			},
+		},
+		{
+			name:   "guide_hint_follows_cap_advisory",
+			server: "https://stack.grafana.net",
+			result: internallogin.Result{
+				ContextName:         "stack",
+				AuthMethod:          "token",
+				IsCloud:             true,
+				StackSlug:           "stack",
+				PathfinderInstalled: true,
+			},
+			wantStdout: `Logged in to https://stack.grafana.net
+  Context:     stack
+  Auth method: token
+  Grafana Cloud: yes
+  Stack:       stack
+`,
+			wantStderrSubs: []string{
+				"gcx login --context stack --cloud-token <token>\n\nInteractive guides can help you get started:",
+			},
+		},
+		{
+			name:   "cloud_without_pathfinder_no_guide_hint",
+			server: "https://mystack.grafana.net",
+			result: internallogin.Result{
+				ContextName:   "mystack",
+				AuthMethod:    "oauth",
+				IsCloud:       true,
+				HasCloudToken: true,
+				StackSlug:     "mystack",
+			},
+			wantStdout: `Logged in to https://mystack.grafana.net
+  Context:     mystack
+  Auth method: oauth
+  Grafana Cloud: yes
+  Stack:       mystack
+`,
+			wantStderrSubs: []string{
+				"Verify access anytime with: gcx config check",
+			},
+			notStderrSubs: []string{"grafana-pathfinder-app"},
+		},
+		{
+			name:   "onprem_with_pathfinder_shows_guide_hint",
+			server: "https://grafana.local",
+			result: internallogin.Result{
+				ContextName:         "local",
+				AuthMethod:          "token",
+				PathfinderInstalled: true,
+			},
+			wantStdout: `Logged in to https://grafana.local
+  Context:     local
+  Auth method: token
+  Grafana Cloud: no
+`,
+			wantStderrSubs: []string{
+				"Interactive guides can help you get started:",
+				"  https://grafana.local/a/grafana-pathfinder-app\n",
+			},
+			notStderrSubs: []string{"Cloud Access Policy"},
 		},
 		{
 			name:   "empty_server_falls_back_to_context_name",
@@ -2222,8 +2504,73 @@ func TestPrintResult_TextCodec(t *testing.T) {
 					assert.Contains(t, stderr.String(), sub, "stderr should contain %q", sub)
 				}
 			}
+			for _, sub := range tt.notStderrSubs {
+				assert.NotContains(t, stderr.String(), sub, "stderr should not contain %q", sub)
+			}
 		})
 	}
+}
+
+// TestPrintResult_GuideHintStdoutClean pins that the Pathfinder hint is
+// advisory prose routed only to stderr: with json output the hint never mixes
+// into stdout, so structured consumers stay parseable, while a human reading
+// stderr still sees it. The human-vs-agent decision lives upstream at probe
+// time, so printResult no longer gates the hint on output format.
+func TestPrintResult_GuideHintStdoutClean(t *testing.T) {
+	disableAgentMode(t)
+
+	cmd := &cobra.Command{}
+	var stdout, stderr bytes.Buffer
+	cmd.SetOut(&stdout)
+	cmd.SetErr(&stderr)
+
+	ioOpts := &cmdio.Options{}
+	ioOpts.RegisterCustomCodec("text", &loginTextCodec{})
+	ioOpts.DefaultFormat("text")
+	fs := pflag.NewFlagSet("test", pflag.ContinueOnError)
+	ioOpts.BindFlags(fs)
+	require.NoError(t, fs.Set("output", "json"))
+	require.NoError(t, ioOpts.Validate())
+
+	err := printResult(cmd, ioOpts, "https://mystack.grafana.net", internallogin.Result{
+		ContextName:         "mystack",
+		IsCloud:             true,
+		HasCloudToken:       true,
+		PathfinderInstalled: true,
+	})
+	require.NoError(t, err)
+	// Structured stdout stays clean.
+	assert.NotContains(t, stdout.String(), "grafana-pathfinder-app")
+	// The advisory hint is still delivered, on stderr.
+	assert.Contains(t, stderr.String(), "Interactive guides can help you get started:")
+	assert.Contains(t, stderr.String(), "grafana-pathfinder-app")
+}
+
+// TestPathfinderProbeWanted pins the gate that replaced the output-format proxy:
+// probe only for an interactive human whose target context has no cached
+// positive detection.
+func TestPathfinderProbeWanted(t *testing.T) {
+	cached := &config.Context{Grafana: &config.GrafanaConfig{PathfinderInstalled: true}}
+	uncached := &config.Context{Grafana: &config.GrafanaConfig{}}
+
+	t.Run("human_new_context_probes", func(t *testing.T) {
+		disableAgentMode(t)
+		assert.True(t, pathfinderProbeWanted(nil))
+		assert.True(t, pathfinderProbeWanted(uncached))
+	})
+
+	t.Run("human_cached_context_skips", func(t *testing.T) {
+		disableAgentMode(t)
+		assert.False(t, pathfinderProbeWanted(cached))
+	})
+
+	t.Run("agent_always_skips", func(t *testing.T) {
+		t.Setenv("GCX_AGENT_MODE", "true")
+		agent.ResetForTesting()
+		t.Cleanup(agent.ResetForTesting)
+		assert.False(t, pathfinderProbeWanted(nil))
+		assert.False(t, pathfinderProbeWanted(uncached))
+	})
 }
 
 // TestResolveSourceContext covers every branch of the context-selection
@@ -2339,16 +2686,7 @@ func disableAgentMode(t *testing.T) {
 	t.Helper()
 	// t.Setenv handles both set-and-restore for us. Clearing every known
 	// agent env var covers CLAUDECODE, CURSOR_AGENT, etc. in one pass.
-	for _, v := range []string{
-		"GCX_AGENT_MODE",
-		"CLAUDECODE",
-		"CLAUDE_CODE",
-		"CURSOR_AGENT",
-		"GITHUB_COPILOT",
-		"AMAZON_Q",
-		"OPENCODE",
-		"PI_CODING_AGENT",
-	} {
+	for _, v := range agent.EnvironmentVariables() {
 		t.Setenv(v, "")
 	}
 	// GCX_AGENT_MODE=false is the authoritative override.
@@ -2505,4 +2843,24 @@ func TestRunCloudOAuthPropagatesManualPaste(t *testing.T) {
 	require.NoError(t, runCloudOAuth(context.Background(), &opts))
 	assert.True(t, gotFlowOpts.Manual)
 	assert.Same(t, reader, gotFlowOpts.Reader)
+}
+
+// TestRunCloudOAuthLeavesBrowserCancelUnwrapped keeps a Cancel on the
+// grafana.com consent page mappable to "Operation cancelled" (exit 5): a
+// DetailedError around it would be returned as-is and exit 1.
+func TestRunCloudOAuthLeavesBrowserCancelUnwrapped(t *testing.T) {
+	opts := internallogin.Options{
+		Hooks: internallogin.Hooks{
+			NewCloudAuthFlow: func(internalauth.GCOMOptions) internallogin.CloudAuthFlow {
+				return &stubCloudAuthFlow{err: fmt.Errorf("OAuth flow failed: %w", internalauth.ErrBrowserCancelled)}
+			},
+		},
+	}
+
+	err := runCloudOAuth(context.Background(), &opts)
+	require.ErrorIs(t, err, internalauth.ErrBrowserCancelled)
+	var detailed gcxerrors.DetailedError
+	assert.NotErrorAs(t, err, &detailed, "a cancel must not be wrapped in a DetailedError")
+	var detailedPtr *gcxerrors.DetailedError
+	assert.NotErrorAs(t, err, &detailedPtr, "a cancel must not be wrapped in a DetailedError")
 }

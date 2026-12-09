@@ -370,7 +370,8 @@ func TestProxyClient_ListTestRuns(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, runs, 1)
 	assert.Equal(t, "finished", runs[0].Status)
-	assert.Equal(t, 1, runs[0].ResultStatus)
+	require.NotNil(t, runs[0].ResultStatus)
+	assert.Equal(t, 1, *runs[0].ResultStatus)
 }
 
 func TestProxyClient_ListEnvVars(t *testing.T) {
@@ -465,10 +466,11 @@ func TestProxyClient_GetProjectByName(t *testing.T) {
 
 func TestProxyClient_ListLoadTestsByProject(t *testing.T) {
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Verify server-side filtering is requested
-		assert.Equal(t, "1", r.URL.Query().Get("project_id"))
+		// Verify the project collection route is used
+		assert.Equal(t, "/cloud/v6/projects/1/load_tests", r.URL.Path)
+		assert.Empty(t, r.URL.Query().Get("project_id"))
 		w.Header().Set("Content-Type", "application/json")
-		// Mock returns only project 1's tests (server-side filtered)
+		// Mock returns only project 1's tests (from the project collection)
 		writeJSON(t, w, map[string]any{
 			"value": []map[string]any{
 				{"id": 5, "name": "Test A", "project_id": 1},
@@ -799,4 +801,17 @@ func writeJSON(t *testing.T, w http.ResponseWriter, v any) {
 	if err := json.NewEncoder(w).Encode(v); err != nil {
 		t.Fatalf("writeJSON: %v", err)
 	}
+}
+
+func TestProxyClient_ListTestRuns_V6Result(t *testing.T) {
+	client := newAuthenticatedProxyClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/cloud/v6/load_tests/6/test_runs", r.URL.Path)
+		writeJSON(t, w, map[string]any{"value": []map[string]any{{"id": 101, "test_id": 6, "project_id": 42, "status": "completed", "result": "failed"}}})
+	}))
+	runs, err := client.ListTestRuns(t.Context(), 6)
+	require.NoError(t, err)
+	require.Len(t, runs, 1)
+	assert.Equal(t, 6, runs[0].TestID)
+	assert.Equal(t, 42, runs[0].ProjectID)
+	assert.Equal(t, "failed", runs[0].Result)
 }

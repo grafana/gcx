@@ -11,6 +11,7 @@ import (
 	"fmt"
 
 	"github.com/grafana/gcx/internal/config"
+	"github.com/grafana/gcx/internal/gcxerrors"
 	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -45,8 +46,9 @@ type searchOpts struct {
 }
 
 func (o *searchOpts) setup(flags *pflag.FlagSet) {
-	o.IO.RegisterCustomCodec("table", &searchTableCodec{})
-	o.IO.RegisterCustomCodec("wide", &searchTableCodec{Wide: true})
+	table := searchTable()
+	o.IO.RegisterCustomCodec("table", table.Codec("table"))
+	o.IO.RegisterCustomCodec("wide", table.Codec("wide"))
 	o.IO.DefaultFormat("table")
 	o.IO.BindFlags(flags)
 
@@ -62,6 +64,9 @@ func (o *searchOpts) setup(flags *pflag.FlagSet) {
 }
 
 func (o *searchOpts) Validate() error {
+	if o.Limit < 0 {
+		return errors.New("--limit must not be negative")
+	}
 	return o.IO.Validate()
 }
 
@@ -104,7 +109,7 @@ filter is supplied.`,
 			}
 
 			if err := opts.Validate(); err != nil {
-				return err
+				return gcxerrors.NewCommandUsageError(cmd, "", err)
 			}
 
 			query := ""

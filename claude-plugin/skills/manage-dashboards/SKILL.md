@@ -1,19 +1,10 @@
 ---
 name: manage-dashboards
-description: >
-  Manages and inspects existing Grafana dashboards via gcx: list, get, search,
-  audit what a saved dashboard actually contains (its panels and their types,
-  the queries and expressions as saved, which datasource each panel uses,
-  variables and what they are wired to), create or update from an
-  already-authored manifest, delete, inspect and restore versions,
-  pull/push/validate/promote dashboard resource files, manage dashboard
-  folders, or render PNG snapshots. Trigger on "what's on dashboard X",
-  "what is each panel querying", "audit this dashboard", "which datasource
-  does each panel use", "does the dashboard have a service dropdown".
-  Do NOT use when the task involves adding new panels, variables, or
-  annotations - those require discovering real metrics or log schema, so use
-  create-dashboard instead. For designing or creating a new dashboard, or for
-  material visual/dashboard UX changes, also use create-dashboard.
+description: >-
+  Manages existing Grafana dashboards via gcx: list, search, get, audit panels,
+  queries, datasources, and variables; apply a finished manifest; delete;
+  versions and restore; pull/push/validate files; folders; PNG snapshots. Not
+  for new dashboards, panels, or variables (use create-dashboard).
 ---
 
 # Manage Dashboards
@@ -80,7 +71,9 @@ Use JSON/YAML for programmatic work and table/wide output for human summaries.
 | Pyroscope label values | `gcx datasources pyroscope labels -d <uid> --label service_name` |
 | Other datasource types | Check `gcx datasources <type> --help` for dedicated subcommands before using `gcx api` |
 | List dashboards | `gcx dashboards list -o wide` |
-| Search by text/tag/folder | `gcx dashboards search "<query>" --tag <tag> --folder <folder-name> -o json` |
+| Find dashboards by topic | `gcx resources search "<topic>" --resource dashboards.dashboard.grafana.app --limit 10 -o json` |
+| Filter dashboards by tag | `gcx dashboards search --tag <tag> -o json` |
+| Filter dashboards by folder UID | `gcx dashboards search --folder <folder-uid> -o json` |
 | Get one dashboard | `gcx dashboards get <dashboard-name> -o json` |
 | Create from finished file | `gcx dashboards create -f <dashboard.yaml>` |
 | Update from finished file | `gcx dashboards update <dashboard-name> -f <dashboard.yaml>` |
@@ -143,8 +136,9 @@ review the newest version, and retry only if the restore is still correct.
 |---------|--------|
 | `gcx config check` fails | Use `setup-gcx` before dashboard operations |
 | `gcx resources get datasources` selector error | Use `gcx datasources list` instead — `datasource.grafana.app` is not registered on all instances |
-| Dashboard not found | Search first; confirm `metadata.name`, not just title |
-| Folder filter does not work with list | Use `gcx dashboards search --folder <folder-name>` |
+| Dashboard not found | Search by topic and pass the hit’s `resource.name` to `gcx dashboards get` |
+| Global search endpoint unavailable | Use `gcx dashboards search "<keywords>" --limit 10 -o json` and pass `items[].metadata.name` to `gcx dashboards get` |
+| Folder filter does not work with list | Use `gcx dashboards search --folder <folder-uid>` with the folder’s `metadata.name` |
 | Push blocked by manager metadata | Ask before `--include-managed` |
 | Validation fails | Fix local file; do not push invalid resources |
 | Snapshot returns wrong variables | Inspect templating and pass `--var name=value` |

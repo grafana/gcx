@@ -51,17 +51,28 @@ func CheckDestructiveBypass(force bool) (bool, error) {
 // Bypass chain (via [CheckDestructiveBypass]):
 //  1. --force flag → proceed immediately
 //  2. GCX_AUTO_APPROVE env var → proceed (CI/CD pipelines)
-//  3. Agent mode detected without --force → fail with actionable error
+//  3. Agent mode detected, neither bypass above applied → fail with an
+//     actionable error
 //  4. Otherwise → interactive [y/N] prompt (returns false on EOF or "no")
 //
-// Agent mode requires explicit --force so that agents must deliberately
-// acknowledge destructive operations rather than silently proceeding.
+// Agent mode requires an explicit bypass — --force or GCX_AUTO_APPROVE — so
+// that agents must deliberately acknowledge destructive operations rather than
+// silently proceeding.
 func ConfirmDestructive(in io.Reader, out io.Writer, force bool, prompt string) (bool, error) {
 	bypass, err := CheckDestructiveBypass(force)
 	if bypass || err != nil {
 		return bypass, err
 	}
+	ok, err := Prompt(in, out, prompt)
+	if err == nil && !ok {
+		cmdio.Info(out, "Aborted.")
+	}
+	return ok, err
+}
 
+// Prompt asks a [y/N] question and reports the answer, leaving it to the
+// caller to say what happens on a no.
+func Prompt(in io.Reader, out io.Writer, prompt string) (bool, error) {
 	fmt.Fprintf(out, "%s [y/N] ", prompt)
 
 	answer, err := bufio.NewReader(in).ReadString('\n')
@@ -72,7 +83,6 @@ func ConfirmDestructive(in io.Reader, out io.Writer, force bool, prompt string) 
 
 	answer = strings.TrimSpace(strings.ToLower(answer))
 	if answer != "y" && answer != "yes" {
-		cmdio.Info(out, "Aborted.")
 		return false, nil
 	}
 

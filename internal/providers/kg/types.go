@@ -225,6 +225,24 @@ type Rule struct {
 	Groups []RuleGroup `json:"groups,omitempty"`
 }
 
+// ThresholdRulesDto is the structured per-category threshold view returned by the
+// v1 threshold config API (GET /v1/config/threshold-rules/{request|resource}). It is
+// a different wire type from the whole-config PrometheusRulesDto/[Rule] returned by
+// GET /v1/config/threshold-rules.
+type ThresholdRulesDto struct {
+	CustomThresholds []Threshold `json:"customThresholds"`
+	GlobalThresholds []Threshold `json:"globalThresholds"`
+}
+
+// Threshold is a single threshold rule within a [ThresholdRulesDto]. Global
+// thresholds frequently omit Labels.
+type Threshold struct {
+	Active bool              `json:"active"`
+	Record string            `json:"record"`
+	Expr   string            `json:"expr"`
+	Labels map[string]string `json:"labels,omitempty"`
+}
+
 // RuleGroup is a group of related Prometheus rules within a Rule file.
 type RuleGroup struct {
 	Name     string     `json:"name"`
@@ -386,6 +404,29 @@ type CypherEdge struct {
 	DestinationScope map[string]any `json:"destinationScope,omitempty"`
 }
 
+// CypherQueryRequest is the body for POST /v1/query/cypher. Times are epoch milliseconds.
+type CypherQueryRequest struct {
+	Query string `json:"query"`
+	Start int64  `json:"start"`
+	End   int64  `json:"end"`
+}
+
+// CypherQueryResponse preserves projection order, duplicate columns, and arbitrary
+// JSON values (including nodes, relationships, and paths). Raw cells avoid losing
+// integer precision when the engine returns values larger than 2^53.
+type CypherQueryResponse struct {
+	Columns []string            `json:"columns"`
+	Rows    [][]json.RawMessage `json:"rows"`
+	Stats   CypherQueryStats    `json:"stats"`
+}
+
+// CypherQueryStats describes the returned result, not the total number of possible matches.
+type CypherQueryStats struct {
+	ColumnCount int   `json:"columnCount"`
+	ElapsedMs   int64 `json:"elapsedMs"`
+	RowCount    int   `json:"rowCount"`
+}
+
 // CypherSearchRequest is the request body for POST /v1/search/cypher.
 type CypherSearchRequest struct {
 	CypherQuery   string         `json:"cypherQuery"`
@@ -456,6 +497,11 @@ type KGMetadataOutput struct {
 	// "failed to load" from "empty". Never set by the single-section
 	// commands, which fail outright instead.
 	Errors map[string]string `json:"errors,omitempty"`
+
+	// Notes explains an empty drill-down section, keyed by section name
+	// (logs, traces, profiles): set when the server returned no configs for
+	// it, so an empty result is not mistaken for a failed read.
+	Notes map[string]string `json:"notes,omitempty"`
 }
 
 // ModelRuleNames is the response shape for GET /v1/config/model-rules (ModelRuleNamesDto).

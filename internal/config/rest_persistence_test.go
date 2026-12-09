@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -241,7 +242,7 @@ func TestWireTokenPersistence_ExplicitModeWritesToExplicitSource(t *testing.T) {
 					"refresh_expires_at": "2099-02-01T00:00:00Z",
 				},
 			})
-		case "/bootdata":
+		case "/bootdata", "/apis/iam.grafana.app/v0alpha1/whoami":
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"user": map[string]any{"orgId": 1},
@@ -871,7 +872,7 @@ stacks:
       oauth-refresh-expires-at: "2099-01-01T00:00:00Z"
       stack-id: 1
       tls:
-        ca-file: "`+caFile+`"
+        ca-file: `+strconv.Quote(caFile)+`
 contexts:
   default:
     stack: default

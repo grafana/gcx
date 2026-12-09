@@ -1,485 +1,155 @@
-# Output Contract
+# Output
 
-> Defines the rules for command output: codecs, status messages, JSON field selection, codec requirements by command type, mutation command summaries, and pull format consistency.
+Choose a result protocol and its rendering here. [Errors](errors.md) owns outcomes and mutation summaries; [safety](safety.md) owns interaction; the [resource model](../architecture/resource-model.md) defines resource representations.
 
-Reference alongside [cli-layer.md](../architecture/cli-layer.md) for command structure and [patterns.md](../architecture/patterns.md) for architectural patterns.
+## Declare the output protocol
 
----
+Choose the result before its renderer. Declare the output class of every public runnable command (including runnable parents) in [`output_classes.json`](../../cmd/gcx/root/testdata/output_classes.json). Verify with `go test ./cmd/gcx/root/...` ([classification](../../cmd/gcx/root/outputclass_test.go) and [agent conformance](../../cmd/gcx/root/agentconformance_test.go)); for `stream` or `artifact` changes, also test a successful run against a local fixture.
 
-## 1. Output Contract
+When agent mode supplies the default (no explicit protocol-changing flag):
 
-### 1.1 Built-in Codecs
+| Class | Stdout contract |
+| --- | --- |
+| `finite` | Exactly one JSON value: result, spill reference, or complete `gcx.error`. Never append a second document. |
+| `artifact` | Preflight failure emits `gcx.error`. Once file production starts, emit one `gcx.artifact_receipt` with paths, format, counts, and failures. (Commands that write files as a side effect stay `finite`.) |
+| `stream` | Preflight failure emits `gcx.error`. Once opened, emit typed, versioned JSONL (`type` per line) ending with a terminal success or error event. |
+| `interactive` | Exempt from JSON output, but must never block on stdin in agent mode ([safety](safety.md#run-without-a-terminal)). |
+| `server`, `shell`, `prose`, `raw` | Declared listener, shell script, help text, or byte-passthrough protocol. |
 
-Every command gets `json`, `yaml`, and `agents` output for free via `io.Options`.
-The `json` and `yaml` codecs produce the full resource object as returned by
-the API — no envelope wrapping, no field filtering. This output is stable.
-The `agents` codec is described in [§ 1.1.1](#111-agents-codec) below.
+Explicit requests change framing: `--json list`/`?` emits one path per line, `--jq` yields zero or more JSON values, `-o raw` passes bytes through, and `--open` may emit an agent URL hint on stderr with empty stdout.
 
-```go
-ioOpts := &io.Options{}
-ioOpts.BindFlags(cmd.Flags())
-```
+### Preserve the result across renderings
 
-#### 1.1.1 Agents Codec
-
-The `agents` codec is optimised for AI-agent contexts. It emits compact JSON
-(no indentation, no HTML escaping) when the serialised payload is within the
-spill threshold (default **100 KiB**), and spills to a temp file otherwise.
-
-**Below threshold** — output is compact JSON, content-equivalent to `-o json`
-(NOT byte-identical: `-o json` is indented, the agents codec is compact).
-
-**Above threshold** — the full payload is written to
-`$TMPDIR/gcx-results-<random>.json` and a short summary is printed to stdout:
-
-```json
-{
-  "type": "gcx.spill_reference",
-  "schema_version": "1",
-  "spilled_to": "/tmp/gcx-results-3781234567.json",
-  "bytes": 143200,
-  "content_format": "json",
-  "total_items": 312,
-  "preview_sample": [ { ... }, { ... }, { ... } ],
-  "message": "Response too large for stdout (143200 bytes). Full data written to ..."
-}
-```
-
-| Field | Always present | Description |
-|-------|---------------|-------------|
-| `type` | yes | Fixed discriminator `gcx.spill_reference` — the receipt shape differs from the domain result, so consumers dispatch on this marker instead of heuristics |
-| `schema_version` | yes | Version of the receipt shape itself (currently `1`) |
-| `content_format` | yes | `json` for documents; `jsonl` for jq streams (see § 1.6) |
-| `spilled_to` | yes | Absolute path to the full-payload file |
-| `bytes` | yes | Byte size of the full payload |
-| `total_items` | only for lists | Element count — named `total_items` (not `items`) to avoid collision with the k8s list `items` array shape |
-| `total_values` | only for jq streams | Yielded-value count, not list elements; replaces `total_items` |
-| `preview_sample` | yes | First 3 items for list shapes; sorted top-level key names for object/map shapes; `null` for other shapes and jq streams. Named `preview_sample` (not `preview`) to signal it is never the complete dataset |
-| `message` | yes | Human-readable guidance: references `spilled_to` path and opt-outs |
-
-**Override:** `-o json` forces the full document inline to stdout regardless
-of size (standard indented JSON — see the byte-identity note above).
-`-o text` renders the human table.
-
-**Threshold configuration:** `GCX_AGENT_SPILL_BYTES` (int, bytes; default
-`102400`). Invalid or missing values fall back to the default.
-
-**Guidance for provider authors:** Do **not** pre-truncate output for agent
-mode. The codec handles oversized payloads. Pre-truncation defeats the spill
-mechanism because agents that need the full data can no longer retrieve it.
-
-**Implementation:** `internal/output/agents.go`
-
-### 1.2 Custom Codecs
-
-Commands register additional formats (e.g. `text`, `wide`, `graph`) via
-`io.Options.RegisterCustomCodec()`. The `text` codec is a Kubernetes-style
-table printer (`k8s.io/cli-runtime/pkg/printers.NewTablePrinter`).
+`output.Options` supplies `json`, `yaml`, and `agents` unless restricted. JSON and YAML serialize the domain response directly without adding an envelope.
 
 ```go
-ioOpts.RegisterCustomCodec("text", myTableCodec)
-ioOpts.DefaultFormat("text")   // makes "text" the default instead of "json"
+outOpts := &output.Options{}
+outOpts.RegisterCustomCodec("text", myTableCodec)
+outOpts.DefaultFormat("text")
+outOpts.BindFlags(cmd.Flags())
 ```
 
-**Data fetching is format-agnostic.** Commands must fetch all available data
-in `RunE` regardless of the `--output` value. The output format controls
-**presentation**, not **data acquisition**. Table/wide codecs select which
-columns to render; the built-in JSON/YAML codecs serialize the full data
-structure. Do not gate data fetches on `opts.IO.OutputFormat` — this causes
-JSON/YAML to silently omit fields. See Pattern 13 in `patterns.md`.
+- **Fetch independently of format.** Never branch data acquisition on `opts.IO.OutputFormat`. Tables select columns; JSON and YAML serialize the full response.
+- **Register codecs in `setup(flags)`, not `RunE`.** For `Table[T]`, prefer `RegisterTableAs` so `wide` is added only when a column is `WideOnly`.
 
-### 1.3 Default Format by Command Type
+## Select a format for this invocation
 
-| Command type | Default format | Rationale |
-|-------------|---------------|-----------|
-| `list`, `get` | `text` (with table codec) | Human-scannable |
-| `config view` | `yaml` | Config is YAML-native |
-| `push`, `pull`, `delete` | Status messages only | Operations, not data |
-| Agent mode ([agent-mode.md](agent-mode.md)) | `agents` | Token-efficient: compact JSON below 100 KiB, temp-file spill above (see [§ 1.1.1](#111-agents-codec)) |
+Resolve agent mode separately from stdout pipe state. Precedence:
 
-When building a new command: call `ioOpts.DefaultFormat("text")` for data
-display commands and register a table codec. Don't leave `json` as the default
-for interactive commands.
+```text
+--agent / --agent=false > valid GCX_AGENT_MODE > supported identity > disabled
+```
 
-### 1.4 Status Messages
+`GCX_AGENT_MODE` accepts `1`/`true`/`yes` and `0`/`false`/`no` (case-insensitive); other values fall through to harness detection (`GCX_AGENT_NAME` or [shared detector](../../internal/agent/agent.go)). Agent mode never grants approval.
 
-Use the `cmdio` functions for operation feedback — they use Unicode symbols
-and respect `color.NoColor`:
+### Apply the command's defaults and explicit flags
+
+| Condition | Format and framing |
+| --- | --- |
+| Human terminal or pipe; no explicit format | Command's human default (piping alone never switches to JSON) |
+| Agent mode; no explicit format | `agents`, unless the command pins a file format or declares another protocol |
+| `-o json` (including in agent mode) | Full indented JSON; no spill |
+| `-o text`/`table`/`wide`/`yaml` | Requested rendering; in agent mode, suppress gcx terminal decoration and clipping |
+| `--json fields` / `--json '?'` | Field projection or path discovery; conflicts with any explicit `-o` other than `json` |
+| `--jq '<expr>'` | JSON values without spill; explicit `-o agents` enables compact JSONL with aggregate spill |
+| Agent stdout redirected to a regular file | Full payload inline; pipes, terminals, and `/dev/null` keep spilling |
+
+| Command kind | Human default and supported codecs |
+| --- | --- |
+| Data `list` | Narrow table default; JSON/YAML built in |
+| Data `get` | Narrow table default (or YAML when single-object editing reads better); JSON/YAML built in |
+| Finite mutation | Narrow summary default; JSON/YAML encode the structured summary |
+| Status, timeline, finite views | Narrow table default; optional domain formats; JSON/YAML built in |
+| Artifact files | Pinned file format named in receipt (new manifest exports: JSON default + YAML) |
+
+Preserve released format names and sibling narrow codec names. In resource tables, `NAME` holds the public identifier accepted as input; put display titles in another column.
+
+## Render to a terminal, pipe or file
+
+Root pre-run sets destination state ([`terminal.go`](../../internal/terminal/terminal.go), [`command.go`](../../cmd/gcx/root/command.go)):
+
+```text
+non-TTY stdout or agent mode → IsPiped=true, NoTruncate=true
+--no-truncate                → NoTruncate=true
+--no-color, NO_COLOR, or IsPiped → color disabled
+```
+
+Codecs read destination state at encode time (test through the real command entry point). In agent mode, suppress gcx-added ANSI color, table borders, and clipping, while preserving backend/user characters in structured results.
+
+### Keep diagnostics out of the result
+
+Stdout carries the declared result; stderr carries progress and advisory diagnostics via shared helpers on `cmd.ErrOrStderr()`:
 
 ```go
-cmdio.Success(cmd.OutOrStdout(), "Pushed %d resources", count)  // ✔
-cmdio.Warning(cmd.OutOrStdout(), "Skipped %d resources", count) // ⚠
-cmdio.Error(cmd.OutOrStdout(), "Failed %d resources", count)    // ✘
-cmdio.Info(cmd.OutOrStdout(), "Using context %q", ctx)          // 🛈
+output.Success(cmd.ErrOrStderr(), "Pushed %d resources", count)
+output.Warning(cmd.ErrOrStderr(), "Skipped %d resources", count)
+output.Error(cmd.ErrOrStderr(), "Failed %d resources", count)
+output.Info(cmd.ErrOrStderr(), "Using context %q", ctx)
 ```
 
-Status messages go to stdout. Errors (via `DetailedError`) go to stderr.
+Use `EmitHint` for advisory hints (human `hint: ...`, agent JSONL `{"class":"hint","summary":...,"command":...}`). Hints may appear on success and are independent of verbosity. See [`format.go`](../../internal/output/format.go) and [`messages.go`](../../internal/output/messages.go).
 
-Reference: `internal/output/messages.go`
+Agent field-selection hints apply only to JSON-like output without `--json`,
+`--jq`, or a pinned default format. For inline payloads, emit the hint only at
+8 KiB or larger, after the payload on stderr. For eligible `agents` spills,
+put it in the receipt's optional `hint` field. A lower spill threshold can
+produce a receipt below 8 KiB.
 
-### 1.5 JSON Field Selection
+In agent mode, do not repeat the file hint on stderr after a spill. Explicit
+`-o agents` in human mode keeps its stderr file hint. These rules reduce
+advisory noise. They do not make merged streams safe for JSON parsing. Keep
+stdout and stderr separate.
 
-The `--json` flag selects specific fields from output objects. When provided,
-output is always JSON regardless of the `--output` default.
+### Bound agent stdout with a spill reference
 
-```bash
-# Select specific fields from a single resource
-gcx resources get dashboards/my-dash --json metadata.name,spec.title
+The `agents` codec emits compact JSON (no indentation or HTML escaping). Above `GCX_AGENT_SPILL_BYTES` (default `102400` = 100 KiB; `0` disables spilling), it writes the full payload to `$TMPDIR/gcx-results-<random>.json` and emits one `gcx.spill_reference` (`schema_version: "1"`) with `spilled_to`, `bytes`, `content_format` (`json` or `jsonl`), optional `total_items` (or `total_values` for jq streams), `preview_sample` (up to 3 items, sorted keys, or `null`), `message`, and an optional field-selection `hint`. Never pre-truncate data for agent mode. See [`agents.go`](../../internal/output/agents.go).
 
-# List operation: output is {"items": [...]}
-gcx resources get dashboards --json metadata.name
+## Shape and bound structured results
 
-# Discover available field paths for a resource type
-gcx resources get dashboards/my-dash --json ?
+```text
+operation → complete response or disclosed page → projection / jq → codec (table / JSON / spill)
 ```
 
-**Flag semantics:**
+### Select fields and discover their paths
 
-| Value | Behavior |
-|-------|----------|
-| `--json field1,field2` | Emit JSON with only those fields; missing fields produce `null` |
-| `--json ?` | Print available field paths (one per line, sorted) and exit 0 |
-| `--json` + `-o json` | Allowed — both request JSON, no conflict |
-| `--json` + `-o <non-json>` | Usage error — field selection requires JSON output |
+`--json field1,field2` projects dot paths into flat keys (`{"metadata.name":"my-dash"}`; missing fields are `null`). `--json list` and `--json '?'` print sorted paths and exit 0 (never add an extra API call solely for discovery).
 
-**Field path syntax:** Dot-notation resolves nested fields. `metadata.name`
-extracts `metadata → name`. Top-level keys and `spec.*` sub-keys are enumerated
-by `--json ?`. Field discovery introspects a sample object from the API — no
-additional list calls are made (NC-005).
+Projection preserves collection shape: single objects stay flat, bare arrays stay bare arrays, resource lists keep `items` + pagination, and multi-key typed provider envelopes opt in by implementing `output.ListEnvelope` (`ListItemsKey() string`). See [`field_select.go`](../../internal/output/field_select.go) and [`listmeta_selection_test.go`](../../internal/output/listmeta_selection_test.go).
 
-**Output shape:**
-- Single resource: `{"field": "value", ...}` (flat object, only selected fields)
-- List/collection: `{"items": [{"field": "value"}, ...]}`
-- Provider list envelope: the wrapper key is preserved. A single-key envelope
-  (`{"datasources": [...]}`) is detected structurally. A multi-key envelope
-  that carries list-level metadata alongside the items (e.g.
-  `{"investigations": [...], "total": 42}`) must opt in by implementing
-  `output.ListEnvelope` (`ListItemsKey() string` — satisfied structurally, so
-  result types need no import). Selection applies per item under the declared
-  key; metadata siblings pass through unchanged. `--json ?` discovers
-  item-level fields for both shapes (reflecting on the declared slice field
-  when the list is empty), and the agent-mode spill summary previews and
-  counts the envelope's items. Detail objects that merely contain a nested
-  array are never treated as envelopes — descent is explicit, not heuristic.
+### Transform the result with jq
 
-**Backward compatibility:** `-o json` is unchanged — it still produces the full
-resource object. `--json` is an independent mechanism (NC-002).
+`--jq` transforms the full command result before encoding or spilling (never a spill reference). Bare `--jq` and `-o json --jq` emit pretty JSON values without spilling; `-o agents --jq` emits compact JSONL with aggregate spill handling across the whole stream (cleaned up by `gcx agent prune`). Combining `--jq` with `--json` or other explicit `-o` formats is a usage error. See [`jq.go`](../../internal/output/jq.go) and [`agents.go`](../../internal/output/agents.go).
 
-**Implementation:** `internal/output/field_select.go` (`FieldSelectCodec`,
-`DiscoverFields`). Flag parsing and mutual-exclusion enforcement in
-`internal/output/format.go` (`applyJSONFlag`).
+### Disclose bounded lists with `list_meta`
 
-### 1.6 JQ Transformation
-
-`--jq` transforms the full command result **before** formatting or spilling,
-never a spill receipt.
-
-```bash
-# Count contexts, with compact/spill handling
-gcx config list-contexts --jq '.contexts | length' -o agents
-
-# Yield one value per dashboard
-gcx resources get dashboards --jq '.items[] | .metadata.name'
-```
-
-| Combination | Behavior |
-|-------------|----------|
-| Bare `--jq` or `-o json --jq` | Pretty-printed JSON values, no spill, including in agent mode |
-| `-o agents --jq` | Compact JSONL, without HTML escaping, with aggregate spilling |
-| Other `-o` formats or `--json` with `--jq` | Rejected |
-| Invalid syntax | Validation error before command execution |
-| Empty/whitespace expression or unknown function | jq evaluation error |
-
-**Shape:** Zero values emit nothing; one or many values (including primitives)
-remain separate, never implicitly wrapped in an array. A yielded `null` emits
-`null\n`. Pretty-printed JSON can span lines; only agents output is JSONL.
-
-**Spilling with explicit `-o agents`:**
-- `GCX_AGENT_SPILL_BYTES` (default 100 KiB) limits the **entire transformed
-  stream**, including newlines—not each value or the original payload.
-- At or below the threshold, stdout gets the complete stream. Above it, the
-  same bytes go to one `$TMPDIR/gcx-results-<random>.jsonl` file; stdout gets
-  only a spill receipt, and stderr gets a hint.
-- The receipt uses `content_format: "jsonl"`, `total_values`, no `total_items`,
-  and `preview_sample: null` to avoid unbounded previews. Its fixed metadata
-  may exceed a very small threshold. `gcx agent prune` includes JSONL spills.
-- Evaluation/encoding errors discard buffered output and partial spill files;
-  I/O errors propagate without an inline fallback. Bare jq and `-o json`
-  retain already-emitted values on a later error.
-
-**Implementation:** `internal/output/{format,jq,agents}.go`, using
-[gojq](https://github.com/itchyny/gojq).
-
----
-
-## 11. Codec Requirements by Command Type
-
-| Command type | `text` (table) | `wide` | `json` | `yaml` | Domain-specific |
-|---|---|---|---|---|---|
-| CRUD data (list, get) | Required, default | Required | Built-in | Built-in | — |
-| CRUD mutation (push, pull, delete) | Required, default (summary) | Required (summary) | Built-in (summary) | Built-in (summary) | — |
-| Extension (status, timeline...) | Required, default | Optional | Built-in | Built-in | Optional (e.g. graph) |
-
-All data-display and mutation commands must register a `text` table codec
-and call `DefaultFormat("text")`. The `text` codec is the human default;
-`agents` becomes the default in agent mode (compact JSON with spill — see
-[§ 1.1.1](#111-agents-codec)).
-
-Codec registration happens in `setup(flags)`, not in `RunE`.
-
----
-
-## 12. Mutation Command Output
-
-### 12.1 Summary Table
-
-CRUD mutation commands (push, pull, delete) output a structured summary
-through the codec system. The summary replaces ad-hoc `cmdio.Success/Warning`
-status messages as the primary output.
-
-**STDOUT** — summary table grouped by resource kind:
-
-| RESOURCE KIND | TOTAL | SUCCEEDED | SKIPPED | FAILED |
-|---|---|---|---|---|
-| Dashboard | 2452 | 2440 | 2 | 10 |
-| Folder | 48 | 48 | 0 | 0 |
-
-**STDERR** — failures enumerated individually with error detail:
-
-| RESOURCE | ERROR |
-|---|---|
-| dashboards/revenue-overview | 409 conflict: resource modified server-side |
-| dashboards/checkout-funnel | 413 payload too large |
-
-**Rules:**
-- Successes are counted, never enumerated individually.
-- Failures are always enumerated individually — they require action.
-- Skipped resources are enumerated if count < 20, otherwise grouped.
-- `cmdio.Success/Warning/Error` remain for progress feedback *during*
-  execution. The summary table is the *final* output.
-
-### 12.2 JSON Summary Shape
-
-```json
-{
-  "summary": [
-    {"kind": "Dashboard", "total": 2452, "succeeded": 2440, "skipped": 2, "failed": 10}
-  ],
-  "failures": [
-    {"name": "dashboards/revenue-overview", "error": "409 conflict: resource modified server-side"}
-  ],
-  "skipped": [
-    {"name": "dashboards/archived-q3", "reason": "no changes detected"}
-  ]
-}
-```
-
-Verbose opt-in (`-v` or `-o wide`) adds a `"succeeded"` array for audit.
-
----
-
-## 13. Agent-Mode Output Contract
-
-When agent mode is active:
-1. No Unicode TUI box characters in any string field of JSON output.
-2. Non-format presentation properties (color, truncation, charset) suppressed across all formats.
-3. `--json ?` and `--json list` are both valid sentinels for field discovery; both force OutputFormat to `json` so the discovery path is reached even for table-default commands.
-
----
-
-## 14. Pull Format Consistency
-
-`resources pull` uses the standard `-o/--output` flag (values: `json`,
-`yaml`; default: `json`) to enforce a consistent file format on disk. All
-pulled files use the specified format regardless of the server's response
-format.
-
-Files are written as `plural.version.group/name.{ext}` where `{ext}` is the
-chosen format name (`.json` or `.yaml`).
-
-Because the output format doubles as the on-disk file extension and the
-encoder, file-writing commands pin their default with
-`Options.PinDefaultFormat`: agent mode must not flip their default to the
-`agents` display codec (which would write `<name>.agents` files containing
-spill-summary envelopes for large resources). `resources pull` and
-`resources edit` reject an explicit `-o agents` at validation time for the
-same reason. The `json` default is ratified policy (#1030 Decision 2):
-CONSTITUTION.md § Push/Pull Philosophy was amended accordingly in the same
-change that landed this contract.
-
----
-
-## 15. List Truncation Contract [PROPOSED — #387 Track C]
-
-> **Status: proposed.** Implemented as an opt-in shared contract in
-> `internal/output/listmeta.go` and migrated to two exemplar commands
-> (`datasources list`, `irm oncall alert-groups list`).
-> Not yet a repo-wide requirement; see
-> `docs/research/2026-07-17-global-limit-investigation.md` for the migration
-> plan and open questions.
-
-List commands must never truncate silently. All truncation flows through the
-shared helpers in `internal/output/listmeta.go` — do not roll per-command
-hint strings or ad-hoc slicing.
-
-### 15.1 The `--limit` flag
-
-Uncapped list commands register `--limit` through the shared binder:
+List commands must never truncate silently. Attach `list_meta` only on partial pages (`omitempty`, never `null` on complete sets); changing a released bare array to an envelope requires an explicit compatibility decision (until then, emit the stderr hint only).
 
 ```go
-opts.IO.BindListLimit(flags, &opts.Limit, "<subject>", <default>)
+ListMeta *output.ListMeta `json:"list_meta,omitempty" yaml:"list_meta,omitempty"`
 ```
 
-which produces exactly this wording and rejects negative values via
-`Options.Validate()`:
+- **Flag binding:** for uncapped sources, use `opts.IO.BindListLimit(flags, &opts.Limit, "<subject>", defaultLimit)` (`0` means all). For capped sources, disclose the cap in flag help and set `ListMeta.Cap` at runtime.
+- **Constructors ([`listmeta.go`](../../internal/output/listmeta.go)):**
+  - Complete set in hand → `TruncateCompleteList(items, limit)` (observed `total`)
+  - API reports more pages → `PagedListMeta(returned, limit, serverHasMore, safetyCap)`
+  - Paginated without a more-pages signal → fetch `limit+1`, then `TruncatePagedList(items, limit)`
+- **Finalization:** call `AttachListMeta(meta, os.Args)` before encoding (sets `continue` with filters preserved) and `EmitListTruncationHint(cmd.ErrOrStderr(), meta)` after encoding. Never guess `total` or make an extra request solely to count.
+- **Projection/discovery:** field selection reattaches `list_meta`; discovery hides `list_meta.*`. Dynamic maps opt in only by carrying the `list_meta` key.
 
-```
-Maximum number of <subject> to return. 0 means all results are returned
-```
+### Export CSV without losing source values
 
-**Capped-source exception:** commands whose fetch is bounded by a client-side
-safety cap must NOT use the binder — "0 means all" would be dishonest there.
-They keep a bespoke flag description that discloses the cap, and disclose the
-cap at runtime via `ListMeta.Cap` plus the cap-variant hint (below).
-`--limit 0` on a capped source means "as much as the cap allows", and the
-output must say so. No command currently takes this exception: the last one,
-`irm oncall alert-groups list`, dropped its 1000-item cap in favour of a real
-cursor drain (grafana/gcx#1157). Prefer draining — a cap that a caller cannot
-raise makes the complete set unreachable, which is the defect that issue
-reported.
+CSV is opt-in via `output.RegisterCSV(&opts.IO)` before binding flags. Implement `output.CSVMarshaler` or use `output.CSV[T]`. Preserve source strings, units, timestamp precision, and missing-vs-zero distinction. See [`csv.go`](../../internal/output/csv.go) and [`dataframe/csv.go`](../../internal/query/dataframe/csv.go).
 
-The binder is deliberately minimal: commands still pass the limit to their
-clients for server-side pushdown where the API supports it.
+## Finish a stream or artifact
 
-### 15.2 Machine-readable payload signal: `list_meta`
+### End a stream explicitly
 
-`list_meta` is a **reserved envelope key**. A truncated page carries it in
-the items envelope; **absence means the output is the complete result set**:
+Once a stream opens, emit a terminal event whose outcome matches the exit code (EOF without a terminal event is never success). Report preflight failures via [ordinary error routing](errors.md#route-the-error-for-this-protocol).
 
-```json
-{
-  "items": [ ... ],
-  "list_meta": {"truncated": true, "returned": 50, "continue": "gcx ... list --limit 100"}
-}
-```
+### Keep resource files separate from their receipt
 
-Fields (`internal/output.ListMeta`):
+Construct artifact receipts with `NewArtifactReceipt(action, format)` ([`mutation.go`](../../internal/output/mutation.go)), setting `type: "gcx.artifact_receipt"`, `schema_version: "1"`, `files`, `summary`, and `failures` (`[]` when empty). Pass the receipt to `EmitArtifactResult` ([`artifact.go`](../../internal/output/artifact.go)): agent mode writes JSON to stdout, human mode runs the receipt renderer. Never encode the receipt with the resource-file codec.
 
-| Field | Presence | Meaning |
-|---|---|---|
-| `truncated` | always (when attached) | Always `true`; a `list_meta` is only attached to partial pages |
-| `returned` | always | Items in this page |
-| `total` | only when observed | Size of the complete set — never guessed. Fully-fetched sources, or a paginated source whose pagination happened to end (drained) while trimming to the bound |
-| `cap` | only when the safety cap was the bound | The cap value; raising `--limit` cannot retrieve more |
-| `continue` | when a runnable continuation exists | Command derived from the real invocation argv (filters survive); empty for cap-bounded pages |
+### Pin a format that can round-trip
 
-Attach it to the envelope struct with exactly this key and `omitempty`
-(required — a `null list_meta` on complete sets would defeat the
-absence-means-complete rule and confuse the discovery path):
-
-```go
-ListMeta *cmdio.ListMeta `json:"list_meta,omitempty" yaml:"list_meta,omitempty"`
-```
-
-Bare-array list outputs (no envelope) cannot carry the signal; they get the
-stderr hint only and should migrate to an envelope when their consumers can
-absorb the shape change (`alert rules list` is the tracked example).
-
-### 15.3 Constructors by source shape
-
-Never drain a source just to count it. Pick the constructor matching the
-source, then finalize with `AttachListMeta(meta, os.Args)`:
-
-| Source shape | Helper | Total |
-|---|---|---|
-| Cheaply complete (no server-side limit; full set already fetched) | `TruncateCompleteList(items, limit)` | observed |
-| Paginated, API reports more-pages (continue token / next cursor) | `PagedListMeta(returned, limit, serverHasMore, safetyCap)` | unknown |
-| Paginated, no more-pages signal | over-fetch by one (`limit+1` on the wire), then `TruncatePagedList(items, limit)` | unknown |
-
-`PagedListMeta` honors `serverHasMore` **even when `limit <= 0`**: a fetch
-bounded by a safety cap is still a partial page. This is the fix for the
-PR988 defect where `--limit 0` silently returned a hard-capped page as if it
-were complete. `serverHasMore` must also be true when the final page
-**overshot** the bound and in-hand items were trimmed, even without a next
-cursor — dropped items are truncation evidence. In that drained-overshoot
-case the total was genuinely observed and the command attaches it to the
-constructed meta — observed, never guessed
-(`irm oncall alert-groups list` is the reference implementation). On a capped
-source the total may only be attached when it is honest to do so: always on a
-cap-bounded page (which carries no continuation), otherwise only when
-`--limit 0` can really retrieve it.
-
-The cap-recording rule fires at `limit >= safetyCap`, including
-`limit == safetyCap` exactly: a doubled `--limit` continuation could never
-return more than the cap allows, so the cap variant (refine filters, no
-continuation) is used there.
-
-### 15.4 Human-readable stderr hint
-
-Emit via `EmitListTruncationHint(cmd.ErrOrStderr(), meta)` after the payload
-encode, with `meta` finalized by `AttachListMeta` — the single derivation
-point for the continuation, so the stderr hint and the payload's
-`list_meta.continue` can never disagree. It routes through `EmitHint` (agent
-mode emits the JSONL `class:"hint"` form with the continuation in `command`).
-No-op when `meta` is nil. TTY templates:
-
-```
-hint: showing first 5 of 219. See all results with: gcx datasources list --limit 0          # total known
-hint: showing first 50; more results are available. See more with: gcx ... list --limit 100  # total unknown (doubled limit)
-hint: showing first 1000 (safety cap). Refine filters to narrow the result set               # cap was the bound
-```
-
-Rules baked into the helper:
-
-1. The continuation command is derived from the real argv with any prior
-   `--limit` stripped — the user's filter flags always survive. Never a
-   hardcoded string.
-2. `--limit 0` is only suggested when the total was observed (the full set is
-   genuinely retrievable). Unknown totals get a doubled limit — never a
-   promise that `--limit 0` retrieves everything when a cap may exist.
-3. The cap variant suggests no `--limit` at all: a bigger limit cannot beat
-   the cap.
-
-### 15.5 `--json` guarantees
-
-The reserved key is transparent to field selection and discovery
-(`internal/output/field_select.go`, `format.go`):
-
-- `--json field1,field2` on a truncated envelope selects from the **items**
-  and **re-attaches** `list_meta` to the output — the truncation signal
-  survives selection.
-- `--json list` / `--json ?` discovery samples the first item; `list_meta.*`
-  paths are never listed, and the reserved field on the envelope struct does
-  not break empty-envelope discovery.
-
-Only the reserved `list_meta` key gets this treatment; envelopes with other
-extra keys keep the pre-existing selection behavior.
-
-These guarantees hold for typed envelope structs and for envelopes assembled
-as dynamic `map[string]any` values — for dynamic maps, the reserved key
-itself is the opt-in signal: a map without `list_meta` keeps whole-object
-selection and as-is discovery even when it happens to be items-shaped, so raw
-passthrough payloads (`gcx api`) are unaffected by the reservation. Dynamic
-maps may hold native Go values (a `*ListMeta`, a typed item slice) — envelope
-handling JSON-normalizes the map first, so producers don't have to
-pre-flatten to the JSON-decoded representation. An empty dynamic envelope has
-no element type to reflect on, so discovery degrades to the envelope's own
-keys (never `list_meta.*`). `unstructured.UnstructuredList` values are not
-part of the contract yet — no producer attaches truncation metadata to
-unstructured lists; that lands with the resources-pipeline migration (see the
-research doc's remaining-migration section).
-
-### 15.6 Reference migrations
-
-- `cmd/gcx/datasources/list.go` — cheaply complete source, binder,
-  default `--limit 0`, known total.
-- `internal/providers/irm/oncall_commands_extra.go` (alert-groups list) —
-  paginated source, both server-reported (`PagedListMeta`, no safety cap:
-  `--limit 0` drains every `next` cursor) and over-fetch-by-one
-  (`TruncatePagedList`, alternate-implementation fallback path) variants.
-
-`alert rules list` is deliberately not migrated yet: its JSON/YAML output is
-a bare array (no envelope to carry `list_meta`) and its `--limit` counts
-different units per format (flattened rules in the table, groups in JSON).
-The envelope and unit decisions are tracked in
-`docs/research/2026-07-17-global-limit-investigation.md` §6–7.
+File-writing manifest commands (`resources pull`, `resources edit`) call `output.Options.PinDefaultFormat("json")` so agent mode does not replace the file encoder with `agents`. They reject `-o agents`, `--json`, and `--jq` because spill references and projections cannot round-trip as manifests. `resources pull` groups writes by directory in its receipt (preserving that grouping with [title-based filenames](../sources/resources/manage-resources.md#name-pulled-files-by-title)). Preserve released fixed-format artifact contracts.

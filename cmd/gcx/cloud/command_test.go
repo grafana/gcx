@@ -3,14 +3,17 @@ package cloud
 
 import (
 	"context"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
-	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/grafana/gcx/internal/auth"
 	"github.com/grafana/gcx/internal/config"
 	"github.com/grafana/gcx/internal/credentials"
+	"github.com/grafana/gcx/internal/gcxerrors"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -142,8 +145,10 @@ func TestCloudLoginRejectsAmbiguousLayeredWrite(t *testing.T) {
 	cmd.SetArgs([]string{"--cloud-token", "must-not-be-written"})
 	err := cmd.ExecuteContext(t.Context())
 	require.ErrorContains(t, err, "write target is ambiguous")
-	require.ErrorContains(t, err, "--config "+strconv.Quote(userPath))
-	require.ErrorContains(t, err, "--config "+strconv.Quote(localPath))
+	require.ErrorContains(t, err, "--config ")
+	for _, path := range []string{userPath, localPath} {
+		require.Contains(t, filepath.ToSlash(err.Error()), filepath.ToSlash(path))
+	}
 
 	userRaw, readErr := os.ReadFile(userPath)
 	require.NoError(t, readErr)
@@ -528,7 +533,9 @@ func isolateCloudConfigEnv(t *testing.T) (string, string) {
 	t.Helper()
 	userDir := t.TempDir()
 	workDir := t.TempDir()
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", userDir)
 	t.Setenv("XDG_CONFIG_DIRS", t.TempDir())
 	t.Setenv("GCX_CONFIG", "")
@@ -742,4 +749,46 @@ func TestCloudLoginOptsValidateRejectsManualWithToken(t *testing.T) {
 			require.ErrorContains(t, err, tt.wantErr)
 		})
 	}
+}
+
+// Flag validation failures are usage errors (exit 2), not generic failures.
+func TestCloudLoginOptsValidateReturnsUsageError(t *testing.T) {
+	t.Parallel()
+
+	base := func() *loginOpts {
+		return &loginOpts{oauthURL: "https://grafana.com", apiURL: "https://grafana.com", scopes: auth.DefaultGCOMScopes()}
+	}
+	tests := map[string]func(*loginOpts){
+		"empty oauth-url":  func(o *loginOpts) { o.oauthURL = "" },
+		"empty api-url":    func(o *loginOpts) { o.apiURL = "" },
+		"empty scope":      func(o *loginOpts) { o.scopes = nil },
+		"manual and token": func(o *loginOpts) { o.cloudToken = "glc_x"; o.oauthManual = true },
+	}
+	for name, mutate := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			opts := base()
+			mutate(opts)
+			var usageErr *gcxerrors.UsageError
+			require.ErrorAs(t, opts.Validate(), &usageErr)
+		})
+	}
+}
+
+// TestRunOAuthLoginLeavesBrowserCancelUnwrapped keeps a Cancel on the
+// grafana.com consent page mappable to "Operation cancelled" (exit 5): a
+// DetailedError around it would be returned as-is and exit 1.
+func TestRunOAuthLoginLeavesBrowserCancelUnwrapped(t *testing.T) {
+	previousFactory := newGCOMOAuthFlow
+	newGCOMOAuthFlow = func(auth.GCOMOptions) gcomOAuthFlow {
+		return gcomOAuthFlowFunc(func(context.Context) (*auth.GCOMResult, error) {
+			return nil, fmt.Errorf("OAuth flow failed: %w", auth.ErrBrowserCancelled)
+		})
+	}
+	t.Cleanup(func() { newGCOMOAuthFlow = previousFactory })
+
+	err := runOAuthLogin(t.Context(), &loginOpts{}, nil, "", config.CloudMutationSafety{}, config.LoginMutationGuard{}, strings.NewReader(""), io.Discard)
+	require.ErrorIs(t, err, auth.ErrBrowserCancelled)
+	var detailed *gcxerrors.DetailedError
+	assert.NotErrorAs(t, err, &detailed, "a cancel must not be wrapped in a DetailedError")
 }

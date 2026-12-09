@@ -5,12 +5,14 @@ import (
 
 	cmdconfig "github.com/grafana/gcx/cmd/gcx/config"
 	"github.com/grafana/gcx/internal/format"
+	"github.com/grafana/gcx/internal/gcxerrors"
 	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/grafana/gcx/internal/resources"
 	"github.com/grafana/gcx/internal/resources/discovery"
 	"github.com/grafana/gcx/internal/resources/local"
 	"github.com/grafana/gcx/internal/resources/process"
 	"github.com/grafana/gcx/internal/resources/remote"
+	"github.com/grafana/gcx/internal/shared"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 )
@@ -23,15 +25,17 @@ type pushOpts struct {
 	DryRun             bool
 	OmitManagerFields  bool
 	IncludeManaged     bool
+	IncludeSuccesses   bool
 	AssumeServerDryRun []string
 }
 
 func (opts *pushOpts) setup(flags *pflag.FlagSet) {
 	flags.StringSliceVarP(&opts.Paths, "path", "p", []string{defaultResourcesPath}, "Paths on disk from which to read the resources to push")
-	flags.IntVar(&opts.MaxConcurrent, "max-concurrent", 10, "Maximum number of concurrent operations")
+	flags.IntVar(&opts.MaxConcurrent, "max-concurrent", shared.DefaultMaxConcurrency, "Maximum number of concurrent operations")
 	bindOnErrorFlag(flags, &opts.OnError)
 	flags.BoolVar(&opts.DryRun, "dry-run", opts.DryRun, "If set, the push operation will be simulated, without actually creating or updating any resources")
-	flags.BoolVar(&opts.OmitManagerFields, "omit-manager-fields", opts.OmitManagerFields, "If set, pushed resources are not marked as owned by gcx. If unset (default), gcx marks them as owned and sets AllowsEdits on all of them; dashboards are confirmed to stay editable in the Grafana UI as a result, effect on other resource types is not verified")
+	flags.BoolVar(&opts.OmitManagerFields, "omit-manager-fields", opts.OmitManagerFields, "If set, the manager fields will not be appended to the resources")
+	flags.BoolVar(&opts.IncludeSuccesses, "include-successes", opts.IncludeSuccesses, "Include requested and returned resource identities in structured push results")
 	flags.BoolVar(&opts.IncludeManaged, "include-managed", opts.IncludeManaged, "If set, resources managed by other tools will be included in the push operation")
 	bindAssumeServerDryRunFlag(flags, &opts.AssumeServerDryRun)
 	// The push result is a BatchMutation document through the codec system:
@@ -65,11 +69,9 @@ func pushCmd(configOpts *cmdconfig.Options) *cobra.Command {
 		Use:   "push [RESOURCE_SELECTOR]...",
 		Args:  cobra.ArbitraryArgs,
 		Short: "Push resources to Grafana",
-		Long: "Push resources to Grafana using a specific format. See examples below for more details.\n\n" +
-			"By default, gcx marks pushed resources as owned by gcx and sets AllowsEdits on all of them. " +
-			"For dashboards, that combination is confirmed to keep them editable in the Grafana UI afterward. " +
-			"Effect on other resource types has not been verified. Pass --omit-manager-fields to push without " +
-			"marking gcx as the owner.",
+		Long: `Push resources to Grafana using a specific format. See examples below for more details.
+
+Push is an idempotent upsert: resources that do not exist on the server are created, and resources that already exist are updated. Running it repeatedly with the same input is safe, for example in CI/CD pipelines.`,
 		Example: `
 	# Everything:
 
@@ -85,10 +87,10 @@ func pushCmd(configOpts *cmdconfig.Options) *cobra.Command {
 	gcx resources push dashboards/foo
 	gcx resources push dashboards/foo,bar
 
-	# Single resource kind, long kind format:
+	# Single resource kind, full API group:
 
-	gcx resources push dashboard.dashboards/foo
-	gcx resources push dashboard.dashboards/foo,bar
+	gcx resources push dashboards.dashboard.grafana.app/foo
+	gcx resources push dashboards.dashboard.grafana.app/foo,bar
 
 	# Single resource kind, long kind format with version:
 
@@ -100,20 +102,23 @@ func pushCmd(configOpts *cmdconfig.Options) *cobra.Command {
 	gcx resources push dashboards/foo folders/qux
 	gcx resources push dashboards/foo,bar folders/qux,quux
 
-	# Multiple resource kinds, long kind format:
+	# Multiple resource kinds, full API groups:
 
-	gcx resources push dashboard.dashboards/foo folder.folders/qux
-	gcx resources push dashboard.dashboards/foo,bar folder.folders/qux,quux
+	gcx resources push dashboards.dashboard.grafana.app/foo folders.folder.grafana.app/qux
+	gcx resources push dashboards.dashboard.grafana.app/foo,bar folders.folder.grafana.app/qux,quux
 
 	# Multiple resource kinds, long kind format with version:
 
 	gcx resources push dashboards.v1alpha1.dashboard.grafana.app/foo folders.v1alpha1.folder.grafana.app/qux
 
-	# Provider-backed resource types (SLO, Synthetic Monitoring, Alerting):
+	# Provider-backed resources (SLO and Synthetic Monitoring):
 
 	gcx resources push slo -p ./slo-defs/
-	gcx resources push checks -p ./checks/
-	gcx resources push rules -p ./rules/
+	gcx resources push checks.syntheticmonitoring -p ./checks/
+
+	# Native Grafana alert rules:
+
+	gcx resources push alertrules -p ./alertrules/
 
 	# Mixed push: native and provider resources from the same directory
 	# (types auto-detected from apiVersion/kind in YAML files):
@@ -143,6 +148,7 @@ func pushCmd(configOpts *cmdconfig.Options) *cobra.Command {
 
 			filters, err := reg.MakeFilters(discovery.MakeFiltersOptions{
 				Selectors: sels,
+				Warn:      cmd.ErrOrStderr(),
 			})
 			if err != nil {
 				return err
@@ -150,6 +156,7 @@ func pushCmd(configOpts *cmdconfig.Options) *cobra.Command {
 
 			reader := local.FSReader{
 				Decoders:           format.Codecs(),
+				Warn:               cmd.ErrOrStderr(),
 				MaxConcurrentReads: opts.MaxConcurrent,
 				StopOnError:        opts.OnError.StopOnError(),
 			}
@@ -177,29 +184,44 @@ func pushCmd(configOpts *cmdconfig.Options) *cobra.Command {
 			}
 
 			req := remote.PushRequest{
-				Resources:      resourcesList,
-				MaxConcurrency: opts.MaxConcurrent,
-				StopOnError:    opts.OnError.StopOnError(),
-				DryRun:         opts.DryRun,
-				Processors:     procs,
-				IncludeManaged: opts.IncludeManaged,
+				Resources:        resourcesList,
+				MaxConcurrency:   opts.MaxConcurrent,
+				StopOnError:      opts.OnError.StopOnError(),
+				DryRun:           opts.DryRun,
+				Processors:       procs,
+				IncludeManaged:   opts.IncludeManaged,
+				IncludeSuccesses: opts.IncludeSuccesses,
 			}
 
-			summary, err := pusher.Push(ctx, req)
-			if err != nil {
-				return err
+			summary, pushErr := pusher.Push(ctx, req)
+			reportOperationWarnings(cmd.ErrOrStderr(), summary)
+			if pushErr != nil && !summary.HasSavedMutationFailure() && (!opts.IncludeSuccesses || summary == nil || len(summary.Successes()) == 0) {
+				return pushErr
 			}
 
+			if opts.IncludeSuccesses && opts.IO.OutputFormat == "text" {
+				cmdio.EmitHint(cmd.ErrOrStderr(), "Returned identities require a structured format (--output json, yaml, or agents); text output shows counts", "")
+			}
 			result := batchMutationFromSummary("pushed", summary, opts.DryRun)
+			if opts.IncludeSuccesses && result.Successes == nil {
+				empty := []cmdio.MutationSuccess{}
+				result.Successes = &empty
+			}
 			// The push is done and its counts are final; a later rendering or
 			// stdout failure does not un-push anything.
-			captureBatchVolume(result.Summary, result.DryRun, err)
+			captureBatchVolume(result.Summary, result.DryRun, pushErr)
 
 			if err := opts.IO.Encode(cmd.OutOrStdout(), result); err != nil {
 				return err
 			}
+			if pushErr != nil && opts.IncludeSuccesses && len(summary.Successes()) > 0 {
+				// The result includes writes completed before the abort. Keep the
+				// original cause and do not write a second result document.
+				cmdio.EmitWarn(cmd.ErrOrStderr(), "push aborted after partial success: "+pushErr.Error())
+				return gcxerrors.NewEmittedError(gcxerrors.ExitPartialFailure, pushErr)
+			}
 
-			if opts.OnError.FailOnErrors() && summary.FailedCount() > 0 {
+			if summary.HasSavedMutationFailure() || (opts.OnError.FailOnErrors() && summary.FailedCount() > 0) {
 				// The result document (with enumerated failures) is already
 				// on stdout — the typed stderr diagnostic + EmittedError
 				// carry exit 4 without a second error document.

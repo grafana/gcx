@@ -1,13 +1,10 @@
 ---
 name: setup-gcx
-description: >
-  Sets up gcx: installation, context creation, authentication, and connection
-  to a Grafana instance. Covers Grafana Cloud and on-premise deployments,
-  environment variable overrides for CI/CD, default datasource configuration,
-  and troubleshooting connection and authentication problems. Use when
-  installing gcx, connecting gcx to a Grafana instance for the first time, or
-  when gcx commands fail with auth or connectivity errors (401, 403,
-  connection refused, missing namespace).
+description: >-
+  Installs and configures gcx: contexts, authentication, connection to Grafana
+  Cloud or on-premise Grafana, env var overrides for CI/CD, default datasources.
+  Use for first-time setup, or when gcx fails with auth or connection errors
+  (401, 403, connection refused, missing namespace).
 ---
 
 # Setup gcx
@@ -61,6 +58,27 @@ and can reach the server.
 
 Use this path when connecting to a Grafana Cloud instance
 (URLs ending in `.grafana.net`).
+
+**No Grafana Cloud account yet?** Skip Steps 1 to 4 and run:
+
+```bash
+gcx signup cloud
+```
+
+It opens the Grafana Cloud sign-up page (in agent mode it prints the URL for
+the user to open). The user creates the account, verifies their email, creates
+a first stack, and approves "Connect gcx"; gcx then saves the connection to the
+`cloud` context and makes it current. A browser already signed in to Grafana
+Cloud skips sign-up and asks for one of that account's stacks, or goes straight
+to "Connect gcx" with one organization and one stack; the user then approves as
+usual. To create a separate account instead, the user signs out of Grafana
+Cloud in that browser first. Signup asks no questions, and it only saves a new
+connection, so it refuses a context or stack entry that already exists:
+do not run Step 1 first. If it fails once the browser step has started, run
+the `gcx login` command the error shows, not `gcx signup` again, which could
+start a second account. It saves no Grafana Cloud management credentials; for
+Cloud product APIs (SLOs, Synthetic Monitoring, k6), add a Cloud Access Policy
+token afterwards with `gcx cloud login --context cloud --cloud-token <token>`.
 
 ### Step 1: Create a stack and context
 
@@ -130,7 +148,8 @@ gcx config check
 
 A successful check prints the active context name and server URL without
 errors. For Grafana Cloud, the stack ID (namespace) is auto-discovered from
-the server's `/bootdata` endpoint -- you do not need to set `grafana.stack-id`
+the server's `/apis/iam.grafana.app/v0alpha1/whoami` endpoint (falling back
+to `/bootdata` on older servers) -- you do not need to set `grafana.stack-id`
 manually unless auto-discovery fails.
 
 If the discovered stack ID conflicts with a manually configured
@@ -411,7 +430,7 @@ The server URL is unreachable.
 gcx resolves the API namespace (Kubernetes namespace for all calls) in
 this order:
 
-1. Attempt auto-discovery via `/bootdata` HTTP call to the server
+1. Attempt auto-discovery via the `whoami` endpoint (`/bootdata` as fallback)
 2. If discovery fails and `org-id` is non-zero: use `org-<id>` namespace
 3. If discovery fails and `org-id` is zero: use configured `stack-id`
 
@@ -423,7 +442,7 @@ gcx config unset stacks.<name>.grafana.stack-id
 ```
 
 If you see a "missing namespace" error and auto-discovery is failing (e.g.,
-the server does not expose `/bootdata`), set the namespace manually:
+the server exposes neither `whoami` nor `/bootdata`), set the namespace manually:
 
 ```bash
 # On-premise

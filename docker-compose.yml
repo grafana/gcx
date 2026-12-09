@@ -60,7 +60,7 @@ services:
       - grafana
 
   influxdb:
-    image: influxdb:1.11
+    image: influxdb:1.13@sha256:1af977b298d63558897aeab3533e4f4e4d31dc9755da0b9b625fb3a4e56da332
     container_name: gcx-influxdb
     restart: unless-stopped
     ports:
@@ -76,7 +76,7 @@ services:
       - grafana
 
   postgres:
-    image: postgres:17
+    image: postgres:17@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
     container_name: gcx-postgres
     restart: unless-stopped
     ports:

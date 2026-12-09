@@ -80,13 +80,33 @@ func TestKGProvider_TypedRegistrations(t *testing.T) {
 		assert.NotEmpty(t, reg.Descriptor.Plural, "kind %s missing plural", kind)
 		assert.NotNil(t, reg.Factory, "kind %s missing factory", kind)
 		assert.NotEmpty(t, reg.GVK.Kind, "kind %s missing GVK", kind)
-		assert.NotNil(t, reg.Schema, "kind %s missing schema", kind)
+		assert.True(t, reg.Schema != nil && reg.Schema() != nil, "kind %s missing schema", kind)
 
 		var m map[string]any
-		require.NoError(t, json.Unmarshal(reg.Schema, &m), "kind %s schema is invalid JSON", kind)
+		require.NoError(t, json.Unmarshal(reg.Schema(), &m), "kind %s schema is invalid JSON", kind)
 	}
 
 	for kind, found := range wantKinds {
 		assert.True(t, found, "kind %q not found in registrations", kind)
 	}
+}
+
+func TestScopesFromMap_OrderedByName(t *testing.T) {
+	scopeMap := map[string][]string{
+		"namespace": {"ns-a"},
+		"env":       {"prod", "dev"},
+		"site":      {"eu"},
+		"cluster":   {"c1"},
+		"region":    {"us"},
+	}
+	want := []string{"cluster", "env", "namespace", "region", "site"}
+	for range 50 {
+		got := kg.ScopesFromMap(scopeMap)
+		names := make([]string, 0, len(got))
+		for _, s := range got {
+			names = append(names, s.Name)
+		}
+		require.Equal(t, want, names)
+	}
+	assert.Empty(t, kg.ScopesFromMap(nil))
 }

@@ -38,10 +38,16 @@ func (c *queryTableCodec) Encode(w io.Writer, data any) error {
 		return loki.FormatQueryTable(w, resp)
 	case *loki.MetricQueryResponse:
 		return loki.FormatMetricQueryTable(w, resp)
+	case *loki.PatternsResponse:
+		return loki.FormatPatternsTable(w, resp)
 	case *pyroscope.QueryResponse:
 		return pyroscope.FormatQueryTable(w, resp)
+	case *pyroscope.DiffResult:
+		return pyroscope.FormatDiffTable(w, resp)
 	case *tempo.SearchResponse:
 		return tempo.FormatSearchTable(w, resp)
+	case *tempo.ExceptionsResult:
+		return tempo.FormatExceptionsTable(w, resp)
 	case *tempo.BaselineResult:
 		return tempo.FormatBaselineTable(w, resp)
 	case *tempo.MetricsResponse:
@@ -95,12 +101,18 @@ func (c *queryWideCodec) Format() format.Format {
 
 func (c *queryWideCodec) Encode(w io.Writer, data any) error {
 	switch resp := data.(type) {
+	case *pyroscope.DiffResult:
+		return pyroscope.FormatDiffTable(w, resp)
 	case *prometheus.QueryResponse:
 		return prometheus.FormatWideTable(w, resp)
 	case *loki.QueryResponse:
 		return loki.FormatQueryTableWide(w, resp)
+	case *loki.PatternsResponse:
+		return loki.FormatPatternsTableWide(w, resp)
 	case *tempo.SearchResponse:
 		return tempo.FormatSearchTable(w, resp)
+	case *tempo.ExceptionsResult:
+		return tempo.FormatExceptionsTable(w, resp)
 	case *tempo.BaselineResult:
 		return tempo.FormatBaselineTable(w, resp)
 	case *infinity.QueryResponse:
@@ -158,7 +170,7 @@ func (c *queryGraphCodec) Encode(w io.Writer, data any) error {
 	case *prometheus.QueryResponse:
 		chartData, err = graph.FromPrometheusResponse(resp)
 	case *loki.QueryResponse:
-		return errors.New("graph output is not supported for log stream queries; use -o table/json/yaml or use 'gcx logs metrics' for time-series data")
+		chartData, err = graph.FromLokiLogVolumeResponse(resp)
 	case *loki.MetricQueryResponse:
 		chartData, err = graph.FromLokiMetricResponse(resp)
 	case *pyroscope.QueryResponse:
@@ -173,6 +185,8 @@ func (c *queryGraphCodec) Encode(w io.Writer, data any) error {
 		return errors.New("graph output is not supported for KQL table results; use -o table/json/yaml")
 	case *tempo.SearchResponse:
 		return errors.New("graph output is not supported for trace search results; use -o table/json/yaml")
+	case *tempo.ExceptionsResult:
+		return errors.New("graph output is not supported for exception groups; use -o table/json/yaml")
 	case *infinity.QueryResponse:
 		return errors.New("graph output is not supported for Infinity queries; use -o table/json/yaml")
 	case *tempo.MetricsResponse:
@@ -184,7 +198,7 @@ func (c *queryGraphCodec) Encode(w io.Writer, data any) error {
 	case *opensearch.MetricsResponse:
 		chartData, err = graph.FromOpenSearchResponse(resp)
 	case *querysql.QueryResponse:
-		return errors.New("graph output is not supported for SQL datasource queries; use -o table/json/yaml")
+		chartData, err = graph.FromSQLResponse(resp)
 	case []clickhouse.TableInfo:
 		return errors.New("graph output is not supported for ClickHouse list-tables; use -o table/json/yaml")
 	case []clickhouse.ColumnInfo:

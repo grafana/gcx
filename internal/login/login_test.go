@@ -18,6 +18,7 @@ import (
 	"github.com/grafana/gcx/internal/auth"
 	"github.com/grafana/gcx/internal/config"
 	"github.com/grafana/gcx/internal/login"
+	"github.com/grafana/gcx/internal/telemetry/capture"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -54,12 +55,83 @@ func usePlaintextCredentialStorage(t *testing.T) {
 	t.Setenv("GCX_KEYCHAIN", "off")
 }
 
+// The login stage is the last step Run entered, and "complete" is recorded
+// only once the config write succeeded: it is the success signal that an
+// abandoned prompt, which exits 0 too, cannot fake.
+func TestRunRecordsLoginStage(t *testing.T) {
+	oauthResult := &auth.Result{Token: "oauth-token", RefreshToken: "refresh-token", APIEndpoint: "https://grafana.example.invalid"}
+	failingValidate := func(context.Context, login.Options, config.NamespacedRESTConfig) (string, error) {
+		return "", errors.New("connection refused")
+	}
+
+	tests := []struct {
+		name      string
+		oauth     bool
+		persist   func() error
+		flow      login.AuthFlow
+		validate  func(context.Context, login.Options, config.NamespacedRESTConfig) (string, error)
+		blockSave bool
+		wantErr   bool
+		wantStage string
+	}{
+		{name: "token login saved", validate: noopValidate, wantStage: "complete"},
+		{name: "oauth login saved", oauth: true, flow: &stubAuthFlow{result: oauthResult}, validate: noopValidate, wantStage: "complete"},
+		{name: "credential store unavailable", oauth: true, persist: func() error { return errors.New("keychain locked") }, wantErr: true, wantStage: "credentials"},
+		{name: "browser login failed", oauth: true, flow: &stubAuthFlow{err: errors.New("callback server error")}, wantErr: true, wantStage: "browser"},
+		{name: "connection check failed", validate: failingValidate, wantErr: true, wantStage: "validate"},
+		{name: "config write failed", validate: noopValidate, blockSave: true, wantErr: true, wantStage: "persist"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			usePlaintextCredentialStorage(t)
+			capture.Reset()
+			t.Cleanup(capture.Reset)
+
+			dir := t.TempDir()
+			source := configSource(dir)
+			if tc.blockSave {
+				blocker := filepath.Join(dir, "blocker")
+				require.NoError(t, os.WriteFile(blocker, nil, 0o600))
+				source = config.ExplicitConfigFile(filepath.Join(blocker, "config.yaml"))
+			}
+			opts := &login.Options{
+				Inputs: login.Inputs{
+					Server:      "https://grafana.example.invalid",
+					ContextName: "default",
+					Target:      login.TargetOnPrem,
+					Yes:         true,
+				},
+				Hooks: login.Hooks{
+					ConfigSource:               source,
+					CheckCredentialPersistence: tc.persist,
+					ValidateFn:                 tc.validate,
+				},
+			}
+			if tc.oauth {
+				opts.UseOAuth = true
+				opts.NewAuthFlow = func(string, auth.Options) login.AuthFlow { return tc.flow }
+			} else {
+				opts.GrafanaToken = "glsa_token"
+			}
+
+			_, err := login.Run(t.Context(), opts)
+			if tc.wantErr {
+				require.Error(t, err)
+			} else {
+				require.NoError(t, err)
+			}
+			assert.Equal(t, tc.wantStage, capture.CurrentLoginStage())
+		})
+	}
+}
+
 func TestRunRejectsNonTargetLayerChangeDuringAuthentication(t *testing.T) {
 	home := t.TempDir()
 	userDir := filepath.Join(home, ".config")
 	systemDir := t.TempDir()
 	workDir := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", userDir)
 	t.Setenv("XDG_CONFIG_DIRS", systemDir)
 	t.Setenv("GCX_CONFIG", "")
@@ -1479,8 +1551,7 @@ func TestRun_ValidationFailure_YesFlagBypassesPrompt(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error, got nil")
 	}
-	var needClar *login.ErrNeedClarification
-	if errors.As(err, &needClar) {
+	if needClar, ok := errors.AsType[*login.ErrNeedClarification](err); ok {
 		t.Errorf("--yes should not trigger ErrNeedClarification; got %v", needClar)
 	}
 }
@@ -1769,16 +1840,22 @@ func TestRun_CloudTokenHintGuidance(t *testing.T) {
 }
 
 // TestRun_PersistsDiscoveredStackID verifies that the cloud stack ID discovered
-// while building the REST config (via /bootdata) is written to the saved
+// while building the REST config (via whoami) is written to the saved
 // context, so later commands skip the discovery round-trip.
 func TestRun_PersistsDiscoveredStackID(t *testing.T) {
 	usePlaintextCredentialStorage(t)
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/bootdata" {
+		switch r.URL.Path {
+		case "/apis/iam.grafana.app/v0alpha1/whoami":
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"settings": map[string]any{"namespace": "stacks-777"},
+				"identity":  map[string]any{"type": "user", "name": "u1"},
+				"namespace": "stacks-777",
 			})
+			return
+		case "/bootdata":
+			t.Errorf("whoami succeeded; /bootdata must not be called")
+			http.NotFound(w, r)
 			return
 		}
 		w.WriteHeader(http.StatusOK)
@@ -1962,4 +2039,42 @@ func TestRun_ManualOAuthWithoutReaderFails(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "reader")
 	assert.False(t, called, "the auth flow must not start without a reader")
+}
+
+func TestLooksLikeToken(t *testing.T) {
+	tests := []struct {
+		server string
+		want   bool
+	}{
+		{"glsa_FAKE_example", true},
+		{"glc_FAKE+example/=", true},
+		{"https://glsa_FAKE_example", true},
+		{"  http://GLSA_FAKE_example  ", true},
+		{"eyJrIjoiFAKEexample", true},
+		{"https://eyJrIjoiFAKE/example=", true},
+		{`"glsa_FAKE_example"`, true},
+		{`'glsa_FAKE_example'`, true},
+		{`https://"glsa_FAKE_example"`, true},
+		{"Bearer glsa_FAKE_example", true},
+		{"bearer  glc_FAKE_example", true},
+		{"https://Bearer glsa_FAKE_example", true},
+		{`"Bearer glsa_FAKE_example"`, true},
+		{"Bearer\tglsa_FAKE_example", true},
+		{"Authorization: Bearer glsa_FAKE_example", true},
+		{"authorization:bearer glsa_FAKE_example", true},
+		{"Token glsa_FAKE_example", true},
+		{"https://bearer.example.com", false},
+		{"https://token.example.com", false},
+		{"tokenglsa_example.com", false},
+		{"https://my-stack.grafana.net", false},
+		{"https://my_host.internal", false},
+		{"localhost:3000", false},
+		{"https://example.com/glsa_path", false},
+		{"", false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.server, func(t *testing.T) {
+			assert.Equal(t, tc.want, login.LooksLikeToken(tc.server))
+		})
+	}
 }

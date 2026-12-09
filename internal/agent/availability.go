@@ -21,14 +21,17 @@ import "strings"
 //
 //nolint:gochecknoglobals // central availability registry, accessed via IsCloudOnlyPath
 var cloudOnlyPaths = []string{
+	"gcx ml",                   // Covers Machine Learning groups and all their leaves.
 	"gcx slo",                  // Service Level Objectives — Grafana Cloud
 	"gcx synthetic-monitoring", // Synthetic Monitoring — requires Grafana Cloud
 	"gcx irm",                  // IRM: OnCall + Incident — Grafana Cloud
 	"gcx k6",                   // Grafana Cloud k6 — cloud load testing service
 	"gcx fleet",                // Fleet Management — Grafana Cloud service
 	"gcx assistant",            // Grafana Assistant — Grafana Cloud
+	"gcx pages",                // Grafana Pages — Grafana Cloud (built and hosted by Grafana Assistant)
 	"gcx kg",                   // Knowledge Graph / Asserts — Grafana Cloud
 	"gcx frontend",             // Frontend Observability — Grafana Cloud
+	"gcx error-tracking",       // Error Tracking — Grafana Cloud
 	"gcx appo11y",              // Application Observability — Grafana Cloud
 	"gcx agento11y",            // Agent Observability — Grafana Cloud
 	// Instrumentation Hub — Grafana Cloud service. Narrowed to specific
@@ -43,9 +46,11 @@ var cloudOnlyPaths = []string{
 	"gcx instrumentation services", // K8s workload survey
 	"gcx cloud",                    // Grafana Cloud stacks management
 	"gcx setup",                    // Grafana Cloud product onboarding
+	"gcx signup",                   // Grafana Cloud account creation
 	"gcx metrics adaptive",         // Adaptive Metrics — Grafana Cloud
 	"gcx metrics billing",          // Grafana Cloud billing/usage metrics (grafanacloud-usage datasource)
 	"gcx logs adaptive",            // Adaptive Logs — Grafana Cloud
+	"gcx logs archive",             // Adaptive Telemetry archive — Grafana Cloud
 	"gcx traces adaptive",          // Adaptive Traces — Grafana Cloud
 	"gcx profiles adaptive",        // Adaptive Profiles — Grafana Cloud
 }

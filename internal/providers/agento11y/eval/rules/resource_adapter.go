@@ -18,7 +18,7 @@ import (
 func StaticDescriptor() resources.Descriptor {
 	return resources.Descriptor{
 		GroupVersion: schema.GroupVersion{
-			Group:   "sigil.ext.grafana.app",
+			Group:   "agento11y.ext.grafana.app",
 			Version: "v1alpha1",
 		},
 		Kind:     "EvalRule",
@@ -29,7 +29,7 @@ func StaticDescriptor() resources.Descriptor {
 
 // RuleSchema returns a JSON Schema for the EvalRule resource type.
 func RuleSchema() json.RawMessage {
-	return adapter.SchemaFromType[eval.RuleDefinition](StaticDescriptor())
+	return adapter.SchemaFromType[eval.RuleDefinition](StaticDescriptor())()
 }
 
 func ruleStripFields() []string {
@@ -37,6 +37,29 @@ func ruleStripFields() []string {
 		"rule_id", "tenant_id",
 		"created_by", "updated_by", "deleted_at", "created_at", "updated_at",
 	}
+}
+
+// RuleExample returns an example Rule manifest as JSON, suitable as a push template.
+func RuleExample() json.RawMessage {
+	desc := StaticDescriptor()
+	example := map[string]any{
+		"apiVersion": desc.GroupVersion.String(),
+		"kind":       desc.Kind,
+		"metadata": map[string]any{
+			"name": "sampled_apology_check",
+		},
+		"spec": map[string]any{
+			"enabled":       true,
+			"selector":      "all_assistant_generations",
+			"sample_rate":   0.1,
+			"evaluator_ids": []string{"contains_apology"},
+		},
+	}
+	b, err := json.Marshal(example)
+	if err != nil {
+		panic(fmt.Sprintf("rules: failed to marshal example: %v", err))
+	}
+	return b
 }
 
 // NewTypedCRUD creates a TypedCRUD for Agent Observability evaluation rules.

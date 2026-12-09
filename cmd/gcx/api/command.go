@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 
@@ -53,7 +54,7 @@ func (opts *apiOpts) Validate() error {
 		// that validates here is always one telemetry can record.
 		method := strings.ToUpper(opts.Method)
 		if !telemetry.IsKnownHTTPMethod(method) {
-			return fmt.Errorf("invalid method %q: must be one of %s", opts.Method, strings.Join(telemetry.HTTPMethods(), ", "))
+			return &gcxerrors.UsageError{Message: fmt.Sprintf("invalid method %q: must be one of %s", opts.Method, strings.Join(telemetry.HTTPMethods(), ", "))}
 		}
 	}
 	return nil
@@ -77,7 +78,7 @@ func Command() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "api PATH",
 		Short: "Make direct HTTP requests to the Grafana API",
-		Long:  "Send arbitrary HTTP requests to any Grafana API endpoint using the configured authentication. Supports GET, POST, PUT, PATCH, DELETE with custom headers and request bodies.",
+		Long:  "Send HTTP requests to a path on the configured Grafana stack using its authentication. PATH must be stack-relative, such as /api/health. Absolute URLs are not supported. Supports GET, POST, PUT, PATCH, DELETE with custom headers and request bodies.",
 		Example: `  # List all datasources
   gcx api /api/datasources
 
@@ -105,6 +106,11 @@ func Command() *cobra.Command {
 			}
 
 			path := args[0]
+			if err := validateAPIPath(path); err != nil {
+				usageErr := gcxerrors.NewCommandUsageError(cmd, "", err)
+				usageErr.Suggestions = append([]string{"Use a stack-relative path: gcx api /api/health"}, usageErr.Suggestions...)
+				return usageErr
+			}
 			if !strings.HasPrefix(path, "/") {
 				path = "/" + path
 			}
@@ -139,6 +145,20 @@ func Command() *cobra.Command {
 	configOpts.BindFlags(cmd.PersistentFlags())
 	opts.setup(cmd.Flags())
 	return cmd
+}
+
+func validateAPIPath(path string) error {
+	if strings.TrimSpace(path) == "" {
+		return fmt.Errorf("invalid PATH %q: PATH is empty; use a path on the configured stack", path)
+	}
+	parsed, err := url.Parse(path)
+	if err != nil {
+		return fmt.Errorf("invalid PATH %q: malformed path: %w", path, err)
+	}
+	if parsed.IsAbs() || parsed.Host != "" || strings.HasPrefix(path, "//") {
+		return fmt.Errorf("invalid PATH %q: URL is not relative to the configured stack; use 'gcx irm' commands for IRM resources", path)
+	}
+	return nil
 }
 
 // resolveBody returns the request body bytes, or nil when no body was given.
@@ -196,6 +216,15 @@ func doRequest(ctx context.Context, cfg config.NamespacedRESTConfig, method, pat
 }
 
 func outputResponse(cmd *cobra.Command, opts *apiOpts, resp *http.Response) error {
+	// A server-sent event stream may never end, so pass it through as it
+	// arrives instead of reading it whole.
+	if resp.StatusCode < 400 && isEventStream(resp) {
+		if _, err := io.Copy(cmd.OutOrStdout(), resp.Body); err != nil {
+			return fmt.Errorf("failed to read response stream: %w", err)
+		}
+		return nil
+	}
+
 	respBody, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return fmt.Errorf("failed to read response: %w", err)
@@ -242,14 +271,15 @@ func outputResponse(cmd *cobra.Command, opts *apiOpts, resp *http.Response) erro
 }
 
 // isHTMLResponse reports whether the response Content-Type indicates HTML.
-func isHTMLResponse(resp *http.Response) bool {
+func isHTMLResponse(resp *http.Response) bool { return hasMediaType(resp, "text/html") }
+
+func isEventStream(resp *http.Response) bool { return hasMediaType(resp, "text/event-stream") }
+
+func hasMediaType(resp *http.Response, want string) bool {
 	ct := resp.Header.Get("Content-Type")
-	if ct == "" {
-		return false
-	}
 	// Strip parameters like `; charset=utf-8`.
 	if i := strings.IndexByte(ct, ';'); i >= 0 {
 		ct = ct[:i]
 	}
-	return strings.EqualFold(strings.TrimSpace(ct), "text/html")
+	return strings.EqualFold(strings.TrimSpace(ct), want)
 }

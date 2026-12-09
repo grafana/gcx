@@ -18,7 +18,7 @@ import (
 func StaticDescriptor() resources.Descriptor {
 	return resources.Descriptor{
 		GroupVersion: schema.GroupVersion{
-			Group:   "sigil.ext.grafana.app",
+			Group:   "agento11y.ext.grafana.app",
 			Version: "v1alpha1",
 		},
 		Kind:     "Evaluator",
@@ -29,7 +29,7 @@ func StaticDescriptor() resources.Descriptor {
 
 // EvaluatorSchema returns a JSON Schema for the Evaluator resource type.
 func EvaluatorSchema() json.RawMessage {
-	return adapter.SchemaFromType[eval.EvaluatorDefinition](StaticDescriptor())
+	return adapter.SchemaFromType[eval.EvaluatorDefinition](StaticDescriptor())()
 }
 
 func evalStripFields() []string {
@@ -38,6 +38,34 @@ func evalStripFields() []string {
 		"source_template_id", "source_template_version",
 		"created_by", "updated_by", "deleted_at", "created_at", "updated_at",
 	}
+}
+
+// EvaluatorExample returns an example Evaluator manifest as JSON, suitable as a push template.
+func EvaluatorExample() json.RawMessage {
+	desc := StaticDescriptor()
+	example := map[string]any{
+		"apiVersion": desc.GroupVersion.String(),
+		"kind":       desc.Kind,
+		"metadata": map[string]any{
+			"name": "contains_apology",
+		},
+		"spec": map[string]any{
+			"version":     "1",
+			"kind":        "regex",
+			"description": "Reply contains the word sorry (case-insensitive)",
+			"config": map[string]any{
+				"pattern": "(?i)sorry",
+			},
+			"output_keys": []map[string]any{
+				{"key": "contains_apology", "type": "bool", "pass_value": true},
+			},
+		},
+	}
+	b, err := json.Marshal(example)
+	if err != nil {
+		panic(fmt.Sprintf("evaluators: failed to marshal example: %v", err))
+	}
+	return b
 }
 
 // NewTypedCRUD creates a TypedCRUD for Agent Observability evaluators.

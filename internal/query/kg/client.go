@@ -2,13 +2,14 @@
 // Graph (Asserts) API, following the same pattern as internal/query/prometheus
 // and internal/query/tempo: it lives outside any provider so multiple
 // providers can depend on it without violating the "no provider imports
-// another provider" rule in CONSTITUTION.md.
+// another provider" rule in ARCHITECTURE.md § Rules.
 package kg
 
 import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -49,6 +50,18 @@ func (c *Client) HTTPClient() *http.Client { return c.httpClient }
 
 // GetJSON performs a GET request and decodes the JSON response into v.
 func (c *Client) GetJSON(ctx context.Context, path string, v any) error {
+	return c.getJSON(ctx, path, v, false)
+}
+
+// GetJSONAllowEmpty is GetJSON, except that a successful answer with an empty
+// (or whitespace-only) body leaves v unchanged and returns nil. Transport
+// errors, error statuses and a body that is cut short or malformed are still
+// errors.
+func (c *Client) GetJSONAllowEmpty(ctx context.Context, path string, v any) error {
+	return c.getJSON(ctx, path, v, true)
+}
+
+func (c *Client) getJSON(ctx context.Context, path string, v any, allowEmpty bool) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.host+path, nil)
 	if err != nil {
 		return fmt.Errorf("kg: create request: %w", err)
@@ -63,7 +76,14 @@ func (c *Client) GetJSON(ctx context.Context, path string, v any) error {
 	if resp.StatusCode >= 400 {
 		return ReadError(resp)
 	}
-	return json.NewDecoder(resp.Body).Decode(v)
+	// Only the decoder's own io.EOF means an empty body: a connection that
+	// closed before a response is an error of Do, above, and a body cut short
+	// gives io.ErrUnexpectedEOF.
+	err = json.NewDecoder(resp.Body).Decode(v)
+	if allowEmpty && errors.Is(err, io.EOF) {
+		return nil
+	}
+	return err
 }
 
 // PostJSON performs a POST request with a JSON body and decodes the response into v.
@@ -163,6 +183,7 @@ func (c *Client) DoYAML(ctx context.Context, method, path, yamlContent string) e
 // APIError is a structured error returned by the KG API.
 type APIError struct {
 	StatusCode int
+	Code       string // stable backend error code, when provided
 	message    string // extracted from JSON body, if available
 	rawBody    string
 }
@@ -175,7 +196,7 @@ func NewAPIError(statusCode int, message string) *APIError {
 
 func (e *APIError) Error() string {
 	if e.message != "" {
-		return fmt.Sprintf("kg: request failed with status %d: %s", e.StatusCode, e.message)
+		return fmt.Sprintf("kg: request failed with status %d: %s", e.StatusCode, e.APIUserMessage())
 	}
 	if e.rawBody != "" {
 		return fmt.Sprintf("kg: request failed with status %d: %s", e.StatusCode, e.rawBody)
@@ -193,6 +214,9 @@ func (e *APIError) APIServiceName() string {
 
 func (e *APIError) APIUserMessage() string {
 	if e.message != "" {
+		if e.Code != "" {
+			return e.Code + ": " + e.message
+		}
 		return e.message
 	}
 	return e.rawBody
@@ -214,9 +238,11 @@ func ReadError(resp *http.Response) *APIError {
 		// Try to extract a human-readable message from a JSON error body.
 		var jsonErr struct {
 			Message string `json:"message"`
+			Code    string `json:"code"`
 		}
 		if jsonErr2 := json.Unmarshal(body, &jsonErr); jsonErr2 == nil && jsonErr.Message != "" {
 			apiErr.message = jsonErr.Message
+			apiErr.Code = jsonErr.Code
 		} else {
 			apiErr.rawBody = string(body)
 		}

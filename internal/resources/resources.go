@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/grafana/gcx/internal/format"
-	"github.com/grafana/grafana/pkg/apimachinery/utils"
+	"github.com/grafana/gcx/internal/grafanameta"
 	"golang.org/x/sync/errgroup"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -16,7 +16,7 @@ import (
 const (
 	// ResourceManagerKind is the manager kind used for gcx.
 	// TODO: change once we have a proper manager kind for gcx.
-	ResourceManagerKind = utils.ManagerKindKubectl
+	ResourceManagerKind = grafanameta.ManagerKindKubectl
 	// AnnotationSavedFromUI is the annotation key for resources saved from the UI.
 	// TODO: move this to grafana/grafana.
 	AnnotationSavedFromUI = "grafana.app/saved-from-ui"
@@ -30,7 +30,7 @@ type ResourceRef string
 
 // Resource is a resource in the Grafana API.
 type Resource struct {
-	Raw    utils.GrafanaMetaAccessor
+	Raw    *grafanameta.Accessor
 	Object unstructured.Unstructured
 	Source SourceInfo
 }
@@ -55,7 +55,7 @@ func MustFromUnstructured(obj *unstructured.Unstructured) *Resource {
 
 // FromUnstructured creates a new Resource from an unstructured object.
 func FromUnstructured(obj *unstructured.Unstructured) (*Resource, error) {
-	meta, err := utils.MetaAccessor(obj)
+	meta, err := grafanameta.MetaAccessor(obj)
 	if err != nil {
 		return nil, err
 	}
@@ -73,7 +73,7 @@ func (r *Resource) IsEmpty() bool {
 
 // SetUnstructured sets the resource to the given unstructured object.
 func (r *Resource) SetUnstructured(obj *unstructured.Unstructured) error {
-	metaAccessor, err := utils.MetaAccessor(obj)
+	metaAccessor, err := grafanameta.MetaAccessor(obj)
 	if err != nil {
 		return err
 	}
@@ -91,6 +91,21 @@ func (r *Resource) ToUnstructured() unstructured.Unstructured {
 
 // Ref returns a unique identifier for the resource.
 func (r *Resource) Ref() ResourceRef {
+	if r.Name() == "" && HasServerDerivedName(r.GroupVersionKind()) {
+		identity, _, err := NativeIdentity(&r.Object)
+		if err != nil {
+			// Deduplicate repeated reads of an invalid file while preserving
+			// distinct inputs so the pusher can report each failure.
+			if r.SourcePath() != "" {
+				return ResourceRef(fmt.Sprintf("\x00invalid-native/source/%q", r.SourcePath()))
+			}
+			// In-memory objects have no source path to distinguish their inputs.
+			return ResourceRef(fmt.Sprintf("\x00invalid-native/instance/%p", r))
+		}
+		// Keep logical keys separate from API addresses, and quote arbitrary
+		// identity strings to avoid delimiter collisions.
+		return ResourceRef(fmt.Sprintf("\x00native/%s/%q/%q", r.GroupVersionKind(), r.Namespace(), identity))
+	}
 	return ResourceRef(
 		fmt.Sprintf("%s/%s-%s", r.GroupVersionKind().String(), r.Namespace(), r.Name()),
 	)
@@ -167,7 +182,7 @@ func (r *Resource) IsManaged() bool {
 }
 
 // GetManagerKind returns the kind of the manager that manages the resource.
-func (r *Resource) GetManagerKind() utils.ManagerKind {
+func (r *Resource) GetManagerKind() grafanameta.ManagerKind {
 	m, ok := r.Raw.GetManagerProperties()
 	if !ok {
 		// If the manager properties are not set,
@@ -243,6 +258,23 @@ func (r *Resources) Add(resources ...*Resource) {
 		for _, cb := range r.onChangeFuncs {
 			cb(resource)
 		}
+	}
+}
+
+// AddDistinct retains an envelope even when another has the same resource ref.
+// It is used only by opt-in batch identity planning; authored metadata is intact.
+func (r *Resources) AddDistinct(resource *Resource) {
+	ref := resource.Ref()
+	key := ref
+	for n := 1; r.collection[key] != nil; n++ {
+		key = ResourceRef(fmt.Sprintf("%s\x00%d", ref, n))
+	}
+	if r.collection == nil {
+		r.collection = make(map[ResourceRef]*Resource)
+	}
+	r.collection[key] = resource
+	for _, cb := range r.onChangeFuncs {
+		cb(resource)
 	}
 }
 

@@ -11,6 +11,7 @@ import (
 	"github.com/grafana/gcx/internal/resources/discovery"
 	"github.com/grafana/gcx/internal/resources/local"
 	"github.com/grafana/gcx/internal/resources/remote"
+	"github.com/grafana/gcx/internal/shared"
 	"github.com/grafana/gcx/internal/style"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -32,7 +33,7 @@ func (opts *validateOpts) setup(flags *pflag.FlagSet) {
 	opts.IO.BindFlags(flags)
 
 	flags.StringSliceVarP(&opts.Paths, "path", "p", []string{defaultResourcesPath}, "Paths on disk from which to read the resources.")
-	flags.IntVar(&opts.MaxConcurrent, "max-concurrent", 10, "Maximum number of concurrent operations")
+	flags.IntVar(&opts.MaxConcurrent, "max-concurrent", shared.DefaultMaxConcurrency, "Maximum number of concurrent operations")
 	bindOnErrorFlag(flags, &opts.OnError)
 	bindAssumeServerDryRunFlag(flags, &opts.AssumeServerDryRun)
 }
@@ -97,6 +98,7 @@ func validateCmd(configOpts *cmdconfig.Options) *cobra.Command {
 
 			filters, err := reg.MakeFilters(discovery.MakeFiltersOptions{
 				Selectors: sels,
+				Warn:      cmd.ErrOrStderr(),
 			})
 			if err != nil {
 				return err
@@ -104,6 +106,7 @@ func validateCmd(configOpts *cmdconfig.Options) *cobra.Command {
 
 			reader := local.FSReader{
 				Decoders:           format.Codecs(),
+				Warn:               cmd.ErrOrStderr(),
 				MaxConcurrentReads: opts.MaxConcurrent,
 				StopOnError:        opts.OnError.StopOnError(),
 			}
@@ -129,6 +132,7 @@ func validateCmd(configOpts *cmdconfig.Options) *cobra.Command {
 			}
 
 			summary, err := pusher.Push(ctx, req)
+			reportOperationWarnings(cmd.ErrOrStderr(), summary)
 			if err != nil {
 				return err
 			}
@@ -170,6 +174,15 @@ func reportValidation(w io.Writer, ioOpts cmdio.Options, summary *remote.Operati
 		return encodeValidationSummary(w, ioOpts, summary)
 	}
 	return reportValidationText(w, ioOpts, summary)
+}
+
+func reportOperationWarnings(w io.Writer, summary *remote.OperationSummary) {
+	if summary == nil {
+		return
+	}
+	for _, warning := range summary.Warnings() {
+		cmdio.Warning(w, "%s", warning)
+	}
 }
 
 func reportValidationText(w io.Writer, ioOpts cmdio.Options, summary *remote.OperationSummary) error {

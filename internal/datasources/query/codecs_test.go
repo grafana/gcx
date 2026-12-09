@@ -17,6 +17,7 @@ import (
 	"github.com/grafana/gcx/internal/query/loki"
 	"github.com/grafana/gcx/internal/query/opensearch"
 	"github.com/grafana/gcx/internal/query/prometheus"
+	querysql "github.com/grafana/gcx/internal/query/sql"
 	"github.com/grafana/gcx/internal/query/tempo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -29,14 +30,6 @@ func TestGraphCodecRejectsUnsupportedResponseTypes(t *testing.T) {
 		dsquery.RegisterCodecs(ioOpts, true)
 		return ioOpts
 	}
-
-	t.Run("rejects loki log stream responses", func(t *testing.T) {
-		var out bytes.Buffer
-		err := newGraphIO().Encode(&out, &loki.QueryResponse{})
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "graph output is not supported for log stream queries")
-		assert.Contains(t, err.Error(), "gcx logs metrics")
-	})
 
 	t.Run("rejects tempo trace search responses", func(t *testing.T) {
 		var out bytes.Buffer
@@ -51,6 +44,29 @@ func TestGraphCodecRejectsUnsupportedResponseTypes(t *testing.T) {
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "Infinity")
 	})
+}
+
+func TestGraphCodecRendersLokiLogVolume(t *testing.T) {
+	ioOpts := &cmdio.Options{OutputFormat: "graph"}
+	dsquery.RegisterCodecs(ioOpts, true)
+
+	resp := &loki.QueryResponse{
+		Data: loki.QueryResultData{
+			Result: []loki.StreamEntry{
+				{
+					Stream: map[string]string{"app": "foo"},
+					Values: []loki.LogEntry{
+						{Timestamp: "1700000000000000000", Line: "something happened", StructuredMetadata: map[string]string{"detected_level": "info"}},
+						{Timestamp: "1700000030000000000", Line: "ERROR something broke"},
+					},
+				},
+			},
+		},
+	}
+
+	var out bytes.Buffer
+	require.NoError(t, ioOpts.Encode(&out, resp))
+	assert.NotEmpty(t, out.String())
 }
 
 func TestQueryCodecsAcceptAzureMonitorResponses(t *testing.T) {
@@ -398,5 +414,38 @@ func TestQueryCodecsCloudMonitoring(t *testing.T) {
 		var out bytes.Buffer
 		require.NoError(t, newIO("graph").Encode(&out, resp))
 		assert.Contains(t, out.String(), "cpu/utilization")
+	})
+}
+
+func TestGraphCodecSQL(t *testing.T) {
+	newGraphIO := func() *cmdio.Options {
+		t.Helper()
+		ioOpts := &cmdio.Options{OutputFormat: "graph"}
+		dsquery.RegisterCodecs(ioOpts, true)
+		return ioOpts
+	}
+
+	t.Run("renders a time series result", func(t *testing.T) {
+		resp := &querysql.QueryResponse{
+			Columns: []querysql.Column{{Name: "hour", Type: "time"}, {Name: "users", Type: "number"}},
+			Rows: [][]any{
+				{float64(1747000000000), float64(3)},
+				{float64(1747003600000), float64(4)},
+			},
+		}
+		var out bytes.Buffer
+		require.NoError(t, newGraphIO().Encode(&out, resp))
+		assert.Contains(t, out.String(), "users")
+	})
+
+	t.Run("rejects a result without a time column", func(t *testing.T) {
+		resp := &querysql.QueryResponse{
+			Columns: []querysql.Column{{Name: "users", Type: "number"}},
+			Rows:    [][]any{{float64(3)}},
+		}
+		var out bytes.Buffer
+		err := newGraphIO().Encode(&out, resp)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "graph output needs a time column")
 	})
 }

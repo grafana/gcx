@@ -18,7 +18,7 @@ import (
 func StaticDescriptor() resources.Descriptor {
 	return resources.Descriptor{
 		GroupVersion: schema.GroupVersion{
-			Group:   "sigil.ext.grafana.app",
+			Group:   "agento11y.ext.grafana.app",
 			Version: "v1alpha1",
 		},
 		Kind:     "HookRule",
@@ -29,7 +29,7 @@ func StaticDescriptor() resources.Descriptor {
 
 // HookRuleSchema returns a JSON Schema for the HookRule resource type.
 func HookRuleSchema() json.RawMessage {
-	return adapter.SchemaFromType[eval.HookRuleDefinition](StaticDescriptor())
+	return adapter.SchemaFromType[eval.HookRuleDefinition](StaticDescriptor())()
 }
 
 func hookRuleStripFields() []string {
@@ -37,6 +37,34 @@ func hookRuleStripFields() []string {
 		"rule_id", "tenant_id",
 		"created_by", "updated_by", "deleted_at", "created_at", "updated_at",
 	}
+}
+
+// HookRuleExample returns an example HookRule (guard) manifest as JSON, suitable as a push template.
+func HookRuleExample() json.RawMessage {
+	desc := StaticDescriptor()
+	example := map[string]any{
+		"apiVersion": desc.GroupVersion.String(),
+		"kind":       desc.Kind,
+		"metadata": map[string]any{
+			"name": "guard.block_shell_exec",
+		},
+		"spec": map[string]any{
+			"enabled":        false,
+			"phase":          "postflight",
+			"priority":       10,
+			"selector":       "tool_call_steps",
+			"action_on_fail": "warn",
+			"short_circuit":  false,
+			"tool_filter": map[string]any{
+				"blocked_names": []string{"shell_exec"},
+			},
+		},
+	}
+	b, err := json.Marshal(example)
+	if err != nil {
+		panic(fmt.Sprintf("guards: failed to marshal example: %v", err))
+	}
+	return b
 }
 
 // NewTypedCRUD creates a TypedCRUD for Agent Observability hook rules.

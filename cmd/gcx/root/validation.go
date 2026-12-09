@@ -1,6 +1,7 @@
 package root
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -9,6 +10,17 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 )
+
+// NeedsArgValidation reports whether args may need [ValidateArgs]. Cobra
+// dispatches with Find, which parses no flags, so when Find already resolves
+// args to a runnable command in the execution tree, Cobra runs that command
+// and there is no group command whose stray arguments ValidateArgs could
+// reject. Checking this first lets callers skip building the separate
+// validation tree, which is most of a short command's startup.
+func NeedsArgValidation(rootCmd *cobra.Command, args []string) bool {
+	cmd, _, err := rootCmd.Find(args)
+	return err != nil || !cmd.Runnable()
+}
 
 // ValidateArgs detects stray positional arguments on non-runnable group
 // commands and converts them into a local unknown-command usage error.
@@ -75,12 +87,42 @@ func trimLeadingRootFlags(rootCmd *cobra.Command, args []string) ([]string, bool
 	fs.SetInterspersed(false)
 	fs.AddFlagSet(rootCmd.PersistentFlags())
 	fs.AddFlagSet(rootCmd.Flags())
+	// Cobra resolves the command before parsing flags, so a child-local flag
+	// such as --config is also valid before that child's command name.
+	if cmd, _, _ := rootCmd.Find(args); cmd != nil {
+		fs.AddFlagSet(cmd.InheritedFlags())
+		fs.AddFlagSet(cmd.Flags())
+		fs.AddFlagSet(cmd.PersistentFlags())
+	}
 
 	if err := fs.Parse(args); err != nil {
 		return nil, false
 	}
 
 	return fs.Args(), true
+}
+
+func commandUsageError(cmd *cobra.Command, err error) error {
+	if _, ok := errors.AsType[*fail.UsageError](err); ok {
+		return err
+	}
+	return fail.NewCommandUsageError(cmd, "", err)
+}
+
+// Cobra positional validators report invocation errors before RunE. Wrap them
+// centrally so argument and flag parsing failures share the usage exit code.
+func wrapArgumentErrors(cmd *cobra.Command) {
+	if validate := cmd.Args; validate != nil {
+		cmd.Args = func(cmd *cobra.Command, args []string) error {
+			if err := validate(cmd, args); err != nil {
+				return commandUsageError(cmd, err)
+			}
+			return nil
+		}
+	}
+	for _, child := range cmd.Commands() {
+		wrapArgumentErrors(child)
+	}
 }
 
 func traverseArgs(rootCmd *cobra.Command, args []string) (*cobra.Command, []string, bool) {

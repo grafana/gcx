@@ -18,10 +18,110 @@ func TestEscapeSQLString(t *testing.T) {
 		{"normal name", "events", "events"},
 		{"single quote", "it's", "it''s"},
 		{"empty string", "", ""},
+		{"backslash is doubled", `a\b`, `a\\b`},
+		// Without backslash escaping the trailing backslash would escape the
+		// first of the doubled quotes, closing the literal early and letting
+		// the rest of the value continue as SQL.
+		{"backslash before quote cannot break out of the literal", `x\' OR 1=1`, `x\\'' OR 1=1`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			assert.Equal(t, tt.want, bigquery.EscapeSQLString(tt.input))
+		})
+	}
+}
+
+func TestMetadataFilterClause(t *testing.T) {
+	tests := []struct {
+		name   string
+		column string
+		filter string
+		want   string
+	}{
+		{"empty filter yields no clause", "table_name", "", ""},
+		{
+			name:   "substring match is case-insensitive on both sides",
+			column: "table_name",
+			filter: "RudderStack",
+			want:   "STRPOS(LOWER(table_name), 'rudderstack') > 0",
+		},
+		{
+			// LIKE wildcards must stay literal text: STRPOS has no pattern
+			// semantics, so no escaping of % or _ is needed or applied.
+			name:   "LIKE wildcards are matched literally",
+			column: "column_name",
+			filter: "a%b_c",
+			want:   "STRPOS(LOWER(column_name), 'a%b_c') > 0",
+		},
+		{
+			name:   "quotes and backslashes are escaped for the literal",
+			column: "schema_name",
+			filter: `it's\`,
+			want:   `STRPOS(LOWER(schema_name), 'it''s\\') > 0`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, bigquery.MetadataFilterClause(tt.column, tt.filter))
+		})
+	}
+}
+
+// TestMetadataQuery pins the clause assembly the three discovery commands
+// share, including the limit+1 row request that lets warnIfMetadataTruncated
+// tell a complete result from a capped one.
+func TestMetadataQuery(t *testing.T) {
+	const selectFrom = "SELECT table_name FROM `p.d`.INFORMATION_SCHEMA.TABLES"
+
+	tests := []struct {
+		name       string
+		predicates []string
+		orderBy    string
+		limit      int
+		want       string
+	}{
+		{
+			name:  "no predicates, capped",
+			limit: 1000,
+			want:  selectFrom + " LIMIT 1001",
+		},
+		{
+			name:    "order by and cap",
+			orderBy: "table_name",
+			limit:   10,
+			want:    selectFrom + " ORDER BY table_name LIMIT 11",
+		},
+		{
+			name:       "empty predicates are dropped",
+			predicates: []string{"", "table_name = 'x'", ""},
+			orderBy:    "table_name",
+			limit:      5,
+			want:       selectFrom + " WHERE table_name = 'x' ORDER BY table_name LIMIT 6",
+		},
+		{
+			name:       "multiple predicates are ANDed",
+			predicates: []string{"table_name = 'x'", "STRPOS(LOWER(column_name), 'ts') > 0"},
+			orderBy:    "ordinal_position",
+			limit:      2,
+			want:       selectFrom + " WHERE table_name = 'x' AND STRPOS(LOWER(column_name), 'ts') > 0 ORDER BY ordinal_position LIMIT 3",
+		},
+		{
+			name:    "limit 0 emits no LIMIT clause",
+			orderBy: "table_name",
+			limit:   0,
+			want:    selectFrom + " ORDER BY table_name",
+		},
+		{
+			// Defensive: callers validate --limit >= 0, but a negative value
+			// must never emit "LIMIT -4" for BigQuery to reject.
+			name:  "negative limit emits no LIMIT clause",
+			limit: -4,
+			want:  selectFrom,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, bigquery.MetadataQuery(selectFrom, tt.predicates, tt.orderBy, tt.limit))
 		})
 	}
 }
@@ -140,6 +240,22 @@ func TestEnforceLimit(t *testing.T) {
 		{"caps existing LIMIT exceeding max", "SELECT 1 LIMIT 5000", 1000, "SELECT 1 LIMIT 1000", true},
 		{"requested limit above max is capped and reported", "SELECT 1", 5000, "SELECT 1 LIMIT 1000", true},
 		{"limit 0 disables enforcement", "SELECT 1", 0, "SELECT 1", false},
+		{"bail on trailing line comment", "SELECT 1 -- note", 100, "SELECT 1 -- note", false},
+		{"bail on trailing line comment before LF", "SELECT 1 -- note\n", 100, "SELECT 1 -- note\n", false},
+		{"bail on trailing line comment before CRLF", "SELECT 1 -- note\r\n", 100, "SELECT 1 -- note\r\n", false},
+		{"bail on trailing hash comment", "SELECT 1 # note", 100, "SELECT 1 # note", false},
+		{"bail on trailing hash comment before CRLF", "SELECT 1 # note\r\n", 100, "SELECT 1 # note\r\n", false},
+		{"appends LIMIT when hash is inside a string literal", "SELECT * FROM t WHERE c = '#fff'", 100, "SELECT * FROM t WHERE c = '#fff' LIMIT 100", false},
+		{"appends LIMIT when dashes are inside a string literal", "SELECT * FROM t WHERE c LIKE '%--%'", 100, "SELECT * FROM t WHERE c LIKE '%--%' LIMIT 100", false},
+		{"appends LIMIT when hash is inside a double-quoted literal", `SELECT * FROM t WHERE c = "#fff"`, 100, `SELECT * FROM t WHERE c = "#fff" LIMIT 100`, false},
+		{"appends LIMIT when dashes are inside a backtick identifier", "SELECT `a--b` FROM t", 100, "SELECT `a--b` FROM t LIMIT 100", false},
+		{"appends LIMIT after escaped quote in literal", `SELECT * FROM t WHERE c = 'it\'s #1'`, 100, `SELECT * FROM t WHERE c = 'it\'s #1' LIMIT 100`, false},
+		{"bail on comment after string literal", "SELECT '#fff' -- note", 100, "SELECT '#fff' -- note", false},
+		{"bail on comment containing a quote", "SELECT 1 -- don't", 100, "SELECT 1 -- don't", false},
+		{"appends LIMIT when comment is inside a block comment", "SELECT 1 /* -- x */", 100, "SELECT 1 /* -- x */ LIMIT 100", false},
+		{"appends LIMIT before CRLF", "SELECT 1;\r\n", 100, "SELECT 1 LIMIT 100;\r\n", false},
+		{"caps existing LIMIT before CRLF", "SELECT 1 LIMIT 5000;\r\n", 100, "SELECT 1 LIMIT 1000;\r\n", true},
+		{"keeps LIMIT when comment is on an earlier line", "-- note\r\nSELECT 1\r\n", 100, "-- note\r\nSELECT 1 LIMIT 100\r\n", false},
 		{"bail on LIMIT OFFSET", "SELECT * FROM t LIMIT 100 OFFSET 10", 100, "SELECT * FROM t LIMIT 100 OFFSET 10", false},
 		{"bail on EXPLAIN", "EXPLAIN SELECT * FROM t", 100, "EXPLAIN SELECT * FROM t", false},
 		{"bail on DDL CREATE", "CREATE TABLE t AS SELECT 1", 100, "CREATE TABLE t AS SELECT 1", false},

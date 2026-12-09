@@ -3,9 +3,14 @@ package retry_test
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"io"
+	"math"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -61,6 +66,39 @@ func TestTransport_429WithRetryAfterSeconds(t *testing.T) {
 
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
 	assert.Equal(t, int32(2), attempts.Load())
+}
+
+func TestTransport_429WithHugeRetryAfterWaitsForCap(t *testing.T) {
+	var attempts atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if attempts.Add(1) == 1 {
+			// More seconds than a time.Duration can hold.
+			w.Header().Set("Retry-After", "10000000000")
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	const maxRetryAfter = 300 * time.Millisecond
+	client := &http.Client{
+		Transport: &retry.Transport{
+			Base:          http.DefaultTransport,
+			MinBackoff:    time.Millisecond,
+			MaxBackoff:    2 * time.Millisecond,
+			MaxRetryAfter: maxRetryAfter,
+		},
+	}
+
+	start := time.Now()
+	resp, err := client.Do(newGetRequest(t, srv.URL))
+	require.NoError(t, err)
+	defer resp.Body.Close()
+
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.Equal(t, int32(2), attempts.Load())
+	assert.GreaterOrEqual(t, time.Since(start), maxRetryAfter-50*time.Millisecond)
 }
 
 func TestTransport_429WithRetryAfterHTTPDate(t *testing.T) {
@@ -405,6 +443,7 @@ func TestParseRetryAfter(t *testing.T) {
 		{name: "zero seconds", val: "0", want: 0},
 		{name: "negative", val: "-1", want: 0},
 		{name: "garbage", val: "not-a-number", want: 0},
+		{name: "overflows duration", val: "10000000000", want: math.MaxInt64},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -457,4 +496,58 @@ func TestTransport_BytesBufferBodyGetBody(t *testing.T) {
 
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
 	assert.Equal(t, int32(2), attempts.Load())
+}
+
+// transientError classifies itself, as the wasip1 host transport's errors do.
+type transientError bool
+
+func (e transientError) Error() string   { return "host error" }
+func (e transientError) Transient() bool { return bool(e) }
+
+// timeoutError is a net.Error that is not a *net.OpError.
+type timeoutError bool
+
+func (e timeoutError) Error() string   { return "timeout" }
+func (e timeoutError) Timeout() bool   { return bool(e) }
+func (e timeoutError) Temporary() bool { return bool(e) }
+
+func TestIsTransientConnectionError(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"op error", &net.OpError{Op: "dial", Err: errors.New("x")}, true},
+		{"temporary DNS", &net.DNSError{IsTemporary: true}, true},
+		{"permanent DNS", &net.DNSError{IsNotFound: true}, false},
+		{"wrapped transient", fmt.Errorf("host: %w", transientError(true)), true},
+		{"wrapped permanent", fmt.Errorf("host: %w", transientError(false)), false},
+		{"net.Error timeout", timeoutError(true), true},
+		{"net.Error without timeout", timeoutError(false), false},
+		{"other", errors.New("x"), false},
+		{"nil", nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, retry.IsTransientConnectionError(tc.err))
+		})
+	}
+}
+
+func TestOperationWithoutRetriesMakesOneAttempt(t *testing.T) {
+	for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodDelete} {
+		for _, status := range []int{http.StatusTooManyRequests, http.StatusServiceUnavailable} {
+			t.Run(method+"/"+strconv.Itoa(status), func(t *testing.T) {
+				var count atomic.Int32
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { count.Add(1); w.WriteHeader(status) }))
+				defer server.Close()
+				req, err := http.NewRequestWithContext(retry.WithoutRetries(t.Context()), method, server.URL, strings.NewReader(`{}`))
+				require.NoError(t, err)
+				response, err := (&http.Client{Transport: &retry.Transport{}}).Do(req)
+				require.NoError(t, err)
+				defer response.Body.Close()
+				assert.Equal(t, status, response.StatusCode)
+				assert.Equal(t, int32(1), count.Load())
+			})
+		}
+	}
 }

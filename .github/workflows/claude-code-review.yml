@@ -3,19 +3,31 @@ name: Claude Code Review
 on:
   pull_request:
     types:
-      - opened           # Non-draft PR opened
-      - ready_for_review  # Draft PR marked ready
+      - opened              # Non-draft PR opened
+      - ready_for_review    # Draft PR marked ready
+      - synchronize         # New commits pushed (reconciles labels only)
+      - converted_to_draft  # Draft PR (reconciles labels only)
   issue_comment:
     types:
-      - created          # Re-review on '@claude review'
+      - created             # Re-review on '@claude review'
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: 'PR number to reconcile review labels for'
+        required: true
+        type: string
 
 jobs:
   claude-review:
     # Two entry points.
     #
-    # pull_request: opened/ready_for_review, if not draft. Skip all bot PRs
-    # (Renovate, etc.) — user.type is 'Bot' for GitHub App accounts, 'User'
-    # for humans.
+    # pull_request: opened/ready_for_review on same-repo non-draft PRs. Skip
+    # bot PRs (Renovate, etc.) — user.type is 'Bot' for GitHub App accounts,
+    # 'User' for humans. The one exception is grafana-assistant-ops[bot], which
+    # opens hand-written fix PRs for the team (Grafana Assistant Grots) that
+    # need the same review as a person's. synchronize, converted_to_draft, and
+    # workflow_dispatch never trigger Claude — they run only pr-review-labels
+    # below.
     #
     # issue_comment: a top-level '@claude review' on a PR, matching the command
     # people know from the Code Review docs. Without this the comment fell
@@ -24,18 +36,28 @@ jobs:
     # author-association guard as claude.yml: without it any commenter could
     # mint a Vault secret.
     #
-    # '@claude review' is the only re-review path. There is no review-outcome
-    # label to remove: the published review carries the commit it reviewed, so
-    # a second signal would only add a second thing to keep true.
+    # '@claude review' is the only re-review path. Publication embeds the
+    # structured recommendation enum in the review marker so pr-review-labels
+    # can recompute status/* and rating/* labels from live state at any time
+    # without re-running Claude.
+    #
+    # The Anthropic key lives in Vault under grafana/gcx only, so the review
+    # fails in any other repository. Skip it outside the canonical repo.
     if: |
-      (github.event_name == 'pull_request' &&
-        github.event.pull_request.user.type != 'Bot' &&
-        github.event.pull_request.draft == false) ||
-      (github.event_name == 'issue_comment' &&
-        github.event.issue.pull_request != null &&
-        startsWith(github.event.comment.body, '@claude review') &&
-        contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association))
+      github.repository == 'grafana/gcx' && (
+        (github.event_name == 'pull_request' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          contains(fromJSON('["opened","ready_for_review"]'), github.event.action) &&
+          (github.event.pull_request.user.type != 'Bot' ||
+            github.event.pull_request.user.login == 'grafana-assistant-ops[bot]') &&
+          github.event.pull_request.draft == false) ||
+        (github.event_name == 'issue_comment' &&
+          github.event.issue.pull_request != null &&
+          startsWith(github.event.comment.body, '@claude review') &&
+          contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association))
+      )
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     # A review costs several dollars and a quarter of an hour. Opening a PR as
     # ready, or asking twice, must not buy two of them.
     concurrency:
@@ -54,8 +76,9 @@ jobs:
       REVIEW_SCHEMA: >-
         {"type":"object","required":["review"],"additionalProperties":false,
         "properties":{"review":{"anyOf":[{"type":"null"},
-        {"type":"object","required":["body","comments"],"additionalProperties":false,
+        {"type":"object","required":["body","recommendation","comments"],"additionalProperties":false,
         "properties":{"body":{"type":"string","minLength":1},
+        "recommendation":{"type":"string","enum":["ready_to_merge","needs_tweaks","needs_discussion","needs_rework","does_not_fit"]},
         "comments":{"type":"array","items":{"type":"object",
         "required":["path","line","side","body"],"additionalProperties":false,
         "properties":{"path":{"type":"string","minLength":1},
@@ -79,10 +102,88 @@ jobs:
           gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" \
             --json headRefOid --jq '"head_sha=" + .headRefOid' >> "$GITHUB_OUTPUT"
 
+      # Carry the last reviewed commit and open findings into the next round.
+      # This step needs only pull-requests read. Findings come from unresolved
+      # inline threads, so a review whose findings fell back to the summary
+      # body (GitHub rejected the anchors) contributes none.
+      - name: Find previous review
+        id: prev
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
+        run: |
+          set -euo pipefail
+
+          findings=$(mktemp "$RUNNER_TEMP/previous-findings.XXXXXX")
+          sha=""
+          count="0"
+          node_ids=""
+          load_previous() {
+            local reviews threads ids
+            reviews=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/reviews" --paginate --slurp |
+              jq -ce '[.[][]
+                | select(.user.login == "github-actions[bot]")
+                | select((.body // "") | contains("<!-- gcx-claude-review:"))]') || return 1
+            count=$(jq 'length' <<< "$reviews") || return 1
+            [ "$count" -gt 0 ] || return 0
+            node_ids=$(jq -r '[.[] | .node_id // empty] | join(" ")' <<< "$reviews") || return 1
+            ids=$(jq '[.[] | {key: (.id | tostring), value: .commit_id[:12]}] | from_entries' <<< "$reviews") || return 1
+            threads=$(gh api graphql --paginate --slurp \
+              -f owner="${GITHUB_REPOSITORY%/*}" -f name="${GITHUB_REPOSITORY#*/}" \
+              -F number="$PR_NUMBER" -f query='
+                query($owner: String!, $name: String!, $number: Int!, $endCursor: String) {
+                  repository(owner: $owner, name: $name) {
+                    pullRequest(number: $number) {
+                      reviewThreads(first: 100, after: $endCursor) {
+                        pageInfo { hasNextPage endCursor }
+                        nodes {
+                          isResolved isOutdated path line originalLine
+                          comments(first: 1) {
+                            nodes { body pullRequestReview { databaseId } }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }') || return 1
+            jq -r --argjson ids "$ids" '
+              def trim: gsub("^\\s+|\\s+$"; "");
+              [.[] | .data.repository.pullRequest.reviewThreads.nodes[]
+                | select(.isResolved == false)
+                | .comments.nodes[0] as $comment
+                | ($ids[($comment.pullRequestReview.databaseId // "" | tostring)]) as $commit
+                | select($commit != null)
+                | ($comment.body | gsub("\r|<!--|-->"; "") | split("\n")
+                    | map(trim | select(length > 0)) | .[0] // "" | .[:200]) as $body
+                | "- \(.path):\(.line // .originalLine // "?") (review of \($commit)) \(if .isOutdated then "[outdated] " else "" end)\($body)"]
+              | .[:30][]
+            ' <<< "$threads" > "$findings" || return 1
+            sha=$(jq -r 'max_by(.submitted_at).commit_id // empty' <<< "$reviews") || return 1
+          }
+
+          if ! load_previous; then
+            echo "::warning::Could not read previous Claude reviews; continuing with a full review."
+            sha=""
+            count="0"
+            node_ids=""
+            : > "$findings"
+          fi
+          delim="EOF_$(openssl rand -hex 16)"
+          {
+            echo "sha=$sha"
+            echo "count=$count"
+            echo "node_ids=$node_ids"
+            echo "findings<<$delim"
+            cat "$findings"
+            echo "$delim"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Checkout repository
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:
-          fetch-depth: 1
+          # Full history, so the review can diff the previous review commit against the head.
+          fetch-depth: 0
           # A pull_request event checks out the merge ref already. An
           # issue_comment event would otherwise check out the default branch,
           # so the review would grep the base instead of the PR's code.
@@ -100,16 +201,16 @@ jobs:
 
       - name: Run Claude Code Review
         id: claude-review
-        uses: anthropics/claude-code-action@dde2242db6af13460b916652159b6ba19a598f30 # v1
+        timeout-minutes: 40
+        uses: anthropics/claude-code-action@8691f69327002595490e21392d8cf8d0308763df # v1.0.294
         with:
           anthropic_api_key: ${{ fromJSON(steps.get-secrets.outputs.secrets).ANTHROPIC_API_KEY }}
-          # The review process lives entirely in the repo-local review-pr
-          # skill, so a PR gets the same treatment whether a developer runs it
-          # locally or this workflow does. Everything that used to be repeated
-          # here — the correctness pass, the report shape, the unattended-run
-          # overrides, the closing line — is in that file. Keep it that way:
-          # a rule added here instead of there applies to CI only, and silently
-          # stops applying the moment someone reviews the same PR locally.
+          # Review policy lives in root REVIEW.md and execution/delivery
+          # mechanics live in the repo-local review-pr skill, so a PR gets the
+          # same treatment whether a developer runs it locally or this workflow
+          # does. Keep it that way: a rule added here instead of REVIEW.md
+          # applies to CI only, and silently stops applying when someone
+          # reviews the same PR locally.
           # What stays in the prompt is only what the skill cannot know: which
           # PR, which commit, that delivery is structured, and what this runner
           # can actually run.
@@ -129,6 +230,10 @@ jobs:
 
             This is an unattended workflow run requesting Workflow delivery.
             Review head: ${{ steps.pr.outputs.head_sha }}
+            Previous review commit: ${{ steps.prev.outputs.sha }}
+            Previous review count: ${{ steps.prev.outputs.count }}
+            Previous findings:
+            ${{ steps.prev.outputs.findings }}
 
             Return the structured review payload and publish nothing. The next
             workflow step submits the review and checks GitHub's response.
@@ -146,7 +251,9 @@ jobs:
           # are on top of it: that allowlist has to admit publishing for a
           # human-invoked local review, and here the workflow publishes.
           claude_args: >-
-            --model claude-opus-5
+            --model claude-opus-5-5
+            --effort high
+            --max-budget-usd 10
             --json-schema '${{ env.REVIEW_SCHEMA }}'
             --disallowedTools "Edit,Write,NotebookEdit,Bash(gh pr comment *),Bash(gh pr review *),Bash(gh api *),mcp__github_inline_comment__create_inline_comment"
 
@@ -180,6 +287,7 @@ jobs:
           REVIEW_HEAD: ${{ steps.pr.outputs.head_sha }}
           REVIEW_MARKER: '<!-- gcx-claude-review:${{ github.run_id }}:${{ github.run_attempt }} -->'
           REVIEW_OUTPUT: ${{ steps.claude-review.outputs.structured_output }}
+          PREVIOUS_REVIEW_NODE_IDS: ${{ steps.prev.outputs.node_ids }}
         run: |
           set -euo pipefail
 
@@ -197,18 +305,30 @@ jobs:
           # The action fails the step itself when the session returns no
           # structured output at all, so what reaches here is schema-valid.
           # `null` is the session saying its correctness pass did not complete.
+          # GitHub requires ranges on the same diff side to run forwards.
           review=$(jq -ce '
             .review
             | select(type == "object")
             | select((.body | type) == "string")
             | select(.body | test("\\S"))
+            | select((.recommendation | type) == "string")
+            | select(.recommendation | IN("ready_to_merge","needs_tweaks","needs_discussion","needs_rework","does_not_fit"))
             | select((.comments | type) == "array")
+            | .comments |= map(
+                if .start_side == .side and .start_line > .line then
+                  . + {start_line: .line, line: .start_line}
+                else . end
+              )
           ' <<< "${REVIEW_OUTPUT:-}") ||
             fail "the review did not complete: no review payload. Check the claude-review-transcript-${PR_NUMBER} artifact."
 
-          # The workflow appends the run marker, so tracing a review back to
-          # the run that produced it costs the session nothing to remember.
-          payload=$(jq -ce --arg sha "$REVIEW_HEAD" --arg marker "$REVIEW_MARKER" '
+          # Embed the structured recommendation in the run marker so
+          # pr-review-labels can recompute labels from live state later without
+          # re-running Claude.
+          rec=$(jq -r '.recommendation' <<< "$review")
+          review_marker="${REVIEW_MARKER% -->}:${rec} -->"
+
+          payload=$(jq -ce --arg sha "$REVIEW_HEAD" --arg marker "$review_marker" '
             {event: "COMMENT", commit_id: $sha, body: (.body + "\n\n" + $marker), comments}
           ' <<< "$review")
 
@@ -252,7 +372,7 @@ jobs:
             # Keep every finding. Each one moves into the summary with the file
             # and lines it was anchored to, so nothing the session found is
             # lost because GitHub would not take the anchor.
-            payload=$(jq -ce --arg sha "$REVIEW_HEAD" --arg marker "$REVIEW_MARKER" '
+            payload=$(jq -ce --arg sha "$REVIEW_HEAD" --arg marker "$review_marker" '
               def anchor:
                 .path + ":"
                 + (if .start_line then (.start_line | tostring) + "-" else "" end)
@@ -291,6 +411,16 @@ jobs:
           ' <<< "$response") ||
             fail "GitHub did not confirm a submitted review on ${REVIEW_HEAD}. Check the PR before retrying with @claude review."
 
+          # Collapse superseded bot review summaries so only the latest review
+          # stays expanded on the PR timeline. Best-effort: never fail a
+          # confirmed publication if minimizing an older review fails.
+          for node_id in ${PREVIOUS_REVIEW_NODE_IDS:-}; do
+            gh api graphql \
+              -f query='mutation($id: ID!) { minimizeComment(input: {subjectId: $id, classifier: OUTDATED}) { minimizedComment { isMinimized } } }' \
+              -f id="$node_id" >/dev/null 2>&1 ||
+              echo "::warning::Could not minimize previous Claude review ${node_id}."
+          done
+
           # The review is published and confirmed against the commit it
           # reviewed. If the head has moved since, that is not a failure of
           # this run: it only means the newer commits have not been reviewed.
@@ -301,3 +431,175 @@ jobs:
           fi
 
           echo "Published review ${review_id} on ${REVIEW_HEAD}"
+
+  # Single level-triggered label reconciler across all events (pull_request,
+  # issue_comment, and manual workflow_dispatch). Never checks out PR code and
+  # never needs Vault secrets. Reads live PR state, the latest bot verdict on
+  # head.sha, and the latest required CI checks, then reconciles status/* and
+  # rating/* from scratch under one per-PR concurrency group.
+  pr-review-labels:
+    needs: [claude-review]
+    if: |
+      !cancelled() &&
+      github.repository == 'grafana/gcx' && (
+        (github.event_name == 'pull_request' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          (github.event.pull_request.user.type != 'Bot' ||
+            github.event.pull_request.user.login == 'grafana-assistant-ops[bot]')) ||
+        (github.event_name == 'issue_comment' &&
+          github.event.issue.pull_request != null &&
+          startsWith(github.event.comment.body, '@claude review') &&
+          contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)) ||
+        github.event_name == 'workflow_dispatch'
+      )
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: pr-review-labels-${{ github.event.pull_request.number || github.event.issue.number || inputs.pr_number }}
+      cancel-in-progress: false
+    permissions:
+      checks: read
+      issues: write
+      pull-requests: write
+    steps:
+      - name: Reconcile review labels
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number || inputs.pr_number }}
+          REQUIRED_CHECKS: '["Documentation","Linters","Tests"]'
+        run: |
+          set -euo pipefail
+
+          # Evaluate the latest check-run per required check on $1 (head SHA).
+          # Prints one of: pass, fail, pending, unreadable.
+          required_ci_state() {
+            local sha="$1" raw
+            raw=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${sha}/check-runs" --paginate --slurp) || {
+              echo "unreadable"
+              return 0
+            }
+            jq -r --argjson req "${REQUIRED_CHECKS}" '
+              ([.[].check_runs[]?]
+                | group_by(.name)
+                | map(max_by(.id))
+                | map({key: .name, value: .})
+                | from_entries) as $latest
+              | [ $req[] | $latest[.] ] as $runs
+              | if ($runs | any(. == null or .status != "completed")) then
+                  if ($runs | any(. != null and .status == "completed" and (.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "cancelled" or .conclusion == "action_required"))) then
+                    "fail"
+                  else
+                    "pending"
+                  end
+                elif ($runs | all(.conclusion == "success" or .conclusion == "skipped" or .conclusion == "neutral")) then
+                  "pass"
+                else
+                  "fail"
+                end
+            ' <<< "$raw" || echo "unreadable"
+          }
+
+          pr="${PR_NUMBER}"
+          pr_json=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${pr}")
+
+          # Never write labels to fork PRs or non-allowlisted bot PRs.
+          if ! jq -e --arg repo "$GITHUB_REPOSITORY" '
+            (.head.repo.full_name // "") == $repo
+            and ((.user.type // "") != "Bot" or (.user.login // "") == "grafana-assistant-ops[bot]")
+          ' <<< "$pr_json" >/dev/null; then
+            echo "PR #${pr}: skipping ineligible PR (fork or non-allowlisted bot)."
+            exit 0
+          fi
+
+          # Closed PRs keep no review labels. An open draft is the author's to
+          # finish, so it carries status/needs-author and no stale rating.
+          desired=()
+          head_sha=""
+          pr_state=$(jq -r '
+            if .state != "open" then "closed"
+            elif .draft then "draft"
+            else "ready" end' <<< "$pr_json")
+          if [ "$pr_state" = "draft" ]; then
+            desired=("status/needs-author")
+          elif [ "$pr_state" = "ready" ]; then
+            head_sha=$(jq -r '.head.sha // empty' <<< "$pr_json")
+            [ -n "$head_sha" ]
+            reviews_raw=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${pr}/reviews" --paginate --slurp)
+            rec=$(jq -r --arg sha "$head_sha" '
+              [.[][]
+                | select(.user.login == "github-actions[bot]")
+                | select(.commit_id == $sha)
+                | select((.body // "") | test("<!-- gcx-claude-review:[0-9]+:[0-9]+:(ready_to_merge|needs_tweaks|needs_discussion|needs_rework|does_not_fit) -->\\s*$"))
+              ]
+              | max_by(.submitted_at) // empty
+              | (.body | capture("<!-- gcx-claude-review:[0-9]+:[0-9]+:(?<rec>ready_to_merge|needs_tweaks|needs_discussion|needs_rework|does_not_fit) -->\\s*$").rec)
+            ' <<< "$reviews_raw")
+
+            if [ -z "$rec" ]; then
+              desired=("status/needs-agent-review")
+            else
+              case "$rec" in
+                ready_to_merge)   rating_label="rating/ready-to-merge";   status_label="status/needs-reviewer" ;;
+                needs_tweaks)     rating_label="rating/needs-tweaks";     status_label="status/needs-author" ;;
+                needs_discussion) rating_label="rating/needs-discussion"; status_label="status/needs-reviewer" ;;
+                needs_rework)     rating_label="rating/needs-rework";     status_label="status/needs-author" ;;
+                # The author can't fix fit; a maintainer decides to close or
+                # redirect, whatever CI says.
+                does_not_fit)     rating_label="rating/does-not-fit";     status_label="status/needs-reviewer" ;;
+              esac
+              if [ "$status_label" = "status/needs-reviewer" ] &&
+                [ "$rec" != "does_not_fit" ]; then
+                ci_state=$(required_ci_state "$head_sha")
+                case "$ci_state" in
+                  pass) ;;
+                  fail) status_label="status/needs-author" ;;
+                  *) status_label="status/needs-agent-review" ;;
+                esac
+              fi
+              desired=("$status_label" "$rating_label")
+            fi
+          fi
+
+          current_labels=$(gh api "repos/${GITHUB_REPOSITORY}/issues/${pr}/labels" --paginate --slurp |
+            jq -r '[.[][].name] | .[]')
+
+          # Re-check head SHA before mutating labels so a late push cannot be
+          # overwritten with labels computed for an older commit.
+          if [ -n "$head_sha" ]; then
+            live_head=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${pr}" --jq '.head.sha // empty')
+            if [ -n "$live_head" ] && [ "$live_head" != "$head_sha" ]; then
+              echo "PR #${pr}: head moved (${head_sha} -> ${live_head}); skipping stale label write."
+              exit 0
+            fi
+          fi
+
+          while IFS= read -r label; do
+            [ -n "$label" ] || continue
+            case "$label" in
+              # status/stale belongs to the stale workflow, and the issue-side
+              # status/* labels aren't ours either: only the review states
+              # and rating/* are reconciled here.
+              status/needs-agent|status/needs-agent-review|status/needs-author|status/needs-reviewer|rating/*)
+                keep=false
+                for d in "${desired[@]}"; do
+                  if [ "$label" = "$d" ]; then keep=true; break; fi
+                done
+                if [ "$keep" = false ]; then
+                  encoded=$(jq -rn --arg l "$label" '$l | @uri')
+                  gh api "repos/${GITHUB_REPOSITORY}/issues/${pr}/labels/${encoded}" -X DELETE >/dev/null 2>&1 || true
+                fi
+                ;;
+            esac
+          done <<< "$current_labels"
+
+          to_add=()
+          for d in "${desired[@]}"; do
+            if ! grep -Fxq "$d" <<< "$current_labels"; then
+              to_add+=("$d")
+            fi
+          done
+          if [ "${#to_add[@]}" -gt 0 ]; then
+            printf '%s\n' "${to_add[@]}" | jq -Rsc 'split("\n")[:-1] | {labels: .}' |
+              gh api "repos/${GITHUB_REPOSITORY}/issues/${pr}/labels" -X POST --input - >/dev/null
+          fi

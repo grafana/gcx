@@ -45,6 +45,7 @@ type Options struct {
 	defaultFormat       string
 	defaultFormatPinned bool
 	hiddenFormats       map[string]bool // formats removed from the advertised menu (see HideFormat)
+	artifactFormats     []string        // formats whose codec writes a file, not stdout (see MarkArtifactFormat)
 	flags               *pflag.FlagSet
 	jsonFieldValidator  func(fields []string) error // optional; invoked before field extraction when --json is used
 	jqQuery             *gojq.Query                 // compiled --jq query; nil when flag not set
@@ -84,6 +85,9 @@ func (opts *Options) DefaultFormat(name string) {
 // write `<name>.agents` files — and, for payloads above the spill threshold,
 // write a spill-summary envelope instead of the resource content. An explicit
 // -o flag from the user still wins over the pinned default.
+//
+// A pinned command's -o selects the file or buffer format, not the stdout
+// protocol, so BindFlags marks its output flag with PinnedFormatAnnotation.
 func (opts *Options) PinDefaultFormat(name string) {
 	opts.defaultFormat = name
 	opts.defaultFormatPinned = true
@@ -102,6 +106,34 @@ func (opts *Options) HideFormat(name string) {
 		opts.hiddenFormats = make(map[string]bool)
 	}
 	opts.hiddenFormats[name] = true
+}
+
+// Annotations BindFlags puts on the output flag so code that sees only the
+// parsed flag (the root error reporter) can tell whether an explicit -o chose
+// the stdout format.
+const (
+	// FormatFlagAnnotation marks a -o/--output flag bound by BindFlags as an
+	// output-format selector. A command that binds its own -o (a destination
+	// directory, say) does not carry it.
+	FormatFlagAnnotation = "gcx.grafana.com/output-format-flag"
+
+	// PinnedFormatAnnotation marks the output flag of a command whose default
+	// format was pinned with PinDefaultFormat. Such commands write their result
+	// to disk or an editor buffer and keep stdout for a JSON receipt in agent
+	// mode, so an explicit -o there does not choose the stdout format.
+	PinnedFormatAnnotation = "gcx.grafana.com/output-format-pinned"
+
+	// ArtifactFormatsAnnotation lists the formats (see MarkArtifactFormat)
+	// whose codec writes a file rather than stdout.
+	ArtifactFormatsAnnotation = "gcx.grafana.com/output-artifact-formats"
+)
+
+// MarkArtifactFormat declares that the named format's codec writes a file and
+// leaves stdout to an artifact receipt (see EmitArtifactResult), so selecting
+// it with -o does not choose the stdout format. Call it next to the codec's
+// RegisterCustomCodec, before BindFlags.
+func (opts *Options) MarkArtifactFormat(name string) {
+	opts.artifactFormats = append(opts.artifactFormats, name)
 }
 
 func (opts *Options) BindFlags(flags *pflag.FlagSet) {
@@ -125,6 +157,13 @@ func (opts *Options) BindFlags(flags *pflag.FlagSet) {
 	opts.NoTruncate = terminal.NoTruncate()
 
 	flags.StringVarP(&opts.OutputFormat, "output", "o", defaultFormat, "Output format. One of: "+strings.Join(opts.allowedCodecs(), ", "))
+	_ = flags.SetAnnotation("output", FormatFlagAnnotation, []string{"true"})
+	if opts.defaultFormatPinned {
+		_ = flags.SetAnnotation("output", PinnedFormatAnnotation, []string{"true"})
+	}
+	if len(opts.artifactFormats) > 0 {
+		_ = flags.SetAnnotation("output", ArtifactFormatsAnnotation, opts.artifactFormats)
+	}
 	flags.String("json", "", "Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields")
 	flags.String("jq", "", "jq expression to apply to JSON output. Mutually exclusive with --json.")
 
@@ -249,31 +288,78 @@ func (opts *Options) Codec() (format.Codec, error) { //nolint:ireturn
 	return codec, nil
 }
 
+// IsJSONFormat reports whether a format carries JSON results and in-band errors.
+func IsJSONFormat(name string) bool {
+	return name == string(format.JSON) || name == string(agentsFormat)
+}
+
 func (opts *Options) Encode(dst io.Writer, value any) error {
 	codec, err := opts.Codec()
 	if err != nil {
 		return err
 	}
 
-	// Nudge agents toward jq once, even with field selection. Pinned file-output
-	// commands reject --json/--jq, so recommending those flags would be wrong.
-	isJSONLike := codec.Format() == format.JSON || codec.Format() == agentsFormat
-	if !opts.jsonFieldsHintShown && agent.IsAgentMode() && isJSONLike && !opts.JSONDiscovery && opts.jqQuery == nil && !opts.defaultFormatPinned {
+	// Suppress low-value hints for small or already-selected results.
+	// Pinned file-output commands reject --json and --jq, so they get no hint.
+	isJSONLike := IsJSONFormat(string(codec.Format()))
+	offerHint := !opts.jsonFieldsHintShown && agent.IsAgentMode() &&
+		!opts.JSONDiscovery && len(opts.JSONFields) == 0 && opts.jqQuery == nil && !opts.defaultFormatPinned
+
+	if !isJSONLike {
+		return codec.Encode(dst, value)
+	}
+	if !offerHint {
+		return opts.encodeJSONLike(dst, codec, value)
+	}
+
+	// A spill receipt carries the hint in its "hint" field. Other output gets
+	// the hint on stderr after the payload, and only when the payload is large.
+	agents, isAgents := codec.(*agentsCodec)
+	if isAgents {
+		agents.receiptHint = fieldsHintSummary
+	}
+	counter := &countingWriter{w: dst}
+	if err := codec.Encode(counter, value); err != nil {
+		return err
+	}
+	if isAgents && agents.spilled {
+		opts.jsonFieldsHintShown = true
+		return nil
+	}
+	if counter.n >= fieldsHintMinBytes {
 		opts.jsonFieldsHintShown = true
 		w := opts.ErrWriter
 		if w == nil {
 			w = os.Stderr
 		}
-		emitHint(w,
-			"use --json list / --json field1,field2 for field selection, or --jq '<expr>' for transformation (group_by, filter, count) — no external parsing needed",
-			"",
-		)
+		emitHint(w, fieldsHintSummary, "")
 	}
+	return nil
+}
 
-	// Apply JSON transformations before encoding or spilling.
-	if !isJSONLike {
-		return codec.Encode(dst, value)
-	}
+// fieldsHintSummary is the text of the agent-mode field-selection hint.
+const fieldsHintSummary = "use --json list / --json field1,field2 for field selection, or --jq '<expr>' for transformation (group_by, filter, count) — no external parsing needed"
+
+// fieldsHintMinBytes is the encoded payload size at which gcx shows the
+// field-selection hint. A smaller payload costs few tokens, so the hint
+// gives no value there.
+const fieldsHintMinBytes = 8 * 1024
+
+// countingWriter counts the bytes that pass through to w.
+type countingWriter struct {
+	w io.Writer
+	n int
+}
+
+func (c *countingWriter) Write(p []byte) (int, error) {
+	n, err := c.w.Write(p)
+	c.n += n
+	return n, err
+}
+
+// encodeJSONLike applies --jq, --json list, and --json field selection before
+// it encodes value with a JSON-like codec.
+func (opts *Options) encodeJSONLike(dst io.Writer, codec format.Codec, value any) error {
 	if opts.jqQuery != nil {
 		jq := NewJQCodec(opts.jqQuery)
 		if agents, ok := codec.(*agentsCodec); ok {
@@ -550,31 +636,31 @@ func reflectSliceFieldByKey(t reflect.Type, key string) []string {
 }
 
 // We have to return an interface here.
-func (opts *Options) codecFor(format string) format.Codec { //nolint:ireturn
-	if opts.customCodecs != nil && opts.customCodecs[format] != nil {
-		return opts.customCodecs[format]
+func (opts *Options) codecFor(name string) format.Codec { //nolint:ireturn
+	if opts.customCodecs != nil && opts.customCodecs[name] != nil {
+		return opts.customCodecs[name]
 	}
 
-	return opts.builtinCodecs()[format]
+	if build := builtinCodecs[name]; build != nil {
+		return build(opts)
+	}
+	return nil
 }
 
-func (opts *Options) builtinCodecs() map[string]format.Codec {
-	errWriter := opts.ErrWriter
-	if errWriter == nil {
-		errWriter = os.Stderr
-	}
-	return map[string]format.Codec{
-		"yaml":   format.NewYAMLCodec(),
-		"json":   format.NewJSONCodec(),
-		"agents": newAgentsCodec(errWriter),
-	}
+// builtinCodecs maps each format codecFor builds without a custom codec to
+// its constructor, so allowedCodecs can list the names without constructing a
+// codec for every command.
+var builtinCodecs = map[string]func(*Options) format.Codec{ //nolint:gochecknoglobals // Read-only table of constructors.
+	"yaml":               func(*Options) format.Codec { return format.NewYAMLCodec() },
+	"json":               func(*Options) format.Codec { return format.NewJSONCodec() },
+	string(agentsFormat): func(opts *Options) format.Codec { return newAgentsCodec(opts.ErrWriter) },
 }
 
 func (opts *Options) allowedCodecs() []string {
 	// Merge builtins and custom codecs into a set so that custom codecs
 	// that shadow a builtin name (e.g. a custom "json" codec) are not listed twice.
 	all := make(map[string]struct{})
-	for name := range opts.builtinCodecs() {
+	for name := range builtinCodecs {
 		all[name] = struct{}{}
 	}
 	for name := range opts.customCodecs {

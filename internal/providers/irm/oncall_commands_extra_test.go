@@ -6,6 +6,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -439,7 +442,7 @@ func TestFormatTeamCellPreservesID(t *testing.T) {
 }
 
 // TestAlertRuleCell — wide-mode RULE column URL-over-UID precedence.
-// (Default columns dropped DASHBOARD; RULE is wide-only — see ADR §6.)
+// (Default columns dropped DASHBOARD; RULE is wide-only — see alert-group RFC §6.)
 func TestAlertRuleCell(t *testing.T) {
 	t.Parallel()
 	mk := func(uid, urlStr string) alertEnvelope {
@@ -629,6 +632,134 @@ func TestEscalateOpts_DefaultFormatIsValid(t *testing.T) {
 	}
 }
 
+func TestEscalateCommand_IncidentRequest(t *testing.T) {
+	resetAgentMode(t)
+	for _, tc := range []struct {
+		name string
+		args []string
+		want map[string]any
+	}{
+		{
+			name: "ordinary user page",
+			args: []string{"--user-ids", "U123"},
+			want: map[string]any{"title": "Database outage", "users": []any{map[string]any{"id": "U123", "important": false}}},
+		},
+		{
+			name: "incident user page",
+			args: []string{"--user-ids", "U123", "--incident-id", "4"},
+			want: map[string]any{"title": "Database outage", "users": []any{map[string]any{"id": "U123", "important": false}}, "incident_id": "4"},
+		},
+		{
+			name: "trimmed opaque ID and important users",
+			args: []string{"--user-ids", "U123,U456", "--important", "--message", "Please investigate", "--incident-id", "  abcd1234  "},
+			want: map[string]any{"title": "Database outage", "message": "Please investigate", "users": []any{map[string]any{"id": "U123", "important": true}, map[string]any{"id": "U456", "important": true}}, "important_team_escalation": true, "incident_id": "abcd1234"},
+		},
+		{
+			name: "incident team page",
+			args: []string{"--team", "T123", "--incident-id", "4"},
+			want: map[string]any{"title": "Database outage", "team": "T123", "incident_id": "4"},
+		},
+		{
+			name: "important incident team page",
+			args: []string{"--team", "T123", "--important", "--incident-id", "4"},
+			want: map[string]any{"title": "Database outage", "team": "T123", "important_team_escalation": true, "incident_id": "4"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got map[string]any
+			calls := 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls++
+				if r.Method != http.MethodPost || r.URL.Path != BasePath+"/direct_paging" {
+					t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+				}
+				if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+					t.Errorf("decode request: %v", err)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"alert_group_id":"I123"}`))
+			}))
+			t.Cleanup(server.Close)
+			cmd := newEscalateCommand(&fakeLoader{client: onCallClientFor(server)})
+			var stdout, stderr bytes.Buffer
+			cmd.SetOut(&stdout)
+			cmd.SetErr(&stderr)
+			cmd.SetArgs(append([]string{"--title", "Database outage", "-o", "json"}, tc.args...))
+			if err := cmd.Execute(); err != nil {
+				t.Fatal(err)
+			}
+			if calls != 1 || !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("got %d requests with body %#v; want one with %#v", calls, got, tc.want)
+			}
+			if stderr.Len() != 0 {
+				t.Errorf("unexpected stderr: %s", &stderr)
+			}
+			var result map[string]any
+			if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
+				t.Fatal(err)
+			}
+			want := map[string]any{"alertGroupId": "I123", "title": "Database outage"}
+			if !reflect.DeepEqual(result, want) {
+				t.Errorf("got output %#v, want %#v", result, want)
+			}
+		})
+	}
+}
+
+func TestEscalateCommand_InvalidInputBeforeClientLoading(t *testing.T) {
+	resetAgentMode(t)
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"empty incident ID", []string{"--title", "Page", "--incident-id="}, "--incident-id must not be blank"},
+		{"whitespace incident ID", []string{"--title", "Page", "--incident-id", " \t\n "}, "--incident-id must not be blank"},
+		{"missing incident value", []string{"--title", "Page", "--incident-id"}, "flag needs an argument"},
+		{"missing title", []string{"--incident-id", "4"}, "--title is required"},
+		{"stray positional", []string{"--title", "Page", "--incident-id", "4", "unexpected"}, "unknown command"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// A nil loader makes any attempted client loading fail the test.
+			cmd := newEscalateCommand(nil)
+			var stdout, stderr bytes.Buffer
+			cmd.SetOut(&stdout)
+			cmd.SetErr(&stderr)
+			cmd.SilenceUsage = true
+			cmd.SetArgs(tc.args)
+			err := cmd.Execute()
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got error %v, want %q", err, tc.want)
+			}
+			if stdout.Len() != 0 {
+				t.Errorf("invalid request emitted stdout: %s", &stdout)
+			}
+		})
+	}
+}
+
+func TestEscalateCommand_IncidentBackendFailure(t *testing.T) {
+	resetAgentMode(t)
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+		http.Error(w, `{"detail":"paging rejected"}`, http.StatusInternalServerError)
+	}))
+	t.Cleanup(server.Close)
+	cmd := newEscalateCommand(&fakeLoader{client: onCallClientFor(server)})
+	var stdout, stderr bytes.Buffer
+	cmd.SetOut(&stdout)
+	cmd.SetErr(&stderr)
+	cmd.SilenceUsage = true
+	cmd.SetArgs([]string{"--title", "Page", "--user-ids", "U123", "--incident-id", "4", "-o", "json"})
+	if err := cmd.Execute(); err == nil {
+		t.Fatal("expected backend error")
+	}
+	if calls != 1 || stdout.Len() != 0 {
+		t.Fatalf("got %d requests and stdout %q; want one request and no success output", calls, stdout.String())
+	}
+}
+
 // TestEscalationResult_Codecs pins escalate's output contract across modes:
 // the text codec renders the human one-liner, while json carries the
 // structured document with the alert group ID.
@@ -721,7 +852,7 @@ func TestEmitWarnEmitNote_Format(t *testing.T) {
 	})
 }
 
-// fakeTimezoneAPI records the timezone that list-final-shifts sends and serves
+// fakeTimezoneAPI records the timezone and start date that list-final-shifts sends and serves
 // the schedule that the command falls back to.
 type fakeTimezoneAPI struct {
 	OnCallAPI
@@ -729,6 +860,7 @@ type fakeTimezoneAPI struct {
 	scheduleTZ  string
 	scheduleErr error
 	gotTZ       string
+	gotDate     string
 	getCalls    int
 }
 
@@ -740,8 +872,9 @@ func (f *fakeTimezoneAPI) GetSchedule(_ context.Context, id string) (*Schedule, 
 	return &Schedule{ID: id, Name: "probe", TimeZone: f.scheduleTZ}, nil
 }
 
-func (f *fakeTimezoneAPI) ListFilterEvents(_ context.Context, _, userTZ, _ string, _ int) (*FilterEventsResponse, error) {
+func (f *fakeTimezoneAPI) ListFilterEvents(_ context.Context, _, userTZ, date string, _ int) (*FilterEventsResponse, error) {
 	f.gotTZ = userTZ
+	f.gotDate = date
 	return &FilterEventsResponse{}, nil
 }
 
@@ -848,5 +981,22 @@ func TestScheduleListFinalShiftsTimezone(t *testing.T) {
 				t.Errorf("stderr = %q, want it to contain %q", stderr, tt.wantWarn)
 			}
 		})
+	}
+}
+
+// TestScheduleListFinalShiftsStart pins that --start reaches the client as the
+// start of the range instead of being dropped on the way.
+func TestScheduleListFinalShiftsStart(t *testing.T) {
+	setAgentMode(t, false)
+
+	fake := &fakeTimezoneAPI{scheduleTZ: "UTC"}
+	_, _, err := runNounCmd(t, func() *cobra.Command {
+		return newSchedulesCmd(&fakeLoader{client: fake})
+	}, "", "list-final-shifts", "SCHED1", "-o", "json", "--start", "2026-11-01", "--end", "2026-11-30")
+	if err != nil {
+		t.Fatalf("error = %v, want nil", err)
+	}
+	if fake.gotDate != "2026-11-01" {
+		t.Errorf("date = %q, want %q", fake.gotDate, "2026-11-01")
 	}
 }

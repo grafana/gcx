@@ -18,6 +18,7 @@ var commandSkills = map[string][]string{
 	"gcx slo":                  {"slo-manage", "slo-investigate", "slo-optimize", "slo-check-status"},
 	"gcx synthetic-monitoring": {"synth-manage-checks", "synth-investigate-check", "synth-check-status"},
 	"gcx alert":                {"investigate-alert"},
+	"gcx error-tracking":       {"error-tracking"},
 	// Empty override: ruler config management is not what investigate-alert
 	// covers, so suppress the inherited footer on the ruler subtree.
 	"gcx alert ruler": {},
@@ -27,10 +28,24 @@ var commandSkills = map[string][]string{
 	"gcx traces":      {"debug-with-grafana"},
 	"gcx profiles":    {"debug-with-grafana"},
 	"gcx datasources": {"debug-with-grafana"},
-	"gcx kg":          {"diagnose-entity-graph"},
-	"gcx agento11y":   {"agento11y", "agento11y-instrument"},
-	"gcx setup":       {"setup-gcx"},
-	"gcx login":       {"setup-gcx"},
+	"gcx kg":          {"diagnose-entity-graph", "map-source-code"},
+	// Threshold, suppression and notification edits are tuning work, which
+	// kg-tune-insights drives; graph diagnosis does not cover them.
+	"gcx kg thresholds":    {"kg-tune-insights"},
+	"gcx kg suppressions":  {"kg-tune-insights"},
+	"gcx kg notifications": {"kg-tune-insights"},
+	"gcx pages":            {"grafana-pages"},
+	"gcx agento11y":        {"agento11y", "agento11y-instrument"},
+	"gcx setup":            {"setup-gcx"},
+	"gcx login":            {"setup-gcx"},
+	"gcx signup":           {"setup-gcx"},
+	// No bundled skill covers these areas; the empty lists record that decision.
+	// create-dashboard only mentions dashboard annotation settings, not the
+	// annotations API, and no skill covers ML, organization access or SCIM.
+	"gcx annotations": {},
+	"gcx ml":          {},
+	"gcx org":         {},
+	"gcx scim":        {},
 }
 
 // SkillsForCommand returns the bundled skill names mapped to the nearest mapped

@@ -1,6 +1,10 @@
 ---
 name: oncall-triage
-description: Triages active Grafana OnCall alert groups via gcx - list, inspect, acknowledge, silence, resolve. Use when the user is triaging what is actively paging in Grafana OnCall, or asks about active alert groups, acknowledging or silencing or resolving fires, on-call queue, or "what's paging right now". Trigger on phrases like "what's paging", "on-call alerts", "ack this", "silence the page", "what's firing in OnCall", "show me active pages", or any reference to OnCall alert groups. For root cause of why a Grafana alert rule is evaluating (rule-side, pre-routing) use investigate-alert. For schedules, integrations, or escalation chains use the gcx skill.
+description: >-
+  Triages active Grafana OnCall alert groups via gcx: list, inspect,
+  acknowledge, silence, resolve. Use for "what's paging" or the on-call queue.
+  For why an alert rule fires use investigate-alert. For schedules,
+  integrations, or escalation chains use the gcx skill.
 allowed-tools: Bash
 ---
 
@@ -90,8 +94,10 @@ The `status.links.*` identifiers are cross-provider pivots:
 | Source field | Next command |
 |---|---|
 | `status.links.alert.rule.uid` | `gcx alert instances list --rule <uid>` — all currently firing instances across clusters; hand off to **investigate-alert** for rule-side root cause |
-| `status.links.dashboard.uid` | `gcx dashboards get <uid>` (metadata/panels); `gcx dashboards search <keywords>` (find related); `gcx dashboards snapshot <uid> --since 6h` (visual inspection) |
+| `status.links.dashboard.uid` | `gcx dashboards get <uid>` for metadata and panels. `gcx resources search "<incident-topic>" --resource dashboards.dashboard.grafana.app --limit 5` to find related dashboards. `gcx dashboards snapshot <uid> --since 6h` for visual inspection. |
 | `status.links.slo.uid` | `gcx slo definitions status <uid>` (current SLI + budget — note: budget figure may show 100% if recording rules are absent or budget went deeply negative; use `gcx dashboards snapshot grafana_slo_app-<uid> --since 28d` for the authoritative historical view); then `gcx slo definitions get <uid>` to extract datasource UID and recording-rule queries for `gcx metrics query`; or **slo-investigate** |
+
+If global search is unavailable, find related dashboards with `gcx dashboards search "<incident-topic>" --limit 5`.
 
 ### Step 5: Act
 

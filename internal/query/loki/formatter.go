@@ -201,6 +201,43 @@ func FormatSeriesTable(w io.Writer, resp *SeriesResponse) error {
 	return t.Render(w)
 }
 
+// FormatPatternsTable formats a PatternsResponse as a table with PATTERN and
+// SAMPLES columns, preserving the order and totals prepared by Client.Patterns.
+func FormatPatternsTable(w io.Writer, resp *PatternsResponse) error {
+	return formatPatterns(w, resp, false)
+}
+
+// FormatPatternsTableWide is FormatPatternsTable with a LEVEL column, so a
+// level filter can be checked against the rows it kept.
+func FormatPatternsTableWide(w io.Writer, resp *PatternsResponse) error {
+	return formatPatterns(w, resp, true)
+}
+
+func formatPatterns(w io.Writer, resp *PatternsResponse, wide bool) error {
+	if len(resp.Data) == 0 {
+		if msg := resp.Filter.EmptyMessage(); msg != "" {
+			fmt.Fprintln(w, msg)
+			return nil
+		}
+		fmt.Fprintln(w, "No patterns returned for this selector and range (the backend may prune low-volume patterns or hold no pattern data for it)")
+		return nil
+	}
+
+	header := []string{"PATTERN", "SAMPLES"}
+	if wide {
+		header = append(header, "LEVEL")
+	}
+	t := style.NewTable(header...)
+	for _, p := range resp.Data {
+		row := []string{p.Pattern, strconv.FormatInt(p.TotalCount, 10)}
+		if wide {
+			row = append(row, p.Level)
+		}
+		t.Row(row...)
+	}
+	return t.Render(w)
+}
+
 // FormatMetricQueryTable formats a MetricQueryResponse as a table with TIMESTAMP, VALUE, and label columns.
 func FormatMetricQueryTable(w io.Writer, resp *MetricQueryResponse) error {
 	if len(resp.Data.Result) == 0 {
@@ -569,11 +606,21 @@ func formatKeyValue(key, value string) string {
 }
 
 func formatHumanTimestamp(raw string) string {
-	nanos, err := strconv.ParseInt(raw, 10, 64)
+	t, err := ParseTimestamp(raw)
 	if err != nil {
 		return raw
 	}
-	return time.Unix(0, nanos).UTC().Format(time.RFC3339Nano)
+	return t.UTC().Format(time.RFC3339Nano)
+}
+
+// ParseTimestamp parses a LogEntry's Timestamp field — Loki's raw
+// nanosecond-epoch string — into a time.Time.
+func ParseTimestamp(raw string) (time.Time, error) {
+	nanos, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("failed to parse timestamp: %w", err)
+	}
+	return time.Unix(0, nanos), nil
 }
 
 func collectMetricLabelNames(samples []MetricQuerySample) []string {

@@ -3,6 +3,7 @@ package remote_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 )
 
 func TestMockPushClient_SatisfiesInterfaces(t *testing.T) {
@@ -681,12 +683,14 @@ func makeExistingFolder(name, resourceVersion string) *unstructured.Unstructured
 // Mock implementations
 
 type mockPushClient struct {
+	createResults     map[string]*unstructured.Unstructured
 	operations        []string
 	mu                sync.Mutex
 	shouldFail        map[string]bool
 	failureError      error
 	existingResources map[string]*unstructured.Unstructured
 	updatedObjects    map[string]*unstructured.Unstructured
+	createdObjects    map[string]*unstructured.Unstructured
 	listResults       map[schema.GroupVersionKind]*unstructured.UnstructuredList
 	listError         error
 }
@@ -699,11 +703,18 @@ func (m *mockPushClient) Create(
 
 	name := obj.GetName()
 	m.operations = append(m.operations, "create-"+name)
+	if m.createdObjects == nil {
+		m.createdObjects = make(map[string]*unstructured.Unstructured)
+	}
+	m.createdObjects[name] = obj.DeepCopy()
 
 	if m.shouldFail != nil && m.shouldFail[name] {
 		return nil, m.failureError
 	}
 
+	if result := m.createResults[name]; result != nil {
+		return result, nil
+	}
 	return obj, nil
 }
 
@@ -781,4 +792,94 @@ func TestPusher_UnnamedResourceDoesNotReadCollectionAsItem(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1, summary.SuccessCount())
 	require.Equal(t, []string{"create-"}, client.operations)
+}
+
+func TestPusher_ReturnedIdentities(t *testing.T) {
+	desc := resources.Descriptor{GroupVersion: schema.GroupVersion{Group: "receipt.test.grafana.app", Version: "v1"}, Kind: "Item", Plural: "items"}
+	for _, mode := range []struct{ dryRun, include bool }{{false, false}, {false, true}, {true, true}} {
+		dryRun := mode.dryRun
+		t.Run(fmt.Sprintf("dryRun=%v include=%v", dryRun, mode.include), func(t *testing.T) {
+			inputs := resources.NewResources()
+			client := &mockPushClient{createResults: map[string]*unstructured.Unstructured{}}
+			for _, name := range []string{"one", "two"} {
+				obj := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "receipt.test.grafana.app/v1", "kind": "Item", "metadata": map[string]any{"name": name}, "spec": map[string]any{"secret": "must-not-be-in-receipt"}}}
+				inputs.Add(resources.MustFromUnstructured(obj))
+				returned := obj.DeepCopy()
+				returned.SetName("server-" + name)
+				returned.SetUID(types.UID("uid-" + name))
+				returned.SetNamespace("stack")
+				client.createResults[name] = returned
+			}
+			summary, err := remote.NewPusher(client, &mockPushRegistry{supportedResources: resources.Descriptors{desc}}).Push(t.Context(), remote.PushRequest{IncludeSuccesses: mode.include, Resources: inputs, IncludeManaged: true, DryRun: dryRun, MaxConcurrency: 2})
+			require.NoError(t, err)
+			require.Equal(t, 2, summary.SuccessCount())
+			if dryRun || !mode.include {
+				require.Empty(t, summary.Successes())
+				return
+			}
+			require.ElementsMatch(t, []remote.OperationSuccess{{RequestedName: "one", Action: "created", Kind: "Item", Name: "server-one", UID: "uid-one", Namespace: "stack"}, {RequestedName: "two", Action: "created", Kind: "Item", Name: "server-two", UID: "uid-two", Namespace: "stack"}}, summary.Successes())
+		})
+	}
+}
+
+func TestPusher_MissingReturnedIdentityHasNoReceipt(t *testing.T) {
+	desc := resources.Descriptor{GroupVersion: schema.GroupVersion{Group: "receipt.test.grafana.app", Version: "v1"}, Kind: "Item", Plural: "items"}
+	obj := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "receipt.test.grafana.app/v1", "kind": "Item", "metadata": map[string]any{"name": "requested"}}}
+	client := &mockPushClient{createResults: map[string]*unstructured.Unstructured{"requested": {Object: map[string]any{}}}}
+	summary, err := remote.NewPusher(client, &mockPushRegistry{supportedResources: resources.Descriptors{desc}}).Push(t.Context(), remote.PushRequest{IncludeSuccesses: true, Resources: resources.NewResources(resources.MustFromUnstructured(obj)), IncludeManaged: true})
+	require.NoError(t, err)
+	require.Equal(t, 1, summary.SuccessCount())
+	require.Empty(t, summary.Successes())
+}
+
+func TestPusher_Push_GrantsCreatorPermissionsOnCreateOnly(t *testing.T) {
+	const key = "grafana.app/grant-permissions"
+
+	mockClient := &mockPushClient{
+		existingResources: map[string]*unstructured.Unstructured{
+			"dash-existing": makeExistingDashboard("dash-existing", "5"),
+		},
+	}
+	mockRegistry := &mockPushRegistry{
+		supportedResources: []resources.Descriptor{
+			{GroupVersion: schema.GroupVersion{Group: "dashboard.grafana.app", Version: "v1"}, Kind: "Dashboard", Singular: "dashboard", Plural: "dashboards"},
+			{GroupVersion: schema.GroupVersion{Group: "folder.grafana.app", Version: "v1"}, Kind: "Folder", Singular: "folder", Plural: "folders"},
+			{GroupVersion: schema.GroupVersion{Group: "dashboard.grafana.app", Version: "v1"}, Kind: "LibraryPanel", Singular: "librarypanel", Plural: "librarypanels"},
+		},
+	}
+	pusher := remote.NewPusher(mockClient, mockRegistry)
+
+	libraryPanel := resources.MustFromObject(map[string]any{
+		"apiVersion": "dashboard.grafana.app/v1",
+		"kind":       "LibraryPanel",
+		"metadata":   map[string]any{"name": "panel-new", "namespace": "default"},
+		"spec":       map[string]any{"title": "Panel"},
+	}, resources.SourceInfo{})
+
+	optedOut := createDashboardResource("dash-custom")
+	optedOut.Raw.SetAnnotations(map[string]string{key: ""})
+
+	_, err := pusher.Push(t.Context(), remote.PushRequest{
+		Resources: resources.NewResources(
+			createDashboardResource("dash-new"),
+			createDashboardResource("dash-existing"),
+			optedOut,
+			createFolderResource("folder-new", "v1"),
+			libraryPanel,
+		),
+		MaxConcurrency: 1,
+		IncludeManaged: true,
+	})
+	require.NoError(t, err)
+
+	for _, name := range []string{"dash-new", "folder-new"} {
+		require.Equal(t, "default", mockClient.createdObjects[name].GetAnnotations()[key], name)
+	}
+	// A pre-set empty value is kept as present-and-empty, not replaced or dropped.
+	customAnnotations := mockClient.createdObjects["dash-custom"].GetAnnotations()
+	require.Contains(t, customAnnotations, key)
+	require.Empty(t, customAnnotations[key])
+	// Other kinds in the dashboard group are not annotated: Grafana rejects it.
+	require.NotContains(t, mockClient.createdObjects["panel-new"].GetAnnotations(), key)
+	require.NotContains(t, mockClient.updatedObjects["dash-existing"].GetAnnotations(), key)
 }

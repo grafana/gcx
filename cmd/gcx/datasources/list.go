@@ -151,7 +151,7 @@ type datasourceListResult struct {
 	Datasources []*datasourceInfo `json:"datasources" yaml:"datasources"`
 	// ListMeta is attached only when the output is a truncated page, so
 	// agents cannot mistake a page for the complete set. Reserved key —
-	// see docs/design/output.md § List Truncation Contract.
+	// see docs/design/output.md#shape-and-bound-structured-results.
 	ListMeta *cmdio.ListMeta `json:"list_meta,omitempty" yaml:"list_meta,omitempty"`
 }
 

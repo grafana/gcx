@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/grafana/gcx/internal/agent"
 	"github.com/grafana/gcx/internal/format"
 )
 
@@ -30,6 +31,11 @@ const (
 
 type agentsCodec struct {
 	errWriter io.Writer
+	// receiptHint is an optional hint that a spill receipt carries in its
+	// "hint" field. Options.Encode sets it.
+	receiptHint string
+	// spilled is true after Encode wrote a spill receipt instead of the payload.
+	spilled bool
 }
 
 // spillSummary replaces oversized output with a typed, versioned file reference.
@@ -41,6 +47,7 @@ type spillSummary struct {
 	ContentFormat string `json:"content_format"`
 	PreviewSample any    `json:"preview_sample"`
 	Message       string `json:"message"`
+	Hint          string `json:"hint,omitempty"`
 	TotalItems    *int   `json:"total_items,omitempty"`
 	TotalValues   *int   `json:"total_values,omitempty"` // jq stream values, not array elements
 }
@@ -73,7 +80,7 @@ func (c *agentsCodec) Encode(dst io.Writer, value any) error {
 		return err
 	}
 
-	if buf.Len() <= SpillThreshold() {
+	if threshold := SpillThreshold(); threshold == 0 || buf.Len() <= threshold || isRegularFile(dst) {
 		_, err := io.Copy(dst, &buf)
 		return err
 	}
@@ -88,6 +95,9 @@ func (c *agentsCodec) encodeJQ(dst io.Writer, results iter.Seq2[any, error]) err
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
 	threshold := SpillThreshold()
+	if isRegularFile(dst) {
+		threshold = 0
+	}
 	var f *os.File
 	success := false
 	defer func() {
@@ -108,7 +118,7 @@ func (c *agentsCodec) encodeJQ(dst io.Writer, results iter.Seq2[any, error]) err
 			return err
 		}
 		count++
-		if f == nil && buf.Len() > threshold {
+		if f == nil && threshold > 0 && buf.Len() > threshold {
 			f, err = os.CreateTemp("", SpillStreamFilePattern)
 			if err != nil {
 				return fmt.Errorf("create spill file: %w", err)
@@ -163,7 +173,12 @@ func (c *agentsCodec) spill(dst io.Writer, value any, payload []byte) error {
 	if n, ok := itemCount(value); ok {
 		s.TotalItems = &n
 	}
-	return c.writeSpillSummary(dst, s)
+	s.Hint = c.receiptHint
+	if err := c.writeSpillSummary(dst, s); err != nil {
+		return err
+	}
+	c.spilled = true
+	return nil
 }
 
 func (c *agentsCodec) writeSpillSummary(dst io.Writer, s spillSummary) error {
@@ -180,6 +195,11 @@ func (c *agentsCodec) writeSpillSummary(dst io.Writer, s spillSummary) error {
 		return err
 	}
 
+	// In agent mode, the receipt on stdout names the file. A stderr hint only
+	// repeats it, and it breaks a parse of the merged stream ("2>&1 | jq").
+	if agent.IsAgentMode() {
+		return nil
+	}
 	emitHint(c.errWriter,
 		fmt.Sprintf("response too large for stdout (%d bytes) — read %s for full data, or use -o json to force inline",
 			s.Bytes, s.SpilledTo),
@@ -188,13 +208,38 @@ func (c *agentsCodec) writeSpillSummary(dst io.Writer, s spillSummary) error {
 	return nil
 }
 
+// isRegularFile reports whether w writes to a regular file on disk, which is
+// what a shell redirect such as `gcx ... > out.json` produces. A terminal, a
+// pipe and /dev/null are not regular files, so a harness capturing stdout —
+// as os/exec does for any non-*os.File writer — reads false here.
+//
+// The agents codec spills oversized payloads to protect an agent's context
+// window, but a caller who named a destination file has already said where the
+// bytes belong, and a receipt pointing at a different temp file is never what
+// they asked for. Any stat error reports false, keeping the protective
+// behavior as the default.
+func isRegularFile(w io.Writer) bool {
+	if counter, ok := w.(*countingWriter); ok {
+		w = counter.w
+	}
+	f, ok := w.(*os.File)
+	if !ok {
+		return false
+	}
+	info, err := f.Stat()
+	if err != nil {
+		return false
+	}
+	return info.Mode().IsRegular()
+}
+
 // SpillThreshold is the encoded-payload size in bytes above which the agents
-// codec spills to a file. Exported so commands that can shrink a response
-// server-side (e.g. gcx traces get --prune) can budget against the same
-// number the codec uses.
+// codec spills to a file, or 0 when GCX_AGENT_SPILL_BYTES=0 disables
+// spilling (e.g. when gcx is embedded and its caller cannot read the spill
+// file). Exported so tests outside this package can assert the resolved value.
 func SpillThreshold() int {
 	if v := os.Getenv(agentsSpillEnv); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
 			return n
 		}
 	}

@@ -42,6 +42,8 @@ func (f *fakeGrafanaLoader) LoadGrafanaConfig(_ context.Context) (config.Namespa
 // reportAPIState drives the fake SLO report API.
 type reportAPIState struct {
 	mu             sync.Mutex
+	listCalls      int
+	updateCalls    int
 	createCalls    int
 	failCreateFrom int // fail POST create calls numbered >= this (1-based); 0 = never
 	reports        map[string]reports.Report
@@ -60,6 +62,7 @@ func newReportServer(t *testing.T, st *reportAPIState) *httptest.Server {
 		switch r.Method {
 		case http.MethodGet:
 			st.mu.Lock()
+			st.listCalls++
 			rpts := make([]reports.Report, 0, len(st.reports))
 			for _, s := range st.reports {
 				rpts = append(rpts, s)
@@ -102,6 +105,9 @@ func newReportServer(t *testing.T, st *reportAPIState) *httptest.Server {
 			}
 			writeJSON(w, rpt)
 		case http.MethodPut:
+			st.mu.Lock()
+			st.updateCalls++
+			st.mu.Unlock()
 			_, _ = w.Write([]byte("{}"))
 		case http.MethodDelete:
 			if st.failDelete[uuid] {
@@ -194,7 +200,7 @@ func TestReportsPushOutputContract(t *testing.T) {
 		{
 			name:       "human dry-run byte-identical",
 			extraArgs:  []string{"--dry-run"},
-			wantStdout: "🛈 [dry-run] Would push report \"Report One\" (uuid=)\n🛈 [dry-run] Would push report \"Report Two\" (uuid=uuid-2)\n",
+			wantStdout: "ℹ [dry-run] Would push report \"Report One\" (uuid=)\nℹ [dry-run] Would push report \"Report Two\" (uuid=uuid-2)\n",
 		},
 		{
 			name:      "agent mode single JSON document",
@@ -432,6 +438,56 @@ func TestTimeline_EmptyReportsRemainArray(t *testing.T) {
 	assert.JSONEq(t, "[]", string(result["Reports"]))
 }
 
+func TestReportsEmptyContract(t *testing.T) {
+	timeRange := []string{"--from", "2026-09-16T09:00:00Z", "--to", "2026-09-16T10:00:00Z"}
+	tests := []struct {
+		name       string
+		agentMode  bool
+		args       []string
+		wantStdout string
+	}{
+		{name: "status default prints the empty table", args: []string{"status"}, wantStdout: "NAME  TIME_SPAN  SLOS  COMBINED_SLI  COMBINED_BUDGET  STATUS\n"},
+		{name: "status graph prints nothing", args: []string{"status", "-o", "graph"}, wantStdout: ""},
+		{name: "status agent mode emits an empty array", agentMode: true, args: []string{"status"}, wantStdout: "[]\n"},
+		{name: "timeline default graph prints nothing", args: append([]string{"timeline"}, timeRange...), wantStdout: ""},
+		{name: "timeline explicit graph prints nothing", args: append([]string{"timeline", "-o", "graph"}, timeRange...), wantStdout: ""},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = w.Write([]byte(`{"reports":[],"slos":[]}`))
+			}))
+			defer srv.Close()
+
+			stdout, stderr, err := runReports(t, srv.URL, tc.agentMode, "", tc.args...)
+			require.NoError(t, err)
+
+			assert.Equal(t, tc.wantStdout, stdout)
+			if tc.agentMode {
+				var rec map[string]any
+				require.NoError(t, json.Unmarshal([]byte(strings.TrimSpace(stderr)), &rec), "stderr: %q", stderr)
+				assert.Equal(t, "hint", rec["class"])
+				assert.Equal(t, "no SLO reports found", rec["summary"])
+			} else {
+				assert.Equal(t, "hint: no SLO reports found\n", stderr)
+			}
+		})
+	}
+}
+
+func TestReportsTimelineInvalidRangeSkipsHint(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"reports":[],"slos":[]}`))
+	}))
+	defer srv.Close()
+
+	stdout, stderr, err := runReports(t, srv.URL, false, "", "timeline", "--from", "not-a-time")
+	require.ErrorContains(t, err, "invalid --from")
+	assert.Empty(t, stdout)
+	assert.NotContains(t, stderr, "no SLO reports found")
+}
+
 func TestReportsPushRejectsAnotherResourceKind(t *testing.T) {
 	st := &reportAPIState{}
 	srv := newReportServer(t, st)
@@ -508,10 +564,10 @@ func TestReportsPushPreservesLegacyIdentity(t *testing.T) {
 						} else {
 							assert.NotContains(t, item, "uuid")
 						}
-					case uuid == "target-uuid":
+					case uuid == "target-uuid" || uuid == "":
 						assert.Zero(t, st.createCalls)
 						assert.Equal(t, "updated", item["action"])
-						assert.Equal(t, uuid, item["uuid"])
+						assert.Equal(t, "target-uuid", item["uuid"])
 					default:
 						assert.Equal(t, 1, st.createCalls)
 						assert.Equal(t, "created", item["action"])

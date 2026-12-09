@@ -32,8 +32,28 @@ func (p *Provider) descriptor() signals.Descriptor {
   # Print a Grafana Explore share link for the query
   gcx traces query '{ span.http.status_code >= 500 }' --share-link
 
+  # Print a Grafana Traces Drilldown link for the query
+  gcx traces query '{ span.http.status_code = 500 }' --drilldown-link
+
+  # Print a Traces Drilldown Exceptions tab link
+  gcx traces query '{ resource.service.name = "checkout" }' --since 1h --drilldown-link --drilldown-view exceptions
+
   # Output as JSON
   gcx traces query -d UID '{ span.http.status_code >= 500 }' -o json`,
+			},
+			{
+				Build:     dstempo.ExceptionsCmd,
+				TokenCost: "medium",
+				LLMHint:   `gcx traces exceptions -d abc123 '{ resource.service.name = "checkout" }' --since 1h --limit 50 -o json`,
+				Example: `
+  # Group error-span exceptions for one service over the last hour
+  gcx traces exceptions -d UID '{ resource.service.name = "checkout" }' --since 1h
+
+  # Every service
+  gcx traces exceptions --since 1h
+
+  # JSON for an agent, with a smaller sample
+  gcx traces exceptions -d UID '{ resource.service.name = "checkout" }' --since 1h --limit 50 -o json`,
 			},
 			{
 				Build:     dstempo.GetCmd,
@@ -80,8 +100,11 @@ func (p *Provider) descriptor() signals.Descriptor {
   # Print a Grafana Explore share link for the query
   gcx traces metrics '{ } | rate()' --share-link
 
-  # Output as JSON
-  gcx traces metrics -d UID '{ } | rate()' --since 1h -o json`,
+  # Error percentage among observed server spans (not unsampled traffic)
+  gcx traces metrics '100 * ({ kind = server && status = error } | rate()) / ({ kind = server } | rate())' --since 1h -o json
+
+  # Each service's share of observed server-span throughput
+  gcx traces metrics '({ kind = server } | rate() by (resource.service.name)) / ({ kind = server } | rate())' --since 1h`,
 			},
 			{
 				Build:     dstempo.DiffCmd,
@@ -109,7 +132,7 @@ func (p *Provider) descriptor() signals.Descriptor {
 					Factory:    adaptivetraces.NewPolicyAdapterFactory(loader),
 					Descriptor: adaptivetraces.PolicyDescriptor(),
 					GVK:        adaptivetraces.PolicyDescriptor().GroupVersionKind(),
-					Schema:     adaptivetraces.PolicySchema(),
+					Schema:     adaptivetraces.PolicySchema,
 					Example:    adaptivetraces.PolicyExample(),
 				},
 			}

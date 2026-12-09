@@ -17,7 +17,7 @@ import (
 func StaticDescriptor() resources.Descriptor {
 	return resources.Descriptor{
 		GroupVersion: schema.GroupVersion{
-			Group:   "sigil.ext.grafana.app",
+			Group:   "agento11y.ext.grafana.app",
 			Version: "v1alpha1",
 		},
 		Kind:     "Collection",
@@ -28,7 +28,7 @@ func StaticDescriptor() resources.Descriptor {
 
 // CollectionSchema returns a JSON Schema for the Collection resource type.
 func CollectionSchema() json.RawMessage {
-	return adapter.SchemaFromType[Collection](StaticDescriptor())
+	return adapter.SchemaFromType[Collection](StaticDescriptor())()
 }
 
 // stripFields lists server-managed fields that must not appear in the YAML
@@ -43,6 +43,27 @@ func stripFields() []string {
 		"updated_at",
 		"member_count",
 	}
+}
+
+// CollectionExample returns an example Collection manifest as JSON, suitable as a push template.
+func CollectionExample() json.RawMessage {
+	desc := StaticDescriptor()
+	example := map[string]any{
+		"apiVersion": desc.GroupVersion.String(),
+		"kind":       desc.Kind,
+		"metadata": map[string]any{
+			"name": "regression-suite",
+		},
+		"spec": map[string]any{
+			"name":        "Regression suite",
+			"description": "Conversations replayed nightly to catch regressions",
+		},
+	}
+	b, err := json.Marshal(example)
+	if err != nil {
+		panic(fmt.Sprintf("collections: failed to marshal example: %v", err))
+	}
+	return b
 }
 
 // NewTypedCRUD creates a TypedCRUD for Agent Observability collections.

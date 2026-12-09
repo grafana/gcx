@@ -1,13 +1,10 @@
 ---
 name: create-dashboard
-description: >
-  Designs and creates Grafana dashboards with gcx, using `gcx dashboards
-  snapshot` as a visual feedback loop. Use when the user wants to create a
-  new Grafana dashboard, add panels, variables, or annotations to an existing
-  dashboard, design dashboard panels, variables, queries, or layout, or make
-  a material visual redesign. Triggers on "create dashboard", "new dashboard",
-  "build dashboard", "dashboard for <service>", "add panels", "add variable",
-  "add annotation", "improve this dashboard", or "iterate on a dashboard".
+description: >-
+  Designs and creates Grafana dashboards with gcx, with `gcx dashboards
+  snapshot` as a visual feedback loop. Use to build a new dashboard, add panels,
+  variables, or annotations, or redesign a dashboard. Not for inventory, audit,
+  or pull/push of existing dashboards (use manage-dashboards).
 ---
 
 # Create Dashboard
@@ -92,14 +89,18 @@ gcx resources get folders -o json
 
 # Similar live dashboards are better than generic examples for variables,
 # datasource UIDs, tags, units, and team conventions.
-gcx dashboards search "<service-or-team-keyword>" -o json
+gcx resources search "<service-or-team>" --resource dashboards.dashboard.grafana.app --limit 5 -o json
 
+# Use the hybrid search hit's resource.name as the dashboard UID.
+# For a dashboard text search result, use metadata.name.
 # Pin the API version. Without --api-version the server returns its preferred
 # version, which may use a different spec shape (elements/layout/variables
 # instead of panels/templating) — the jq recipes below would then silently
 # return nothing.
 gcx dashboards get <similar-dashboard-uid> --api-version dashboard.grafana.app/v1beta1 -o json > /tmp/similar-dashboard.json
 ```
+
+If global search is unavailable, find similar dashboards with `gcx dashboards search "<service-or-team>" --limit 5 -o json`.
 
 Extract useful patterns:
 
@@ -130,7 +131,7 @@ gcx datasources list -o json
 | Pyroscope | `gcx datasources pyroscope list-profile-types -d <uid>` then `labels -d <uid>` | `gcx datasources pyroscope labels -d <uid> --label <label>` |
 
 Prometheus also has `gcx datasources prometheus metadata -d <uid>` for metric type and help text.
-For Prometheus scoped label lookups, fall back to `gcx api "/api/datasources/proxy/uid/<uid>/api/v1/label/<label>/values?match[]=<selector>"` — use the datasource `uid` from `gcx datasources list`; the list output has no numeric id.
+For Prometheus scoped label lookups, narrow with one `--match` selector or `--metric` (repeated `--match` selectors combine as a union): `gcx datasources prometheus labels -d <uid> --label <label> --match '{job="api"}'`.
 Other datasource types may have their own discovery subcommands — check `gcx datasources <type> --help` before using `gcx api`.
 
 Check units, histogram buckets, status labels, route/operation labels, cluster
