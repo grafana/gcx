@@ -92,7 +92,9 @@ In agent mode, the same error is one `gcx.error` document on stdout. The exit co
 
 ### Flow
 
-The command loads the context with `LoadGrafanaConfig`, like every other command that calls Grafana. `LoadGrafanaConfig` calls `WireTokenPersistence`, which connects the OAuth transport to the lock, the reload and the compare-and-swap write of the configuration file. The command then asks the transport for a fresh credential through a new, expiry-aware variant of `FreshOAuthToken`.
+The command calls no namespaced API, so it does not resolve the namespace. It loads the configuration with `LoadConfigTolerant` and selects the authentication method with `EffectiveGrafanaAuthMethod()`, as the assistant provider does. A basic, mTLS or unauthenticated context then fails before any network call. A token context also makes no network call.
+
+For an OAuth context, the command builds the REST config of the context with a new variant of `ToRESTConfig`. This variant skips namespace resolution, which sends whoami and `/bootdata` requests when `stack-id` is 0. Next, the command calls `WireTokenPersistence`, which connects the OAuth transport to the lock, the reload and the compare-and-swap write of the configuration file. The command then asks the transport for a fresh credential through a new, expiry-aware variant of `FreshOAuthToken`.
 
 ```mermaid
 sequenceDiagram
@@ -102,6 +104,7 @@ sequenceDiagram
     participant Cfg as Configuration file
     participant Proxy as Proxy endpoint
     Tool->>Cmd: run
+    Cmd->>Cfg: load the context
     Cmd->>RT: fresh credential
     alt token expires within 5 minutes
         RT->>Cfg: lock and reload
@@ -129,7 +132,7 @@ For an OAuth context, `base_url` is `<proxy-endpoint>/api/cli/v1/proxy`. For a t
 
 The command refreshes an OAuth token that expires within 5 minutes before it prints the token. This is the threshold that the transport uses for every gcx request. If gcx has no expiry for an OAuth token, the transport does not refresh it, and the command prints it with `expires_at` `null`. A caller that runs for longer than the remaining lifetime runs the command again. A caller that gets a 401 response runs the command once more. If the command gives the same token, the login is not valid, and the user must run `gcx login` again. Unresolved question 3 asks whether the command needs a way out of these cases.
 
-In human mode, the default format is `json`. In agent mode, it is `agents`, which is compact JSON. Both give the same object, so a script parses it the same way in both modes. The reader of this output is a program, so the table default of other finite views does not apply. The command uses the shared output system, so `-o`, `--json` and `--jq` work as in other finite commands.
+The default format is `json` in human mode and in agent mode. The reader of this output is a program, so the table default of other finite views does not apply. The command pins this default with `PinDefaultFormat`, as `gcx resources pull` does, and rejects `-o agents`. The `agents` codec writes a payload larger than `GCX_AGENT_SPILL_BYTES` to a file in `$TMPDIR`, and stdout gets a reference to that file. The command itself must never write the token to a file, and stdout must always hold the object. The command uses the shared output system, so `-o`, `--json` and `--jq` work as in other finite commands.
 
 The object is the domain response, with no `type` or `schema_version` envelope, as [output](../design/output.md) gives for JSON results. The command declares the `finite` output class and `agent.token_cost: small`.
 
@@ -145,6 +148,7 @@ The command uses the summary vocabulary in [errors](../design/errors.md) and add
 | A context with no authentication | `Authentication failed` | 3 |
 | An OAuth access token that needs renewal, with no refresh token or an expired one | `Authentication failed` | 3 |
 | `CONTEXT_NAME` and `--context` together | `Invalid command usage` | 2 |
+| `-o agents` | `Invalid command usage` | 2 |
 
 A basic or mTLS context has no bearer credential, and this command requires one. That is a missing required setting, so the summary is `Invalid configuration`. The refresh errors use the existing converter, which suggests `gcx login`. Other refresh failures also use the existing converters, for example `Network error` or `Keychain locked`.
 
@@ -152,7 +156,9 @@ A basic or mTLS context has no bearer credential, and this command requires one.
 
 ### Placement and name
 
-The [naming guide](../design/command-naming.md) asks for `gcx <area> <noun> <operation>`. An area without a meaningful noun can use `<area> <operation>`. This RFC proposes a new `auth` area. <https://github.com/grafana/gcx/issues/942> proposes `gcx auth revoke` in the same area. `gcx login` stays a top-level command, under the bootstrapping exception of the guide. The `auth` area holds commands that use or end a login, and this RFC proposes no `gcx auth login`.
+The [naming guide](../design/command-naming.md) asks for `gcx <area> <noun> <operation>`. An area without a meaningful noun can use `<area> <operation>`. This RFC proposes a new `auth` area. <https://github.com/grafana/gcx/issues/942> proposes `gcx auth revoke` in the same area. `gcx login` stays a top-level command, under the bootstrapping exception of the guide.
+
+[Login & Config Consolidation](2026-04-23-login-config-consolidation.md) removed an earlier top-level `gcx auth` group in its section 6. Its reason was that the boundary between that group, `gcx config` and `gcx setup` was not clear. The new `auth` area has a narrower boundary. It holds only commands that use or end an existing login, and this RFC proposes no `gcx auth login`. If maintainers choose the `auth` area, the two RFCs get `Amends` and `Amended by` links, as the [RFC README](README.md) requires.
 
 `token` is not in the verb vocabulary of the guide. The name follows `gh auth token`. The guide asks for maintainer review of a new verb, so the name is the first unresolved question below. If maintainers decline it, the form that the guide allows is `gcx auth token get [CONTEXT_NAME]`.
 
@@ -162,7 +168,7 @@ gcx already has `gcx k6 auth token`, which prints a k6 API token as raw text. Th
 
 ### Secret handling
 
-The command prints a raw secret on purpose, like `gcx config view --raw`. It writes the token only to stdout. It adds no log line and no telemetry attribute that holds the token. When stdout is a terminal, the command also writes a warning to stderr, as `gcx k6 auth token` does.
+The command prints a raw secret on purpose, like `gcx config view --raw`. It writes the token only to stdout, and never to a spill file. It adds no log line and no telemetry attribute that holds the token. When stdout is a terminal, the command also writes a warning to stderr, as `gcx k6 auth token` does.
 
 ## Drawbacks
 
@@ -189,7 +195,7 @@ This design takes its name from `gh` and its JSON object with an expiry from `az
 
 ## Unresolved questions
 
-1. The name and placement. The options are a new `auth` area with a `token` leaf, `gcx auth token get`, or `gcx config get-credentials`. `gcx k6 auth token` already uses the `token` leaf with raw output. A maintainer decision resolves this question.
+1. The name and placement. The options are a new `auth` area with a `token` leaf, `gcx auth token get`, or `gcx config get-credentials`. `gcx k6 auth token` already uses the `token` leaf with raw output. The two `auth` options restore the top-level `auth` group, which [Login & Config Consolidation](2026-04-23-login-config-consolidation.md) removed. A maintainer decision resolves this question.
 2. The headers that the CLI proxy requires from a direct caller. gcx sends `Authorization: Bearer`, a `User-Agent` and `X-Grafana-Caller-Id: gcx` on every request. If the proxy requires a header other than `Authorization`, the output gets a `headers` object. `X-Grafana-Caller-Id: gcx` attributes a request to gcx, so that object must not copy it. `gcloud` documents a similar case. Some Google APIs need an `X-Goog-User-Project` header together with the token. An answer from the proxy owners resolves this question.
 3. A forced refresh, or a longer minimum lifetime. The command refreshes only when the token has 5 minutes or less left. In two cases, a caller that runs the command again gets the same token. In the first case, gcx has no expiry for the OAuth token. In the second case, the server rejects the token with a 401 response before its expiry. A caller with a long job also has no way to ask for more time. A flag that forces a refresh, or a flag for a minimum lifetime, solves these cases. `gcloud auth print-access-token` has a `--lifetime` flag, but only for service account impersonation. A maintainer decision on such a flag resolves this question.
 
