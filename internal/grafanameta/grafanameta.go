@@ -249,7 +249,8 @@ func IsDraft(obj *unstructured.Unstructured) bool {
 // lifecycle label with another value. A draft label already present is kept.
 func MarkDraft(obj *unstructured.Unstructured) error {
 	if gk := obj.GroupVersionKind().GroupKind(); gk != (schema.GroupKind{Group: "dashboard.grafana.app", Kind: "Dashboard"}) {
-		return fmt.Errorf("only dashboards can be drafts, not %s", gk)
+		return fmt.Errorf("only dashboard.grafana.app Dashboard objects can be drafts; the manifest has kind %q and apiVersion %q",
+			obj.GetKind(), obj.GetAPIVersion())
 	}
 	labels := obj.GetLabels()
 	if v, ok := labels[LabelKeyLifecycle]; ok && v != LifecycleDraft {

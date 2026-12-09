@@ -2,10 +2,12 @@ package dashboards_test
 
 import (
 	"bytes"
+	"errors"
 	"strings"
 	"testing"
 
 	"github.com/grafana/gcx/internal/agent"
+	coredashboards "github.com/grafana/gcx/internal/dashboards"
 	"github.com/grafana/gcx/internal/providers/dashboards"
 	"github.com/spf13/pflag"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -111,14 +113,16 @@ func TestListOptionsIncludeDrafts(t *testing.T) {
 	tests := []struct {
 		name          string
 		flag          bool
-		draftMode     bool
+		mode          coredashboards.DraftMode
+		readErr       error
 		wantSelector  string
 		wantSettingRd bool
-		wantDropped   bool
+		wantWarning   string
 	}{
-		{"flag with draft mode on", true, true, "grafana.app/include-drafts=true", true, false},
-		{"flag with draft mode off or unavailable", true, false, "", true, true},
-		{"no flag", false, true, "", false, false},
+		{"flag with draft mode on", true, coredashboards.DraftModeOn, nil, "grafana.app/include-drafts=true", true, ""},
+		{"flag with draft mode off", true, coredashboards.DraftModeOff, nil, "", true, "draft mode is off on this stack, so no dashboards are hidden"},
+		{"flag with the setting unreadable", true, coredashboards.DraftModeUnavailable, errors.New("forbidden"), "", true, "could not be read (forbidden)"},
+		{"no flag", false, coredashboards.DraftModeOn, nil, "", false, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -133,9 +137,9 @@ func TestListOptionsIncludeDrafts(t *testing.T) {
 			}
 
 			read := false
-			got, dropped := dashboards.ListOptionsForTest(opts, func() bool {
+			got, warning := dashboards.ListOptionsForTest(opts, func() (coredashboards.DraftMode, error) {
 				read = true
-				return tt.draftMode
+				return tt.mode, tt.readErr
 			})
 			if got.LabelSelector != tt.wantSelector {
 				t.Errorf("LabelSelector = %q, want %q", got.LabelSelector, tt.wantSelector)
@@ -143,8 +147,11 @@ func TestListOptionsIncludeDrafts(t *testing.T) {
 			if got.Limit != 7 || got.Continue != "tok" {
 				t.Errorf("Limit/Continue = %d/%q, want 7/%q", got.Limit, got.Continue, "tok")
 			}
-			if dropped != tt.wantDropped {
-				t.Errorf("dropped = %v, want %v", dropped, tt.wantDropped)
+			if (tt.wantWarning == "") != (warning == "") || !strings.Contains(warning, tt.wantWarning) {
+				t.Errorf("warning = %q, want it to contain %q", warning, tt.wantWarning)
+			}
+			if strings.Contains(warning, "stay hidden") {
+				t.Errorf("warning = %q must not claim drafts stay hidden", warning)
 			}
 			if read != tt.wantSettingRd {
 				t.Errorf("draft mode setting read = %v, want %v", read, tt.wantSettingRd)

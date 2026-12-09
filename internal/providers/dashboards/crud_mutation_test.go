@@ -21,6 +21,8 @@ import (
 
 	"github.com/fatih/color"
 	"github.com/grafana/gcx/internal/agent"
+	coredashboards "github.com/grafana/gcx/internal/dashboards"
+	"github.com/grafana/gcx/internal/gcxerrors"
 	"github.com/grafana/gcx/internal/providers/dashboards"
 	"github.com/grafana/gcx/internal/resources"
 	"github.com/spf13/cobra"
@@ -35,6 +37,10 @@ type fakeMutationClient struct {
 	createErr error
 	updateErr error
 	deleteErr error
+
+	// dropLabels makes Create return the object without its labels, like a
+	// Grafana that does not keep unknown labels.
+	dropLabels bool
 
 	createCalled bool
 	createdObj   *unstructured.Unstructured
@@ -52,6 +58,9 @@ func (f *fakeMutationClient) Create(
 		return nil, f.createErr
 	}
 	created := obj.DeepCopy()
+	if f.dropLabels {
+		created.SetLabels(nil)
+	}
 	created.SetUID("uid-created-123")
 	created.SetNamespace("default")
 	return created, nil
@@ -442,18 +451,28 @@ func labelledManifest(lifecycle string) string {
 	return `{"apiVersion":"dashboard.grafana.app/v1","kind":"Dashboard","metadata":{"name":"my-dash","labels":{"grafana.app/lifecycle":"` + lifecycle + `"}},"spec":{"title":"Test"}}`
 }
 
+// draftModeIs returns a draft mode override that records whether it ran.
+func draftModeIs(mode coredashboards.DraftMode, err error, read *bool) func(context.Context) (coredashboards.DraftMode, error) {
+	return func(context.Context) (coredashboards.DraftMode, error) {
+		*read = true
+		return mode, err
+	}
+}
+
 func TestCreateCommand_Draft(t *testing.T) {
 	const key = "grafana.app/lifecycle"
 	tests := []struct {
-		name         string
-		manifest     func(t *testing.T) string
-		draft        bool
-		wantLabelSet bool
+		name          string
+		manifest      func(t *testing.T) string
+		draft         bool
+		wantLabelSet  bool
+		wantSettingRd bool
+		wantHint      bool
 	}{
-		{"no flag sends the manifest as is", writeTestManifest, false, false},
-		{"draft flag labels the dashboard", writeTestManifest, true, true},
-		{"manifest draft label kept without the flag", func(t *testing.T) string { t.Helper(); return writeRawManifest(t, labelledManifest("draft")) }, false, true},
-		{"draft flag with a manifest draft label", func(t *testing.T) string { t.Helper(); return writeRawManifest(t, labelledManifest("draft")) }, true, true},
+		{"no flag sends the manifest as is", writeTestManifest, false, false, false, false},
+		{"draft flag labels the dashboard", writeTestManifest, true, true, true, true},
+		{"manifest draft label kept without the flag", func(t *testing.T) string { t.Helper(); return writeRawManifest(t, labelledManifest("draft")) }, false, true, false, false},
+		{"draft flag with a manifest draft label", func(t *testing.T) string { t.Helper(); return writeRawManifest(t, labelledManifest("draft")) }, true, true, true, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -466,16 +485,13 @@ func TestCreateCommand_Draft(t *testing.T) {
 				args = append(args, "--draft")
 			}
 			read := false
-			cmd := dashboards.NewTestCreateCommandWithDraftMode(fc, mutationTestDesc(), func(context.Context) bool {
-				read = true
-				return true
-			})
+			cmd := dashboards.NewTestCreateCommandWithDraftMode(fc, mutationTestDesc(), draftModeIs(coredashboards.DraftModeOn, nil, &read))
 			stdout, stderr, err := runMutationCmd(t, cmd, args, "")
 			if err != nil {
 				t.Fatalf("Execute() = %v", err)
 			}
-			if read != tt.wantLabelSet {
-				t.Errorf("draft mode setting read = %v, want %v (only for drafts)", read, tt.wantLabelSet)
+			if read != tt.wantSettingRd {
+				t.Errorf("draft mode setting read = %v, want %v (only for --draft)", read, tt.wantSettingRd)
 			}
 			if !strings.Contains(stdout, `dashboard "my-dash" created`) {
 				t.Errorf("stdout = %q, want the created receipt", stdout)
@@ -485,10 +501,10 @@ func TestCreateCommand_Draft(t *testing.T) {
 			if ok != tt.wantLabelSet || (ok && got != "draft") {
 				t.Errorf("lifecycle label = %q (present=%v), want draft present=%v", got, ok, tt.wantLabelSet)
 			}
-			if gotHint := strings.Contains(stderr, "created as a draft"); gotHint != tt.wantLabelSet {
-				t.Errorf("stderr draft hint = %v, want %v (stderr %q)", gotHint, tt.wantLabelSet, stderr)
+			if gotHint := strings.Contains(stderr, "created as a draft"); gotHint != tt.wantHint {
+				t.Errorf("stderr draft hint = %v, want %v (stderr %q)", gotHint, tt.wantHint, stderr)
 			}
-			if tt.wantLabelSet && !strings.Contains(stderr, "gcx dashboards list --include-drafts") {
+			if tt.wantHint && !strings.Contains(stderr, "gcx dashboards list --include-drafts") {
 				t.Errorf("stderr = %q, want the --include-drafts command", stderr)
 			}
 			if strings.Contains(stdout, "draft") {
@@ -498,18 +514,22 @@ func TestCreateCommand_Draft(t *testing.T) {
 	}
 }
 
-// Without draft mode the label is still sent, and create warns that the
-// dashboard is not hidden instead of printing the draft hint. The fake client
-// cannot read the setting, which also reads as off.
-func TestCreateCommand_DraftWithoutDraftMode(t *testing.T) {
+// --draft fails before anything is created when draft mode is not on. The
+// fake client cannot read the setting, which counts as unavailable.
+func TestCreateCommand_DraftNeedsDraftMode(t *testing.T) {
+	read := false
 	tests := []struct {
 		name string
 		cmd  func(fc *fakeMutationClient) *cobra.Command
+		want string
 	}{
 		{"draft mode off", func(fc *fakeMutationClient) *cobra.Command {
-			return dashboards.NewTestCreateCommandWithDraftMode(fc, mutationTestDesc(), func(context.Context) bool { return false })
-		}},
-		{"setting unreadable", func(fc *fakeMutationClient) *cobra.Command { return buildCommand("create", fc) }},
+			return dashboards.NewTestCreateCommandWithDraftMode(fc, mutationTestDesc(), draftModeIs(coredashboards.DraftModeOff, nil, &read))
+		}, "Draft mode is off"},
+		{"setting forbidden", func(fc *fakeMutationClient) *cobra.Command {
+			return dashboards.NewTestCreateCommandWithDraftMode(fc, mutationTestDesc(), draftModeIs(coredashboards.DraftModeUnavailable, errors.New("forbidden"), &read))
+		}, "Draft mode is unavailable"},
+		{"client cannot read the setting", func(fc *fakeMutationClient) *cobra.Command { return buildCommand("create", fc) }, "Draft mode is unavailable"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -517,23 +537,42 @@ func TestCreateCommand_DraftWithoutDraftMode(t *testing.T) {
 			t.Cleanup(agent.ResetForTesting)
 
 			fc := &fakeMutationClient{}
-			stdout, stderr, err := runMutationCmd(t, tt.cmd(fc), []string{"-f", writeTestManifest(t), "--draft"}, "")
-			if err != nil {
-				t.Fatalf("Execute() = %v", err)
+			_, _, err := runMutationCmd(t, tt.cmd(fc), []string{"-f", writeTestManifest(t), "--draft"}, "")
+			var detailed gcxerrors.DetailedError
+			if !errors.As(err, &detailed) {
+				t.Fatalf("Execute() = %v, want a DetailedError", err)
 			}
-			if got := fc.createdObj.GetLabels()["grafana.app/lifecycle"]; got != "draft" {
-				t.Errorf("lifecycle label = %q, want draft", got)
+			if detailed.Summary != tt.want {
+				t.Errorf("Summary = %q, want %q", detailed.Summary, tt.want)
 			}
-			if !strings.Contains(stderr, "draft mode is off or unavailable") {
-				t.Errorf("stderr = %q, want the not-hidden warning", stderr)
+			if !strings.Contains(detailed.Details, "Nothing was created") {
+				t.Errorf("Details = %q, want it to say nothing was created", detailed.Details)
 			}
-			if strings.Contains(stderr, "--include-drafts") {
-				t.Errorf("stderr = %q, the draft hint must not print without draft mode", stderr)
-			}
-			if strings.Contains(stdout, "draft") {
-				t.Errorf("stdout = %q, the warning belongs on stderr", stdout)
+			if fc.createCalled {
+				t.Error("create must not be called when draft mode is not on")
 			}
 		})
+	}
+}
+
+// A Grafana that drops the label leaves a published dashboard: create warns
+// instead of printing the draft hint.
+func TestCreateCommand_DraftLabelDropped(t *testing.T) {
+	agent.SetFlag(false)
+	t.Cleanup(agent.ResetForTesting)
+
+	read := false
+	fc := &fakeMutationClient{dropLabels: true}
+	cmd := dashboards.NewTestCreateCommandWithDraftMode(fc, mutationTestDesc(), draftModeIs(coredashboards.DraftModeOn, nil, &read))
+	_, stderr, err := runMutationCmd(t, cmd, []string{"-f", writeTestManifest(t), "--draft"}, "")
+	if err != nil {
+		t.Fatalf("Execute() = %v", err)
+	}
+	if !strings.Contains(stderr, "Grafana did not keep it") {
+		t.Errorf("stderr = %q, want the dropped-label warning", stderr)
+	}
+	if strings.Contains(stderr, "created as a draft") {
+		t.Errorf("stderr = %q, the draft hint must not print for a dropped label", stderr)
 	}
 }
 
@@ -544,15 +583,18 @@ func TestCreateCommand_DraftRejected(t *testing.T) {
 		want     string
 	}{
 		{"other lifecycle value", labelledManifest(""), `grafana.app/lifecycle=""`},
-		{"not a dashboard", `{"apiVersion":"dashboard.grafana.app/v1","kind":"LibraryPanel","metadata":{"name":"my-panel"},"spec":{}}`, "only dashboards can be drafts"},
+		{"not a dashboard", `{"apiVersion":"dashboard.grafana.app/v1","kind":"LibraryPanel","metadata":{"name":"my-panel"},"spec":{}}`, `kind "LibraryPanel"`},
+		{"no apiVersion", `{"kind":"Dashboard","metadata":{"name":"my-dash"},"spec":{}}`, `kind "Dashboard" and apiVersion ""`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			agent.SetFlag(false)
 			t.Cleanup(agent.ResetForTesting)
 
+			read := false
 			fc := &fakeMutationClient{}
-			_, _, err := runMutationCmd(t, buildCommand("create", fc), []string{"-f", writeRawManifest(t, tt.manifest), "--draft"}, "")
+			cmd := dashboards.NewTestCreateCommandWithDraftMode(fc, mutationTestDesc(), draftModeIs(coredashboards.DraftModeOn, nil, &read))
+			_, _, err := runMutationCmd(t, cmd, []string{"-f", writeRawManifest(t, tt.manifest), "--draft"}, "")
 			if err == nil {
 				t.Fatal("Execute() = nil, want a --draft usage error")
 			}
@@ -563,6 +605,9 @@ func TestCreateCommand_DraftRejected(t *testing.T) {
 			}
 			if fc.createCalled {
 				t.Error("create must not be called on a usage error")
+			}
+			if read {
+				t.Error("the draft mode setting must not be read on a usage error")
 			}
 		})
 	}

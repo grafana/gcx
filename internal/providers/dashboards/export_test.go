@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 
+	coredashboards "github.com/grafana/gcx/internal/dashboards"
 	"github.com/grafana/gcx/internal/format"
 	"github.com/grafana/gcx/internal/resources"
 	"github.com/spf13/cobra"
@@ -48,6 +49,11 @@ var WrapUpdateErrorForTest = wrapUpdateError
 // DefaultDashboardListLimitForTest exposes the list command's default page size.
 const DefaultDashboardListLimitForTest = defaultDashboardListLimit
 
+// NewTestListCommand exposes the list command with an injected config loader.
+func NewTestListCommand(loader GrafanaConfigLoader) *cobra.Command {
+	return newListCommand(loader)
+}
+
 // NewListOptsForTest constructs listOpts with flags bound for validation tests.
 func NewListOptsForTest(flags *pflag.FlagSet) *listOpts {
 	opts := &listOpts{}
@@ -56,7 +62,7 @@ func NewListOptsForTest(flags *pflag.FlagSet) *listOpts {
 }
 
 // ListOptionsForTest exposes how the list command builds its request.
-func ListOptionsForTest(opts *listOpts, draftMode func() bool) (metav1.ListOptions, bool) {
+func ListOptionsForTest(opts *listOpts, draftMode func() (coredashboards.DraftMode, error)) (metav1.ListOptions, string) {
 	return opts.listOptions(draftMode)
 }
 
@@ -79,7 +85,7 @@ func NewTestUpdateCommand(client DashboardMutationClient, desc resources.Descrip
 
 // NewTestCreateCommandWithDraftMode is NewTestCreateCommand with the org's
 // draft mode setting read replaced by draftMode.
-func NewTestCreateCommandWithDraftMode(client DashboardMutationClient, desc resources.Descriptor, draftMode func(context.Context) bool) *cobra.Command {
+func NewTestCreateCommandWithDraftMode(client DashboardMutationClient, desc resources.Descriptor, draftMode func(context.Context) (coredashboards.DraftMode, error)) *cobra.Command {
 	return newCreateCommandWithDeps(&mutationDeps{client: client, desc: desc, draftMode: draftMode})
 }
 

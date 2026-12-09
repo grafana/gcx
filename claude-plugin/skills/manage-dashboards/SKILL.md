@@ -106,18 +106,27 @@ also the value accepted by `gcx dashboards snapshot`.
 
 ## Draft Mode
 
-- `gcx dashboards create --draft` labels the new dashboard
-  `grafana.app/lifecycle=draft` and notes it on stderr. When draft mode is off
-  or unavailable it still sets the label, but warns that the dashboard is not
-  hidden. Without `--draft` the manifest is sent as is.
-- Pass `--draft` when the user asks for a draft or the dashboard is work in
-  progress they may not keep.
-- Drafts stay out of dashboard lists until published; list them with
-  `--include-drafts`, which warns on stderr when draft mode reads as off.
+Drafts stay out of dashboard lists until they are published. They need the
+org's draft mode, which only Grafana Cloud and Enterprise stacks have.
+
+- Before `gcx dashboards create`, check draft mode:
+
+  ```bash
+  gcx resources get lifecyclesettings.dashboardlifecycle.grafana.app/default -o json
+  ```
+
+  If `spec.draftMode` is `true`, create with `--draft` unless the user asks
+  for a published dashboard. If the command fails or the value is `false`,
+  create without `--draft`.
+- `--draft` adds the `grafana.app/lifecycle=draft` label. It fails, and
+  creates nothing, when draft mode is off or its setting cannot be read.
+  Without `--draft` the manifest is sent as is.
+- List drafts with `gcx dashboards list --include-drafts`. It warns on stderr
+  when draft mode is off or unavailable, and then lists as usual.
 - To publish a draft, run `gcx dashboards get <dashboard-name> -o yaml`,
   delete the `grafana.app/lifecycle` label, and apply the file with
   `gcx dashboards update <dashboard-name> -f <dashboard.yaml>`.
-- `gcx resources push` always creates published dashboards.
+- `gcx resources push` does not add the draft label.
 
 ## Snapshots
 

@@ -46,47 +46,56 @@ func lifecycleSetting(spec map[string]any) *unstructured.Unstructured {
 	return &unstructured.Unstructured{Object: obj}
 }
 
-func TestDraftModeEnabled(t *testing.T) {
+func TestReadDraftMode(t *testing.T) {
 	gr := schema.GroupResource{Group: "dashboardlifecycle.grafana.app", Resource: "lifecyclesettings"}
 	tests := []struct {
-		name   string
-		getter *fakeSettingGetter
-		want   bool
+		name    string
+		getter  *fakeSettingGetter
+		want    dashboards.DraftMode
+		wantErr bool
 	}{
-		{"on", &fakeSettingGetter{obj: lifecycleSetting(map[string]any{"draftMode": true})}, true},
-		{"off", &fakeSettingGetter{obj: lifecycleSetting(map[string]any{"draftMode": false})}, false},
-		{"empty spec", &fakeSettingGetter{obj: lifecycleSetting(map[string]any{})}, false},
-		{"no spec", &fakeSettingGetter{obj: lifecycleSetting(nil)}, false},
-		{"wrong type", &fakeSettingGetter{obj: lifecycleSetting(map[string]any{"draftMode": "true"})}, false},
-		{"not found", &fakeSettingGetter{err: dynamic.ParseStatusError(apierrors.NewNotFound(gr, "default"))}, false},
-		{"forbidden", &fakeSettingGetter{err: dynamic.ParseStatusError(apierrors.NewForbidden(gr, "default", errors.New("draft dashboards are not enabled")))}, false},
-		{"other error", &fakeSettingGetter{err: errors.New("connection refused")}, false},
-		{"timeout", &fakeSettingGetter{err: context.DeadlineExceeded}, false},
+		{"on", &fakeSettingGetter{obj: lifecycleSetting(map[string]any{"draftMode": true})}, dashboards.DraftModeOn, false},
+		{"off", &fakeSettingGetter{obj: lifecycleSetting(map[string]any{"draftMode": false})}, dashboards.DraftModeOff, false},
+		{"empty spec", &fakeSettingGetter{obj: lifecycleSetting(map[string]any{})}, dashboards.DraftModeOff, false},
+		{"no spec", &fakeSettingGetter{obj: lifecycleSetting(nil)}, dashboards.DraftModeOff, false},
+		{"wrong type", &fakeSettingGetter{obj: lifecycleSetting(map[string]any{"draftMode": "true"})}, dashboards.DraftModeUnavailable, true},
+		{"not found", &fakeSettingGetter{err: dynamic.ParseStatusError(apierrors.NewNotFound(gr, "default"))}, dashboards.DraftModeUnavailable, true},
+		{"forbidden", &fakeSettingGetter{err: dynamic.ParseStatusError(apierrors.NewForbidden(gr, "default", errors.New("draft dashboards are not enabled")))}, dashboards.DraftModeUnavailable, true},
+		{"other error", &fakeSettingGetter{err: errors.New("connection refused")}, dashboards.DraftModeUnavailable, true},
+		{"timeout", &fakeSettingGetter{err: context.DeadlineExceeded}, dashboards.DraftModeUnavailable, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, dashboards.DraftModeEnabled(context.Background(), tt.getter))
-			assert.Equal(t, dashboards.LifecycleSettingDescriptor, tt.getter.gotDesc)
+			got, err := dashboards.ReadDraftMode(context.Background(), tt.getter)
+			assert.Equal(t, tt.want, got)
+			if tt.wantErr {
+				require.Error(t, err)
+			} else {
+				require.NoError(t, err)
+			}
+			assert.Equal(t, schema.GroupVersion{Group: "dashboardlifecycle.grafana.app", Version: "v0alpha1"}, tt.getter.gotDesc.GroupVersion)
+			assert.Equal(t, "lifecyclesettings", tt.getter.gotDesc.Plural)
 			assert.Equal(t, "default", tt.getter.gotName)
 			assert.True(t, tt.getter.deadline, "the setting read must be bounded by a timeout")
 		})
 	}
 }
 
-// TestDraftModeEnabled_HTTP checks the exact request path through the real
-// dynamic client, and that a 404 (OSS or unlicensed stack) reads as off.
-func TestDraftModeEnabled_HTTP(t *testing.T) {
+// TestReadDraftMode_HTTP checks the exact request path through the real
+// dynamic client, and that a 404 (OSS or unlicensed stack) reads as
+// unavailable.
+func TestReadDraftMode_HTTP(t *testing.T) {
 	const wantPath = "/apis/dashboardlifecycle.grafana.app/v0alpha1/namespaces/stacks-12345/lifecyclesettings/default"
 	tests := []struct {
 		name   string
 		status int
 		body   string
-		want   bool
+		want   dashboards.DraftMode
 	}{
-		{"on", http.StatusOK, `{"apiVersion":"dashboardlifecycle.grafana.app/v0alpha1","kind":"LifecycleSetting","metadata":{"name":"default"},"spec":{"draftMode":true}}`, true},
-		{"off", http.StatusOK, `{"apiVersion":"dashboardlifecycle.grafana.app/v0alpha1","kind":"LifecycleSetting","metadata":{"name":"default"},"spec":{"draftMode":false}}`, false},
-		{"api not served", http.StatusNotFound, `404 page not found`, false},
-		{"feature off", http.StatusForbidden, `{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"Forbidden","code":403,"message":"draft dashboards are not enabled"}`, false},
+		{"on", http.StatusOK, `{"apiVersion":"dashboardlifecycle.grafana.app/v0alpha1","kind":"LifecycleSetting","metadata":{"name":"default"},"spec":{"draftMode":true}}`, dashboards.DraftModeOn},
+		{"off", http.StatusOK, `{"apiVersion":"dashboardlifecycle.grafana.app/v0alpha1","kind":"LifecycleSetting","metadata":{"name":"default"},"spec":{"draftMode":false}}`, dashboards.DraftModeOff},
+		{"api not served", http.StatusNotFound, `404 page not found`, dashboards.DraftModeUnavailable},
+		{"feature off", http.StatusForbidden, `{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"Forbidden","code":403,"message":"draft dashboards are not enabled"}`, dashboards.DraftModeUnavailable},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -102,7 +111,8 @@ func TestDraftModeEnabled_HTTP(t *testing.T) {
 			client, err := dynamic.NewDefaultNamespacedClient(config.NamespacedRESTConfig{Config: rest.Config{Host: srv.URL}, Namespace: "stacks-12345"})
 			require.NoError(t, err)
 
-			assert.Equal(t, tt.want, dashboards.DraftModeEnabled(context.Background(), client))
+			got, _ := dashboards.ReadDraftMode(context.Background(), client)
+			assert.Equal(t, tt.want, got)
 			assert.Equal(t, http.MethodGet, gotMethod)
 			assert.Equal(t, wantPath, gotPath)
 		})
