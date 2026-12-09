@@ -64,6 +64,7 @@ func Command() *cobra.Command {
 	opts.setup(cmd.Flags())
 
 	cmd.AddCommand(installCommand(), listCommand(), uninstallCommand(), updateCommand())
+	agent.MarkExperimental(cmd)
 	return cmd
 }
 

@@ -18,6 +18,8 @@ weight: 40
 
 `gcx` extensions are git repositories that provide additional gcx commands. Since `gcx` already fetches data from your Grafana instance, the extension doesn't need to handle credentials or additional configuration. All arguments passed to `gcx ext <name>` are forwarded to the extension.
 
+`gcx ext` is [experimental](../../overview/#experimental-commands): its commands, the manifest format and the extension SDK may change without following the normal semantic versioning conventions.
+
 {{< admonition type="warning" >}}
 Extensions are third-party programs. They run with your permissions and have the same access as you, including to the credentials `gcx` has saved. Grafana Labs does not review or support them. Only install extensions that you have reviewed and trust.
 {{< /admonition >}}
