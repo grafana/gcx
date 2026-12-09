@@ -1,7 +1,7 @@
 ---
 name: error-tracking
 description: >-
-  (Experimental) Moves an app from Sentry to Grafana Error Tracking or adds a Sentry SDK, then fixes and triages its errors. Use for Sentry SDKs or DSNs, uploading JavaScript source maps, an Error Tracking error or its ID, the Error Tracking errors a release added or reopened, or events per custom field value across projects. For metrics, logs and traces use debug-with-grafana.
+  (Experimental) Moves an app from Sentry to Grafana Error Tracking or adds a Sentry SDK, then fixes and triages its errors. Use for Sentry SDKs or DSNs, uploading source maps of a JavaScript app with a Sentry SDK, an Error Tracking error or its ID, the Error Tracking errors a release added or reopened, or events per custom field value across projects. For metrics, logs and traces use debug-with-grafana; Frontend Observability (Faro) apps upload source maps with gcx frontend apps apply-sourcemap.
 allowed-tools: Bash, Read, Write, Edit, Grep, Glob, WebFetch
 ---
 
@@ -25,7 +25,7 @@ Grafana Error Tracking speaks Sentry's protocol: any Sentry SDK sends to it, and
 | The person wants | Go to |
 |------------------|-------|
 | Move an app from Sentry, send to both, or add error tracking to an app | [sentry-migration.md](references/sentry-migration.md) |
-| Upload a JavaScript app's source maps, or set up their upload | [Source maps](#source-maps) |
+| Upload the source maps of a JavaScript app with a Sentry SDK, or set up their upload | [Source maps](#source-maps) |
 | The latest, worst or busiest errors, or one customer's | [Browse](#browse) |
 | One error explained: its events, frequency, users, cause | [Investigate](#investigate) |
 | Fix the new errors: find them, fix one, open a PR, resolve when it ships | [New errors to fix](#new-errors-to-fix) |
@@ -122,6 +122,8 @@ echo "new: $n, regressed: $r"
 Wait a few minutes after the deploy so traffic reaches the new code. This uses the deploy time, not the release name, so a release with no events yet passes instead of failing.
 
 ## Source maps
+
+This is for apps that send errors with a Sentry SDK. A Frontend Observability (Faro) app has no `Sentry.init`, and its maps go up with `gcx frontend apps apply-sourcemap` instead.
 
 Frames resolve only when the maps are uploaded under the exact `release` the SDK sends with each event. An upload under any other release succeeds and changes nothing, and nothing reports it, so check the build before the upload.
 
