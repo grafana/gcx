@@ -167,7 +167,9 @@ Write notes only when asked: they replace what someone wrote in Grafana.
 
 `publish` returns the page's `url`, the link to share. A new page needs
 `--folder` or `--unlisted`; a pulled or published page becomes its next version
-and keeps its folder and sharing. Publishing needs a user identity from
+and keeps its folder and sharing; change an unlisted page's sharing with
+`gcx pages catalog sharing update` (only when asked, `--dry-run` first).
+Publishing needs a user identity from
 `gcx login`.
 
 ## How a page runs
