@@ -22,7 +22,8 @@ import (
 const maxArtifactSize = 1 << 30
 
 // fetch downloads the platform's artifact to artifact, verifies its checksum
-// and writes the executable into dir. It returns the executable's file name.
+// when the manifest has one, and writes the executable into dir. It returns
+// the executable's file name.
 func (s *Store) fetch(ctx context.Context, m *Manifest, p Platform, artifact, dir string) (string, error) {
 	if err := s.download(ctx, p.URL, p.SHA256, artifact); err != nil {
 		return "", err
@@ -86,7 +87,7 @@ func (s *Store) download(ctx context.Context, url, sum, dst string) error {
 	if _, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(resp.Body, maxArtifactSize)); err != nil {
 		return fmt.Errorf("download %s: %w", url, err)
 	}
-	if got := hex.EncodeToString(h.Sum(nil)); !strings.EqualFold(got, sum) {
+	if got := hex.EncodeToString(h.Sum(nil)); sum != "" && !strings.EqualFold(got, sum) {
 		return fmt.Errorf("checksum mismatch for %s: manifest has %s, downloaded %s", url, sum, got)
 	}
 	return f.Close()

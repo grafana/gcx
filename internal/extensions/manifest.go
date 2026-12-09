@@ -37,7 +37,7 @@ type Manifest struct {
 
 // Platform is the executable for one OS and architecture.
 //
-// A release row has URL, SHA256 and, for archives, Bin. A development row
+// A release row has URL, an optional SHA256 and, for archives, Bin. A development row
 // has Path instead: an executable relative to the manifest, used only when
 // installing from a local directory. A development row may use "*" for OS
 // and Arch.
@@ -91,7 +91,7 @@ func (m *Manifest) validate() error {
 			return fmt.Errorf("platforms[%d]: exactly one of url and path is required", i)
 		case p.URL != "" && !strings.HasPrefix(p.URL, "https://"):
 			return fmt.Errorf("platforms[%d]: url must use https", i)
-		case p.URL != "" && !sha256Pattern.MatchString(p.SHA256):
+		case p.SHA256 != "" && !sha256Pattern.MatchString(p.SHA256):
 			return fmt.Errorf("platforms[%d]: sha256 must be a hex-encoded SHA-256 digest", i)
 		// Windows treats a backslash as a separator, so it could escape the extension directory.
 		case strings.Contains(p.Bin, `\`):

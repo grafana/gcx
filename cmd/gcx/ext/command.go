@@ -133,7 +133,7 @@ func installCommand() *cobra.Command {
 		Short: "Install an extension from a git repository or local directory",
 		Long: disclosure + "\n\n" +
 			"SOURCE is a git URL (https, ssh or file) or a local directory containing " + extensions.ManifestFile + ". " +
-			"A repository is installed at its latest semantic version tag; the release for this OS and architecture is downloaded and its checksum verified. " +
+			"A repository is installed at its latest semantic version tag; the release for this OS and architecture is downloaded, and checked against the manifest's sha256 when it has one. " +
 			"A local directory is installed in place, so rebuilding its executable needs no reinstall. " +
 			"gcx asks for confirmation before installing; --force or GCX_AUTO_APPROVE skips it, and agent mode requires one of them.",
 		Example: `  gcx ext install https://github.com/example/gcx-hello.git

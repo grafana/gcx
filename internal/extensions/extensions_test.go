@@ -176,7 +176,7 @@ func TestInstallRejectsInvalidManifests(t *testing.T) {
 		{"no platforms", "name: x\nversion: 1.0.0\n", "at least one platform"},
 		{"url and path", "name: x\nversion: 1.0.0\nplatforms: [{os: linux, arch: amd64, path: x, url: 'https://e/x', sha256: " + sum + "}]\n", "exactly one of url and path"},
 		{"http url", "name: x\nversion: 1.0.0\nplatforms: [{os: linux, arch: amd64, url: 'http://e/x', sha256: " + sum + "}]\n", "https"},
-		{"missing checksum", "name: x\nversion: 1.0.0\nplatforms: [{os: linux, arch: amd64, url: 'https://e/x'}]\n", "sha256"},
+		{"malformed checksum", "name: x\nversion: 1.0.0\nplatforms: [{os: linux, arch: amd64, url: 'https://e/x', sha256: abc}]\n", "sha256"},
 		{"archive without bin", "name: x\nversion: 1.0.0\nplatforms: [{os: linux, arch: amd64, url: 'https://e/x.tar.gz', sha256: " + sum + "}]\n", "bin is required"},
 		{"bin named like the record", "name: x\nversion: 1.0.0\nplatforms: [{os: linux, arch: amd64, url: 'https://e/x.zip', sha256: " + sum + ", bin: dir/extension.json}]\n", "bin cannot be named"},
 		{"bin named like the record in another case", "name: x\nversion: 1.0.0\nplatforms: [{os: linux, arch: amd64, url: 'https://e/x.zip', sha256: " + sum + ", bin: Extension.JSON}]\n", "bin cannot be named"},
@@ -252,6 +252,9 @@ func (r *releaseRepo) git(args ...string) {
 	require.NoError(r.t, err, string(out))
 }
 
+// noChecksum makes release leave sha256 out of the manifest.
+const noChecksum = "none"
+
 // release tags version with a manifest whose artifact is a tar.gz holding
 // the test extension. sum overrides the artifact's checksum when set.
 func (r *releaseRepo) release(version, sum string) {
@@ -271,9 +274,14 @@ func (r *releaseRepo) release(version, sum string) {
 
 	path := "/" + version + "/hello.tar.gz"
 	r.files[path] = buf.Bytes()
-	if sum == "" {
+	checksum := ""
+	switch sum {
+	case "":
 		digest := sha256.Sum256(buf.Bytes())
-		sum = hex.EncodeToString(digest[:])
+		checksum = fmt.Sprintf("    sha256: %q\n", hex.EncodeToString(digest[:]))
+	case noChecksum:
+	default:
+		checksum = fmt.Sprintf("    sha256: %q\n", sum)
 	}
 	writeManifest(r.t, r.dir, fmt.Sprintf(`name: hello
 version: %s
@@ -281,9 +289,8 @@ platforms:
   - os: %s
     arch: %s
     url: %s%s
-    sha256: "%s"
-    bin: %s
-`, strings.TrimPrefix(version, "v"), runtime.GOOS, runtime.GOARCH, r.server.URL, path, sum, name))
+%s    bin: %s
+`, strings.TrimPrefix(version, "v"), runtime.GOOS, runtime.GOARCH, r.server.URL, path, checksum, name))
 	r.git("add", ".")
 	r.git("commit", "--quiet", "-m", version)
 	r.git("tag", version)
@@ -356,6 +363,17 @@ func TestGitInstallVerifiesChecksum(t *testing.T) {
 	list, err := store.List()
 	require.NoError(t, err)
 	assert.Empty(t, list, "a failed install leaves nothing behind")
+}
+
+func TestGitInstallWithoutChecksum(t *testing.T) {
+	repo := newReleaseRepo(t)
+	repo.release("v0.1.0", noChecksum)
+	store := newStore(t)
+	store.HTTPClient = repo.server.Client()
+
+	ext, err := store.Install(t.Context(), repo.url())
+	require.NoError(t, err)
+	assertRuns(t, ext)
 }
 
 func TestGitInstallRequiresReleaseTag(t *testing.T) {

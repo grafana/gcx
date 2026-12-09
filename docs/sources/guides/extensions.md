@@ -16,7 +16,7 @@ weight: 40
 # `gcx` extensions
 
 
-`gcx` extensions are git repositories that provide additional gcx commands. `gcx` is used to fetch data from your Grafana instance, so the extension does not need to handle credentials or config. All arguments passed to `gcx ext <name>` will be forwarded to the extension.
+`gcx` extensions are git repositories that provide additional gcx commands. Since `gcx` already fetches data from your Grafana instance, the extension doesn't need to handle credentials or additional configuration. All arguments passed to `gcx ext <name>` are forwarded to the extension.
 
 {{< admonition type="warning" >}}
 Extensions are third-party programs. They run with your permissions and have the same access as you, including to the credentials `gcx` has saved. Grafana Labs does not review or support them. Only install extensions that you have reviewed and trust.
@@ -24,7 +24,7 @@ Extensions are third-party programs. They run with your permissions and have the
 
 ## Install and run extensions
 
-Install an extension from any git repository. `gcx` installs the latest release tag and verifies the downloaded executable against the checksum in the extension's manifest:
+Install an extension from any git repository. `gcx` installs the latest release tag and downloads the executable listed in the extension's manifest:
 
 ```shell
 gcx ext install https://github.com/example/gcx-hello.git
@@ -70,7 +70,7 @@ A published extension is a git repository with a `gcx-extension.yaml` manifest a
 
 ### The extension manifest
 
-Below is an example manifest, along with a descripition of what each property is for. There is guidance further down for compiling binaries for a Go program.
+Below is an example manifest, along with a description of what each property is for. There is guidance further down for compiling binaries for a Go program.
 
 ```yaml
 name: hello
@@ -81,12 +81,10 @@ platforms:
   - os: darwin
     arch: arm64
     url: https://github.com/example/gcx-hello/releases/download/v0.1.0/hello_darwin_arm64.tar.gz
-    sha256: "<sha256 of the archive>"
     bin: hello
   - os: linux
     arch: amd64
     url: https://github.com/example/gcx-hello/releases/download/v0.1.0/hello_linux_amd64.tar.gz
-    sha256: "<sha256 of the archive>"
     bin: hello
   - os: "*"
     arch: "*"
@@ -101,13 +99,13 @@ platforms:
 | `minGCXVersion` | Optional. The oldest `gcx` version supported by the extension. |
 | `platforms` | One entry per OS and architecture, using Go's `GOOS` and `GOARCH` names. |
 | `platforms[].url` | An `https://` URL of the executable, or of a `.tar.gz`, `.tgz` or `.zip` archive holding it. |
-| `platforms[].sha256` | The hex SHA-256 checksum of the file at `url`. Quote it: YAML reads a checksum made only of digits as a number. |
+| `platforms[].sha256` | Optional. The hex SHA-256 checksum of the file at `url`, which `gcx` checks the download against. Archives carry their own checksums, so it's most useful for bare executables. Quote it: YAML reads a checksum made only of digits as a number. |
 | `platforms[].bin` | The executable's path inside the archive. Required for archives. |
 | `platforms[].path` | An executable relative to the manifest, used only by local installs. `os` and `arch` can be `*`. |
 
 ### Release a version
 
-The extension manifest at the release tag holds the checksums of the binaries, so you need to build and upload the binaries before addign a tag. [GoReleaser](https://goreleaser.com) is useful for building for each platform at once - we use this to build `gcx`. `gcx`'s own [`.goreleaser.yaml`](https://github.com/grafana/gcx/blob/main/.goreleaser.yaml) is a good reference, if you ignore the Docker and signing sections.
+Use [GoReleaser](https://goreleaser.com) to build each platform at once. `gcx` is built with it, so refer to `gcx`'s [`.goreleaser.yaml`](https://github.com/grafana/gcx/blob/main/.goreleaser.yaml) for more ideas, and ignore the Docker and signing sections.
 
 You can create a release for your extension with these steps:
 
@@ -127,25 +125,15 @@ You can create a release for your extension with these steps:
        format_overrides:
          - goos: windows
            formats: [zip]
-   checksum:
-     name_template: checksums.txt
    ```
 
-1. Build the archives into `dist/` without publishing:
+1. Update `version` and the `url` of each `platforms` row in the manifest for the new release. Set `bin` to `hello`, or `hello.exe` for Windows.
 
-   ```shell
-   goreleaser release --snapshot --clean
-   ```
-
-1. Add a `platforms` row to the manifest for each archive in `dist/checksums.txt`, with its release download URL and checksum. Set `bin` to `hello`, or `hello.exe` for Windows.
-
-1. Commit the manifest, then tag and upload the archives you just built:
+1. Commit the manifest, tag it, and publish the release. GoReleaser needs a `GITHUB_TOKEN` with permission to create releases:
 
    ```shell
    git commit -am "release v0.1.0"
    git tag v0.1.0
    git push origin main v0.1.0
-   gh release create v0.1.0 dist/*.tar.gz dist/*.zip
+   goreleaser release --clean
    ```
-
-Don't rebuild between steps 2 and 4: Go embeds the commit in the binary, and rebuilding the binaries changes the checksums.
