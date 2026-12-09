@@ -198,11 +198,18 @@ func (c *Client) read(ctx context.Context, path, operation string, collection bo
 	return nil
 }
 
+// webhookChangedReason is the API's details.reason for an update refused
+// because the webhook changed after the webhookVersion gcx sent was read.
+const webhookChangedReason = "webhook_changed"
+
 func readAPIError(resp *http.Response, operation string, collection bool) error {
 	var wire struct {
 		Name    string `json:"name"`
 		Message string `json:"message"`
 		Error   string `json:"error"`
+		Details struct {
+			Reason string `json:"reason"`
+		} `json:"details"`
 	}
 	body, readErr := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	_ = json.Unmarshal(body, &wire)
@@ -224,6 +231,8 @@ func readAPIError(resp *http.Response, operation string, collection bool) error 
 	if errors.Is(apiErr.kind, ErrConflict) { // Only fixed, recognized reasons can leave the client.
 		message := strings.ToLower(wire.Message + " " + wire.Error)
 		switch {
+		case wire.Details.Reason == webhookChangedReason:
+			apiErr.Reason = "the Watcher's webhook changed in Grafana after gcx read it; review the change in Grafana, then re-run the command"
 		case strings.Contains(message, "restore the archived watcher first"):
 			apiErr.Reason = "restore the archived Watcher before editing"
 		case strings.Contains(message, "finish or cancel calibration before updating"):
