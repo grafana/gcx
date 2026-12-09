@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -87,11 +88,7 @@ func writeSharing(w io.Writer, r sharingResult) {
 	}
 	fmt.Fprintf(w, "Shared with (%d):\n", len(r.SharedWith))
 	for _, s := range r.SharedWith {
-		role := s.Role
-		if role == "" {
-			role = clientpages.RoleViewer
-		}
-		fmt.Fprintf(w, "  %s (%s)\n", s.Login, role)
+		fmt.Fprintf(w, "  %s (%s)\n", s.Login, effectiveRole(s))
 	}
 }
 
@@ -239,8 +236,12 @@ type orgUsers struct {
 	host string
 }
 
+// lookupLimit bounds a user lookup. The lookup matches login, email and name
+// as substrings, so a short login can match many people besides its own user.
+const lookupLimit = 1000
+
 func (o orgUsers) FindUser(ctx context.Context, login string) (clientpages.Share, error) {
-	q := url.Values{"query": {login}, "limit": {"10"}}
+	q := url.Values{"query": {login}, "limit": {strconv.Itoa(lookupLimit)}}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(o.host, "/")+"/api/org/users/lookup?"+q.Encode(), nil)
 	if err != nil {
 		return clientpages.Share{}, err
@@ -269,7 +270,18 @@ func (o orgUsers) FindUser(ctx context.Context, login string) (clientpages.Share
 			return clientpages.Share{UserID: u.UserID, Login: u.Login}, nil
 		}
 	}
+	if len(users) >= lookupLimit {
+		return clientpages.Share{}, fmt.Errorf("the login %s matches more than %d people in this organization and none of them has exactly that login; check it with gcx org users list", login, lookupLimit)
+	}
 	return clientpages.Share{}, fmt.Errorf("no user with the login %s in this organization; check it with gcx org users list", login)
+}
+
+// effectiveRole is a share's role; a share with none stored is a viewer.
+func effectiveRole(s clientpages.Share) string {
+	if s.Role == "" {
+		return clientpages.RoleViewer
+	}
+	return s.Role
 }
 
 // sharingChange is what an update does to a page's sharing.
@@ -278,6 +290,8 @@ type sharingChange struct {
 	After   sharingResult `json:"after"`
 	Added   []string      `json:"added"`
 	Removed []string      `json:"removed"`
+	// RoleChanged lists people already shared with whose role --role changes.
+	RoleChanged []string `json:"roleChanged"`
 	// send is the sharing to set: the whole list of people and the link.
 	send clientpages.Sharing
 }
@@ -287,7 +301,7 @@ type sharingChange struct {
 // looks up only the people to add who aren't shared yet.
 func (o *sharingUpdateOpts) plan(ctx context.Context, current *clientpages.Entry, users userFinder) (sharingChange, error) {
 	before := newSharingResult(current)
-	change := sharingChange{Before: before, Added: []string{}, Removed: []string{}}
+	change := sharingChange{Before: before, Added: []string{}, Removed: []string{}, RoleChanged: []string{}}
 	if before.Audience != "unlisted" {
 		return change, fmt.Errorf("%s is in folder %s; change who can open it with the folder's permissions in Grafana", current.Title, current.FolderUID)
 	}
@@ -303,9 +317,9 @@ func (o *sharingUpdateOpts) plan(ctx context.Context, current *clientpages.Entry
 	for _, login := range o.AddUsers {
 		i := slices.IndexFunc(shares, func(s clientpages.Share) bool { return strings.EqualFold(s.Login, login) })
 		if i >= 0 {
-			if o.Role != "" && shares[i].Role != o.Role {
+			if o.Role != "" && effectiveRole(shares[i]) != o.Role {
 				shares[i].Role = o.Role
-				change.Added = append(change.Added, shares[i].Login)
+				change.RoleChanged = append(change.RoleChanged, shares[i].Login)
 			}
 			continue
 		}
@@ -345,7 +359,7 @@ func (o *sharingUpdateOpts) plan(ctx context.Context, current *clientpages.Entry
 // changed reports whether the update changes the page's sharing.
 func (c sharingChange) changed() bool {
 	b, a := c.Before, c.After
-	return len(c.Added) > 0 || len(c.Removed) > 0 || b.LinkSharing != a.LinkSharing || !sameTime(b.LinkExpiresAt, a.LinkExpiresAt)
+	return len(c.Added) > 0 || len(c.Removed) > 0 || len(c.RoleChanged) > 0 || b.LinkSharing != a.LinkSharing || !sameTime(b.LinkExpiresAt, a.LinkExpiresAt)
 }
 
 func sameTime(a, b *time.Time) bool {

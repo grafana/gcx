@@ -97,6 +97,7 @@ func TestSharingPlan(t *testing.T) {
 		set     func(*sharingUpdateOpts)
 		want    clientpages.Sharing
 		lookups []string
+		roles   []string
 		changed bool
 	}{
 		"remove a person": {
@@ -108,7 +109,13 @@ func TestSharingPlan(t *testing.T) {
 			page:    func(p *clientpages.Entry) { p.SharedWith[0].Role = clientpages.RoleViewer },
 			set:     func(o *sharingUpdateOpts) { o.AddUsers, o.Role = []string{"ana"}, clientpages.RoleEditor },
 			want:    clientpages.Sharing{Users: []clientpages.Share{{UserID: 7, Login: "ana", Role: clientpages.RoleEditor}}},
+			roles:   []string{"ana"},
 			changed: true,
+		},
+		"the role a viewer with no stored role already has changes nothing": {
+			page: func(p *clientpages.Entry) { p.SharedWith[0].Role = "" },
+			set:  func(o *sharingUpdateOpts) { o.AddUsers, o.Role = []string{"ana"}, clientpages.RoleViewer },
+			want: clientpages.Sharing{Users: []clientpages.Share{{UserID: 7, Login: "ana"}}},
 		},
 		"adding someone already shared changes nothing": {
 			set:  func(o *sharingUpdateOpts) { o.AddUsers = []string{"ana"} },
@@ -146,6 +153,8 @@ func TestSharingPlan(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, change.send)
 			assert.Equal(t, tt.lookups, users.lookups)
+			assert.Equal(t, append([]string{}, tt.roles...), change.RoleChanged)
+			assert.Empty(t, change.Added, "nobody new is shared with")
 			assert.Equal(t, tt.changed, change.changed())
 		})
 	}
@@ -185,6 +194,7 @@ func TestOrgUsersMatchesTheLoginExactly(t *testing.T) {
 	var queries []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "/api/org/users/lookup", r.URL.Path)
+		assert.Equal(t, "1000", r.URL.Query().Get("limit"), "a short login can match many people")
 		queries = append(queries, r.URL.Query().Get("query"))
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode([]map[string]any{{"userId": 8, "login": "anabel"}, {"userId": 7, "login": "Ana"}})
@@ -247,4 +257,19 @@ func TestRenderSharing(t *testing.T) {
 			assert.NotContains(t, out.String(), "<nil>")
 		})
 	}
+}
+
+func TestOrgUsersSaysWhenTheLookupIsFull(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		users := make([]map[string]any, lookupLimit)
+		for i := range users {
+			users[i] = map[string]any{"userId": i + 100, "login": fmt.Sprintf("diana%d", i)}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(users)
+	}))
+	t.Cleanup(server.Close)
+
+	_, err := orgUsers{http: server.Client(), host: server.URL}.FindUser(context.Background(), "ana")
+	require.ErrorContains(t, err, "matches more than 1000 people")
 }
