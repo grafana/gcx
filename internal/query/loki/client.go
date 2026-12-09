@@ -803,17 +803,22 @@ func convertMetricResponse(grafanaResp *GrafanaQueryResponse) *MetricQueryRespon
 			Metric: labels,
 		}
 
+		nonFinite := frame.Data.NonFiniteColumnValues(valueIdx)
 		if len(timeValues) > 1 {
 			result.Data.ResultType = "matrix"
 			sample.Values = make([][]any, len(timeValues))
 			for i := range timeValues {
 				ts := toFloat64(timeValues[i]) / 1000.0
-				val := dataframe.MetricValue(valueValues[i])
+				var rawVal any
+				if i < len(valueValues) {
+					rawVal = valueValues[i]
+				}
+				val := dataframe.MetricValueWithLookup(rawVal, nonFinite, i)
 				sample.Values[i] = []any{ts, val}
 			}
 		} else {
 			ts := toFloat64(timeValues[0]) / 1000.0
-			val := dataframe.MetricValue(valueValues[0])
+			val := dataframe.MetricValueWithLookup(valueValues[0], nonFinite, 0)
 			sample.Value = []any{ts, val}
 		}
 
