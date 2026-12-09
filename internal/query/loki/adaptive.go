@@ -73,8 +73,15 @@ func SampledLines(resp *QueryResponse) SampledSummary {
 // EffectiveRange returns the window a log query covers: the requested range,
 // or the trailing minute that an instant query evaluates.
 func (r QueryRequest) EffectiveRange(now time.Time) (time.Time, time.Time) {
+	return r.CoveredRange(now, now)
+}
+
+// CoveredRange is EffectiveRange for a query that has already run. Without a
+// range the server resolved the trailing minute at some point between issued
+// and done, so the window spans both.
+func (r QueryRequest) CoveredRange(issued, done time.Time) (time.Time, time.Time) {
 	if r.IsRange() {
 		return r.Start, r.End
 	}
-	return now.Add(-instantWindow), now
+	return issued.Add(-instantWindow), done
 }

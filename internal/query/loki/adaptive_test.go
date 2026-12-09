@@ -81,3 +81,17 @@ func TestQueryRequestEffectiveRange(t *testing.T) {
 	assert.Equal(t, now.Add(-time.Minute), gotStart)
 	assert.Equal(t, now, gotEnd)
 }
+
+func TestQueryRequestCoveredRange(t *testing.T) {
+	issued := time.Date(2026, 1, 2, 15, 0, 0, 0, time.UTC)
+	done := issued.Add(5 * time.Second)
+	start := issued.Add(-time.Hour)
+
+	gotStart, gotEnd := loki.QueryRequest{Start: start, End: issued}.CoveredRange(issued, done)
+	assert.Equal(t, start, gotStart)
+	assert.Equal(t, issued, gotEnd)
+
+	gotStart, gotEnd = loki.QueryRequest{}.CoveredRange(issued, done)
+	assert.Equal(t, issued.Add(-time.Minute), gotStart)
+	assert.Equal(t, done, gotEnd, "the window must reach the time the server resolved now")
+}

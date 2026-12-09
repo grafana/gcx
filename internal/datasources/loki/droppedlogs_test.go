@@ -1,11 +1,13 @@
 package loki //nolint:testpackage // white-box: exercises the unexported validateDroppedLogs
 
 import (
+	"bytes"
 	"testing"
 	"time"
 
 	dsquery "github.com/grafana/gcx/internal/datasources/query"
 	cmdio "github.com/grafana/gcx/internal/output"
+	"github.com/grafana/gcx/internal/query/loki"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -134,6 +136,36 @@ func TestGenericDroppedLogsCommand(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			got := GenericDroppedLogsCommand(tt.binary, tt.configFile, tt.contextName, "uid", `{job="app"}`, start, end, tt.limit, tt.limitSet)
 			assert.Equal(t, cmdio.ShellCommand(tt.want), got)
+		})
+	}
+}
+
+func TestSurfaceDroppedLogsLimit(t *testing.T) {
+	lines := func(n int) *loki.QueryResponse {
+		return &loki.QueryResponse{Data: loki.QueryResultData{Result: []loki.StreamEntry{{Values: make([]loki.LogEntry, n)}}}}
+	}
+	tests := []struct {
+		name  string
+		resp  *loki.QueryResponse
+		limit int
+		want  string
+	}{
+		{name: "under the limit", resp: lines(3), limit: 5},
+		{name: "empty with limit 0", resp: lines(0), limit: 0},
+		{name: "limit 0", resp: lines(3), limit: 0, want: "--limit 0 uses the time machine default line limit"},
+		{name: "limit reached", resp: lines(5), limit: 5, want: "Increase --limit (at most 10000)"},
+		{name: "maximum reached", resp: lines(10000), limit: 10000, want: "Narrow the time range or the stream selector"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var stderr bytes.Buffer
+			surfaceDroppedLogsLimit(&stderr, tt.resp, tt.limit)
+			if tt.want == "" {
+				assert.Empty(t, stderr.String())
+				return
+			}
+			assert.Contains(t, stderr.String(), tt.want)
+			assert.NotContains(t, stderr.String(), "Loki")
 		})
 	}
 }

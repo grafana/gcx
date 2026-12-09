@@ -3,9 +3,9 @@ package loki
 import (
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	dsquery "github.com/grafana/gcx/internal/datasources/query"
@@ -16,9 +16,9 @@ import (
 
 const droppedLogsFlag = "--dropped-logs"
 
-// droppedLogsIncompatibleValueFlags are removed from a follow-up command
-// because the time machine has no step and the window is re-pinned.
-var droppedLogsIncompatibleValueFlags = []string{"--since", "--from", "--to", "--step"} //nolint:gochecknoglobals // constant-like lookup table
+// droppedLogsWindowFlags are removed from a follow-up command whose window is
+// re-pinned to absolute --from/--to.
+var droppedLogsWindowFlags = []string{"--since", "--from", "--to"} //nolint:gochecknoglobals // constant-like lookup table
 
 // droppedLogsIncompatibleBoolFlags are removed from a follow-up command
 // because no Explore or Drilldown view can show dropped lines.
@@ -32,26 +32,34 @@ var traceValueFlags = []string{"--trace-id", "--span-id", "--trace-service"} //n
 // follow-up for the same query. The window is pinned to absolute start/end so
 // a later rerun covers the same lines even when the original used --since.
 func DroppedLogsCommand(argv []string, start, end time.Time, limit int) string {
-	return droppedLogsFollowUp(argv, nil, nil, start, end, limit)
+	return droppedLogsFollowUp(argv, droppedLogsWindowFlags, droppedLogsWindowArgs(start, end), limit)
 }
 
 // TraceDroppedLogsCommand is DroppedLogsCommand for a --trace-id query: it
 // drops the trace flags and the selector argument, and passes the candidate
 // query that matched as --expr instead.
 func TraceDroppedLogsCommand(argv []string, selectorArg, matchedExpr string, start, end time.Time, limit int) string {
+	return traceDroppedLogsCommand(argv, selectorArg, matchedExpr, droppedLogsWindowFlags, droppedLogsWindowArgs(start, end), limit)
+}
+
+// traceDroppedLogsCommand replaces the trace flags, the selector argument and
+// windowFlags in argv with --expr expr and windowArgs.
+func traceDroppedLogsCommand(argv []string, selectorArg, expr string, windowFlags, windowArgs []string, limit int) string {
 	if selectorArg != "" {
 		argv = removeLastArg(argv, selectorArg)
 	}
-	valueFlags := append(append([]string(nil), traceValueFlags...), "--expr")
-	return droppedLogsFollowUp(argv, valueFlags, []string{"--expr", matchedExpr}, start, end, limit)
+	stripFlags := slices.Concat(windowFlags, traceValueFlags, []string{"--expr"})
+	return droppedLogsFollowUp(argv, stripFlags, slices.Concat([]string{"--expr", expr}, windowArgs), limit)
 }
 
-func droppedLogsFollowUp(argv, extraValueFlags, exprArgs []string, start, end time.Time, limit int) string {
+// droppedLogsFollowUp also strips --step, which the time machine rejects, and
+// clamps --limit to the time machine maximum.
+func droppedLogsFollowUp(argv, stripValueFlags, appendArgs []string, limit int) string {
 	if len(argv) == 0 {
 		return ""
 	}
-	valueFlags := append(append([]string(nil), droppedLogsIncompatibleValueFlags...), extraValueFlags...)
-	appendArgs := append(append([]string(nil), exprArgs...), droppedLogsWindowArgs(start, end)...)
+	valueFlags := slices.Concat(stripValueFlags, []string{"--step"})
+	appendArgs = slices.Clone(appendArgs)
 	if limit > loki.MaxDroppedLogsLimit {
 		valueFlags = append(valueFlags, "--limit")
 		appendArgs = append(appendArgs, "--limit", strconv.Itoa(loki.MaxDroppedLogsLimit))
@@ -81,14 +89,16 @@ func positionalExpr(args []string) string {
 // rejectDroppedLogsWithTrace refuses --dropped-logs together with a trace flag:
 // trace mode probes up to 28 candidate queries, and each time machine query
 // reads every record of its stream selector. The suggestions keep both ways to
-// recover a trace's dropped lines.
-func rejectDroppedLogsWithTrace(cmd *cobra.Command, trace traceOpts, datasource, exprFlag string, args []string) error {
+// recover a trace's dropped lines. The line-filter suggestion is argv rewritten,
+// so it keeps the time and global flags, with trace mode's default window when
+// argv has none.
+func rejectDroppedLogsWithTrace(cmd *cobra.Command, argv []string, trace traceOpts, shared *dsquery.SharedOpts, limit int, args []string) error {
 	flags := cmd.Flags()
 	if !flags.Changed("trace-id") && !flags.Changed("span-id") && !flags.Changed("trace-service") {
 		return nil
 	}
 
-	selector := exprFlag
+	selector := shared.Expr
 	if selector == "" {
 		selector = positionalExpr(args)
 	}
@@ -108,15 +118,29 @@ func rejectDroppedLogsWithTrace(cmd *cobra.Command, trace traceOpts, datasource,
 		expr += ` |= "` + trace.SpanID + `"`
 	}
 
-	suggested := strings.Fields(cmd.CommandPath())
-	if datasource != "" {
-		suggested = append(suggested, "-d", datasource)
+	var windowArgs []string
+	if shared.Since == "" && shared.From == "" && shared.To == "" {
+		windowArgs = []string{"--since", defaultTraceSince}
 	}
-	suggested = append(suggested, expr, droppedLogsFlag)
+	suggested := traceDroppedLogsCommand(argv, positionalExpr(args), expr, nil, windowArgs, limit)
 
 	return traceUsageError(cmd, "--dropped-logs cannot be combined with --trace-id, --span-id or --trace-service",
 		"Find the trace's logs first, without --dropped-logs: if Adaptive Logs sampled them, a hint gives the --dropped-logs command for the query that matched",
-		"Or search the dropped lines with a line filter: "+cmdio.ShellCommand(suggested))
+		"Or search the dropped lines with a line filter: "+suggested)
+}
+
+// surfaceDroppedLogsLimit is SurfaceLogLimit for a time machine result, whose
+// default and maximum line limits differ from Loki's.
+func surfaceDroppedLogsLimit(w io.Writer, resp *loki.QueryResponse, limit int) {
+	count := countEntries(resp)
+	switch {
+	case limit == 0 && count > 0:
+		cmdio.EmitHint(w, fmt.Sprintf("--limit 0 uses the time machine default line limit, so results may be incomplete. Set --limit (at most %d) to retrieve more dropped lines", loki.MaxDroppedLogsLimit), "")
+	case limit >= loki.MaxDroppedLogsLimit && count >= limit:
+		cmdio.EmitHint(w, fmt.Sprintf("query reached the time machine maximum of %d lines; results may be incomplete. Narrow the time range or the stream selector to retrieve the rest", loki.MaxDroppedLogsLimit), "")
+	case limit > 0 && count >= limit:
+		cmdio.EmitHint(w, fmt.Sprintf("query reached --limit %d; results may be incomplete. Increase --limit (at most %d) to retrieve more dropped lines", limit, loki.MaxDroppedLogsLimit), "")
+	}
 }
 
 // GenericDroppedLogsCommand builds the --dropped-logs follow-up for a Loki

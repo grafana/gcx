@@ -160,7 +160,7 @@ func QueryCmd(loader *providers.ConfigLoader) *cobra.Command {
 				return err
 			}
 			if droppedLogs {
-				if err := rejectDroppedLogsWithTrace(cmd, *trace, datasource, shared.Expr, args); err != nil {
+				if err := rejectDroppedLogsWithTrace(cmd, os.Args, *trace, shared, limit, args); err != nil {
 					return err
 				}
 				if err := validateDroppedLogs(shared.Step, limit, *share, *drilldown); err != nil {
@@ -205,6 +205,12 @@ func QueryCmd(loader *providers.ConfigLoader) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if droppedLogs {
+				return encodeDroppedLogs(cmd, shared, resp, limit, dsquery.EmptyResultContext{
+					Expr: expr, DatasourceUID: datasourceUID, Start: start, End: end,
+				})
+			}
+			done := time.Now()
 
 			graphHinted := false
 			if shared.IO.OutputFormat == "graph" {
@@ -217,13 +223,8 @@ func QueryCmd(loader *providers.ConfigLoader) *cobra.Command {
 			if !graphHinted {
 				dsquery.SurfaceLogLimit(cmd.ErrOrStderr(), resp, limit)
 			}
-			if droppedLogs {
-				return encodeDroppedLogs(cmd, shared, resp, dsquery.EmptyResultContext{
-					Expr: expr, DatasourceUID: datasourceUID, Start: start, End: end,
-				})
-			}
 
-			windowStart, windowEnd := req.EffectiveRange(now)
+			windowStart, windowEnd := req.CoveredRange(now, done)
 			followUp := DroppedLogsCommand(os.Args, windowStart, windowEnd, limit)
 			if trace.enabled() {
 				followUp = TraceDroppedLogsCommand(os.Args, positionalExpr(args), expr, windowStart, windowEnd, limit)
@@ -354,7 +355,8 @@ func executeQuery(ctx context.Context, stderr io.Writer, x queryExec) (*loki.Que
 
 // encodeDroppedLogs writes a --dropped-logs result. It has no Explore or
 // Drilldown link: neither can show dropped lines.
-func encodeDroppedLogs(cmd *cobra.Command, shared *dsquery.SharedOpts, resp *loki.QueryResponse, empty dsquery.EmptyResultContext) error {
+func encodeDroppedLogs(cmd *cobra.Command, shared *dsquery.SharedOpts, resp *loki.QueryResponse, limit int, empty dsquery.EmptyResultContext) error {
+	surfaceDroppedLogsLimit(cmd.ErrOrStderr(), resp, limit)
 	dsquery.SurfaceNotices(cmd.ErrOrStderr(), resp)
 	if err := shared.IO.Encode(cmd.OutOrStdout(), resp); err != nil {
 		return err

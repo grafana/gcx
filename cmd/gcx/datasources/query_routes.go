@@ -205,14 +205,14 @@ func dispatchLoki(ctx context.Context, req genericQueryRequest) (any, error) {
 		Step:  req.step,
 		Limit: req.limit,
 	}
-	now := time.Now()
+	issued := time.Now()
 	resp, err := client.Query(ctx, req.uid, lokiReq)
 	if err != nil {
 		return nil, fmt.Errorf("query failed: %w", err)
 	}
 
 	dsquery.SurfaceLogLimit(req.warn, resp, req.limit)
-	windowStart, windowEnd := lokiReq.EffectiveRange(now)
+	windowStart, windowEnd := lokiReq.CoveredRange(issued, time.Now())
 	dsquery.SurfaceDroppedLogs(req.warn, resp, dsloki.GenericDroppedLogsCommand(
 		os.Args[0], req.configFile, req.contextName, req.uid, req.expr,
 		windowStart, windowEnd, req.limit, req.limitSet))
