@@ -357,8 +357,8 @@ func TestEntitiesInspectRequestsTimelineFields(t *testing.T) {
 		args             string
 		wantHealthStates bool
 	}{
-		{name: "by default asks for the timeline fields without health states", args: "inspect Service--api " + testWindow},
-		{name: "--include-health-states also asks for health states", args: "inspect Service--api --include-health-states " + testWindow, wantHealthStates: true},
+		{name: "by default asks for the timeline fields and health states", args: "inspect Service--api " + testWindow, wantHealthStates: true},
+		{name: "--include-health-states=false asks for the timeline fields only", args: "inspect Service--api --include-health-states=false " + testWindow},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
