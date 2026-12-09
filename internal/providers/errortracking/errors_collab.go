@@ -127,6 +127,7 @@ type activityEntry struct {
 	Actor        string                `json:"actor"`
 	ActorName    string                `json:"actorName,omitempty"`
 	StatusChange *activityStatusChange `json:"statusChange,omitempty"`
+	Assignment   *activityAssignment   `json:"assignment,omitempty"`
 	Comment      *activityComment      `json:"comment,omitempty"`
 }
 
@@ -136,6 +137,12 @@ type activityStatusChange struct {
 	Release    string         `json:"release,omitempty"`
 	Reason     map[string]any `json:"reason,omitempty"`
 	Conditions map[string]any `json:"conditions,omitempty"`
+}
+
+type activityAssignment struct {
+	Action   string `json:"action"`
+	UserUID  string `json:"userUid"`
+	UserName string `json:"userName,omitempty"`
 }
 
 type activityComment struct {
@@ -149,6 +156,8 @@ func (e activityEntry) what() string {
 	switch {
 	case e.StatusChange != nil:
 		return cmdio.OrDash(e.StatusChange.FromStatus) + " → " + e.StatusChange.ToStatus
+	case e.Assignment != nil:
+		return e.Assignment.Action + " " + firstOf(e.Assignment.UserName, e.Assignment.UserUID, "-")
 	case e.Comment != nil:
 		return "comment: " + oneLine(e.Comment.Body, 80)
 	case e.Type == "review":
@@ -168,8 +177,8 @@ type errorsListActivityOpts struct {
 func (o *errorsListActivityOpts) Validate(cmd *cobra.Command, arg string) error {
 	if cmd.Flags().Changed("type") {
 		var ok bool
-		if o.apiType, ok = map[string]string{"status-change": "statusChange", "comment": "comment", "review": "review"}[o.Type]; !ok {
-			return usage(cmd, fmt.Sprintf("--type %q: use status-change, comment or review", o.Type))
+		if o.apiType, ok = map[string]string{"status-change": "statusChange", "comment": "comment", "review": "review", "assignment": "assignment"}[o.Type]; !ok {
+			return usage(cmd, fmt.Sprintf("--type %q: use status-change, comment, review or assignment", o.Type))
 		}
 	}
 	return o.errorTarget.Validate(cmd, arg)
@@ -177,7 +186,7 @@ func (o *errorsListActivityOpts) Validate(cmd *cobra.Command, arg string) error 
 
 func (o *errorsListActivityOpts) setup(flags *pflag.FlagSet) {
 	o.Project.setup(flags)
-	flags.StringVar(&o.Type, "type", "", "Keep one kind of entry: status-change, comment or review")
+	flags.StringVar(&o.Type, "type", "", "Keep one kind of entry: status-change, comment, review or assignment")
 	o.IO.BindListLimit(flags, &o.Limit, "entries", 50)
 	bindListTable(&o.IO, flags, cmdio.Table[activityEntry]{Columns: []cmdio.Column[activityEntry]{
 		{Header: "COMMENT ID", Content: func(e activityEntry) string {
@@ -196,12 +205,12 @@ func newErrorsListActivityCommand(loader *providers.ConfigLoader) *cobra.Command
 	opts := &errorsListActivityOpts{}
 	cmd := &cobra.Command{
 		Use:   "list <error>",
-		Short: "List an error's status changes, comments and reviews.",
+		Short: "List an error's status changes, comments, reviews and assignments.",
 		Long: `List what happened to one error (its ID from errors list), newest first:
-its status changes, with who or what made each, the comments on it, and who
-marked it reviewed.
+its status changes, with who or what made each, the comments on it, who marked
+it reviewed, and who assigned or unassigned someone.
 
---type keeps only status changes, only comments or only the review; a
+--type filters entries by kind. A
 comment's ID is what errors comments update and delete take. --limit 0 pages
 through every entry; a list cut off at --limit says so in list_meta and on
 stderr.`,
@@ -249,8 +258,8 @@ stderr.`,
 			}
 			switch {
 			case len(items) > 0 || opts.IO.JSONDiscovery:
-			case opts.Type == "status-change":
-				say(cmd.ErrOrStderr(), "No status-change entries yet on "+opts.shown(c), "")
+			case opts.Type == "status-change" || opts.Type == "assignment":
+				say(cmd.ErrOrStderr(), "No "+opts.Type+" entries yet on "+opts.shown(c), "")
 			default:
 				what := "activity"
 				if opts.Type != "" {
