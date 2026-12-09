@@ -213,7 +213,7 @@ var commandAnnotations = map[string]annotation{
 	"gcx dashboards create":           {Cost: "small", Hint: "-f <manifest.yaml>"},
 	"gcx dashboards update":           {Cost: "small", Hint: "<name> -f <manifest.yaml>"},
 	"gcx dashboards delete":           {Cost: "small"},
-	"gcx dashboards search":           {Cost: "medium", Hint: "<query> -o json"},
+	"gcx dashboards search":           {Cost: "medium", Hint: "Prefer 'gcx resources search' for topics. Use this command for text search when global search is unavailable, or to filter with --tag or --folder."},
 	"gcx dashboards list-versions":    {Cost: "small", Hint: "<name> -o json"},
 	"gcx dashboards versions restore": {Cost: "small"},
 

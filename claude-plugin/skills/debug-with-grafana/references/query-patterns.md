@@ -33,12 +33,14 @@ to work around an empty result without explaining the changed scope.
 ## Reuse dashboard and alert evidence
 
 Inspect a supplied dashboard immediately if it provides the relevant query.
-If discovery is necessary, search narrowly rather than pulling all dashboards:
+To find a relevant dashboard, search by service or symptom. Use the hit’s `resource.name` as the dashboard UID.
 
 ```bash
-gcx dashboards search <service-or-keyword> --limit 10 -o agents
+gcx resources search "<service-or-symptom>" --resource dashboards.dashboard.grafana.app --limit 10 -o agents
 gcx dashboards get <dashboard-uid> -o agents
 ```
+
+If global search is unavailable, use `gcx dashboards search "<service-or-symptom>" --limit 10 -o agents` and take the dashboard UID from `metadata.name`.
 
 Check the returned `apiVersion` and `spec` before extracting fields:
 
@@ -349,7 +351,9 @@ local file tools for those. Projection reduces model input, not backend work.
 ### Optional native transformations
 
 These are examples, not a required processing stage. Keep stdout and stderr
-separate; never pipe `2>&1` into a JSON parser. The filters below modify only
+separate; never pipe `2>&1` into a JSON parser. Small or projected results
+suppress the field-selection hint, but truncation notices and other diagnostics
+can still appear on stderr. The filters below modify only
 successful results of the expected kind, preserving the surrounding response,
 including notices and warnings. Retain stderr diagnostics too.
 
