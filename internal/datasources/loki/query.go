@@ -291,7 +291,7 @@ func QueryCmd(loader *providers.ConfigLoader) *cobra.Command {
 	cmd.Flags().StringVar(&trace.Service, "trace-service", "", "With --trace-id, restrict the search to this service name (service_name or job label); mutually exclusive with EXPR")
 	share.Setup(cmd.Flags(), "executed query")
 	drilldown.Setup(cmd.Flags(), "executed query", "Logs Drilldown")
-	cmd.Flags().BoolVar(&droppedLogs, "dropped-logs", false, "[experimental] Query the Adaptive Logs time machine for lines dropped by sampling instead of Loki. Returns only dropped lines, each tagged with __time_machine__ structured metadata; merge them with a normal query's results yourself. Cannot be combined with --trace-id, --span-id or --trace-service")
+	cmd.Flags().BoolVar(&droppedLogs, "dropped-logs", false, "[experimental] Query logs dropped by Adaptive Logs")
 
 	return cmd
 }
