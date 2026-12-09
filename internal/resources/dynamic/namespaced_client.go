@@ -21,8 +21,8 @@ import (
 const defaultMaxConcurrentGetRequests = shared.DefaultMaxConcurrency
 
 // NamespacedClient is a dynamic client with a namespace and a discovery registry.
-// It sends requests for cluster-scoped descriptors without the namespace,
-// and it refuses writes to cluster-scoped descriptors.
+// It sends requests for cluster-scoped descriptors without the namespace.
+// It does not refuse writes to them: callers run adapter.CheckMutation first.
 type NamespacedClient struct {
 	namespace                string
 	client                   dynamic.Interface

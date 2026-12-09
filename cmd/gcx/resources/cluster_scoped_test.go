@@ -21,6 +21,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	apidiscovery "k8s.io/api/apidiscovery/v2"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
@@ -35,6 +36,9 @@ const (
 // and a cluster-scoped kind (SystemKgSchema), as Grafana's kgatlas group does.
 type clusterScopedFixture struct {
 	config *cmdconfig.Options
+	// aggregated makes /apis answer with aggregated discovery instead of
+	// legacy discovery.
+	aggregated bool
 
 	mu     sync.Mutex
 	gets   []string
@@ -48,6 +52,11 @@ func (f *clusterScopedFixture) requests() ([]string, []string) {
 }
 
 func newClusterScopedFixture(t *testing.T) *clusterScopedFixture {
+	t.Helper()
+	return newClusterScopedFixtureWithDiscovery(t, false)
+}
+
+func newClusterScopedFixtureWithDiscovery(t *testing.T, aggregated bool) *clusterScopedFixture {
 	t.Helper()
 	// Register before Setenv so detection is restored after the environment.
 	t.Cleanup(agent.ResetForTesting)
@@ -68,7 +77,7 @@ func newClusterScopedFixture(t *testing.T) *clusterScopedFixture {
 		"spec":     map[string]any{"title": "Custom schema"},
 	}}
 
-	f := &clusterScopedFixture{}
+	f := &clusterScopedFixture{aggregated: aggregated}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.Method != http.MethodGet {
@@ -86,6 +95,11 @@ func newClusterScopedFixture(t *testing.T) *clusterScopedFixture {
 		case "/api":
 			result = metav1.APIVersions{TypeMeta: metav1.TypeMeta{Kind: "APIVersions", APIVersion: "v1"}, Versions: []string{}}
 		case "/apis":
+			if f.aggregated {
+				w.Header().Set("Content-Type", "application/json;g=apidiscovery.k8s.io;v=v2;as=APIGroupDiscoveryList")
+				result = aggregatedDiscovery()
+				break
+			}
 			gv := metav1.GroupVersionForDiscovery{GroupVersion: clusterTestGV, Version: clusterTestVersion}
 			result = metav1.APIGroupList{TypeMeta: metav1.TypeMeta{Kind: "APIGroupList", APIVersion: "v1"}, Groups: []metav1.APIGroup{{Name: clusterTestGroup, Versions: []metav1.GroupVersionForDiscovery{gv}, PreferredVersion: gv}}}
 		case "/apis/" + clusterTestGV:
@@ -113,7 +127,8 @@ func newClusterScopedFixture(t *testing.T) *clusterScopedFixture {
 			// Pull without a selector also reads provider plugin endpoints,
 			// and which ones depends on the registered providers. They are
 			// not served here. Only unknown Kubernetes API paths are errors.
-			if strings.HasPrefix(r.URL.Path, "/apis/") {
+			// The whoami identity lookup is optional, and a 404 skips it.
+			if strings.HasPrefix(r.URL.Path, "/apis/") && !strings.HasSuffix(r.URL.Path, "/whoami") {
 				t.Errorf("unexpected GET %s", r.URL.Path)
 			}
 			http.NotFound(w, r)
@@ -130,6 +145,34 @@ func newClusterScopedFixture(t *testing.T) *clusterScopedFixture {
 	require.NoError(t, os.WriteFile(configFile, []byte(cfg), 0o600))
 	f.config = &cmdconfig.Options{ConfigFile: configFile, Context: "selected"}
 	return f
+}
+
+// aggregatedDiscovery returns the test group as aggregated discovery, with
+// the namespaced KgSchema and the cluster-scoped SystemKgSchema.
+func aggregatedDiscovery() apidiscovery.APIGroupDiscoveryList {
+	verbs := []string{"get", "list", "create", "update", "delete"}
+	resource := func(plural, singular, kind string, scope apidiscovery.ResourceScope) apidiscovery.APIResourceDiscovery {
+		return apidiscovery.APIResourceDiscovery{
+			Resource:         plural,
+			SingularResource: singular,
+			Scope:            scope,
+			ResponseKind:     &metav1.GroupVersionKind{Group: clusterTestGroup, Version: clusterTestVersion, Kind: kind},
+			Verbs:            verbs,
+		}
+	}
+	return apidiscovery.APIGroupDiscoveryList{
+		TypeMeta: metav1.TypeMeta{Kind: "APIGroupDiscoveryList", APIVersion: "apidiscovery.k8s.io/v2"},
+		Items: []apidiscovery.APIGroupDiscovery{{
+			ObjectMeta: metav1.ObjectMeta{Name: clusterTestGroup},
+			Versions: []apidiscovery.APIVersionDiscovery{{
+				Version: clusterTestVersion,
+				Resources: []apidiscovery.APIResourceDiscovery{
+					resource("kgschemas", "kgschema", "KgSchema", apidiscovery.ScopeNamespace),
+					resource("systemkgschemas", "systemkgschema", "SystemKgSchema", apidiscovery.ScopeCluster),
+				},
+			}},
+		}},
+	}
 }
 
 // openAPIDocument returns an OpenAPI v3 document with an inline spec schema
@@ -218,6 +261,25 @@ func TestClusterScoped_GetUsesClusterURL(t *testing.T) {
 	}
 }
 
+func TestClusterScoped_AggregatedDiscovery(t *testing.T) {
+	f := newClusterScopedFixtureWithDiscovery(t, true)
+
+	cmd := listTypesCmd(f.config)
+	stdout := runClusterScopedCmd(t, cmd, "-o", "wide", "--no-schema")
+	require.NoError(t, cmd.ExecuteContext(t.Context()))
+	assert.Regexp(t, `systemkgschemas\s+systemkgschema\s+SystemKgSchema\s+Cluster`, stdout.String())
+	assert.Regexp(t, `kgschemas\s+kgschema\s+KgSchema\s+Namespaced`, stdout.String())
+
+	cmd = getCmd(f.config)
+	stdout = runClusterScopedCmd(t, cmd, "systemkgschemas/core", "-o", "json")
+	require.NoError(t, cmd.ExecuteContext(t.Context()))
+	assert.Contains(t, stdout.String(), `"core"`)
+
+	gets, writes := f.requests()
+	assert.Equal(t, []string{"/apis/" + clusterTestGV + "/systemkgschemas/core"}, gets)
+	assert.Empty(t, writes)
+}
+
 func TestClusterScoped_GetWithoutSelectorListsClusterScopedKinds(t *testing.T) {
 	f := newClusterScopedFixture(t)
 	cmd := getCmd(f.config)
@@ -300,6 +362,41 @@ func TestClusterScoped_WritesRefused(t *testing.T) {
 		assertClusterScopedUsageError(t, cmd.ExecuteContext(t.Context()), "delete")
 		gets, writes := f.requests()
 		assert.Empty(t, gets)
+		assert.Empty(t, writes)
+	})
+
+	t.Run("delete --path records a failure and sends no write", func(t *testing.T) {
+		f := newClusterScopedFixture(t)
+		dir := t.TempDir()
+		manifest := `{"apiVersion":"` + clusterTestGV + `","kind":"SystemKgSchema","metadata":{"name":"core"},"spec":{"title":"Core schema"}}`
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "core.json"), []byte(manifest), 0o600))
+		cmd := deleteCmd(f.config)
+		stdout := runClusterScopedCmd(t, cmd, "--path", dir, "--force", "-o", "json")
+		err := cmd.ExecuteContext(t.Context())
+		var emitted *gcxerrors.EmittedError
+		require.ErrorAs(t, err, &emitted)
+		assert.Equal(t, gcxerrors.ExitPartialFailure, emitted.Code)
+		assert.Contains(t, stdout.String(), "cluster-scoped")
+		_, writes := f.requests()
+		assert.Empty(t, writes)
+	})
+
+	t.Run("delete --path --on-error abort refuses the manifest", func(t *testing.T) {
+		f := newClusterScopedFixture(t)
+		dir := t.TempDir()
+		manifest := `{"apiVersion":"` + clusterTestGV + `","kind":"SystemKgSchema","metadata":{"name":"core"},"spec":{"title":"Core schema"}}`
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "core.json"), []byte(manifest), 0o600))
+		cmd := deleteCmd(f.config)
+		runClusterScopedCmd(t, cmd, "--path", dir, "--force", "-o", "json", "--on-error", "abort")
+		err := cmd.ExecuteContext(t.Context())
+		var scopeErr *resources.ClusterScopedOperationError
+		require.ErrorAs(t, err, &scopeErr)
+		assert.Equal(t, "delete", scopeErr.Operation)
+		detailed := fail.ErrorToDetailedError(err)
+		require.NotNil(t, detailed)
+		require.NotNil(t, detailed.ExitCode)
+		assert.Equal(t, gcxerrors.ExitPartialFailure, *detailed.ExitCode)
+		_, writes := f.requests()
 		assert.Empty(t, writes)
 	})
 
