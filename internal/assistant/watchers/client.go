@@ -232,7 +232,7 @@ func readAPIError(resp *http.Response, operation string, collection bool) error 
 		message := strings.ToLower(wire.Message + " " + wire.Error)
 		switch {
 		case wire.Details.Reason == webhookChangedReason:
-			apiErr.Reason = "the Watcher's webhook changed in Grafana after gcx read it; review the change in Grafana, then re-run the command"
+			apiErr.Reason = "the Watcher's webhook changed in Grafana after gcx read it; export the current configuration with `gcx assistant watchers get WATCHER -o yaml`, merge the changes you want to keep into your manifest, then reapply it"
 		case strings.Contains(message, "restore the archived watcher first"):
 			apiErr.Reason = "restore the archived Watcher before editing"
 		case strings.Contains(message, "finish or cancel calibration before updating"):

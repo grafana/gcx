@@ -110,7 +110,7 @@ func TestWriteFailuresAreClassifiedAndRedacted(t *testing.T) {
 		{"invalid shape", 422, watchers.ErrInvalidConfiguration, `{"message":"SENTINEL"}`, ""},
 		{"archived", 409, watchers.ErrConflict, `{"error":"invalid state: restore the archived watcher first SENTINEL"}`, "restore the archived Watcher"},
 		{"calibrating", 409, watchers.ErrConflict, `{"message":"finish or cancel calibration before updating the watcher SENTINEL"}`, "cancel calibration in Grafana"},
-		{"webhook changed", 409, watchers.ErrConflict, `{"name":"CONFLICT","message":"the webhook settings changed since they were loaded SENTINEL","details":{"reason":"webhook_changed"}}`, "webhook changed in Grafana after gcx read it"},
+		{"webhook changed", 409, watchers.ErrConflict, `{"name":"CONFLICT","message":"the webhook settings changed since they were loaded SENTINEL","details":{"reason":"webhook_changed"}}`, "webhook changed in Grafana after gcx read it; export the current configuration with `gcx assistant watchers get WATCHER -o yaml`, merge the changes you want to keep"},
 		{"conflict", 409, watchers.ErrConflict, `{"message":"SENTINEL"}`, ""},
 		{"server", 500, nil, `{"message":"SENTINEL"}`, ""},
 	} {
