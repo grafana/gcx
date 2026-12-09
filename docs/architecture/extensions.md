@@ -4,7 +4,7 @@ Use this guide to choose an extension point, implement a provider (native or ada
 
 ## Choosing an extension contract
 
-A command extension does not imply a resource registration, and a resource registration does not imply new commands. All extension contracts are compiled Go interfaces and `init()` registration hooks, not runtime-loaded plugins.
+A command extension does not imply a resource registration, and a resource registration does not imply new commands. These contracts are compiled Go interfaces and `init()` registration hooks, not runtime-loaded plugins. Third-party executables plug in separately through `gcx ext`; see the [extensions guide](../sources/guides/extensions.md).
 
 | Caller needs to… | Contract | What the framework supplies |
 | --- | --- | --- |
