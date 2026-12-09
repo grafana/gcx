@@ -54,6 +54,10 @@ func listTypesCmd(configOpts *cmdconfig.Options) *cobra.Command {
 	gcx resources list-types incidents.v1alpha1.incident.ext.grafana.app -o json
 `,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := opts.Validate(); err != nil {
+				return err
+			}
+
 			ctx := cmd.Context()
 
 			cfg, err := configOpts.LoadGrafanaConfig(ctx)
