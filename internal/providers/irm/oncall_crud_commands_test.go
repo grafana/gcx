@@ -458,8 +458,11 @@ func TestResolutionNotesListCommandFlags(t *testing.T) {
 	}{
 		{"defaults", []string{"list", "-o", "json"}, "", resolutionNoteListDefaultLimit + 1, false},
 		{"alert-group and limit", []string{"list", "--alert-group", "I123", "--limit", "10", "-o", "json"}, "I123", 11, false},
+		{"alert-group trimmed", []string{"list", "--alert-group", " I123 ", "--limit", "10", "-o", "json"}, "I123", 11, false},
 		{"unlimited", []string{"list", "--limit", "0", "-o", "json"}, "", 0, false},
 		{"negative limit rejected", []string{"list", "--limit", "-1"}, "", 0, true},
+		{"empty alert-group rejected", []string{"list", "--alert-group", ""}, "", 0, true},
+		{"whitespace alert-group rejected", []string{"list", "--alert-group", "   "}, "", 0, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fake := &fakeResolutionNotesAPI{}

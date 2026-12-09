@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/grafana/gcx/internal/format"
+	"github.com/grafana/gcx/internal/gcxerrors"
 	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/grafana/gcx/internal/providers"
 	"github.com/grafana/gcx/internal/resources/adapter"
@@ -636,17 +637,27 @@ const resolutionNoteListDefaultLimit = 50
 type resolutionNoteListOpts struct {
 	listOpts
 
-	AlertGroup string
-	Limit      int
+	AlertGroup    string
+	alertGroupSet bool
+	Limit         int
 }
 
 func (o *resolutionNoteListOpts) setup(flags *pflag.FlagSet) {
 	o.listOpts.setup(flags, "resolution-notes")
-	flags.StringVar(&o.AlertGroup, "alert-group", "", "Filter by alert group ID")
+	flags.StringVar(&o.AlertGroup, "alert-group", "", "Filter by alert group ID (must not be blank when set)")
 	o.IO.BindListLimit(flags, &o.Limit, "resolution notes", resolutionNoteListDefaultLimit)
 }
 
-func (o *resolutionNoteListOpts) Validate() error { return nil }
+func (o *resolutionNoteListOpts) Validate() error {
+	o.AlertGroup = strings.TrimSpace(o.AlertGroup)
+	if o.alertGroupSet && o.AlertGroup == "" {
+		return &gcxerrors.UsageError{
+			Message:     "--alert-group must not be blank: provide an alert group ID or omit the flag to list across alert groups",
+			Suggestions: []string{"Find alert group IDs: gcx irm oncall alert-groups list"},
+		}
+	}
+	return nil
+}
 
 func newResolutionNoteListSubcommand(loader OnCallConfigLoader) *cobra.Command {
 	opts := &resolutionNoteListOpts{}
@@ -655,6 +666,7 @@ func newResolutionNoteListSubcommand(loader OnCallConfigLoader) *cobra.Command {
 		Short: "List resolution notes.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			opts.alertGroupSet = cmd.Flags().Changed("alert-group")
 			if err := opts.Validate(); err != nil {
 				return err
 			}
