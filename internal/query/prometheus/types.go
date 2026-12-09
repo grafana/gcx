@@ -43,8 +43,10 @@ func (r QueryRequest) maxDataPoints() (int64, error) {
 		return 0, errors.New("query range must be non-negative and fit in int64 milliseconds")
 	}
 	rangeMs, stepMs := end-start, r.Step.Milliseconds()
+	// One more than the whole steps keeps range/maxDataPoints below intervalMs;
+	// at equality Grafana rounds the interval to its own buckets instead.
 	required := rangeMs / stepMs
-	if rangeMs%stepMs != 0 {
+	if required < math.MaxInt64 {
 		required++
 	}
 	return required, nil

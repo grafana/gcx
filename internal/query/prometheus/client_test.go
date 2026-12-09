@@ -28,15 +28,16 @@ func TestQuery_StepBudget(t *testing.T) {
 		wantErr    string
 	}{
 		{name: "omitted step", rangeMs: 3600000},
-		{name: "aligned range", rangeMs: 3600000, step: time.Second, wantBudget: 3600},
-		{name: "unaligned range rounds up", rangeMs: 3600001, step: time.Second, wantBudget: 3601},
+		{name: "aligned range", rangeMs: 3600000, step: time.Second, wantBudget: 3601},
+		{name: "aligned non-bucket step", rangeMs: 3600000, step: 45 * time.Second, wantBudget: 81},
+		{name: "unaligned range", rangeMs: 3600001, step: time.Second, wantBudget: 3601},
 		{name: "step larger than range", rangeMs: 1000, step: 2 * time.Second, wantBudget: 1},
-		{name: "minimum step", rangeMs: 10, step: time.Millisecond, wantBudget: 10},
+		{name: "minimum step", rangeMs: 10, step: time.Millisecond, wantBudget: 11},
 		{name: "sub-millisecond step", rangeMs: 10, step: time.Microsecond, wantErr: "must be at least 1ms"},
 		{name: "negative step", rangeMs: 10, step: -time.Second, wantErr: "must be at least 1ms"},
-		{name: "large budget", rangeMs: 100001000, step: time.Second, wantBudget: 100001},
+		{name: "large budget", rangeMs: 100001000, step: time.Second, wantBudget: 100002},
 		{name: "unaligned large budget", rangeMs: 100000001, step: time.Second, wantBudget: 100001},
-		{name: "ceiling does not overflow", rangeMs: math.MaxInt64, step: time.Second, wantBudget: 9223372036854776},
+		{name: "budget does not overflow", rangeMs: math.MaxInt64, step: time.Second, wantBudget: 9223372036854776},
 		{name: "reversed range", rangeMs: -1, step: time.Second, wantErr: "range must be non-negative"},
 		{name: "instant unchanged", rangeMs: 3600000, step: time.Second, instant: true},
 	}

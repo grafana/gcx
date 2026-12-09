@@ -37,8 +37,9 @@ Datasource is resolved from -d flag or datasources.prometheus in your context.
 CSV preserves original cell values. Spreadsheet apps may interpret values as
 formulas; import untrusted CSV columns as text.
 
-For range queries, --step must be at least 1ms and is sent in whole milliseconds.
-An explicit step sets the point budget to ceil(range / step).
+For range queries, --step must be at least 1ms and is sent in whole milliseconds;
+--step 0s, like omitting it, uses the default interval. An explicit step sets
+the point budget to floor(range / step) + 1.
 The datasource may still impose a coarser interval. JSON output reports observed
 timestamp spacing in resolution; gaps in data can also increase that spacing.
 
@@ -106,9 +107,6 @@ Explore URL).`,
 				End:     end,
 				Step:    step,
 				Instant: instant,
-			}
-			if req.IsRange() && shared.Step != "" && step == 0 {
-				return fmt.Errorf("query step %s must be at least 1ms", step)
 			}
 			if err := req.Validate(); err != nil {
 				return err
