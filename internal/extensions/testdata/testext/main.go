@@ -51,13 +51,13 @@ func main() {
 			return errors.New("after output")
 		case "stream":
 			// Stopping the command at its first output only works if
-			// Request.Stdout gets output before the command exits.
+			// Stream gets output before the command exits.
 			ctx, cancel := context.WithCancel(ctx)
 			defer cancel()
-			_, err := gcx.Execute(ctx, extsdk.Request{Args: args[1:], Stdout: writerFunc(func(p []byte) (int, error) {
+			_, err := gcx.Stream(ctx, extsdk.Request{Args: args[1:]}, writerFunc(func(p []byte) (int, error) {
 				cancel()
 				return len(p), nil
-			})})
+			}))
 			if ctx.Err() == nil {
 				return fmt.Errorf("command exited before its output arrived: %v", err)
 			}

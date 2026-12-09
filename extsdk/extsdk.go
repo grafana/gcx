@@ -1,10 +1,9 @@
 // Package extsdk is the Go SDK for gcx extensions.
 //
-// An extension is an executable that calls [Serve] from main. gcx starts it
-// with go-plugin when a user runs `gcx ext <name> [args...]` and passes it
-// the arguments that followed the name. The extension reads Grafana data by
-// running gcx commands through [GCX], so it does not need to handle
-// credentials.
+// An extension is an executable that calls [Serve] from main. gcx starts an
+// extension with go-plugin when a user runs `gcx ext <name> [args...]`. All
+// arguments defined after the extension name are passed directly as args to
+// the [RunFunc] given to [Serve].
 package extsdk
 
 import (
@@ -24,11 +23,10 @@ import (
 	"google.golang.org/grpc"
 )
 
-// ProtocolVersion is the extension protocol version this SDK speaks. gcx
-// refuses to start an extension built for a different version.
+// ProtocolVersion is the extension protocol version.
 const ProtocolVersion = 1
 
-// The handshake values must match those in gcx's internal/extensions package.
+// These handshake values must match those in gcx's internal/extensions package.
 const (
 	magicCookieKey   = "GCX_EXTENSION"
 	magicCookieValue = "gcx-extension"
@@ -40,11 +38,15 @@ const (
 //
 // Output written to os.Stdout and os.Stderr is forwarded to gcx's own
 // streams. A returned error is printed to stderr. A nil error exits 0, an
-// [*ExitError] exits with its code and any other error exits 1.
+// error of type [*ExitError] exits with its code. Any other error exits 1.
 type RunFunc func(ctx context.Context, gcx *GCX, args []string) error
 
-// Serve runs the extension. It must be called from main and does not return
-// until gcx stops the extension.
+// Serve runs the extension. The extension is stopped by gcx once run is called
+// and returns.
+//
+// Serve should be the only function that is called by main in the extension.
+// gcx kills extensions after run returns, so any logic after Serve may get
+// interrupted.
 func Serve(run RunFunc) {
 	plugin.Serve(&plugin.ServeConfig{
 		HandshakeConfig: handshake(),
@@ -57,14 +59,12 @@ func Serve(run RunFunc) {
 // Request is one gcx command.
 type Request struct {
 	// Args are gcx arguments without the binary name, e.g.
-	// {"resources", "get", "dashboards"}. They are not interpreted by a shell.
+	// {"dashboards", "list"}.
 	Args []string
-	// Stdin is passed to the command's standard input.
+	// Stdin is passed to the command's standard input, for example a request
+	// body for `gcx api PATH -d @-`. Unlike Args, it isn't limited in size by
+	// the operating system or visible to other users in the process list.
 	Stdin []byte
-	// Stdout, when set, receives the command's standard output as it is
-	// written, and Result.Stdout stays empty. Use it to read a stream, such
-	// as server-sent events from `gcx api`, before the command exits.
-	Stdout io.Writer
 }
 
 // Result is the captured output of a gcx command.
@@ -138,16 +138,30 @@ func (g *GCX) ContextName() string { return g.contextName }
 // Server returns the context's Grafana server URL, or "" when it has none.
 func (g *GCX) Server() string { return g.server }
 
-// Execute runs a gcx command. A command that exits non-zero returns its
-// output and exit code with a nil error, because gcx can report a partial
-// failure alongside a complete result. The error is non-nil only when the
-// command could not be run.
+// Execute runs a gcx command and returns buffered output.
+//
+// err is only not nil if the gcx command could not be run. If gcx runs and
+// returns a non-zero exit code, Execute returns the exit code and output in
+// Result, and err is nil. This allows callers to get partial results.
 func (g *GCX) Execute(ctx context.Context, req Request) (*Result, error) {
+	var stdout bytes.Buffer
+	res, err := g.Stream(ctx, req, &stdout)
+	if err != nil {
+		return nil, err
+	}
+	res.Stdout = stdout.Bytes()
+	return res, nil
+}
+
+// Stream runs a gcx command like [GCX.Execute], but writes its stdout to w as
+// the command writes it, and Result.Stdout is empty. Use it to read output
+// before the command exits, such as server-sent events from `gcx api`.
+func (g *GCX) Stream(ctx context.Context, req Request, w io.Writer) (*Result, error) {
 	stream, err := g.host.Execute(ctx, &extensionpb.ExecuteRequest{Args: req.Args, Stdin: req.Stdin})
 	if err != nil {
 		return nil, rpcError(ctx, err)
 	}
-	var stdout, stderr bytes.Buffer
+	var stderr bytes.Buffer
 	for {
 		event, err := stream.Recv()
 		if err != nil {
@@ -157,19 +171,14 @@ func (g *GCX) Execute(ctx context.Context, req Request) (*Result, error) {
 			return nil, rpcError(ctx, err)
 		}
 		if out := event.GetOutput(); out != nil {
-			switch {
-			case out.GetStream() == extensionpb.OutputChunk_STREAM_STDERR:
+			if out.GetStream() == extensionpb.OutputChunk_STREAM_STDERR {
 				stderr.Write(out.GetData())
-			case req.Stdout != nil:
-				if _, err := req.Stdout.Write(out.GetData()); err != nil {
-					return nil, fmt.Errorf("write gcx output: %w", err)
-				}
-			default:
-				stdout.Write(out.GetData())
+			} else if _, err := w.Write(out.GetData()); err != nil {
+				return nil, fmt.Errorf("write gcx output: %w", err)
 			}
 			continue
 		}
-		return &Result{Stdout: stdout.Bytes(), Stderr: stderr.Bytes(), ExitCode: int(event.GetExitCode())}, nil
+		return &Result{Stderr: stderr.Bytes(), ExitCode: int(event.GetExitCode())}, nil
 	}
 }
 

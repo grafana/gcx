@@ -33,9 +33,10 @@ func main() {
 }
 ```
 
-The SDK gives an extension two ways to run gcx commands:
+The SDK gives an extension the ability to use gcx as a data layer. The SDK has three methods that help get data from a Grafana instance with gcx:
 
-- `GCX.Execute` runs any gcx command in a new gcx process and returns its stdout, stderr and exit code. Set `Request.Stdout` to read stdout as the command writes it, such as a stream that only ends when the command exits.
+- `GCX.Execute` runs any gcx command in a new gcx process and returns its stdout, stderr and exit code.
+- `GCX.Stream` runs a command like `Execute`, but writes its stdout to an `io.Writer` as the command writes it, such as a stream that only ends when the command exits.
 - `GCX.DecodeJSON` adds `--output json`, decodes stdout and returns an `*ExitError` for any non-zero exit, so it drops partial results. Use `Execute` when you want to catch partial results.
 
 Some more notes about extensions:
@@ -47,7 +48,7 @@ Some more notes about extensions:
 - `GCX.Interactive()` reports whether gcx's stdin and stdout are both terminals outside agent mode. The extension's own stdout and stderr are always pipes, so a prompt or terminal UI must open the terminal itself, for example `/dev/tty`.
 - `GCX.ContextName()` and `GCX.Server()` return the context the extension's commands use and its Grafana URL, for example to link to Grafana. Neither carries credentials. `ContextName()` is empty when gcx couldn't load its configuration.
 - The error from `GCX.Execute` is only non-nil when the command couldn't run. A command that has a non-zero exit still returns its output, because gcx exits 4 on a partial failure but prints the results that succeeded. Therefore, check `Result.ExitCode`, or call `Result.Err()` to check whether the command succeeded.
-- Command output has no size limit. A request's stdin can be up to about 64 MiB.
+- Command output has no size limit. `Request.Stdin` can be up to about 64 MiB. Use it with `-d @-` to send a `gcx api` request body: unlike `Request.Args`, it isn't limited in size by the operating system or visible to other users in the process list.
 
 
 #### Other languages
