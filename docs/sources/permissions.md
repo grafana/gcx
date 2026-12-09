@@ -383,6 +383,9 @@ If you use a Grafana Cloud access policy token, scope the access policy to the c
 | Stack discovery, which resolves the stack slug for all Grafana Cloud commands, plus `gcx k6` reads | `stacks:read` (required) |
 | Create or update stacks | `stacks:write` |
 | Delete stacks (`gcx cloud stacks delete`) | `stacks:delete` |
+| List or get access policies (`gcx cloud access-policies list`, `get`) | `accesspolicies:read` |
+| Create or update access policies | `accesspolicies:write` |
+| Delete access policies (`gcx cloud access-policies delete`) | `accesspolicies:delete` |
 | Read Adaptive Metrics rules or analyzed metrics (`metrics list`, `metrics get`), diff recommendations, or preview an apply | `adaptive-metrics-rules:read` |
 | Create or update an Adaptive Metrics rule with `rules create` or `rules update` | `adaptive-metrics-rules:read` and `adaptive-metrics-rules:write` |
 | Delete an Adaptive Metrics rule with `rules delete` | `adaptive-metrics-rules:read` and `adaptive-metrics-rules:write` |
