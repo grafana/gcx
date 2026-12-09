@@ -1,7 +1,7 @@
 ---
 name: error-tracking
 description: >-
-  (Experimental) Moves an app from Sentry to Grafana Error Tracking or adds a Sentry SDK, then fixes and triages its errors. Use for Sentry SDKs or DSNs, an Error Tracking error or its ID, the Error Tracking errors a release added or reopened, or events per custom field value across projects. For metrics, logs and traces use debug-with-grafana.
+  (Experimental) Moves an app from Sentry to Grafana Error Tracking or adds a Sentry SDK, then fixes and triages its errors. Use for Sentry SDKs or DSNs, uploading JavaScript source maps, an Error Tracking error or its ID, the Error Tracking errors a release added or reopened, or events per custom field value across projects. For metrics, logs and traces use debug-with-grafana.
 allowed-tools: Bash, Read, Write, Edit, Grep, Glob, WebFetch
 ---
 
@@ -25,6 +25,7 @@ Grafana Error Tracking speaks Sentry's protocol: any Sentry SDK sends to it, and
 | The person wants | Go to |
 |------------------|-------|
 | Move an app from Sentry, send to both, or add error tracking to an app | [sentry-migration.md](references/sentry-migration.md) |
+| Upload a JavaScript app's source maps, or set up their upload | [Source maps](#source-maps) |
 | The latest, worst or busiest errors, or one customer's | [Browse](#browse) |
 | One error explained: its events, frequency, users, cause | [Investigate](#investigate) |
 | Fix the new errors: find them, fix one, open a PR, resolve when it ships | [New errors to fix](#new-errors-to-fix) |
@@ -119,6 +120,32 @@ echo "new: $n, regressed: $r"
 ```
 
 Wait a few minutes after the deploy so traffic reaches the new code. This uses the deploy time, not the release name, so a release with no events yet passes instead of failing.
+
+## Source maps
+
+Frames resolve only when the maps are uploaded under the exact `release` the SDK sends with each event. An upload under any other release succeeds and changes nothing, and nothing reports it, so check the build before the upload.
+
+1. Find the `release` option in each `Sentry.init` and where its value comes from: an environment variable, the package version or the git SHA. If it reads a variable nothing sets, use the package's `name@version`, such as `checkout-web@1.4.0`, and tell the person they can pick another, such as the git SHA.
+2. Build the app the way it ships, with the bundler's source maps on, and look for that exact value in the built bundles:
+
+   ```bash
+   RELEASE=checkout-web@1.4.0 npm run build
+   grep -rlF "checkout-web@1.4.0" dist/ --include='*.js' --include='*.mjs' --include='*.cjs'
+   ```
+
+   No file means the SDK sends no release, or another one. Browsers have no `process.env`, and Vite and esbuild don't fill it in: `release: process.env.RELEASE` builds to `{}.RELEASE`, and the events carry no release.
+3. When it is missing, make the bundler write the value in at build time, rebuild, and look again. This changes only the app's build config, so make it without waiting for a yes and list it in your answer. Vite: `define: { "process.env.RELEASE": JSON.stringify(process.env.RELEASE) }` in `vite.config`, or read `import.meta.env.VITE_RELEASE` in the app. Webpack: `DefinePlugin` with the same key. Don't upload until the value is in the bundle.
+4. Stop and show the release and the files you will send, even when the person asked for the upload. Upload only after a yes, then check:
+
+   ```bash
+   gcx et sourcemaps upsert --project checkout-web --release checkout-web@1.4.0 -f dist/
+   gcx et sourcemaps list --project checkout-web --release checkout-web@1.4.0 --limit 0
+   gcx et sourcemaps status --project checkout-web --release checkout-web@1.4.0
+   ```
+
+5. Tell the person that every deploy must build and upload with the same release value.
+
+[sentry-migration.md](references/sentry-migration.md#source-maps) covers the two credentials the upload needs, how gcx pairs each map with its bundle, what `status` shows, and deleting maps.
 
 ## Heatmaps
 

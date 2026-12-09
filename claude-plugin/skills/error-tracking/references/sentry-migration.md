@@ -63,7 +63,7 @@ The SDK, its integrations and the app's code stay as they are.
 2. List every place that holds the old DSN or its variable, in every environment (local, test, CI, staging, production): env files, settings, constants, build config, manifests, secret stores, CI variables, docs. A missed one keeps sending to Sentry.
 3. Replace each value with the project's DSN, as in [Write the DSN](#write-the-dsn).
 4. Check that `release` and `environment` are set; add them if not.
-5. Replace the source map upload (below) if the app uploads them to Sentry.
+5. Replace the source map upload (below) if the app uploads them to Sentry, and check that the bundle carries the release first, as in [Source maps](../SKILL.md#source-maps).
 6. Tell the person about everything else that still points at Sentry, instead of silently keeping or dropping it: `sentry-cli` release or deploy notifications and their auth tokens, a tunnel or proxy URL, and alerts, dashboards and ownership rules that live in Sentry.
 7. For a browser app, allow the new DSN's host wherever the app limits where it can send requests (CSP `connect-src`, egress rules, a service worker). Otherwise events leave the SDK and never arrive.
 8. Prove it arrived.
