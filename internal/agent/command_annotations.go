@@ -213,7 +213,7 @@ var commandAnnotations = map[string]annotation{
 	"gcx dashboards create":           {Cost: "small", Hint: "-f <manifest.yaml>"},
 	"gcx dashboards update":           {Cost: "small", Hint: "<name> -f <manifest.yaml>"},
 	"gcx dashboards delete":           {Cost: "small"},
-	"gcx dashboards search":           {Cost: "medium", Hint: "<query> -o json"},
+	"gcx dashboards search":           {Cost: "medium", Hint: "Prefer 'gcx resources search' for topics. Use this command for text search when global search is unavailable, or to filter with --tag or --folder."},
 	"gcx dashboards list-versions":    {Cost: "small", Hint: "<name> -o json"},
 	"gcx dashboards versions restore": {Cost: "small"},
 
@@ -278,6 +278,10 @@ var commandAnnotations = map[string]annotation{
 	"gcx alert templates delete":                 {Cost: "small"},
 	"gcx alert notification-history list":        {Cost: "large", Hint: "--since 1h --status firing --outcome error --receiver <cp> -o json"},
 	"gcx alert notification-history list-alerts": {Cost: "medium", Hint: "--uuid <uuid> --since 1h -o json"},
+	"gcx alert alertmanager-imports upsert":      {Cost: "small", Hint: "[<identifier>] -f alertmanager.yaml [--template <file>]...; run with --dry-run first to see renames; --promote needs --force"},
+	"gcx alert alertmanager-imports get":         {Cost: "medium", Hint: "[<identifier>] -o json; secrets are masked and global is dropped, so do not re-import the output"},
+	"gcx alert alertmanager-imports promote":     {Cost: "small", Hint: "<identifier> --force; merges the staged configuration permanently"},
+	"gcx alert alertmanager-imports delete":      {Cost: "small", Hint: "<identifier> --force"},
 
 	// -----------------------------------------------------------------------
 	// App Observability provider

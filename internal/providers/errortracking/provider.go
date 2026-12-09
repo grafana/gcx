@@ -44,7 +44,7 @@ items (--json id,message).`,
 		Example: `  # The projects and their IDs.
   gcx error-tracking projects list
 
-  # One project's unresolved errors.
+  # One project's open and regressed errors.
   gcx error-tracking errors list --project 314
 
   # One error with its stack trace, activity and assignees.
@@ -64,7 +64,7 @@ items (--json id,message).`,
 			newErrorsListEventsCommand(loader), newErrorsGetEventCommand(loader)),
 		group("fields", "List the custom fields an error's events carry.",
 			newErrorsListFieldsCommand(loader)),
-		group("activity", "Read what happened to an error: status changes and comments.",
+		group("activity", "Read what happened to an error: status changes, comments and reviews.",
 			newErrorsListActivityCommand(loader)),
 		group("comments", "Comment on an error, and edit or delete your comments.",
 			newCommentCommand(loader, "create"), newCommentCommand(loader, "update"), newCommentCommand(loader, "delete")),
@@ -104,7 +104,8 @@ refused before the request.`
 			newHeatmapsDeleteCommand(loader), newHeatmapsReportCommand(loader),
 			newHeatmapsBreakdownCommand(loader)),
 		group("sourcemaps", "Manage the JavaScript source maps Error Tracking uses to show source frames.",
-			newUpsertCommand(loader), newSourcemapsListCommand(loader), newSourcemapsDeleteCommand(loader)),
+			newUpsertCommand(loader), newSourcemapsListCommand(loader), newSourcemapsStatusCommand(loader),
+			newSourcemapsDeleteCommand(loader)),
 	)
 	agent.MarkExperimental(root)
 	return []*cobra.Command{root}

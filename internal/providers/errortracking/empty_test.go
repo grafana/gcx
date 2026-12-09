@@ -82,7 +82,7 @@ func TestMissingListsAreEmptyNotNull(t *testing.T) {
 	f.reply("GET heatmaps/3/data", 200, `{"bucket":"1d","from":"2026-11-10T00:00:00Z","to":"2026-11-17T00:00:00Z"}`)
 	f.reply("GET heatmaps/3/data/breakdown", 200, `{"from":"2026-11-16T00:00:00Z","to":"2026-11-17T00:00:00Z"}`)
 	f.reply("GET projects/314", 200, `{"id":314,"name":"web","stats":{}}`)
-	f.reply("GET projects/314/errors/42", 200, `{"id":42,"projectId":314,"status":"unresolved"}`)
+	f.reply("GET projects/314/errors/42", 200, `{"id":42,"projectId":314,"status":"open"}`)
 	f.reply("GET projects/314/errors/42/timeline", 200, `{"bucket":"1h"}`)
 	f.runCases(t, []cliCase{
 		{name: "an error without history", args: []string{"errors", "get", "42", "--project", "314", "--jq", ".history", "-o", "json"},

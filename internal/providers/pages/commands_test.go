@@ -11,9 +11,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	clientpages "github.com/grafana/gcx/internal/assistant/pages"
 	"github.com/grafana/gcx/internal/gcxerrors"
+	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -170,12 +172,12 @@ func TestMutationsUseTheSharedResult(t *testing.T) {
 				"chatId":"chat-1","pageId":"draft-1","title":"Checkout health","url":"https://example.grafana.net/draft","dir":"checkout-health","files":3}`,
 		},
 		"first push of a pulled page": {
-			result: newPushResult(&clientpages.PushResult{Status: clientpages.StatusBuilt, URL: "https://example.grafana.net/draft", ReleaseID: "rel-2", Written: []string{"src/App.tsx"}, Deleted: []string{}, DraftCreated: true}, "draft-1"),
+			result: newPushResult(&clientpages.PushResult{Status: clientpages.StatusBuilt, URL: "https://example.grafana.net/draft", ReleaseID: "rel-2", Written: []string{"src/App.tsx"}, Deleted: []string{}, DraftCreated: true}, "draft-1", "deck"),
 			want: `{"type":"gcx.mutation","schema_version":"1","action":"built","target":{"kind":"Page","id":"draft-1"},"changed":true,
 				"status":"built","url":"https://example.grafana.net/draft","releaseId":"rel-2","written":["src/App.tsx"],"deleted":[],"draftCreated":true}`,
 		},
 		"push with nothing to send": {
-			result: newPushResult(&clientpages.PushResult{Status: clientpages.StatusUnchanged, URL: "https://example.grafana.net/draft", Written: []string{}, Deleted: []string{}}, "draft-1"),
+			result: newPushResult(&clientpages.PushResult{Status: clientpages.StatusUnchanged, URL: "https://example.grafana.net/draft", Written: []string{}, Deleted: []string{}}, "draft-1", "deck"),
 			want: `{"type":"gcx.mutation","schema_version":"1","action":"unchanged","target":{"kind":"Page","id":"draft-1"},"changed":false,
 				"status":"unchanged","url":"https://example.grafana.net/draft","written":[],"deleted":[]}`,
 		},
@@ -207,8 +209,23 @@ func TestMutationsRenderForPeople(t *testing.T) {
 		},
 		"first push of a pulled page": {
 			render: renderPush,
-			result: newPushResult(&clientpages.PushResult{Status: clientpages.StatusBuilt, URL: "https://example.grafana.net/draft", Written: []string{"src/App.tsx"}, DraftCreated: true}, "draft-1"),
+			result: newPushResult(&clientpages.PushResult{Status: clientpages.StatusBuilt, URL: "https://example.grafana.net/draft", Written: []string{"src/App.tsx"}, DraftCreated: true}, "draft-1", "deck"),
 			want:   []string{"Started a draft from the published page", "Built: 1 file(s) written", "Draft: https://example.grafana.net/draft"},
+		},
+		"push of a pulled page with no changes": {
+			render: renderPush,
+			result: newPushResult(&clientpages.PushResult{Status: clientpages.StatusUnchanged, URL: "https://example.grafana.net/pub-1", NoDraft: true}, "pub-1", "deck"),
+			want:   []string{"Nothing to push: the directory matches the published page", "Published page: https://example.grafana.net/pub-1"},
+		},
+		"push that ignores a speaker notes file": {
+			render: renderPush,
+			result: newPushResult(&clientpages.PushResult{Status: clientpages.StatusSaved, URL: "https://example.grafana.net/draft", Ignored: []string{"pages.speaker-notes.json"}}, "draft-1", "deck"),
+			want:   []string{"Presenter notes aren't pushed; run " + notesCommand("deck", "deck/pages.speaker-notes.json")},
+		},
+		"push that ignores a speaker notes file in a directory with a space": {
+			render: renderPush,
+			result: newPushResult(&clientpages.PushResult{Status: clientpages.StatusSaved, URL: "https://example.grafana.net/draft", Ignored: []string{"pages.speaker-notes.json"}}, "draft-1", "Q4 review"),
+			want:   []string{notesCommand("Q4 review", "Q4 review/pages.speaker-notes.json")},
 		},
 		"publish": {
 			render: renderPublished,
@@ -224,6 +241,12 @@ func TestMutationsRenderForPeople(t *testing.T) {
 			}
 		})
 	}
+}
+
+// notesCommand is the command the hint should print; its quoting depends on
+// the OS, so build it with the CLI's own shell quoting.
+func notesCommand(dir, file string) string {
+	return cmdio.ShellCommand([]string{"gcx", "pages", "drafts", "speaker-notes", "update", "--dir", dir, "--file", file})
 }
 
 func TestPullValidatesForceAgainstPage(t *testing.T) {
@@ -391,4 +414,33 @@ func TestSendNotesReportsWhatLandedBeforeAFailure(t *testing.T) {
 	// A first request that fails reports the bare error: nothing landed.
 	err = sendNotes(context.Background(), func(context.Context, map[string]string) error { return errors.New("boom") }, send)
 	require.EqualError(t, err, "boom")
+}
+
+func TestListSaysWhatTheDefaultSectionCovers(t *testing.T) {
+	var out bytes.Buffer
+	require.NoError(t, renderList(&out, listResult{Items: []clientpages.Entry{}}))
+	assert.Contains(t, out.String(), "try --section mine")
+
+	out.Reset()
+	require.NoError(t, renderList(&out, listResult{Section: "mine", Items: []clientpages.Entry{}}))
+	assert.NotContains(t, out.String(), "try --section mine")
+}
+
+func TestRenderContentShowsWhenTheSharedLinkExpires(t *testing.T) {
+	expires := time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC)
+	var out bytes.Buffer
+	require.NoError(t, renderContent(&out, &clientpages.Content{Page: clientpages.Entry{Title: "Checkout health", LinkExpiresAt: &expires}}))
+	assert.Contains(t, out.String(), "Shared link expires:")
+
+	out.Reset()
+	require.NoError(t, renderContent(&out, &clientpages.Content{Page: clientpages.Entry{Title: "Checkout health"}}))
+	assert.NotContains(t, out.String(), "expires")
+}
+
+func TestNoDraftPushDoesNotSuggestSpeakerNotesUpdate(t *testing.T) {
+	var out bytes.Buffer
+	result := newPushResult(&clientpages.PushResult{Status: clientpages.StatusUnchanged, URL: "https://example.grafana.net/pub-1", NoDraft: true, Ignored: []string{"pages.speaker-notes.json"}}, "pub-1", "deck")
+	require.NoError(t, renderPush(&out, result))
+	assert.Contains(t, out.String(), "pages.speaker-notes.json")
+	assert.NotContains(t, out.String(), "speaker-notes update", "with no draft the command would fail")
 }

@@ -47,7 +47,10 @@ right group:
 
 | Intent | Group | Example |
 |--------|-------|---------|
-| Dashboards, folders, K8s resources | `resources` | `gcx resources get dashboards` |
+| Find dashboards or folders by topic | `resources` | `gcx resources search "indexing delays" --resource dashboards.dashboard.grafana.app --resource folders.folder.grafana.app --limit 10` |
+| Find dashboards by keyword when global search is unavailable | `dashboards` | `gcx dashboards search "indexing delays" --limit 10` |
+| Find folders by title when global search is unavailable | `resources` | See [Find a folder by title](#find-a-folder-by-title) |
+| List or get dashboards, folders, or other resources | `resources` | `gcx resources get dashboards` |
 | SLO definitions and reports | `slo` | `gcx slo definitions list` |
 | Alert rule status, notification settings | `alert` | `gcx alert rules list` |
 | Create/modify/delete alert rules | `resources` | `gcx resources pull alertrules -p ./rules`, edit, `gcx resources push -p ./rules` |
@@ -80,6 +83,14 @@ an incident summary, a live view or a slideshow, build a Grafana Page with the
 
 If no command exists for the requested operation, say so and propose the nearest
 supported flow.
+
+#### Find a folder by title
+
+When global search is unavailable, return only the UIDs that match the exact folder title.
+
+```bash
+gcx resources get folders --limit 0 -o json --jq '[.items[] | select(.spec.title == "<folder-title>") | .metadata.name]'
+```
 
 ### Avoid Raw API Passthrough
 
@@ -138,7 +149,9 @@ asks for speed.
 
 ## Resource Operations
 
-The `gcx resources` group handles CRUD for Grafana's K8s-tier resources:
+Use `gcx resources` to discover and manage Grafana’s K8s-tier resources.
+
+- `search` — find resources related to a phrase
 - `get` — list or fetch resources
 - `push` — create or update from local files
 - `pull` — export resources to local files
@@ -148,8 +161,8 @@ The `gcx resources` group handles CRUD for Grafana's K8s-tier resources:
 - `list-types` — discover available resource types and their schemas
 - `list-examples` — list example manifests for resource types
 
-All resource commands accept selectors: `gcx resources get dashboards`,
-`gcx resources get dashboards/my-dash`, `gcx resources get dashboards folders`.
+To list or fetch resources by selector, use `gcx resources get dashboards`,
+`gcx resources get dashboards/my-dash`, or `gcx resources get dashboards folders`.
 
 Capture the returned IDs when a later step must reuse or remove resources:
 

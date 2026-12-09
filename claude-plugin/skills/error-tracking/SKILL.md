@@ -1,7 +1,7 @@
 ---
 name: error-tracking
 description: >-
-  (Experimental) Moves an app from Sentry to Grafana Error Tracking or adds a Sentry SDK, then fixes and triages its errors. Use for Sentry SDKs or DSNs, an Error Tracking error or its ID, or the Error Tracking errors a release added or reopened. For metrics, logs and traces use debug-with-grafana.
+  (Experimental) Moves an app from Sentry to Grafana Error Tracking or adds a Sentry SDK, then fixes and triages its errors. Use for Sentry SDKs or DSNs, an Error Tracking error or its ID, the Error Tracking errors a release added or reopened, or events per custom field value across projects. For metrics, logs and traces use debug-with-grafana.
 allowed-tools: Bash, Read, Write, Edit, Grep, Glob, WebFetch
 ---
 
@@ -30,6 +30,7 @@ Grafana Error Tracking speaks Sentry's protocol: any Sentry SDK sends to it, and
 | Fix the new errors: find them, fix one, open a PR, resolve when it ships | [New errors to fix](#new-errors-to-fix) |
 | A fix for an error | [Fix](#fix) |
 | What broke after a deploy or release, or a CI check for it | [Check a release](#check-a-release) |
+| Events per customer, region or other field value across projects, by day | [Heatmaps](#heatmaps) |
 | Resolve, ignore, snooze, reopen, review or assign errors | [Triage](#triage) |
 | The trace or logs behind an error | [Trace](#trace) |
 
@@ -39,14 +40,14 @@ Grafana Error Tracking speaks Sentry's protocol: any Sentry SDK sends to it, and
 
 ```bash
 gcx et projects list --search checkout
-gcx et errors list --project checkout-api --limit 10 --json id,exceptionType,message,culprit,eventCount,lastSeen,regressed
+gcx et errors list --project checkout-api --limit 10 --json id,status,isNew,exceptionType,message,culprit,eventCount,lastSeen
 gcx et errors list --project checkout-api --since 24h --sort events-in-range --limit 10
 gcx et errors list --project checkout-api --status regressed
 gcx et releases list --project checkout-api --since 7d
 gcx et environments list --project checkout-api
 ```
 
-`errors list` shows unresolved errors, newest last seen first. "The worst" means regressed first, then the most events in the last day.
+`errors list` shows open and regressed errors, newest last seen first. "The worst" means regressed first, then the most events in the last day. It covers one project, and gcx has no list across projects. For all projects at once, call the MCP tool `error_tracking_errors_read` with operation `list` and no project; it also returns each project's events over time.
 
 For one customer, tenant or team:
 
@@ -59,7 +60,7 @@ For one customer, tenant or team:
 For one question, run only the step that answers it. For "why", run them all. Keep facts from the data apart from your guesses.
 
 1. `gcx et errors inspect <error> --project checkout-api` for the card, or `gcx et errors get <error> --project checkout-api --json latestEvent.payload` for the full payload. The last exception in `exception.values` is the one thrown; the last frame of its stack is where it threw; `in_app: true` marks the app's own code. Read `tags`, `contexts`, `request` and `breadcrumbs.values` too.
-2. History: `firstSeen`, `lastSeen`, `regressed`, `lastRelease` and the status changes, with `gcx et errors activity list <error> --project checkout-api --type status-change`.
+2. History: `firstSeen`, `lastSeen`, `status`, `lastRelease` and the status changes, with `gcx et errors activity list <error> --project checkout-api --type status-change`.
 3. Shape over time: `gcx et errors timeline <error> --project checkout-api --since 7d`. Say whether it is steady, a spike or rising, and whether it starts with a release's `firstSeen`.
 4. Spread: `gcx et errors fields list <error> --project checkout-api` shows whether one customer, region, browser or environment has it, or everyone.
 5. Compare events: `gcx et errors events list <error> --project checkout-api --limit 20`, then `gcx et errors events get <error> <event-id> --project checkout-api` for two or three from different releases. `<event-id>` is the 32-character `eventId`.
@@ -74,16 +75,16 @@ Report what fails and where (`file:line`), since when and how often, who it hits
 3. Use the repo you run in if it matches the project's repository (`gcx et projects get <project> --json spec.sourceRepoUrl`), else ask. Read the code at the event's release when it maps to a tag or commit.
 4. Write a test that fails the way the event did, fix it on a new branch, and run the repo's checks.
 5. Open a PR that names the error ID and quotes its type and message, without payload data.
-6. After the fix ships, offer to resolve the error. Resolving means "fixed in the next release": an event from another release reopens it as *regressed*, which tells you the fix didn't work. Ship the fix under a new release name.
+6. After the fix ships, offer to resolve the error. Resolving means "fixed in the next release": an event from another release brings it back as *regressed*, which tells you the fix didn't work. Ship the fix under a new release name.
 
 ## New errors to fix
 
 The loop from new errors to a merged fix. Ask before every change in it.
 
-1. Find the new errors: unresolved, first seen in the window and not reviewed yet.
+1. Find the *New* errors: open, first seen in the last 7 days and not reviewed yet.
 
    ```bash
-   gcx et errors list --project checkout-api --status new --since 7d --sort event-count --limit 10 --json id,exceptionType,message,culprit,eventCount,firstSeen
+   gcx et errors list --project checkout-api --status new --sort event-count --limit 10 --json id,exceptionType,message,culprit,eventCount,firstSeen
    ```
 
 2. Show them busiest first and let the person pick one. Suggest the busiest, or the one whose frames are in the repo you run in.
@@ -108,16 +109,35 @@ gcx et errors list --project checkout-api --status regressed --since-release v1.
 
 `releases status` shows the release's new, regressed and latest errors in one go. If the release has no events, either nothing failed or the SDK doesn't send that release name; compare it with `releases list`.
 
-For a CI step after a deploy, use a service account token (`GRAFANA_SERVER` and `GRAFANA_TOKEN`, as `setup-gcx` shows), record when the deploy ran in `DEPLOYED_AT` (RFC 3339, UTC), and fail the job on new or regressed errors since then:
+For a CI step after a deploy, use a service account token (`GRAFANA_SERVER` and `GRAFANA_TOKEN`, as `setup-gcx` shows), record when the deploy ran in `DEPLOYED_AT` (RFC 3339, UTC), and fail the job on *New* errors first seen since then or errors that came back since then:
 
 ```bash
-n=$(gcx et errors list --project checkout-api --status new --from "$DEPLOYED_AT" --limit 0 --jq '.items | length')
-r=$(gcx et errors list --project checkout-api --status regressed --from "$DEPLOYED_AT" --limit 0 --jq '.items | length')
+n=$(gcx et errors list --project checkout-api --status new --from "$DEPLOYED_AT" --to now --limit 0 --jq '.items | length')
+r=$(gcx et errors list --project checkout-api --status regressed --from "$DEPLOYED_AT" --to now --limit 0 --jq '.items | length')
 echo "new: $n, regressed: $r"
 [ "$n" = 0 ] && [ "$r" = 0 ]
 ```
 
 Wait a few minutes after the deploy so traffic reaches the new code. This uses the deploy time, not the release name, so a release with no events yet passes instead of failing.
+
+## Heatmaps
+
+Use a heatmap when the question spans projects, such as which customers or regions send the most events; `errors list` covers one project. Look in `heatmaps list` for one that fits before you create one.
+
+```bash
+gcx et heatmaps list
+gcx et heatmaps report "Checkout by region"
+```
+
+- A heatmap counts events, not errors, so one noisy error can fill a row. For the errors behind a value, list them in each project that `breakdown` names, over the same time: `gcx et errors list --project checkout-api --custom-field region:eu --since 24h --sort events-in-range`.
+- A value missing from `report` can still have events, because `report` keeps only the 50 values with the most. Check it with `breakdown --value` before you say it has none.
+- The default report leaves out today. For today, pass `--day` with today's date.
+
+A heatmap is shared by the whole stack, so a change shows for everyone. Pick `--field` from `gcx et fields list --project checkout-api`, show the heatmap you will create and wait for a yes:
+
+```bash
+gcx et heatmaps create --name "Checkout by region" --field region --window-days 14 --projects checkout-api --projects web
+```
 
 ## Triage
 
@@ -131,7 +151,7 @@ Find the errors with `errors list`, show a table of id, message, current status 
 | Snooze for 100 more events | `gcx et errors update 42 --project checkout-api --status ignored --more-events 100` |
 | Snooze unless 50 events in 1h | `gcx et errors update 42 --project checkout-api --status ignored --rate-events 50 --rate-window 1h` |
 | Snooze until 20 more users | `gcx et errors update 42 --project checkout-api --status ignored --more-users 20` |
-| Reopen | `gcx et errors update 42 --project checkout-api --status unresolved` |
+| Reopen a resolved or ignored error | `gcx et errors update 42 --project checkout-api --status open` |
 | Mark reviewed (signed-in Editor or Admin) | `gcx et errors update 42 43 --project checkout-api --reviewed` |
 
 `errors update` takes several IDs. Ignoring an ignored error replaces all its snooze conditions, so send the full set. See [concepts.md](references/concepts.md#statuses) for which changes are allowed.

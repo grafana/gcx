@@ -62,22 +62,25 @@ var (
 
 // Entry is a published page as the catalog lists it.
 type Entry struct {
-	ID          string    `json:"id"`
-	Title       string    `json:"title"`
-	Description string    `json:"description"`
-	Category    string    `json:"category"`
-	Tags        []string  `json:"tags"`
-	FolderUID   string    `json:"folderUid"`
-	Unlisted    bool      `json:"unlisted,omitempty"`
-	LinkSharing bool      `json:"linkSharing,omitempty"`
-	SharedWith  []Share   `json:"sharedWith,omitempty"`
-	RevisionID  string    `json:"revisionId"`
-	Version     int       `json:"version"`
-	Published   bool      `json:"published"`
-	ChatID      string    `json:"chatId,omitempty"`
-	Views       int       `json:"views"`
-	UpdatedAt   time.Time `json:"updatedAt"`
-	UpdatedBy   string    `json:"updatedBy,omitempty"`
+	ID          string   `json:"id"`
+	Title       string   `json:"title"`
+	Description string   `json:"description"`
+	Category    string   `json:"category"`
+	Tags        []string `json:"tags"`
+	FolderUID   string   `json:"folderUid"`
+	Unlisted    bool     `json:"unlisted,omitempty"`
+	LinkSharing bool     `json:"linkSharing,omitempty"`
+	SharedWith  []Share  `json:"sharedWith,omitempty"`
+	// LinkExpiresAt is when the shared link stops working; absent when it
+	// never expires.
+	LinkExpiresAt *time.Time `json:"linkExpiresAt,omitempty"`
+	RevisionID    string     `json:"revisionId"`
+	Version       int        `json:"version"`
+	Published     bool       `json:"published"`
+	ChatID        string     `json:"chatId,omitempty"`
+	Views         int        `json:"views"`
+	UpdatedAt     time.Time  `json:"updatedAt"`
+	UpdatedBy     string     `json:"updatedBy,omitempty"`
 	// URL is where the page opens in Grafana. gcx fills it in.
 	URL string `json:"url,omitempty"`
 }

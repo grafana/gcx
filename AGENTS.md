@@ -19,7 +19,7 @@ Build and test commands live in [CONTRIBUTING.md § Development environment](CON
 | **Adding a provider or capability** | [`contribute`](.agents/skills/contribute/SKILL.md) | [extensions](docs/architecture/extensions.md), [command-naming](docs/design/command-naming.md) |
 | **Adding a signal or datasource query** | [ARCHITECTURE.md § Datasource extensions](ARCHITECTURE.md#datasource-extensions-and-queries) | [extensions](docs/architecture/extensions.md#datasource-kinds-and-query-command-mounting), [`datasource-implementation`](.agents/skills/contribute/references/datasource-implementation.md) |
 | **Creating, reviewing, or updating an RFC** | [docs/rfcs/README.md](docs/rfcs/README.md) | [`create-rfc`](.agents/skills/create-rfc/SKILL.md), [`review-rfc`](.agents/skills/review-rfc/SKILL.md), [`update-rfc`](.agents/skills/update-rfc/SKILL.md) |
-| **Reviewing someone else's PR** | [`review-pr`](.agents/skills/review-pr/SKILL.md) | [Compliance Hierarchy](#compliance-hierarchy) |
+| **Reviewing someone else's PR** | [REVIEW.md](REVIEW.md) | [`review-pr`](.agents/skills/review-pr/SKILL.md), [Compliance Hierarchy](#compliance-hierarchy) |
 | **Releasing a version** | [`release`](.agents/skills/release/SKILL.md) | [CONTRIBUTING.md § Releasing](CONTRIBUTING.md#releasing-gcx) |
 | **Public user docs & product tour** | [README.md](README.md) | [docs/sources/](docs/sources/) |
 
@@ -61,7 +61,7 @@ The project's architecture, design, and Go conventions live in the documents abo
 2. **Sync with base:** `git fetch origin main && git rebase origin/main`.
 3. **Full gate:** `mise run all` (subsumes the pre-commit checks; requires Docker).
 4. **Docs gate:** follow [doc-maintenance.md](docs/contributing/doc-maintenance.md).
-5. **PR body & title:** use [Conventional Commits](CONTRIBUTING.md#rules-and-code-conventions) and the [PR template](.github/pull_request_template.md) (`### What`, `### Why`, `### How it was tested`, `### PR checklist` in that order, every item answered).
+5. **PR body & title:** use [Conventional Commits](CONTRIBUTING.md#rules-and-code-conventions) and the [PR template](.github/pull_request_template.md) (`### What`, `### Why`, `### How to test`, `### Reviewer notes` in that order, every section filled in).
 6. **Push:** `git push` and verify `git status` shows up to date with origin.
 
 ## GitHub Issues & Security

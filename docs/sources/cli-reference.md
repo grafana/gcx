@@ -8,7 +8,7 @@ weight: 100
 
 # CLI reference
 
-This reference describes gcx **v1.9.1**. Run `gcx version` to check your installed version.
+This reference describes gcx **v1.10.0**. Run `gcx version` to check your installed version.
 
 Flag defaults below are for human mode. Agent mode changes defaults such as output format; explicit flags override those defaults.
 
@@ -5855,6 +5855,147 @@ Inherits `--config` from [`gcx assistant`](#gcx-assistant-flags).
 
 Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
 
+### `gcx assistant github-account` {#gcx-assistant-github-account}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Link your GitHub account to your Grafana user so Grafana Assistant can author
+pull requests and answer @grafana mentions with your GitHub permissions.
+
+Linking signs you in to GitHub in the browser, so it needs your own Grafana
+sign-in (gcx login); service account tokens cannot link an account.
+
+**Examples**
+
+```shell
+gcx assistant github-account link
+  gcx assistant github-account status
+```
+
+**Flags**
+
+```text
+  -h, --help   help for github-account
+```
+
+Inherits `--config` from [`gcx assistant`](#gcx-assistant-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx assistant github-account link` {#gcx-assistant-github-account-link}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Link a GitHub account to your Grafana user by approving access on GitHub in the
+browser. The command waits up to 10 minutes for the approval.
+
+The browser must be signed in to Grafana as the same user as the gcx context,
+and links whichever GitHub account approves. When an account is already
+linked, nothing changes; to link a different one, unlink it first.
+
+```shell
+gcx assistant github-account link [flags]
+```
+
+**Examples**
+
+```shell
+# Link your GitHub account
+  gcx assistant github-account link
+
+  # Link it on another stack
+  gcx assistant github-account link --context prod
+```
+
+**Flags**
+
+```text
+  -h, --help            help for link
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+  -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
+```
+
+Inherits `--config` from [`gcx assistant`](#gcx-assistant-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx assistant github-account status` {#gcx-assistant-github-account-status}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Show whether your Grafana user is linked to a GitHub account, and which one.
+
+An account shows as not linked when its GitHub authorization was revoked; link
+it again with gcx assistant github-account link.
+
+```shell
+gcx assistant github-account status [flags]
+```
+
+**Examples**
+
+```shell
+# Show the linked account
+  gcx assistant github-account status
+
+  # Show it as JSON
+  gcx assistant github-account status -o json
+```
+
+**Flags**
+
+```text
+  -h, --help            help for status
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+  -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
+```
+
+Inherits `--config` from [`gcx assistant`](#gcx-assistant-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx assistant github-account unlink` {#gcx-assistant-github-account-unlink}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Unlink the GitHub account from your Grafana user and revoke the Assistant's
+GitHub authorization for it. An account connected on Git hosts has to be
+disconnected there.
+
+The command prompts for confirmation by default. Use --force to bypass the
+prompt. GCX_AUTO_APPROVE also bypasses the prompt for non-interactive workflows.
+In agent mode, unlinking requires --force or an enabled GCX_AUTO_APPROVE.
+
+```shell
+gcx assistant github-account unlink [flags]
+```
+
+**Examples**
+
+```shell
+# Unlink your GitHub account
+  gcx assistant github-account unlink
+
+  # Unlink without a prompt
+  gcx assistant github-account unlink --force
+```
+
+**Flags**
+
+```text
+      --force           Unlink without confirmation
+  -h, --help            help for unlink
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+  -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
+```
+
+Inherits `--config` from [`gcx assistant`](#gcx-assistant-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
 ### `gcx assistant investigations` {#gcx-assistant-investigations}
 
 Manage Grafana Assistant investigations.
@@ -8327,7 +8468,7 @@ gcx datasources athena query [EXPR] [flags]
       --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
       --limit int           Max rows to return (0 disables enforcement) (default 100)
       --open                Open the executed query in Grafana Explore
-  -o, --output string       Output format. One of: agents, csv, json, table, wide, yaml (default "table")
+  -o, --output string       Output format. One of: agents, csv, graph, json, table, wide, yaml (default "table")
       --region string       AWS region override
       --result-reuse        Enable Athena query result reuse (engine v3)
       --share-link          Print the Grafana Explore URL for the executed query to stderr
@@ -8943,7 +9084,7 @@ gcx datasources bigquery query [EXPR] [flags]
       --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
       --limit int           Max rows to return; requests above 1000 are capped, with a warning (0 disables enforcement) (default 100)
       --open                Open the executed query in Grafana Explore
-  -o, --output string       Output format. One of: agents, csv, json, table, wide, yaml (default "table")
+  -o, --output string       Output format. One of: agents, csv, graph, json, table, wide, yaml (default "table")
       --share-link          Print the Grafana Explore URL for the executed query to stderr
       --since string        Duration before --to, or now if omitted (e.g., 30m, 6h, 7d); mutually exclusive with --from
       --step string         Query step (e.g., '15s', '1m')
@@ -9090,7 +9231,7 @@ gcx datasources clickhouse query [EXPR] [flags]
       --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
       --limit int           Max rows to return (0 disables enforcement) (default 100)
       --open                Open the executed query in Grafana Explore
-  -o, --output string       Output format. One of: agents, csv, json, table, wide, yaml (default "table")
+  -o, --output string       Output format. One of: agents, csv, graph, json, table, wide, yaml (default "table")
       --share-link          Print the Grafana Explore URL for the executed query to stderr
       --since string        Duration before --to, or now if omitted (e.g., 30m, 6h, 7d); mutually exclusive with --from
       --step string         Query step (e.g., '15s', '1m')
@@ -10673,7 +10814,7 @@ gcx datasources mssql query [EXPR] [flags]
       --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
       --limit int           Max rows to return via injected TOP (n) (0 disables injection) (default 100)
       --open                Open the executed query in Grafana Explore
-  -o, --output string       Output format. One of: agents, csv, json, table, wide, yaml (default "table")
+  -o, --output string       Output format. One of: agents, csv, graph, json, table, wide, yaml (default "table")
       --share-link          Print the Grafana Explore URL for the executed query to stderr
       --since string        Duration before --to, or now if omitted (e.g., 30m, 6h, 7d); mutually exclusive with --from
       --step string         Query step (e.g., '15s', '1m')
@@ -10822,7 +10963,7 @@ gcx datasources mysql query [EXPR] [flags]
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
       --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
       --limit int           Max rows to return; requests above 1000 are capped, with a warning (0 disables enforcement) (default 100)
-  -o, --output string       Output format. One of: agents, csv, json, table, wide, yaml (default "table")
+  -o, --output string       Output format. One of: agents, csv, graph, json, table, wide, yaml (default "table")
       --since string        Duration before --to, or now if omitted (e.g., 30m, 6h, 7d); mutually exclusive with --from
       --step string         Query step (e.g., '15s', '1m')
       --to string           End time (RFC3339, Unix timestamp, or relative like 'now')
@@ -11159,7 +11300,7 @@ gcx datasources pinot query [EXPR] [flags]
       --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
       --limit int           Max rows to return; requests above 1000 are capped (stderr notice when the query is adjusted). 0 disables enforcement (default 100)
       --open                Open the executed query in Grafana Explore
-  -o, --output string       Output format. One of: agents, csv, json, table, wide, yaml (default "table")
+  -o, --output string       Output format. One of: agents, csv, graph, json, table, wide, yaml (default "table")
       --share-link          Print the Grafana Explore URL for the executed query to stderr
       --since string        Duration before --to, or now if omitted (e.g., 30m, 6h, 7d); mutually exclusive with --from
       --step string         Query step (e.g., '15s', '1m')
@@ -11306,7 +11447,7 @@ gcx datasources postgres query [EXPR] [flags]
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
       --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
       --limit int           Max rows to return; requests above 1000 are capped, with a warning (0 disables enforcement) (default 100)
-  -o, --output string       Output format. One of: agents, csv, json, table, wide, yaml (default "table")
+  -o, --output string       Output format. One of: agents, csv, graph, json, table, wide, yaml (default "table")
       --since string        Duration before --to, or now if omitted (e.g., 30m, 6h, 7d); mutually exclusive with --from
       --step string         Query step (e.g., '15s', '1m')
       --to string           End time (RFC3339, Unix timestamp, or relative like 'now')
@@ -12570,6 +12711,63 @@ Inherits `--config` from [`gcx datasources tempo`](#gcx-datasources-tempo-flags)
 
 Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
 
+### `gcx datasources tempo exceptions` {#gcx-datasources-tempo-exceptions}
+
+List exception groups from error spans on a Tempo datasource.
+
+TRACEQL is an optional spanset such as '{ resource.service.name = "checkout" }'.
+Omit it to include every service. The command adds status = error, samples at
+most --limit traces (default 300, 10 spans each), and groups messages the way
+the Exceptions tab does, with one row per service. Counts are occurrences of
+that row. If Tempo omits matching spans, the counts are lower bounds; narrow
+the spanset rather than raising --limit.
+
+Each row links to the Exceptions tab for that service and exception type.
+With no time flags, the window is the last hour. Use --share-link or --open
+for the span query in Explore, and --drilldown-link or --open-drilldown for
+this spanset in the Exceptions tab. Those tab URLs do not carry --limit.
+
+```shell
+gcx datasources tempo exceptions [TRACEQL] [flags]
+```
+
+**Examples**
+
+```shell
+# Group error-span exceptions for one service over the last hour
+  gcx datasources tempo exceptions '{ resource.service.name = "checkout" }' --since 1h
+
+  # Every service
+  gcx datasources tempo exceptions --since 1h
+
+  # JSON for an agent, with a smaller sample
+  gcx datasources tempo exceptions -d UID '{ resource.service.name = "checkout" }' --since 1h --limit 50 -o json
+```
+
+**Flags**
+
+```text
+  -d, --datasource string   Datasource UID (required unless datasources.tempo is configured)
+      --drilldown-link      Print the Grafana Traces Drilldown Exceptions URL for the exception sample to stderr
+      --error-on-empty      Fail if the sample contains no exception groups
+      --expr string         TraceQL spanset (alternative to the positional argument). Omit both to include every service
+      --from string         Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
+  -h, --help                help for exceptions
+      --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --limit int           Maximum traces to sample (1-300). Each trace contributes at most 10 spans (default 300)
+      --open                Open the executed query in Grafana Explore
+      --open-drilldown      Open the exception sample in Grafana Traces Drilldown Exceptions
+  -o, --output string       Output format. One of: agents, csv, json, table, wide, yaml (default "table")
+      --share-link          Print the Grafana Explore URL for the executed query to stderr
+      --since string        Duration before --to, or now if omitted (e.g., 30m, 6h, 7d); mutually exclusive with --from
+      --to string           End time (RFC3339, Unix timestamp, or relative like 'now')
+```
+
+Inherits `--config` from [`gcx datasources tempo`](#gcx-datasources-tempo-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
 ### `gcx datasources tempo get` {#gcx-datasources-tempo-get}
 
 Retrieve a single trace by its trace ID from a Tempo datasource.
@@ -12934,9 +13132,12 @@ Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `-
 
 Show exporter health and a query-performance snapshot for one database instance.
 
-The argument is the instance's service_name (the identifier "gcx dbo11y
-instances list" reports as NAME). What's available depends on the instance's
+The argument is the instance's service, instance, or legacy service_name. The command
+"gcx dbo11y instances list" reports it as NAME. Available data depends on the
 engine (from "gcx dbo11y instances list"):
+
+Native Alloy can remove connection_info during an outage. When no inventory
+row exists, this command checks a matching scrape target for health status.
 
   - Health (up/down) is engine-agnostic, from the standard Prometheus scrape
     target gauge.
@@ -13000,6 +13201,9 @@ Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `-
 ### `gcx dbo11y instances list` {#gcx-dbo11y-instances-list}
 
 List the database instances Grafana Cloud Database Observability has discovered.
+Accepts legacy service_name, native Alloy service names, and native instance
+names when service is absent.
+Use -o wide to distinguish database hosts that share a name.
 
 Discovery uses the database_observability_connection_info inventory metric
 emitted by the database_observability.postgres Alloy component (job
@@ -13582,6 +13786,2255 @@ gcx docs search <query> [flags]
 
 Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
 
+### `gcx error-tracking` {#gcx-error-tracking}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Manage Grafana Error Tracking projects, the errors and events their SDKs
+send, heatmaps and source maps (for browser errors from Frontend
+Observability, use gcx frontend). Start with projects list, then errors list
+--project &lt;id&gt; and errors inspect &lt;error&gt;; projects use remembers a project so
+--project can be left out. Projects and heatmaps come as resources with their
+fields under spec (--json spec.id,spec.name), and every other list has flat
+items (--json id,message).
+
+**Aliases:** `et`
+
+**Examples**
+
+```shell
+# The projects and their IDs.
+  gcx error-tracking projects list
+
+  # One project's unresolved errors.
+  gcx error-tracking errors list --project 314
+
+  # One error with its stack trace, activity and assignees.
+  gcx error-tracking errors inspect 42 --project 314
+
+  # Remember the project, then leave --project out.
+  gcx et projects use 314
+  gcx et errors list
+```
+
+**Flags**
+
+```text
+  -h, --help   help for error-tracking
+```
+
+#### Shared flags {#gcx-error-tracking-flags}
+
+```text
+      --config string   Path to the configuration file to use
+```
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking environments` {#gcx-error-tracking-environments}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+List the environments an Error Tracking project saw.
+
+**Flags**
+
+```text
+  -h, --help   help for environments
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking environments list` {#gcx-error-tracking-environments-list}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+List the environments an Error Tracking project received events from, as the
+SDK named them, with lifetime event counts and first and last event times.
+
+With --since or --from/--to, only environments seen in that window are
+listed; their counts stay lifetime counts. The API returns at most 100.
+
+```shell
+gcx error-tracking environments list [flags]
+```
+
+**Examples**
+
+```shell
+# Every environment.
+  gcx error-tracking environments list --project 314
+
+  # Environments that sent events today.
+  gcx et environments list --project checkout-api --since 24h
+
+  # As an agent: environment names and event counts only.
+  gcx error-tracking environments list --project 314 --json environment,eventCount
+```
+
+**Flags**
+
+```text
+      --from string      Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
+  -h, --help             help for list
+      --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string      Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+  -o, --output string    Output format. One of: agents, json, table, wide, yaml (default "table")
+      --project string   Project: its ID from projects list (314), name (case-insensitive) or name-ID. Without it: GRAFANA_PROVIDER_ERRORTRACKING_PROJECT, then the stack's default (projects use)
+      --since string     Duration before --to, or now if omitted (e.g., 30m, 6h, 7d); mutually exclusive with --from
+      --to string        End time (RFC3339, Unix timestamp, or relative like 'now')
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking errors` {#gcx-error-tracking-errors}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Find, read and triage the errors of an Error Tracking project.
+
+errors assignees list, add and delete, errors update --reviewed and the
+errors list flags --mine, --assigned and --assignee need a signed-in Grafana
+user (gcx login), as does users list; a glsa_ service account token is
+refused before the request.
+
+**Aliases:** `error`
+
+**Flags**
+
+```text
+  -h, --help   help for errors
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking errors activity` {#gcx-error-tracking-errors-activity}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Read what happened to an error: status changes and comments.
+
+**Flags**
+
+```text
+  -h, --help   help for activity
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking errors activity list` {#gcx-error-tracking-errors-activity-list}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+List what happened to one error (its ID from errors list), newest first:
+its status changes, with who or what made each, and the comments on it.
+
+--type keeps only status changes or only comments; a comment's ID is what
+errors comments update and delete take. --limit 0 pages through every
+entry; a list cut off at --limit says so in list_meta and on stderr.
+
+```shell
+gcx error-tracking errors activity list <error> [flags]
+```
+
+**Examples**
+
+```shell
+# The latest activity of error 42.
+  gcx error-tracking errors activity list 42 --project 314
+
+  # Its comments only.
+  gcx et errors activity list 42 --project checkout-api --type comment
+
+  # Every status change, as JSON.
+  gcx et errors activity list 42 --project 314 --type status-change --limit 0 -o json
+
+  # As an agent: the latest comments' IDs and text.
+  gcx error-tracking errors activity list 42 --project 314 --type comment --json comment.id,comment.body,createdAt
+```
+
+**Flags**
+
+```text
+  -h, --help             help for list
+      --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string      Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --limit int        Maximum number of entries to return. 0 means all results are returned (default 50)
+  -o, --output string    Output format. One of: agents, json, table, wide, yaml (default "table")
+      --project string   Project: its ID from projects list (314), name (case-insensitive) or name-ID. Without it: GRAFANA_PROVIDER_ERRORTRACKING_PROJECT, then the stack's default (projects use)
+      --type string      Keep one kind of entry: status-change or comment
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking errors assignees` {#gcx-error-tracking-errors-assignees}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+List, add and remove the users assigned to an error (needs a user login).
+
+**Flags**
+
+```text
+  -h, --help   help for assignees
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking errors assignees add` {#gcx-error-tracking-errors-assignees-add}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Assign one Grafana user to one error, keeping the other assignees; a user
+already assigned gives changed: false with nothing sent. &lt;user&gt; is a UID or me; find
+a UID with users list --search &lt;text&gt;. Error Tracking takes this only from a signed-in Grafana user with the Editor or Admin role, so a service account token is refused. No --dry-run.
+
+```shell
+gcx error-tracking errors assignees add <error> <user> [flags]
+```
+
+**Examples**
+
+```shell
+# Assign yourself.
+  gcx error-tracking errors assignees add 42 me --project 314
+
+  # Find a teammate's UID, then assign them.
+  gcx et users list --project checkout-api --search alex --json uid,login
+  gcx et errors assignees add 42 u-alex --project checkout-api
+
+  # As an agent: assign by UID and read the result.
+  gcx error-tracking errors assignees add 42 u-alex --project 314 -o json
+```
+
+**Flags**
+
+```text
+  -h, --help             help for add
+      --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string      Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+  -o, --output string    Output format. One of: agents, json, text, yaml (default "text")
+      --project string   Project: its ID from projects list (314), name (case-insensitive) or name-ID. Without it: GRAFANA_PROVIDER_ERRORTRACKING_PROJECT, then the stack's default (projects use)
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking errors assignees delete` {#gcx-error-tracking-errors-assignees-delete}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Unassign one user from one error without asking; undo it with errors
+assignees add. &lt;user&gt; is a UID or me; a UID that is not assigned gives
+changed: false with nothing sent. Find a UID with users list --search &lt;text&gt;. Error Tracking takes this only from a signed-in Grafana user with the Editor or Admin role, so a service account token is refused. No --dry-run.
+
+```shell
+gcx error-tracking errors assignees delete <error> <user> [flags]
+```
+
+**Examples**
+
+```shell
+# Unassign yourself.
+  gcx error-tracking errors assignees delete 42 me --project 314
+
+  # Find a teammate's UID, then unassign them.
+  gcx et users list --project checkout-api --search alex --json uid,login
+  gcx et errors assignees delete 42 u-alex --project checkout-api
+
+  # As an agent: unassign by UID and read the result.
+  gcx error-tracking errors assignees delete 42 u-alex --project 314 -o json
+```
+
+**Flags**
+
+```text
+  -h, --help             help for delete
+      --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string      Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+  -o, --output string    Output format. One of: agents, json, text, yaml (default "text")
+      --project string   Project: its ID from projects list (314), name (case-insensitive) or name-ID. Without it: GRAFANA_PROVIDER_ERRORTRACKING_PROJECT, then the stack's default (projects use)
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking errors assignees list` {#gcx-error-tracking-errors-assignees-list}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+List the Grafana users assigned to one error (its ID from errors list),
+with their UIDs and when they were assigned. A user who left the organization
+keeps their UID and can still be unassigned.
+
+canAssign says whether you may change the assignees. Error Tracking answers this only for a signed-in Grafana user, so a service account token is refused.
+
+```shell
+gcx error-tracking errors assignees list <error> [flags]
+```
+
+**Examples**
+
+```shell
+# Who works on error 42.
+  gcx error-tracking errors assignees list 42 --project 314
+
+  # By project name, as JSON, with canAssign.
+  gcx et errors assignees list 42 --project checkout-api -o json
+
+  # As an agent: the assignees' UIDs and logins only.
+  gcx error-tracking errors assignees list 42 --project 314 --json userUid,login
+```
+
+**Flags**
+
+```text
+  -h, --help             help for list
+      --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string      Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+  -o, --output string    Output format. One of: agents, json, table, wide, yaml (default "table")
+      --project string   Project: its ID from projects list (314), name (case-insensitive) or name-ID. Without it: GRAFANA_PROVIDER_ERRORTRACKING_PROJECT, then the stack's default (projects use)
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking errors comments` {#gcx-error-tracking-errors-comments}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Comment on an error, and edit or delete your comments.
+
+**Flags**
+
+```text
+  -h, --help   help for comments
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking errors comments create` {#gcx-error-tracking-errors-comments-create}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Add a comment to one error (its ID from errors list) as you; it shows in the
+error's activity (errors activity list), and the result names its ID when the server returns it. A comment is plain text of at most 10,000 characters, and only its author can edit or delete it.
+No --dry-run.
+
+```shell
+gcx error-tracking errors comments create <error> [flags]
+```
+
+**Examples**
+
+```shell
+# Comment on error 42.
+  gcx error-tracking errors comments create 42 --project 314 --body "Caused by the pricing rollout."
+
+  # As an agent: comment and keep the new comment's ID.
+  gcx error-tracking errors comments create 42 --project 314 --body "Fix is in review." -o json --jq .target.id
+
+  # Read the comments back.
+  gcx et errors activity list 42 --project 314 --type comment
+```
+
+**Flags**
+
+```text
+      --body string      The comment's text (required)
+  -h, --help             help for create
+      --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string      Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+  -o, --output string    Output format. One of: agents, json, text, yaml (default "text")
+      --project string   Project: its ID from projects list (314), name (case-insensitive) or name-ID. Without it: GRAFANA_PROVIDER_ERRORTRACKING_PROJECT, then the stack's default (projects use)
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking errors comments delete` {#gcx-error-tracking-errors-comments-delete}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Delete one comment you wrote on an error; &lt;comment&gt; is its ID from errors
+activity list. Its text is not kept, so it cannot be undone. gcx asks first;
+--force or GCX_AUTO_APPROVE skips the question, agent mode needs one of them,
+and declining exits 5. No --dry-run.
+
+```shell
+gcx error-tracking errors comments delete <error> <comment> [flags]
+```
+
+**Examples**
+
+```shell
+# Delete comment 7 on error 42, after a prompt.
+  gcx error-tracking errors comments delete 42 7 --project 314
+
+  # As an agent: delete it without a prompt.
+  gcx error-tracking errors comments delete 42 7 --project 314 --force -o json
+
+  # Find the comment's ID.
+  gcx et errors activity list 42 --project 314 --type comment
+```
+
+**Flags**
+
+```text
+      --force            Delete without asking
+  -h, --help             help for delete
+      --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string      Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+  -o, --output string    Output format. One of: agents, json, text, yaml (default "text")
+      --project string   Project: its ID from projects list (314), name (case-insensitive) or name-ID. Without it: GRAFANA_PROVIDER_ERRORTRACKING_PROJECT, then the stack's default (projects use)
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking errors comments update` {#gcx-error-tracking-errors-comments-update}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Replace the text of one comment you wrote on an error; &lt;comment&gt; is its ID
+from errors activity list. It keeps its place in the activity and shows when it
+was edited. A comment is plain text of at most 10,000 characters, and only its author can edit or delete it. No --dry-run.
+
+```shell
+gcx error-tracking errors comments update <error> <comment> [flags]
+```
+
+**Examples**
+
+```shell
+# Edit comment 7 on error 42.
+  gcx error-tracking errors comments update 42 7 --project 314 --body "Fixed in v1.2.4."
+
+  # As an agent: edit it and read the result.
+  gcx error-tracking errors comments update 42 7 --project 314 --body "Reverted." -o json
+
+  # Find the comment's ID.
+  gcx et errors activity list 42 --project 314 --type comment
+```
+
+**Flags**
+
+```text
+      --body string      The comment's text (required)
+  -h, --help             help for update
+      --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string      Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+  -o, --output string    Output format. One of: agents, json, text, yaml (default "text")
+      --project string   Project: its ID from projects list (314), name (case-insensitive) or name-ID. Without it: GRAFANA_PROVIDER_ERRORTRACKING_PROJECT, then the stack's default (projects use)
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking errors events` {#gcx-error-tracking-errors-events}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Read the events an error received.
+
+**Flags**
+
+```text
+  -h, --help   help for events
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking errors events get` {#gcx-error-tracking-errors-events-get}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Get one event of an error with the full SDK payload (stack trace,
+breadcrumbs, tags, contexts); select fields with --json, or read the stack
+trace of an error's latest event with errors inspect. &lt;error&gt; is the error
+ID from errors list and
+&lt;event&gt; the EVENT ID from errors events list: the SDK's 32-character event ID,
+not the numeric id the JSON also carries.
+
+```shell
+gcx error-tracking errors events get <error> <event> [flags]
+```
+
+**Examples**
+
+```shell
+# Get an event.
+  gcx error-tracking errors events get 42 0f6c2b1e9d4a4c3b8e7f6a5b4c3d2e1f --project 314
+
+  # The SDK payload only.
+  gcx et errors events get 42 0f6c2b1e9d4a4c3b8e7f6a5b4c3d2e1f --project checkout-api --json payload
+
+  # As an agent: its release, environment and time only.
+  gcx error-tracking errors events get 42 0f6c2b1e9d4a4c3b8e7f6a5b4c3d2e1f --project 314 --json eventId,release,environment,occurredAt
+```
+
+**Flags**
+
+```text
+  -h, --help             help for get
+      --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string      Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+  -o, --output string    Output format. One of: agents, json, table, wide, yaml (default "table")
+      --project string   Project: its ID from projects list (314), name (case-insensitive) or name-ID. Without it: GRAFANA_PROVIDER_ERRORTRACKING_PROJECT, then the stack's default (projects use)
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking errors events list` {#gcx-error-tracking-errors-events-list}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+List the events of one error (its ID from errors list), newest first: when
+each happened, its environment, release and level. Events carry no payload
+here; read one with errors events get, which takes the EVENT ID.
+
+With --since or --from/--to, only events in that window are listed, and with
+--custom-field only the events that carry the pair; the release and the
+environment are custom fields too (--custom-field release:v1.2.3). --limit 0
+pages through every event; a list cut off at --limit says so in list_meta and
+on stderr.
+
+```shell
+gcx error-tracking errors events list <error> [flags]
+```
+
+**Examples**
+
+```shell
+# The latest events of error 42.
+  gcx error-tracking errors events list 42 --project 314
+
+  # Events of the last hour.
+  gcx et errors events list 42 --project checkout-api --since 1h --limit 20
+
+  # Events of one release from Chrome.
+  gcx et errors events list 42 --project 314 --custom-field release:v1.2.3 --custom-field browser:Chrome
+
+  # As an agent: EVENT IDs and releases only.
+  gcx error-tracking errors events list 42 --project 314 --limit 20 --json eventId,release,occurredAt
+```
+
+**Flags**
+
+```text
+      --custom-field stringArray   Keep the events that carry this custom field: key:value, !key:value, has:key or key:[a,b]. Repeat for up to 8; all must match; keys and values match exactly, case-sensitive. The release and environment are custom fields too: release:v1.2.3
+      --from string                Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
+  -h, --help                       help for list
+      --jq string                  jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string                Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --limit int                  Maximum number of events to return. 0 means all results are returned (default 50)
+  -o, --output string              Output format. One of: agents, json, table, wide, yaml (default "table")
+      --project string             Project: its ID from projects list (314), name (case-insensitive) or name-ID. Without it: GRAFANA_PROVIDER_ERRORTRACKING_PROJECT, then the stack's default (projects use)
+      --since string               Duration before --to, or now if omitted (e.g., 30m, 6h, 7d); mutually exclusive with --from
+      --to string                  End time (RFC3339, Unix timestamp, or relative like 'now')
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking errors fields` {#gcx-error-tracking-errors-fields}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+List the custom fields an error's events carry.
+
+**Flags**
+
+```text
+  -h, --help   help for fields
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking errors fields list` {#gcx-error-tracking-errors-fields-list}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+List the custom fields (tags and contexts the SDK sent) of one error's
+events: each key, its distinct values and events, and the values with their
+event counts and first and last times.
+
+SATURATED means the error hit the API's cap of distinct values for the key,
+so its values may be incomplete. The API returns every key in one response,
+so there is no --limit. &lt;error&gt; is the error ID from errors list.
+
+```shell
+gcx error-tracking errors fields list <error> [flags]
+```
+
+**Examples**
+
+```shell
+# The custom fields of error 42.
+  gcx error-tracking errors fields list 42 --project 314
+
+  # The values of each key, as JSON.
+  gcx et errors fields list 42 --project checkout-api --json key,values
+
+  # As an agent: keys, value counts and whether they hit the cap.
+  gcx error-tracking errors fields list 42 --project 314 --json key,valueCount,saturated
+```
+
+**Flags**
+
+```text
+  -h, --help             help for list
+      --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string      Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+  -o, --output string    Output format. One of: agents, json, table, yaml (default "table")
+      --project string   Project: its ID from projects list (314), name (case-insensitive) or name-ID. Without it: GRAFANA_PROVIDER_ERRORTRACKING_PROJECT, then the stack's default (projects use)
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking errors get` {#gcx-error-tracking-errors-get}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Get one error of an Error Tracking project: its counts, status, last ten
+status changes and its latest event with the full SDK payload (stack trace,
+breadcrumbs, tags). The payload can be large; select fields with --json.
+
+&lt;error&gt; is the error ID from errors list. errors inspect shows the same error
+as a card with its stack trace, recent activity and assignees.
+
+```shell
+gcx error-tracking errors get <error> [flags]
+```
+
+**Examples**
+
+```shell
+# Get an error.
+  gcx error-tracking errors get 42 --project 314
+
+  # The latest event's payload only.
+  gcx et errors get 42 --project checkout-api --json latestEvent.payload
+
+  # As an agent: the essentials, without the large payload.
+  gcx error-tracking errors get 42 --project 314 --json id,status,message,culprit,eventCount,lastSeen,latestEvent.eventId
+```
+
+**Flags**
+
+```text
+  -h, --help             help for get
+      --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string      Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+  -o, --output string    Output format. One of: agents, json, table, wide, yaml (default "table")
+      --project string   Project: its ID from projects list (314), name (case-insensitive) or name-ID. Without it: GRAFANA_PROVIDER_ERRORTRACKING_PROJECT, then the stack's default (projects use)
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking errors inspect` {#gcx-error-tracking-errors-inspect}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Show one error (its ID from errors list) as a card: its status, counts and
+release, the frames of its latest event, its last three activity entries and
+who is assigned. It reads errors get, errors activity list --limit 3 and errors
+assignees list in one go; JSON is the errors get object plus recentActivity and
+assignees.
+
+Assignees need a signed-in Grafana user: with a service account token the
+card says so instead of failing, and JSON leaves assignees out.
+
+```shell
+gcx error-tracking errors inspect <error> [flags]
+```
+
+**Examples**
+
+```shell
+# Look at an error.
+  gcx error-tracking errors inspect 42 --project 314
+
+  # By project name, as YAML.
+  gcx et errors inspect 42 --project checkout-api -o yaml
+
+  # As an agent: the essentials, without the large payload.
+  gcx error-tracking errors inspect 42 --project 314 --json id,status,message,culprit,eventCount,lastSeen,latestEvent.eventId,recentActivity
+```
+
+**Flags**
+
+```text
+  -h, --help             help for inspect
+      --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string      Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+  -o, --output string    Output format. One of: agents, json, text, yaml (default "text")
+      --project string   Project: its ID from projects list (314), name (case-insensitive) or name-ID. Without it: GRAFANA_PROVIDER_ERRORTRACKING_PROJECT, then the stack's default (projects use)
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking errors list` {#gcx-error-tracking-errors-list}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+List the errors of one Error Tracking project, newest last-seen first, with
+--status picking them (default unresolved). The other flags narrow them by
+text, release, transaction and custom field; by assignee (--mine, --assigned
+and --assignee need a user login); by time (new and regressed take a window
+start and run to now); and by count (--limit 0 for all). A list cut off at
+--limit says so in list_meta and on stderr, and an empty one gets a hint.
+
+```shell
+gcx error-tracking errors list [flags]
+```
+
+**Examples**
+
+```shell
+# The noisiest unresolved errors.
+  gcx error-tracking errors list --project 314 --sort event-count --limit 10
+
+  # Errors seen in the last day, by project name.
+  gcx et errors list --project checkout-api --since 24h
+
+  # New and regressed errors since a release went out.
+  gcx et errors list --project 314 --status new --since-release v1.2.3
+  gcx et errors list --project 314 --status regressed --since-release v1.2.3
+
+  # Unreviewed errors assigned to you, the busiest of the last hour first.
+  gcx et errors list --project 314 --mine --reviewed=false --since 1h --sort events-in-range
+
+  # As an agent: IDs, messages and counts only.
+  gcx error-tracking errors list --project 314 --status unresolved --limit 20 --json id,message,eventCount,lastSeen
+```
+
+**Flags**
+
+```text
+      --assigned                   Keep assigned errors; --assigned=false keeps the unassigned ones (needs a user login)
+      --assignee stringArray       Keep errors assigned to this user UID (see users list). Repeat for any of several (needs a user login)
+      --custom-field stringArray   Keep errors with an event in the window that carried this custom field: key:value, !key:value, has:key or key:[a,b]. Repeat for up to 8; all must match; keys and values match exactly, case-sensitive
+      --from string                Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
+  -h, --help                       help for list
+      --jq string                  jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string                Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --limit int                  Maximum number of errors to return. 0 means all results are returned (default 50)
+      --mine                       Keep the unresolved errors assigned to you (needs a user login)
+      --order string               Sort order: desc (highest first) or asc (default "desc")
+  -o, --output string              Output format. One of: agents, json, table, wide, yaml (default "table")
+      --project string             Project: its ID from projects list (314), name (case-insensitive) or name-ID. Without it: GRAFANA_PROVIDER_ERRORTRACKING_PROJECT, then the stack's default (projects use)
+      --release string             Keep errors whose latest event came from exactly this release, case-sensitive
+      --reopened-by string         With --reopened-from: which reopenings count: condition (the default: an ignore's condition was met), person or any
+      --reopened-from string       Keep errors reopened at or after this time, at most 7 days ago (now-1h, 2026-11-16T00:00:00Z)
+      --reviewed                   Keep reviewed errors; --reviewed=false keeps the unreviewed ones
+      --search string              Keep errors whose type, message or culprit contains this text (case-insensitive)
+      --since string               Duration before --to, or now if omitted (e.g., 30m, 6h, 7d); mutually exclusive with --from
+      --since-release string       With --status new or regressed: the window starts at this release's first event
+      --sort string                Sort by last-seen, event-count, first-seen or events-in-range (events in the window; needs --since or --from/--to) (default "last-seen")
+      --status string              Errors to list: unresolved, resolved, ignored, regressed (resolved errors that came back), new (unresolved, first seen since the window start and not reviewed) or all (default "unresolved")
+      --to string                  End time (RFC3339, Unix timestamp, or relative like 'now')
+      --transaction string         Keep errors last seen in exactly this transaction, case-sensitive
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking errors timeline` {#gcx-error-tracking-errors-timeline}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Show how many events one error got per time bucket, over the last 24 hours
+unless --since or --from/--to say otherwise (at most 30 days).
+
+```shell
+gcx error-tracking errors timeline <error> [flags]
+```
+
+**Examples**
+
+```shell
+# Events per bucket over the last day.
+  gcx error-tracking errors timeline 42 --project 314
+
+  # The last week.
+  gcx et errors timeline 42 --project checkout-api --since 7d
+
+  # As an agent: a fixed window as JSON.
+  gcx error-tracking errors timeline 42 --project 314 --from 2026-11-16T00:00:00Z --to 2026-11-17T00:00:00Z -o json
+```
+
+**Flags**
+
+```text
+      --from string      Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
+  -h, --help             help for timeline
+      --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string      Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+  -o, --output string    Output format. One of: agents, json, table, yaml (default "table")
+      --project string   Project: its ID from projects list (314), name (case-insensitive) or name-ID. Without it: GRAFANA_PROVIDER_ERRORTRACKING_PROJECT, then the stack's default (projects use)
+      --since string     Duration before --to, or now if omitted (e.g., 30m, 6h, 7d); mutually exclusive with --from
+      --step string      Bucket width: 5m, 15m, 1h or 1d (default: 1h up to 24 hours, 1d beyond)
+      --to string        End time (RFC3339, Unix timestamp, or relative like 'now')
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking errors update` {#gcx-error-tracking-errors-update}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Change the status of one or more errors of one project, or mark them
+reviewed. --status ignored hides them until a person or a regression reopens
+them or the first condition given is met (--until, --more-events,
+--rate-events with --rate-window, --more-users). An error already in that
+status is a success with changed: false, except with --status ignored, which
+replaces its conditions and so always changes it. The result counts the
+changes and lists only the errors that failed or were already in that status,
+whatever the number of IDs. The command exits 4 if only some failed, and
+with the failures' own exit code if every one failed the same way (1 if
+they differ). No --dry-run.
+
+```shell
+gcx error-tracking errors update <error>... [flags]
+```
+
+**Examples**
+
+```shell
+# Resolve an error.
+  gcx error-tracking errors update 42 --project 314 --status resolved
+
+  # Ignore it for a week, or until 100 more events arrive.
+  gcx et errors update 42 --project checkout-api --status ignored --until 7d --more-events 100
+
+  # Resolve every unresolved error last seen in a release.
+  gcx et errors list --project 314 --release v1.2.3 --limit 0 --jq '.items[].id' | xargs -r gcx et errors update --project 314 --status resolved
+
+  # Mark two errors reviewed.
+  gcx et errors update 42 43 --project 314 --reviewed
+
+  # As an agent: resolve and check what changed.
+  gcx error-tracking errors update 42 --project 314 --status resolved -o json --jq '.summary'
+```
+
+**Flags**
+
+```text
+  -h, --help                 help for update
+      --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string          Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --more-events int      With --status ignored: ignore until this many more events arrive
+      --more-users int       With --status ignored: ignore until about this many more users are affected
+  -o, --output string        Output format. One of: agents, json, text, yaml (default "text")
+      --project string       Project: its ID from projects list (314), name (case-insensitive) or name-ID. Without it: GRAFANA_PROVIDER_ERRORTRACKING_PROJECT, then the stack's default (projects use)
+      --rate-events int      With --status ignored and --rate-window: ignore until this many events arrive within the window
+      --rate-window string   With --rate-events: the window, 15m to 7d in steps of 5m (15m, 1h, 1d)
+      --reviewed             Mark the errors reviewed instead of changing their status, so they no longer count as new. Error Tracking takes this only from a signed-in Grafana user with the Editor or Admin role, so a service account token is refused.
+      --status string        New status: resolved, unresolved or ignored
+      --until string         With --status ignored: ignore until this time or for this long (7d, 2026-12-01T00:00:00Z, now+7d)
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking fields` {#gcx-error-tracking-fields}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+List the custom fields an Error Tracking project's events carry.
+
+**Flags**
+
+```text
+  -h, --help   help for fields
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking fields list` {#gcx-error-tracking-fields-list}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+List the custom field keys (SDK tags) an Error Tracking project's events
+carry, with how many distinct values, errors and events each has.
+
+With --since or --from/--to, only keys seen in that window are listed. The
+API returns at most 100, most events first; use fields list-values to see one
+key's values. A key is what --custom-field and heatmaps --field take.
+
+```shell
+gcx error-tracking fields list [flags]
+```
+
+**Examples**
+
+```shell
+# Keys seen in the last day.
+  gcx error-tracking fields list --project 314 --since 24h
+
+  # Key names only.
+  gcx et fields list --project 314 --json key
+
+  # As an agent: keys and their event counts only.
+  gcx error-tracking fields list --project 314 --since 24h --json key,eventCount
+```
+
+**Flags**
+
+```text
+      --from string      Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
+  -h, --help             help for list
+      --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string      Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+  -o, --output string    Output format. One of: agents, json, table, yaml (default "table")
+      --project string   Project: its ID from projects list (314), name (case-insensitive) or name-ID. Without it: GRAFANA_PROVIDER_ERRORTRACKING_PROJECT, then the stack's default (projects use)
+      --since string     Duration before --to, or now if omitted (e.g., 30m, 6h, 7d); mutually exclusive with --from
+      --to string        End time (RFC3339, Unix timestamp, or relative like 'now')
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking fields list-values` {#gcx-error-tracking-fields-list-values}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+List the values one custom field key from fields list has in an Error
+Tracking project's events, with error and event counts and first and last
+event times. The API returns at most 100, most events first, and an unknown
+key gives an empty list that stderr explains.
+
+```shell
+gcx error-tracking fields list-values <key> [flags]
+```
+
+**Examples**
+
+```shell
+# Every value of the browser tag.
+  gcx error-tracking fields list-values browser --project 314
+
+  # Values that start with "Chrome".
+  gcx et fields list-values browser --project 314 --prefix Chrome
+
+  # As an agent: values and event counts only.
+  gcx error-tracking fields list-values browser --project 314 --json value,eventCount
+```
+
+**Flags**
+
+```text
+      --from string      Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
+  -h, --help             help for list-values
+      --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string      Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+  -o, --output string    Output format. One of: agents, json, table, wide, yaml (default "table")
+      --prefix string    Keep values that start with this text (case-sensitive)
+      --project string   Project: its ID from projects list (314), name (case-insensitive) or name-ID. Without it: GRAFANA_PROVIDER_ERRORTRACKING_PROJECT, then the stack's default (projects use)
+      --since string     Duration before --to, or now if omitted (e.g., 30m, 6h, 7d); mutually exclusive with --from
+      --to string        End time (RFC3339, Unix timestamp, or relative like 'now')
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking heatmaps` {#gcx-error-tracking-heatmaps}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Manage Error Tracking heatmaps: event counts by one custom field across a set of projects.
+
+**Flags**
+
+```text
+  -h, --help   help for heatmaps
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking heatmaps breakdown` {#gcx-error-tracking-heatmaps-breakdown}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Split the event count of one heatmap row (one custom field value) across the
+heatmap's projects, most events first. --value is the VALUE column of heatmaps
+report ("" for events without custom fields). Without a window flag it uses
+the heatmap's own window, ending yesterday (UTC), which costs one heatmaps
+get; to match one cell, pass its bucket from -o json as --from and the next
+bucket as --to.
+
+```shell
+gcx error-tracking heatmaps breakdown <heatmap> [flags]
+```
+
+**Examples**
+
+```shell
+# Which projects sent region=eu events over the heatmap's window.
+  gcx error-tracking heatmaps breakdown 3 --value eu
+
+  # One day's cell, by name.
+  gcx et heatmaps breakdown "Checkout by region" --value eu --from 2026-11-16T00:00:00Z --to 2026-11-17T00:00:00Z
+
+  # Events without custom fields in the last 24 hours.
+  gcx et heatmaps breakdown 3 --value "" --since 24h
+
+  # As an agent: project IDs and counts only.
+  gcx error-tracking heatmaps breakdown 3 --value eu --json projects
+```
+
+**Flags**
+
+```text
+      --from string     Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
+  -h, --help            help for breakdown
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+  -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
+      --since string    Duration before --to, or now if omitted (e.g., 30m, 6h, 7d); mutually exclusive with --from
+      --to string       End time (RFC3339, Unix timestamp, or relative like 'now')
+      --value string    Custom field value of the cell; "" for events without custom fields (required)
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking heatmaps create` {#gcx-error-tracking-heatmaps-create}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Create a heatmap: the summed event counts of a set of projects, one row per
+value of a custom field and one column per day of a window that ends
+yesterday (UTC). Every flag is required and checked before the API is called,
+and names are unique in the stack. The result names the new heatmap's ID. No --dry-run.
+
+```shell
+gcx error-tracking heatmaps create [flags]
+```
+
+**Examples**
+
+```shell
+# Errors by region across two projects, last 14 days.
+  gcx error-tracking heatmaps create --name "Checkout by region" --field region --window-days 14 --projects 314 --projects 18
+
+  # Projects by name.
+  gcx et heatmaps create --name tenants --field tenant --window-days 7 --projects checkout-api --projects web
+
+  # As an agent: create it and keep the new heatmap's ID.
+  gcx error-tracking heatmaps create --name releases --field release --window-days 30 --projects 314 -o json --jq .target.id
+```
+
+**Flags**
+
+```text
+      --field string           Custom field key whose values are the heatmap's rows, a KEY from gcx error-tracking fields list --project <project> (required)
+  -h, --help                   help for create
+      --jq string              jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string            Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --name string            Heatmap name, unique in the stack (case-insensitive), at most 255 characters (required)
+  -o, --output string          Output format. One of: agents, json, text, yaml (default "text")
+      --projects stringArray   Project to include: its ID, name (case-insensitive) or name-ID. Repeat for more; the saved default project does not apply (required)
+      --window-days int        Days the heatmap covers, 1 to 90, ending yesterday (UTC) (required)
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking heatmaps delete` {#gcx-error-tracking-heatmaps-delete}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Delete a heatmap; its projects and their errors and events stay.
+
+&lt;heatmap&gt; is the heatmap ID from heatmaps list, name (case-insensitive) or
+name-ID.
+
+gcx asks first; --force or GCX_AUTO_APPROVE skips the question, agent mode
+refuses without one of them, and declining exits 5. With an ID, --force or
+GCX_AUTO_APPROVE still reads the heatmap first, to show its name. No --dry-run.
+
+```shell
+gcx error-tracking heatmaps delete <heatmap> [flags]
+```
+
+**Examples**
+
+```shell
+# Delete after a prompt.
+  gcx error-tracking heatmaps delete 3
+
+  # Delete by name.
+  gcx et heatmaps delete "Checkout by region" --force
+
+  # As an agent: delete without a prompt, as scripts and agents must.
+  gcx error-tracking heatmaps delete 3 --force -o json
+```
+
+**Flags**
+
+```text
+      --force           Delete without asking
+  -h, --help            help for delete
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+  -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking heatmaps get` {#gcx-error-tracking-heatmaps-get}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Get one Error Tracking heatmap's settings: its custom field, window and
+projects, named at the cost of one projects list. &lt;heatmap&gt; is its ID from
+heatmaps list, name (case-insensitive) or name-ID; a name costs one heatmaps
+list. heatmaps report shows its counts.
+
+```shell
+gcx error-tracking heatmaps get <heatmap> [flags]
+```
+
+**Examples**
+
+```shell
+# Get a heatmap by ID.
+  gcx error-tracking heatmaps get 3
+
+  # Get it by name.
+  gcx et heatmaps get "Checkout by region"
+
+  # As an agent: its field and project IDs only.
+  gcx error-tracking heatmaps get 3 --json spec.customFieldKey,spec.projectIds
+```
+
+**Flags**
+
+```text
+  -h, --help            help for get
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+  -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking heatmaps list` {#gcx-error-tracking-heatmaps-list}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+List the stack's Error Tracking heatmaps with their custom field, window and
+projects; the API returns them all, so there is no --limit. PROJECTS names up
+to 3 projects, at the cost of one projects list, and counts more; -o wide adds
+their IDs and when each heatmap was created and updated.
+
+```shell
+gcx error-tracking heatmaps list [flags]
+```
+
+**Examples**
+
+```shell
+# List every heatmap.
+  gcx error-tracking heatmaps list
+
+  # Show project IDs and when each was created and updated too.
+  gcx et heatmaps list -o wide
+
+  # As an agent: IDs, names and fields only.
+  gcx error-tracking heatmaps list --json spec.id,spec.name,spec.customFieldKey
+```
+
+**Flags**
+
+```text
+  -h, --help            help for list
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+  -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking heatmaps report` {#gcx-error-tracking-heatmaps-report}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Show a heatmap's grid: its projects' summed event count per value of its
+custom field, per UTC day over its window (ending yesterday), or per hour of
+one day with --day. Tables have one row per value, most events first, a
+column per bucket and a TOTAL, and JSON keeps the API's shape (bucket, from,
+to, cells, plus list_meta when 50 values came back). The API keeps only the 50
+values with the most events, so list_meta.returned counts values, not cells,
+and "(no fields)" ("" in JSON) counts events without custom fields.
+
+```shell
+gcx error-tracking heatmaps report <heatmap> [flags]
+```
+
+**Examples**
+
+```shell
+# The daily grid over the heatmap's window.
+  gcx error-tracking heatmaps report 3
+
+  # One day, per hour.
+  gcx et heatmaps report 3 --day 2026-11-16
+
+  # As an agent: the cells only.
+  gcx error-tracking heatmaps report 3 --json cells
+```
+
+**Flags**
+
+```text
+      --day string      Show this UTC day (2026-11-16) per hour instead of the window per day
+  -h, --help            help for report
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+  -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking heatmaps update` {#gcx-error-tracking-heatmaps-update}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Change a heatmap's name, custom field, window or projects; only the flags
+you pass change, and --projects replaces the whole set. &lt;heatmap&gt; is its ID,
+name (case-insensitive) or name-ID, and the flags follow the rules of
+heatmaps create. No --dry-run.
+
+```shell
+gcx error-tracking heatmaps update <heatmap> [flags]
+```
+
+**Examples**
+
+```shell
+# Widen the window to 30 days.
+  gcx error-tracking heatmaps update 3 --window-days 30
+
+  # Replace the projects.
+  gcx et heatmaps update 3 --projects 314 --projects 18 --projects 21
+
+  # Rename it and change its field.
+  gcx et heatmaps update 3 --name "Checkout by country" --field country
+
+  # As an agent: change the window and read the result.
+  gcx error-tracking heatmaps update 3 --window-days 30 -o json
+```
+
+**Flags**
+
+```text
+      --field string           Custom field key whose values are the heatmap's rows, a KEY from gcx error-tracking fields list --project <project>
+  -h, --help                   help for update
+      --jq string              jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string            Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --name string            Heatmap name, unique in the stack (case-insensitive), at most 255 characters
+  -o, --output string          Output format. One of: agents, json, text, yaml (default "text")
+      --projects stringArray   Project to include: its ID, name (case-insensitive) or name-ID. Repeat for more; the saved default project does not apply
+      --window-days int        Days the heatmap covers, 1 to 90, ending yesterday (UTC)
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking projects` {#gcx-error-tracking-projects}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Manage Error Tracking projects.
+
+**Flags**
+
+```text
+  -h, --help   help for projects
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking projects create` {#gcx-error-tracking-projects-create}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Create an Error Tracking project. The result names the new project's ID,
+which --project and projects get take.
+
+Names are unique in the stack. No --dry-run.
+
+```shell
+gcx error-tracking projects create [flags]
+```
+
+**Examples**
+
+```shell
+# Create a project.
+  gcx error-tracking projects create --name checkout-api
+
+  # With a description and the repository its stack frames link to.
+  gcx et projects create --name checkout-api --description "Checkout service" --repo-url https://git.example.com/acme/checkout
+
+  # As an agent: the new ID only.
+  gcx error-tracking projects create --name checkout-api -o json --jq .target.id
+```
+
+**Flags**
+
+```text
+      --description string   Project description
+  -h, --help                 help for create
+      --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string          Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --name string          Project name, at most 255 characters (required)
+  -o, --output string        Output format. One of: agents, json, text, yaml (default "text")
+      --repo-url string      http(s) URL of the source repository
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking projects delete` {#gcx-error-tracking-projects-delete}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Delete an Error Tracking project with all its errors, events, releases and
+timelines; it cannot be undone. Its ingest key stops working at once, so
+SDKs still sending to it get refused.
+
+gcx asks first; --force or GCX_AUTO_APPROVE skips the question, agent mode
+needs one of them, and declining exits 5. When the project is the saved default, delete clears the
+default and the JSON result says clearedDefault: true; later commands then
+need --project. When GRAFANA_PROVIDER_ERRORTRACKING_PROJECT is set or the saved
+default cannot be read, delete leaves the default alone, says so on stderr and
+the result has no clearedDefault. No --dry-run.
+
+```shell
+gcx error-tracking projects delete <project> [flags]
+```
+
+**Examples**
+
+```shell
+# Delete a project, after a prompt.
+  gcx error-tracking projects delete 314
+
+  # Delete by name.
+  gcx et projects delete checkout-api --force
+
+  # As an agent: delete without a prompt, as scripts and agents must.
+  gcx error-tracking projects delete 314 --force -o json
+```
+
+**Flags**
+
+```text
+      --force           Delete without asking
+  -h, --help            help for delete
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+  -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking projects get` {#gcx-error-tracking-projects-get}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Get one Error Tracking project with its counts and the last seven days of
+events. The table hides the ingest key and the DSN, and -o wide adds the DSN.
+Every data format (-o json, -o yaml, --json, --jq) includes spec.ingestKey and
+spec.dsn, so treat that output as holding the ingest key; projects list leaves
+both out.
+
+&lt;project&gt; is the project ID from projects list (314), name (case-insensitive)
+or name-ID. An ID costs no lookup; a name costs one projects list first.
+
+```shell
+gcx error-tracking projects get <project> [flags]
+```
+
+**Examples**
+
+```shell
+# Get a project by ID.
+  gcx error-tracking projects get 314
+
+  # Get it by name, with its DSN and repository.
+  gcx et projects get checkout-api -o wide
+
+  # As an agent: the DSN for an SDK, and nothing else.
+  gcx error-tracking projects get 314 --json spec.dsn
+```
+
+**Flags**
+
+```text
+  -h, --help            help for get
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+  -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking projects ingest-keys` {#gcx-error-tracking-projects-ingest-keys}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Rotate a project's ingest key, or stop the previous one.
+
+**Flags**
+
+```text
+  -h, --help   help for ingest-keys
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking projects ingest-keys delete-previous` {#gcx-error-tracking-projects-ingest-keys-delete-previous}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Stop the ingest key the last rotation replaced, before its grace period
+ends, for example when it leaked; the current key and DSN do not change and
+are not printed. A project with no previous key is left as it is, and the
+result says changed: false.
+
+gcx asks first; --force or GCX_AUTO_APPROVE skips the question, agent mode
+needs one of them, and declining exits 5. No --dry-run.
+
+```shell
+gcx error-tracking projects ingest-keys delete-previous <project> [flags]
+```
+
+**Examples**
+
+```shell
+# Stop the previous key, after a prompt.
+  gcx error-tracking projects ingest-keys delete-previous 314
+
+  # Without a prompt, as scripts and agents must.
+  gcx et projects ingest-keys delete-previous checkout-api --force
+
+  # As an agent: stop it and check whether anything changed.
+  gcx error-tracking projects ingest-keys delete-previous 314 --force -o json --jq .changed
+```
+
+**Flags**
+
+```text
+      --force           Go ahead without asking
+  -h, --help            help for delete-previous
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+  -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking projects ingest-keys rotate` {#gcx-error-tracking-projects-ingest-keys-rotate}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Give an Error Tracking project a new ingest key and DSN; the replaced key
+keeps working for --grace (0s stops it at once; without it, the server
+picks the grace period). The result says until when the old key works; the key
+and DSN are not printed, and projects get --json spec.dsn reads the new DSN. gcx asks first; --force
+or GCX_AUTO_APPROVE skips the question, agent mode needs one of them, and
+declining exits 5. No --dry-run.
+
+```shell
+gcx error-tracking projects ingest-keys rotate <project> [flags]
+```
+
+**Examples**
+
+```shell
+# Rotate, keeping the old key for a day.
+  gcx error-tracking projects ingest-keys rotate 314 --grace 24h
+
+  # A leaked key: rotate and stop the old one at once, without a prompt.
+  gcx et projects ingest-keys rotate checkout-api --grace 0s --force
+
+  # As an agent: rotate, then read the new DSN.
+  gcx error-tracking projects ingest-keys rotate 314 --force -o json --jq .previousIngestKeyUntil
+  gcx error-tracking projects get 314 --json spec.dsn
+```
+
+**Flags**
+
+```text
+      --force           Go ahead without asking
+      --grace string    How long the replaced key keeps working: 0s (stop it at once) to 7d; without it, the server picks the grace period
+  -h, --help            help for rotate
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+  -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking projects list` {#gcx-error-tracking-projects-list}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+List the stack's Error Tracking projects with their error and event counts;
+the ID, the name (case-insensitive) or name-ID is what --project and
+projects get take.
+
+The API returns every project in one response, so there is no --limit, and
+--search keeps the projects whose name contains the text, case-insensitive.
+The list leaves out the ingest key and the DSN in every format; projects get
+returns them.
+
+```shell
+gcx error-tracking projects list [flags]
+```
+
+**Examples**
+
+```shell
+# List every project.
+  gcx error-tracking projects list
+
+  # Projects whose name contains "checkout".
+  gcx et projects list --search checkout
+
+  # Show the repository and creation time too.
+  gcx et projects list -o wide
+
+  # As an agent: IDs and names only.
+  gcx error-tracking projects list --json spec.id,spec.name
+```
+
+**Flags**
+
+```text
+  -h, --help            help for list
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+  -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
+      --search string   Keep projects whose name contains this text (case-insensitive)
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking projects timeline` {#gcx-error-tracking-projects-timeline}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Show how many events an Error Tracking project received per time bucket
+across all its errors, over the last 24 hours unless --since or --from/--to
+say otherwise (at most 30 days). The filter flags count only the events of the
+errors they match.
+
+```shell
+gcx error-tracking projects timeline <project> [flags]
+```
+
+**Examples**
+
+```shell
+# Events per hour over the last day.
+  gcx error-tracking projects timeline 314
+
+  # Events per day over the last week, by name.
+  gcx et projects timeline checkout-api --since 7d
+
+  # Unresolved errors' events per 5 minutes, from one browser.
+  gcx et projects timeline 314 --since 1h --step 5m --status unresolved --custom-field browser:Chrome
+
+  # As an agent: a fixed window as JSON.
+  gcx error-tracking projects timeline 314 --from 2026-11-16T00:00:00Z --to 2026-11-17T00:00:00Z -o json
+```
+
+**Flags**
+
+```text
+      --custom-field stringArray   Count the events of errors that carry this custom field: key:value, !key:value, has:key or key:[a,b]. Repeat for up to 8; all must match; keys and values match exactly, case-sensitive
+      --from string                Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
+  -h, --help                       help for timeline
+      --jq string                  jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string                Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+  -o, --output string              Output format. One of: agents, json, table, yaml (default "table")
+      --release string             Count only the events of exactly this release, case-sensitive
+      --search string              Count the events of errors whose type, message or culprit contains this text (case-insensitive)
+      --since string               Duration before --to, or now if omitted (e.g., 30m, 6h, 7d); mutually exclusive with --from
+      --status string              Count the events of errors in this status: unresolved, regressed, resolved, ignored or all (default "all")
+      --step string                Bucket width: 5m, 15m, 1h or 1d (default: 1h up to 24 hours, 1d beyond)
+      --to string                  End time (RFC3339, Unix timestamp, or relative like 'now')
+      --transaction string         Count the events of errors last seen in exactly this transaction, case-sensitive
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking projects update` {#gcx-error-tracking-projects-update}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Change an Error Tracking project's name, description or repository URL.
+
+Only the flags you pass change; pass an empty value to clear the description
+or the repository. The result names what changed, and a rename shows the old
+and new names. No --dry-run.
+
+```shell
+gcx error-tracking projects update <project> [flags]
+```
+
+**Examples**
+
+```shell
+# Rename a project.
+  gcx error-tracking projects update 314 --name checkout
+
+  # Set the repository and clear the description.
+  gcx et projects update checkout-api --repo-url https://git.example.com/acme/checkout --description ""
+
+  # As an agent: change the description, read back what changed.
+  gcx error-tracking projects update 314 --description "Checkout service" -o json
+```
+
+**Flags**
+
+```text
+      --description string   New description; empty clears it
+  -h, --help                 help for update
+      --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string          Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --name string          New project name, at most 255 characters
+  -o, --output string        Output format. One of: agents, json, text, yaml (default "text")
+      --repo-url string      New http(s) source repository URL; empty clears it
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking projects use` {#gcx-error-tracking-projects-use}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Remember one Error Tracking project for the stack, so commands that take
+--project use it, silently, when the flag is not given; write results name
+the project in their output. With no argument it shows the default, --unset
+clears it, and GRAFANA_PROVIDER_ERRORTRACKING_PROJECT
+overrides it in one environment, with a warning when it hides what was
+saved; leaves that take a positional &lt;project&gt; never use it. It is saved by
+ID in the gcx config file already in use, and when there is none gcx creates
+the user config file; if no file takes it, the command fails. With no
+argument the JSON is the default's own shape: the stack, the project and
+where the default comes from. Setting or clearing returns the mutation
+result with those same fields: target.id is what was saved, while project
+and source are the default in effect, which GRAFANA_PROVIDER_ERRORTRACKING_PROJECT can
+override. No --dry-run.
+
+```shell
+gcx error-tracking projects use [project] [flags]
+```
+
+**Examples**
+
+```shell
+# Use a project by name from now on.
+  gcx error-tracking projects use checkout-api
+
+  # Show the default and where it comes from.
+  gcx et projects use
+
+  # Clear it.
+  gcx et projects use --unset
+
+  # As an agent: set it and read the result.
+  gcx error-tracking projects use 314 -o json
+```
+
+**Flags**
+
+```text
+  -h, --help            help for use
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+  -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
+      --unset           Clear the default project
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking raw-events` {#gcx-error-tracking-raw-events}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Check what an SDK sent to an Error Tracking project.
+
+**Flags**
+
+```text
+  -h, --help   help for raw-events
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking raw-events get` {#gcx-error-tracking-raw-events-get}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Get one item an SDK sent to an Error Tracking project, with the item itself
+in payload: embedded when it is JSON, else as a string. The payload can be
+large; select fields with --json.
+
+&lt;raw-event&gt; is the ID from raw-events list, or the SDK's EVENT ID, which
+costs one raw-events list --event-id first; when several items carry that
+EVENT ID, they are listed so you can pass one ID.
+
+```shell
+gcx error-tracking raw-events get <raw-event> [flags]
+```
+
+**Examples**
+
+```shell
+# Get an item.
+  gcx error-tracking raw-events get 981 --project 314
+
+  # Get the item an SDK event arrived in, by its EVENT ID.
+  gcx et raw-events get 0f6c2b1e9d4a4c3b8e7f6a5b4c3d2e1f --project checkout-api
+
+  # As an agent: what ingest did with it, and its size.
+  gcx error-tracking raw-events get 981 --project 314 --json outcome,size
+```
+
+**Flags**
+
+```text
+  -h, --help             help for get
+      --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string      Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+  -o, --output string    Output format. One of: agents, json, table, wide, yaml (default "table")
+      --project string   Project: its ID from projects list (314), name (case-insensitive) or name-ID. Without it: GRAFANA_PROVIDER_ERRORTRACKING_PROJECT, then the stack's default (projects use)
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking raw-events list` {#gcx-error-tracking-raw-events-list}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+List the items an SDK sent to one Error Tracking project, newest first, with
+what ingest did with each (outcome) and its size in bytes; Error Tracking
+keeps only the latest items.
+
+Use it to check that an SDK event arrived: --event-id keeps the items with
+that SDK event ID, dashes and capitals allowed. --limit 0 pages through
+every item; a list cut off at --limit says so in list_meta and on stderr.
+Get one item's bytes with raw-events get.
+
+```shell
+gcx error-tracking raw-events list [flags]
+```
+
+**Examples**
+
+```shell
+# The latest items a project received.
+  gcx error-tracking raw-events list --project 314
+
+  # Did this event arrive, and what happened to it?
+  gcx et raw-events list --project checkout-api --event-id 0f6c2b1e9d4a4c3b8e7f6a5b4c3d2e1f
+
+  # As an agent: the last 20 outcomes only.
+  gcx error-tracking raw-events list --project 314 --limit 20 --json id,eventId,outcome
+```
+
+**Flags**
+
+```text
+      --event-id string   Keep the items with this SDK event ID
+  -h, --help              help for list
+      --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --limit int         Maximum number of raw events to return. 0 means all results are returned (default 50)
+  -o, --output string     Output format. One of: agents, json, table, wide, yaml (default "table")
+      --project string    Project: its ID from projects list (314), name (case-insensitive) or name-ID. Without it: GRAFANA_PROVIDER_ERRORTRACKING_PROJECT, then the stack's default (projects use)
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking releases` {#gcx-error-tracking-releases}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+List the releases an Error Tracking project saw, and what broke in one.
+
+**Flags**
+
+```text
+  -h, --help   help for releases
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking releases list` {#gcx-error-tracking-releases-list}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+List the releases an Error Tracking project received events from, with
+their event counts and first and last event times, as the SDK named them.
+
+Counts are lifetime counts; --since or --from/--to keeps the releases whose
+lifetime overlaps that window. The API returns at most 100, newest first, so
+there is no --limit; narrow the window instead. Use it after a deploy to check
+the SDK sends the release name you expect, and releases status to see what
+broke in it.
+
+```shell
+gcx error-tracking releases list [flags]
+```
+
+**Examples**
+
+```shell
+# Releases seen in the last week.
+  gcx error-tracking releases list --project 314 --since 7d
+
+  # Every release, by project name.
+  gcx et releases list --project checkout-api
+
+  # As an agent: release names and first events only.
+  gcx error-tracking releases list --project 314 --since 24h --json release,firstSeen
+```
+
+**Flags**
+
+```text
+      --from string      Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
+  -h, --help             help for list
+      --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string      Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+  -o, --output string    Output format. One of: agents, json, table, wide, yaml (default "table")
+      --project string   Project: its ID from projects list (314), name (case-insensitive) or name-ID. Without it: GRAFANA_PROVIDER_ERRORTRACKING_PROJECT, then the stack's default (projects use)
+      --since string     Duration before --to, or now if omitted (e.g., 30m, 6h, 7d); mutually exclusive with --from
+      --to string        End time (RFC3339, Unix timestamp, or relative like 'now')
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking releases status` {#gcx-error-tracking-releases-status}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Show one release (the newest by default): its first and last event, the
+errors that regressed since its first event, the errors new since then, and
+the errors last seen in it. Each section is its own query, so an error can
+show in more than one; new leaves out errors someone reviewed, and RELEASE
+shows each error's latest release because since counts events from any
+release. Each section lists at most --limit errors, says "first 3" when it is
+cut and points at the errors list command that shows the rest; a project
+with no releases prints nothing and says so on stderr.
+
+```shell
+gcx error-tracking releases status [release] [flags]
+```
+
+**Examples**
+
+```shell
+# The newest release of a project.
+  gcx error-tracking releases status --project 314
+
+  # One release, by project name.
+  gcx et releases status v1.2.3 --project checkout-api
+
+  # As an agent: the IDs of new and regressed errors.
+  gcx error-tracking releases status v1.2.3 --project 314 -o json --jq '{new: [.new.items[].id], regressed: [.regressed.items[].id]}'
+```
+
+**Flags**
+
+```text
+  -h, --help             help for status
+      --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string      Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --limit int        Errors to show per section, 1 to 200 (default 20)
+  -o, --output string    Output format. One of: agents, json, text, yaml (default "text")
+      --project string   Project: its ID from projects list (314), name (case-insensitive) or name-ID. Without it: GRAFANA_PROVIDER_ERRORTRACKING_PROJECT, then the stack's default (projects use)
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking sourcemaps` {#gcx-error-tracking-sourcemaps}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Manage the JavaScript source maps Error Tracking uses to show source frames.
+
+**Flags**
+
+```text
+  -h, --help   help for sourcemaps
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking sourcemaps delete` {#gcx-error-tracking-sourcemaps-delete}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Delete every source map uploaded to an Error Tracking project under one
+release, or with --file only one of them. --release is always required, so a
+whole project's maps cannot be deleted at once. The maps leave sourcemaps list
+at once, though ingest may keep using a cached map for about a minute. Other
+releases keep their maps, even identical files, and the release can be
+uploaded again afterwards. A delete that matches nothing
+succeeds with changed false and says so on stderr. It uses the context's
+Grafana sign-in or token, not the Cloud token upsert needs.
+
+gcx asks first; --force or GCX_AUTO_APPROVE skips the question, agent mode
+refuses without one of them, and declining exits 5. No --dry-run.
+
+```shell
+gcx error-tracking sourcemaps delete [flags]
+```
+
+**Examples**
+
+```shell
+# Delete a release's maps, after a prompt.
+  gcx error-tracking sourcemaps delete --project 314 --release v1.2.3
+
+  # Delete one map of the release.
+  gcx et sourcemaps delete --project 314 --release v1.2.3 --file main.3f2a1c.js.map --force
+
+  # As an agent: delete without a prompt and read how many went.
+  gcx error-tracking sourcemaps delete --project 314 --release v1.2.3 --force -o json --jq .deleted
+```
+
+**Flags**
+
+```text
+      --file string      Delete only this map of the release, its file name from sourcemaps list
+      --force            Delete without asking
+  -h, --help             help for delete
+      --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string      Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+  -o, --output string    Output format. One of: agents, json, text, yaml (default "text")
+      --project string   Project: its ID from projects list (314), name (case-insensitive) or name-ID. Without it: GRAFANA_PROVIDER_ERRORTRACKING_PROJECT, then the stack's default (projects use)
+      --release string   Release whose maps to delete, matched exactly (required)
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking sourcemaps list` {#gcx-error-tracking-sourcemaps-list}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+List the source maps uploaded to an Error Tracking project, newest first:
+the release each belongs to, its file name and when it arrived. --release
+keeps the maps of one release.
+
+The command follows the API's pages until it has --limit maps; --limit 0
+shows every map. A list cut off at --limit says so in list_meta and on stderr
+with a command that shows more. An empty list can also mean the deployment
+has no source map upload service.
+
+```shell
+gcx error-tracking sourcemaps list [flags]
+```
+
+**Examples**
+
+```shell
+# The latest uploads.
+  gcx error-tracking sourcemaps list --project 314
+
+  # Check a release's maps arrived.
+  gcx et sourcemaps list --project checkout-api --release v1.2.3 --limit 0
+
+  # As an agent: the file names of one release.
+  gcx error-tracking sourcemaps list --project 314 --release v1.2.3 --limit 0 --json release,file
+```
+
+**Flags**
+
+```text
+  -h, --help             help for list
+      --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string      Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --limit int        Maximum number of source maps to show. 0 shows every map (default 50)
+  -o, --output string    Output format. One of: agents, json, table, wide, yaml (default "table")
+      --project string   Project: its ID from projects list (314), name (case-insensitive) or name-ID. Without it: GRAFANA_PROVIDER_ERRORTRACKING_PROJECT, then the stack's default (projects use)
+      --release string   Only the maps of this release, matched exactly
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking sourcemaps upsert` {#gcx-error-tracking-sourcemaps-upsert}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Upload the source maps of one release to an Error Tracking project,
+replacing maps with the same name in that release. -f takes .map files and
+directories (links and other files in them are skipped with a warning); every
+map is checked before anything is sent. The upload uses a Cloud token with the
+sourcemaps:write scope (cloud.&lt;name&gt;.token or GRAFANA_CLOUD_TOKEN), plus
+stacks:read to look up the stack and confirm its address. The upload host must
+share the Grafana server's registrable domain, which a custom domain normally
+does not. For Frontend Observability apps, use gcx frontend apps
+apply-sourcemap. No --dry-run.
+
+```shell
+gcx error-tracking sourcemaps upsert [flags]
+```
+
+**Examples**
+
+```shell
+# Upload every map in a build directory.
+  gcx error-tracking sourcemaps upsert --project 314 --release v1.2.3 -f dist/
+
+  # Upload several maps.
+  gcx error-tracking sourcemaps upsert --project 314 --release v1.2.3 -f main.3f2a1c.js.map -f vendor.9b1e.js.map
+
+  # Upload from CI with the Cloud token in the environment.
+  GRAFANA_CLOUD_TOKEN=<token> \
+  gcx et sourcemaps upsert --project 314 --release "$RELEASE" -f dist/
+
+  # As an agent: the names of the maps that went up.
+  gcx error-tracking sourcemaps upsert --project 314 --release v1.2.3 -f dist/ -o json --jq '.files[].file'
+```
+
+**Flags**
+
+```text
+  -f, --filename stringArray   A .map file or a directory of them (repeatable); each map is named after its bundle plus .map, must be JSON with version and mappings, and at most 256 MiB, as is the total (required)
+  -h, --help                   help for upsert
+      --jq string              jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string            Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+  -o, --output string          Output format. One of: agents, json, text, yaml (default "text")
+      --project string         Project: its ID from projects list (314), name (case-insensitive) or name-ID. Without it: GRAFANA_PROVIDER_ERRORTRACKING_PROJECT, then the stack's default (projects use)
+      --release string         Release the maps belong to, as the SDK sends it (required)
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking transactions` {#gcx-error-tracking-transactions}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+List the transactions an Error Tracking project's errors happened in.
+
+**Flags**
+
+```text
+  -h, --help   help for transactions
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking transactions list` {#gcx-error-tracking-transactions-list}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+List the transactions (routes, jobs or screens, as the SDK named them) an
+Error Tracking project's errors were last seen in, with error and event
+counts.
+
+The API returns the 100 with the most events, most first.
+
+```shell
+gcx error-tracking transactions list [flags]
+```
+
+**Examples**
+
+```shell
+# Busiest transactions.
+  gcx error-tracking transactions list --project 314
+
+  # Names and event counts only.
+  gcx et transactions list --project 314 --json transaction,eventCount
+
+  # Every transaction, by project name, as JSON.
+  gcx et transactions list --project checkout-api -o json
+
+  # As an agent: the busiest transactions with their error counts.
+  gcx error-tracking transactions list --project 314 --json transaction,errorCount,eventCount
+```
+
+**Flags**
+
+```text
+  -h, --help             help for list
+      --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string      Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+  -o, --output string    Output format. One of: agents, json, table, yaml (default "table")
+      --project string   Project: its ID from projects list (314), name (case-insensitive) or name-ID. Without it: GRAFANA_PROVIDER_ERRORTRACKING_PROJECT, then the stack's default (projects use)
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking users` {#gcx-error-tracking-users}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+List the Grafana users of an Error Tracking project.
+
+**Flags**
+
+```text
+  -h, --help   help for users
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking users list` {#gcx-error-tracking-users-list}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+List the stack's Grafana users who can use an Error Tracking project, by
+name, with the UID errors assignees add takes. It reads one page of at most
+100 users; narrow it with --search. A list cut off at --limit says so in
+list_meta and on stderr with a command that shows more. Error Tracking answers this only for a signed-in Grafana user, so a service account token is refused.
+
+```shell
+gcx error-tracking users list [flags]
+```
+
+**Examples**
+
+```shell
+# The first 50 users.
+  gcx error-tracking users list --project 314
+
+  # Find a user's UID.
+  gcx et users list --project 314 --search alex --json uid,login
+
+  # As an agent: up to 100 users' UIDs and logins.
+  gcx error-tracking users list --project 314 --limit 100 --json uid,login
+```
+
+**Flags**
+
+```text
+  -h, --help             help for list
+      --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string      Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --limit int        Maximum number of users to show, 1 to 100 (default 50)
+  -o, --output string    Output format. One of: agents, json, table, yaml (default "table")
+      --project string   Project: its ID from projects list (314), name (case-insensitive) or name-ID. Without it: GRAFANA_PROVIDER_ERRORTRACKING_PROJECT, then the stack's default (projects use)
+      --search string    Text to search users by; matching follows the server's rules; errors assignees add and delete take the UID it shows
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
 ### `gcx fleet` {#gcx-fleet}
 
 Manage Grafana Fleet Management pipelines and collectors
@@ -14006,6 +16459,9 @@ Create and update send spec.settings. Set geolocationLevel to continent,
 country, subdivision, city, or network. Set geolocationCountryDenylist to ISO
 country codes, such as [DE], to skip enrichment for those sessions.
 
+The file may be a single manifest or the one-element list that
+"gcx frontend apps get -o yaml" prints.
+
 ```shell
 gcx frontend apps create [flags]
 ```
@@ -14213,6 +16669,9 @@ spec.corsOrigins or spec.extraLogLabels to keep the stored list; an empty list
 or map clears it. Omit spec.runtime to keep the stored runtime; an empty
 runtime is invalid. The API ignores changes to spec.appType. Omitted settings
 keep their stored values; an empty geolocationCountryDenylist clears it.
+
+The file may be a single manifest or the one-element list that
+"gcx frontend apps get -o yaml" prints.
 
 ```shell
 gcx frontend apps update <slug-id|name> [flags]
@@ -18765,9 +21224,9 @@ Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `-
 
 ### `gcx k6 runs list` {#gcx-k6-runs-list}
 
-List test runs for a load test.
+List test runs for a load test. Table output uses the current result, then legacy result_status, or - when neither is present. JSON omits absent result and result_status keys.
 
-Use JSON or YAML to inspect the returned run configuration, including options.thresholds. Threshold expressions are configuration, not evaluated results.
+JSON and YAML retain run configuration, including options.thresholds; threshold expressions are configuration, not evaluated results.
 
 ```shell
 gcx k6 runs list [id-or-name] [flags]
@@ -18960,9 +21419,9 @@ Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `-
 
 ### `gcx k6 test-run runs list` {#gcx-k6-test-run-runs-list}
 
-List all test runs for a k6 load test.
+List all test runs for a k6 load test. Table output uses the current result, then legacy result_status, or - when neither is present. JSON omits absent result and result_status keys.
 
-Use JSON or YAML to inspect the returned run configuration, including options.thresholds. Threshold expressions are configuration, not evaluated results.
+JSON and YAML retain run configuration, including options.thresholds; threshold expressions are configuration, not evaluated results.
 
 ```shell
 gcx k6 test-run runs list [test-name] [flags]
@@ -18993,9 +21452,9 @@ Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `-
 
 ### `gcx k6 test-run status` {#gcx-k6-test-run-status}
 
-Show the most recent test run status for a k6 load test.
+Show the most recent test run status for a k6 load test. Text output uses the current result, then legacy result_status, or - when neither is present. JSON omits absent result and result_status keys.
 
-Use JSON or YAML to inspect the returned run configuration, including options.thresholds. Threshold expressions are configuration, not evaluated results.
+JSON and YAML retain run configuration, including options.thresholds; threshold expressions are configuration, not evaluated results.
 
 ```shell
 gcx k6 test-run status [test-name] [flags]
@@ -19051,10 +21510,10 @@ near-empty result means the window is wrong, not that nothing exists. Pass
 Read:
   graph query  what calls or depends on an entity, what a failure would
                affect, paths between entities, counts (read-only Cypher)
-  entities     list entities of one type (--type is required), optionally
-               within an env, namespace or site, with their properties and
-               active insights (--insight); correlate maps an alert to its
-               entity
+  entities     'entities list --type &lt;T&gt;' lists entities of one type,
+               optionally within an env, namespace or site, with their
+               properties and active insights (--insight); correlate maps an
+               alert to its entity
   meta         entity and relationship types (meta schema), env/namespace/site
                values (meta scopes), and the entity-property to metric, log,
                trace and profile label mappings used to build queries (meta
@@ -19208,6 +21667,15 @@ Pick the read verb by what you start with:
   list       Default for listing and basic lookups: an entity's identity, scope,
              and properties. Filter to one known entity with
              '--property name=&lt;name&gt;'. Cheap — use this for plain lookups.
+             It returns at most --limit entities (default 50); when it
+             stops there, only a hint on stderr says so. --limit 0 follows
+             the backend's pages, up to 50 per type; pages can leave out
+             rows at their boundaries, and when they repeat rows, a hint
+             says how many. For an exact count, use 'gcx kg graph query'
+             with count(); for a complete list, page through it with SKIP
+             and LIMIT, ordered by keys that are unique per row (with ties
+             in the ORDER BY keys, pages can repeat rows and leave out
+             others).
   correlate  You have a firing alert (its labels) but not the entity → find
              which entity the alert hangs off. The "I have an alert, which
              entity is it?" entry point.
@@ -19366,6 +21834,17 @@ PromQL/Loki queries — job, namespace, container, image, etc.), and a small
 snapshot of its current insights. Filter to a single entity with
 '--property name=&lt;exact-name&gt;'.
 
+It returns at most --limit entities (default 50); when the limit cuts the
+list short, the rows carry no marker and only a hint on stderr says so.
+--limit 0 follows the backend's pages, up to 50 per type. The backend can
+leave out some rows at page boundaries, so the row count can fall short of
+the true count; list drops the rows a later page repeats, and a hint on
+stderr says how many. For an exact count, use 'gcx kg graph query' with
+count(); for a complete list, page through it with SKIP and LIMIT, ordered
+by keys that are unique per row. With ties in the ORDER BY keys, pages can
+repeat some rows and leave out others. Entities can share a name and scope,
+so check the keys first: a count() grouped by them shows any that repeat.
+
 For an entity's full insight timeline or related entities for root-cause
 analysis, use 'gcx kg entities inspect' instead.
 
@@ -19392,10 +21871,10 @@ gcx kg entities list --type Service --env <env> --namespace <namespace> --proper
       --insight stringArray    Filter to entities with an active insight: 'any' (has any insight) or key=value (key=~value for substring; name only); valid keys: name, severity (critical|warning|info); repeatable — multiple predicates must match the same assertion
       --jq string              jq expression to apply to JSON output. Mutually exclusive with --json.
       --json string            Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
-      --limit int              Maximum number of items to return (0 for all; the backend may still page results — use --page to paginate) (default 50)
+      --limit int              Maximum number of entities to return; list fetches further backend pages as needed, up to 10 per type when --limit is not passed and 50 when it is (0 means no limit, still at most 50 pages) (default 50)
       --namespace string       Namespace scope (run 'gcx kg meta scopes' to see valid values)
   -o, --output string          Output format. One of: agents, json, table, yaml (default "table")
-      --page int               Page number (0-based)
+      --page int               Return only this backend page (0-based); without --page, list follows the backend's pages until --limit is reached
       --property stringArray   Filter by property: name=value (exact) or name=~value (contains); repeatable (run 'gcx kg meta schema' to list property names)
       --since string           Duration before --to (or now); mutually exclusive with --from/--to (e.g. 1h, 30m, 7d)
       --site string            Site scope (run 'gcx kg meta scopes' to see valid values)
@@ -19539,7 +22018,9 @@ Run a read-only Cypher query against the Knowledge Graph using /v1/query/cypher.
 The response has columns, rows and stats (rowCount, columnCount, elapsedMs).
 Each row is an array aligned with columns, values keep their JSON shape, and
 node/relationship refs are local to one response. Output is a table by
-default, or -o json or -o yaml; unlike kg meta, there is no -o text.
+default and the agents format (JSON) in agent mode; -o picks table, json, yaml
+or agents, and unlike kg meta, there is no -o text. --json list prints the
+response fields without running the query, which it still takes as an argument.
 
 Time window. Every query runs over a window: --since (ending now) or both
 --from and --to, the last hour by default. A node or relationship matches if
@@ -19563,28 +22044,38 @@ supported (CYPHER_PARAMETERS_NOT_SUPPORTED). Only a fixed subset of Cypher is
 accepted, and anything else is refused (CYPHER_UNSUPPORTED_CONSTRUCT) with a
 message naming the supported form. Common refusals: disconnected or multiple
 MATCH patterns, more than one OPTIONAL MATCH, UNION, id()/elementId(),
-shortestPath(), EXISTS{}/COUNT{} subqueries, unbounded variable-length paths,
-and functions whose output size cannot be bounded, such as collect(), split(),
-reduce() and list comprehensions.
+shortestPath(), EXISTS{}/COUNT{} subqueries, and functions whose output size
+cannot be bounded, such as collect(), split(), reduce() and list
+comprehensions. A variable-length relationship needs an upper bound of at most
+5 hops, so [:TYPE*1..5] is the longest (CYPHER_UNBOUNDED_PATH otherwise); name
+the nodes of a path with nodes(p)[i], as in the last example.
 
-Scope. Match an entity on name, type (node label, e.g. :Service) and scope
+Scope. Match an entity on name, type (node label, e.g. :&lt;Type&gt;) and scope
 (env, site, namespace) together. Scope is stack-specific: relabel rules decide
 which label feeds each dimension (often cluster becomes env), and not every
 type carries all three. Discover values with 'gcx kg meta scopes', over the same
 window and once per window; never guess them. A dimension that scopes lists only
 as "none" is unset: leave it out rather than filling it with another
 dimension's value. Scope values are plain node properties, e.g.
-'MATCH (s:Service {name: "&lt;name&gt;", env: "&lt;env&gt;"}) RETURN s.name AS name, s.namespace AS namespace LIMIT 5'.
+'MATCH (e:&lt;Type&gt; {name: "&lt;name&gt;", env: "&lt;env&gt;"}) RETURN e.name AS name, e.namespace AS namespace LIMIT 5'.
 
 Schema. Read it once per window, before writing queries:
 'gcx kg meta schema --from &lt;start&gt; --to &lt;end&gt; -o text' prints each entity type
 with its properties, then every 'A --TYPE--> B' relationship ('gcx kg meta all'
 with the same flags also prints scopes, metrics, logs, traces and profiles).
 Use only the labels, properties, relationship types and directions it lists.
-Types, properties and relationships differ between stacks and windows. A
-relationship is stored in the direction the schema lists; the undirected form
-'(a)-[r:TYPE]-(b)' matches it from either end, so one query returns both
-directions, and startNode(r)/endNode(r) return its stored ends.
+In this help, &lt;Type&gt;, &lt;TypeA&gt; and &lt;TypeB&gt; stand for entity types, &lt;REL&gt; for a
+relationship type and &lt;prop1&gt; and &lt;prop2&gt; for properties that it lists. The
+examples also match on scope keys (env, namespace): keep only the keys that
+the schema lists for the type you fill in, since a key the type lacks matches
+nothing. Types, properties and relationships differ between stacks and
+windows. A relationship is stored in the direction the schema lists; the
+undirected form '(a)-[r:TYPE]-(b)' matches it from either end, so one query
+returns both directions, and startNode(r)/endNode(r) return its stored ends.
+The graph also holds its own catalog records, nodes labeled Account,
+EntityType, Env and Schema that the schema does not list: a node pattern
+without a label matches them next to observed entities, and a label on each
+node leaves them out.
 
 Queries are not checked against the schema. A label, property, relationship
 type, direction or scope value that does not exist matches nothing, and a
@@ -19609,17 +22100,17 @@ gcx kg graph query <cypher-query> [flags]
 **Examples**
 
 ```shell
-# Project two properties of one Volume, matched on name and scope
-  gcx kg graph query "MATCH (v:Volume {name: '<name>', env: '<env>', namespace: '<namespace>'}) RETURN v.storageclass AS storageclass, v.capacity_bytes AS capacity_bytes LIMIT 5" --from <start> --to <end>
+# Project two properties of one entity, matched on type, name and scope
+  gcx kg graph query "MATCH (e:<Type> {name: '<name>', env: '<env>', namespace: '<namespace>'}) RETURN e.<prop1> AS <prop1>, e.<prop2> AS <prop2> LIMIT 5" --from <start> --to <end>
 
-  # Count an env's Nodes per zone and instance type, 50 groups per page (the next page is SKIP 50)
-  gcx kg graph query "MATCH (n:Node {env: '<env>'}) RETURN n.zone AS zone, n.instance_type AS instance_type, count(n) AS nodes ORDER BY zone, instance_type SKIP 0 LIMIT 50" --from <start> --to <end>
+  # Count an env's entities of one type per pair of property values, 50 groups per page (the next page is SKIP 50)
+  gcx kg graph query "MATCH (e:<Type> {env: '<env>'}) RETURN e.<prop1> AS <prop1>, e.<prop2> AS <prop2>, count(e) AS n ORDER BY <prop1>, <prop2> SKIP 0 LIMIT 50" --from <start> --to <end>
 
-  # List the entity types at each end of the HOSTS edges that touch an env's Nodes, in stored direction
-  gcx kg graph query "MATCH (n:Node {env: '<env>'})-[r:HOSTS]-(x) RETURN DISTINCT labels(startNode(r))[0] AS from_type, labels(endNode(r))[0] AS to_type ORDER BY from_type, to_type LIMIT 50" --from <start> --to <end>
+  # List the entity types at each end of the <REL> relationships that touch an env's entities of one type, in stored direction
+  gcx kg graph query "MATCH (e:<Type> {env: '<env>'})-[r:<REL>]-(x) RETURN DISTINCT labels(startNode(r))[0] AS from_type, labels(endNode(r))[0] AS to_type ORDER BY from_type, to_type LIMIT 50" --from <start> --to <end>
 
-  # Name the hops of HOSTS paths up to 4 long from an env's cluster to one ServiceInstance; hops past a path's length are null
-  gcx kg graph query "MATCH p = (c:KubeCluster {env: '<env>'})-[:HOSTS*1..4]->(i:ServiceInstance {name: '<name>', env: '<env>', namespace: '<namespace>'}) RETURN length(p) AS hops, nodes(p)[1].name AS hop1, nodes(p)[2].name AS hop2, nodes(p)[3].name AS hop3, nodes(p)[4].name AS hop4 ORDER BY hops LIMIT 50" --from <start> --to <end>
+  # Name the hops of <REL> paths up to 5 long (the longest allowed) from an env's <TypeA> entities to one <TypeB> entity; hops past a path's length are null
+  gcx kg graph query "MATCH p = (a:<TypeA> {env: '<env>'})-[:<REL>*1..5]->(b:<TypeB> {name: '<name>', env: '<env>', namespace: '<namespace>'}) RETURN length(p) AS hops, nodes(p)[1].name AS hop1, nodes(p)[2].name AS hop2, nodes(p)[3].name AS hop3, nodes(p)[4].name AS hop4, nodes(p)[5].name AS hop5 ORDER BY hops LIMIT 50" --from <start> --to <end>
 ```
 
 **Flags**
@@ -20564,7 +23055,30 @@ Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `-
 
 ### `gcx kg stats` {#gcx-kg-stats}
 
-Show entity and active-insight counts, broken down by type, severity, and insight name.
+Show entity counts by type and active-insight counts by category (with
+per-name counts) and severity, for the requested window (the last hour by
+default; pass --from/--to for older data).
+
+entities.total and entities.byType leave out the graph's catalog records: the
+counted types that 'kg meta schema' does not list for the same window. They are
+listed separately under entities.internal, and insights on them still count in
+the insight totals. If the schema cannot be read, stats warns on stderr and
+leaves out only the graph's catalog record types (Account, EntityType, Env and
+Schema).
+
+--type limits only the insight counts; the entity counts always cover every
+type.
+
+insights.byCategory splits insights.total by the insights' categories (for
+example failure, error, anomaly, saturation and amend; insights without one count
+under unknown), each with its own total and byName. Every active insight counts
+in exactly one category, so the byCategory totals add up to insights.total.
+
+stats follows each entity type's search pages while the server reports more,
+up to 50 pages per type. insights.incompleteTypes lists every type whose
+insight-carrying entities it could not read in full (the server's result limit,
+more pages than that, a server error, or a rate limit that persisted through
+gcx's retries); insights on the entities it did not read are not counted.
 
 ```shell
 gcx kg stats [flags]
@@ -20583,7 +23097,7 @@ gcx kg stats [flags]
       --since string       Duration before --to (or now); mutually exclusive with --from/--to (e.g. 1h, 30m, 7d)
       --site string        Site scope
       --to string          End time (RFC3339, Unix timestamp, or relative like 'now')
-      --type string        Limit to a specific entity type
+      --type string        Limit the insight counts to one entity type (entity counts always cover every type)
 ```
 
 Inherits `--config` from [`gcx kg`](#gcx-kg-flags).
@@ -20681,6 +23195,13 @@ updating it when present. Remote suppressions absent from the file are never
 deleted. Use --dry-run to validate against the backend and preview the diff,
 scoped to the entries in the input file, without uploading.
 
+The input may be a disabledAlertConfigs wrapper, one bare suppression, or a bare
+list of suppressions (what suppressions list prints). Field names are
+case-sensitive and unknown fields are rejected.
+
+managedBy is sent as given: keep it, as list prints it, to preserve a Terraform
+owner. An entry that omits it is stored without one.
+
 ```shell
 gcx kg suppressions upsert [flags]
 ```
@@ -20689,6 +23210,9 @@ gcx kg suppressions upsert [flags]
 
 ```shell
 gcx kg suppressions upsert -f suppressions.yaml
+
+  # Re-apply everything list prints:
+  gcx kg suppressions list -o yaml | gcx kg suppressions upsert -f -
 
   # Validate against the backend and preview the diff without uploading:
   gcx kg suppressions upsert -f suppressions.yaml --dry-run
@@ -24250,6 +26774,331 @@ Inherits `--config` from [`gcx ml`](#gcx-ml-flags).
 
 Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
 
+### `gcx org` {#gcx-org}
+
+Manage the organization on the Grafana server selected by the current context or --context. Use gcx cloud orgs to inspect Grafana Cloud account organizations.
+
+**Flags**
+
+```text
+  -h, --help   help for org
+```
+
+#### Shared flags {#gcx-org-flags}
+
+```text
+      --config string   Path to the configuration file to use
+```
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx org roles` {#gcx-org-roles}
+
+Inspect RBAC roles
+
+**Flags**
+
+```text
+  -h, --help   help for roles
+```
+
+Inherits `--config` from [`gcx org`](#gcx-org-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx org roles list` {#gcx-org-roles-list}
+
+Fetch all RBAC roles. Filter names locally by a case-sensitive substring. An empty filter selects all roles. This API requires Grafana Enterprise or Grafana Cloud RBAC.
+
+```shell
+gcx org roles list [flags]
+```
+
+**Flags**
+
+```text
+      --filter string   Case-sensitive substring of the role name; empty selects all (client-side)
+  -h, --help            help for list
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --limit int       Maximum number of roles to return. 0 means all results are returned (default 50)
+  -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
+```
+
+Inherits `--config` from [`gcx org`](#gcx-org-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx org service-accounts` {#gcx-org-service-accounts}
+
+Manage service accounts in the selected organization
+
+**Flags**
+
+```text
+  -h, --help   help for service-accounts
+```
+
+Inherits `--config` from [`gcx org`](#gcx-org-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx org service-accounts add-role` {#gcx-org-service-accounts-add-role}
+
+Resolve the exact role UID from the role list and require a fixed: role name. Add the organization-scoped assignment to the service account. Existing role assignments remain. This does not change the basic organization role. A dry run reads roles but sends no write request. Use roles list --filter fixed:org.users:writer to find the user writer role.
+
+```shell
+gcx org service-accounts add-role <service-account-id> <role-uid> [flags]
+```
+
+**Flags**
+
+```text
+      --dry-run         Show the local plan without a write request or a file write
+  -h, --help            help for add-role
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+  -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
+```
+
+Inherits `--config` from [`gcx org`](#gcx-org-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx org service-accounts create` {#gcx-org-service-accounts-create}
+
+Create a service account with a basic organization role. Use None with a later fixed RBAC role assignment for narrow access. A dry run validates inputs locally.
+
+```shell
+gcx org service-accounts create <name> [flags]
+```
+
+**Flags**
+
+```text
+      --dry-run         Show the local plan without a write request or a file write
+  -h, --help            help for create
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+  -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
+      --role string     Basic organization role: None, Viewer, Editor, or Admin (case-sensitive) (default "None")
+```
+
+Inherits `--config` from [`gcx org`](#gcx-org-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx org service-accounts create-token` {#gcx-org-service-accounts-create-token}
+
+Create a service account token. Write its key and a newline to a new private file. Use mode 0600 outside Windows and a protected ACL on Windows. The file must not exist. Stdout contains a receipt, never the key. If the file write fails after creation, revoke the token. A dry run validates inputs locally and does not reserve the file.
+
+```shell
+gcx org service-accounts create-token <service-account-id> <name> [flags]
+```
+
+**Flags**
+
+```text
+      --dry-run              Show the local plan without a write request or a file write
+  -h, --help                 help for create-token
+      --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string          Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+  -o, --output string        Output format. One of: agents, json, table, yaml (default "table")
+      --output-file string   New file for the token key (required; existing files are rejected)
+      --ttl string           Token lifetime as a duration in whole seconds, for example 24h; zero means no expiry (default "1h")
+```
+
+Inherits `--config` from [`gcx org`](#gcx-org-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx org service-accounts delete` {#gcx-org-service-accounts-delete}
+
+Delete a service account and its tokens
+
+```shell
+gcx org service-accounts delete <service-account-id> [flags]
+```
+
+**Flags**
+
+```text
+      --dry-run         Show the local plan without a write request or a file write
+      --force           Skip the confirmation prompt
+  -h, --help            help for delete
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+  -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
+```
+
+Inherits `--config` from [`gcx org`](#gcx-org-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx org service-accounts delete-token` {#gcx-org-service-accounts-delete-token}
+
+Revoke a service account token
+
+```shell
+gcx org service-accounts delete-token <service-account-id> <token-id> [flags]
+```
+
+**Flags**
+
+```text
+      --dry-run         Show the local plan without a write request or a file write
+      --force           Skip the confirmation prompt
+  -h, --help            help for delete-token
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+  -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
+```
+
+Inherits `--config` from [`gcx org`](#gcx-org-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx org service-accounts list` {#gcx-org-service-accounts-list}
+
+Fetch all service account pages from the selected organization. Apply the output limit after the fetch.
+
+```shell
+gcx org service-accounts list [flags]
+```
+
+**Flags**
+
+```text
+  -h, --help            help for list
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --limit int       Maximum number of service accounts to return. 0 means all results are returned (default 50)
+  -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
+```
+
+Inherits `--config` from [`gcx org`](#gcx-org-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx org users` {#gcx-org-users}
+
+Manage users in the selected organization.
+
+**Flags**
+
+```text
+  -h, --help   help for users
+```
+
+Inherits `--config` from [`gcx org`](#gcx-org-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx org users get` {#gcx-org-users-get}
+
+Get one user by exact, case-sensitive login, email, or numeric ID. Lookup reads all users in the selected organization. Missing or ambiguous identities fail.
+
+```shell
+gcx org users get <login|email|id> [flags]
+```
+
+**Examples**
+
+```shell
+# Get a user by login.
+  gcx org users get alice
+
+  # Get a user by email.
+  gcx org users get alice@example.com
+
+  # Get a user by ID with all table columns.
+  gcx org users get 42 -o wide
+```
+
+**Flags**
+
+```text
+  -h, --help            help for get
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+  -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
+```
+
+Inherits `--config` from [`gcx org`](#gcx-org-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx org users list` {#gcx-org-users-list}
+
+List users in the selected organization. The API returns the full list. The limit trims the output after the fetch. Structured output contains users and, when truncated, list_meta.
+
+```shell
+gcx org users list [flags]
+```
+
+**Examples**
+
+```shell
+# List the first 50 users.
+  gcx org users list
+
+  # Include user names in the table.
+  gcx org users list -o wide
+
+  # Return every user as JSON.
+  gcx org users list --limit 0 -o json
+```
+
+**Flags**
+
+```text
+  -h, --help            help for list
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --limit int       Maximum number of users to return. 0 means all results are returned (default 50)
+  -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
+```
+
+Inherits `--config` from [`gcx org`](#gcx-org-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx org users remove` {#gcx-org-users-remove}
+
+Remove organization membership only. Other organizations and the Grafana user account remain. Resolve each argument by exact, case-sensitive login, email, or numeric ID in the selected organization. Missing or ambiguous identities fail before any write. Duplicate users are removed once. A dry run shows the resolved users. A batch reports each failed removal.
+
+```shell
+gcx org users remove <login|email|id>... [flags]
+```
+
+**Examples**
+
+```shell
+# Preview a removal without a write request.
+  gcx org users remove alice@example.com --dry-run
+
+  # Remove one membership after confirmation.
+  gcx org users remove alice@example.com
+
+  # Remove several memberships without a prompt.
+  gcx org users remove alice@example.com bob@example.com --force
+```
+
+**Flags**
+
+```text
+      --dry-run         Resolve users and show the removal plan without a write request
+      --force           Skip the confirmation prompt
+  -h, --help            help for remove
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+  -o, --output string   Output format. One of: agents, json, yaml (default "yaml")
+```
+
+Inherits `--config` from [`gcx org`](#gcx-org-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
 ### `gcx pages` {#gcx-pages}
 
 This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
@@ -24316,7 +27165,7 @@ Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `-
 
 This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
 
-Read a published page by ID or link: its details, its named queries (the bindings it runs as each viewer) and, with --source, its source text. To change the page, pull it into a directory instead.
+Read a published page by ID or link: its details, its named queries (the bindings it runs as each viewer) and, with --source, its source text and, with --speaker-notes, its presenter notes by slide. To change the page, pull it into a directory instead.
 
 ```shell
 gcx pages catalog get PAGE [flags]
@@ -24327,6 +27176,7 @@ gcx pages catalog get PAGE [flags]
 ```shell
 gcx pages catalog get checkout-health-0a1b2c3d4e5f
   gcx pages catalog get https://example.grafana.net/a/grafana-assistant-app/pages/checkout-health-0a1b2c3d4e5f --source -o json
+  gcx pages catalog get q3-review-0a1b2c3d4e5f --speaker-notes
 ```
 
 **Flags**
@@ -24337,6 +27187,7 @@ gcx pages catalog get checkout-health-0a1b2c3d4e5f
       --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
       --source          Include the page's source text (bindings and src/, without the SDK)
+      --speaker-notes   Include the page's presenter notes, by slide ID
 ```
 
 Inherits `--config` from [`gcx pages`](#gcx-pages-flags).
@@ -24382,7 +27233,8 @@ This command is experimental. It may be removed, or its subcommands, flags and r
 
 A draft is a private copy of a page that you write in a local directory
 and the stack builds. Create one from the template, or pull a published
-page; push to build it, snapshot to see it, and publish it to share it.
+page; push to build it, snapshot to see it, and publish it to share it. A slide
+deck's presenter notes travel separately, with speaker-notes.
 
 **Examples**
 
@@ -24410,6 +27262,7 @@ Start a draft page from the Pages template in a new conversation on the
 stack, build the starter, and write its whole project (page.json,
 pages.bindings.json, src/, and the Pages SDK with its docs under
 packages/pages-sdk/) into a local directory. Edit the files, then push.
+When the draft can't start, gcx archives its new conversation.
 
 The draft is private to you until you publish it. No Assistant turn runs.
 
@@ -24489,15 +27342,19 @@ Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `-
 
 This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
 
-With PAGE (an ID or link), write a published page's source into a new
-directory: pages.bindings.json, page.json and src/, as text. It only reads;
-the SDK under packages/ and the stylesheets stay on the stack. The first push
-from the directory builds a draft from the page, and publishing that draft
-makes your changes the page's next version.
+With PAGE (an ID or link), write a published page's whole project into a
+new directory: page.json, pages.bindings.json, src/ with its styles, the SDK
+under packages/ and the page's assets. Saved agent guidance stays on the
+stack. It only reads. The whole project needs permission to create pages;
+without it, or with a service account token, pull writes the page's source
+text as a reader sees it and lists what it left out. The first push from the
+directory builds a draft from the page, and publishing that draft makes your
+changes the page's next version.
 
 Without PAGE, download the directory's page into it again, for changes made
 in Grafana, such as by Grafana Assistant: its draft's current version, or the
-published version while it has no draft.
+published version while it has no draft. It downloads from the page's own
+stack only, not from copies a push made on other stacks.
 
 ```shell
 gcx pages drafts pull [PAGE] [flags]
@@ -24531,12 +27388,22 @@ This command is experimental. It may be removed, or its subcommands, flags and r
 
 Write the files that changed in a page's project directory into its
 sandbox on the stack, which type-checks and builds the page. The first push
-from a pulled directory builds a draft from its page. A build that
+from a pulled directory builds a draft from its page; when the copy fails,
+gcx archives the draft's new conversation. A build that
 compiles becomes the draft's version, which Grafana shows and snapshot
 captures; a failed build returns the compiler's errors and keeps the
 previous version.
 
 Push changes only your draft. Publish shares it.
+
+With the --context of another stack, the first push copies the page there:
+it makes a draft on that stack and writes the directory's files into it.
+Later pushes with that context keep the copy in step with the directory, and
+publish with that context publishes it on that stack. A copy keeps its
+stack's SDK and agent guidance. Datasource UIDs are copied as they are, so
+check that each UID in pages.bindings.json names the intended datasource on
+that stack. gcx writes text files only, so a page with images can't be
+copied.
 
 ```shell
 gcx pages drafts push [flags]
@@ -24547,6 +27414,7 @@ gcx pages drafts push [flags]
 ```shell
 gcx pages drafts push --dir ./checkout-health
   gcx pages drafts push -o json
+  gcx pages drafts push --dir ./checkout-health --context staging
 ```
 
 **Flags**
@@ -24598,6 +27466,104 @@ gcx pages drafts snapshot --dir ./checkout-health
       --scroll-to string    CSS selector to scroll to before the capture
       --theme string        light or dark. Default: the renderer's default (dark)
       --width int           Page width in CSS pixels, 320 to 2400 (default 1200)
+```
+
+Inherits `--config` from [`gcx pages`](#gcx-pages-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx pages drafts speaker-notes` {#gcx-pages-drafts-speaker-notes}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Presenter notes belong to a slide deck page, by slide ID. They are stored
+with the draft and shared with its published page, so notes written here show
+in the published page's presenter view straight away, without a publish. push
+and pull do not carry them: use these commands.
+
+**Examples**
+
+```shell
+gcx pages drafts speaker-notes get --dir ./q3-review
+  gcx pages drafts speaker-notes update --dir ./q3-review --file notes.json
+```
+
+**Flags**
+
+```text
+  -h, --help   help for speaker-notes
+```
+
+Inherits `--config` from [`gcx pages`](#gcx-pages-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx pages drafts speaker-notes get` {#gcx-pages-drafts-speaker-notes-get}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Read the presenter notes of the draft in --dir, by slide ID. The published page shares them. A slide without notes is left out.
+
+```shell
+gcx pages drafts speaker-notes get [flags]
+```
+
+**Examples**
+
+```shell
+gcx pages drafts speaker-notes get --dir ./q3-review
+  gcx pages drafts speaker-notes get --dir ./q3-review -o json > notes.json
+```
+
+**Flags**
+
+```text
+      --dir string      The page's project directory (default ".")
+  -h, --help            help for get
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+  -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
+```
+
+Inherits `--config` from [`gcx pages`](#gcx-pages-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx pages drafts speaker-notes update` {#gcx-pages-drafts-speaker-notes-update}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Write presenter notes for the slides a JSON file names, such as
+{"intro": "Welcome everyone", "demo": ""}. Slides the file leaves out keep
+their notes, and "" clears a slide's notes; --prune clears the slides the file
+leaves out too. The published page shares the draft's notes, so a change shows
+in its presenter view without a publish. Whoever saves last wins: update does
+not merge with notes someone else changes meanwhile.
+
+Limits: 200 slides with notes, 4,000 characters per slide, and slide IDs of 1
+to 64 letters, digits, underscores, dots or hyphens.
+
+```shell
+gcx pages drafts speaker-notes update [flags]
+```
+
+**Examples**
+
+```shell
+gcx pages drafts speaker-notes update --dir ./q3-review --file notes.json
+  gcx pages drafts speaker-notes update --dir ./q3-review --file notes.json --prune
+```
+
+**Flags**
+
+```text
+      --dir string      The page's project directory (default ".")
+      --file string     JSON file mapping slide IDs to notes, such as {"intro": "Welcome"}; "-" reads standard input (required)
+  -h, --help            help for update
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+  -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
+      --prune           Also clear the notes of slides the file leaves out. Default: slides left out keep their notes
 ```
 
 Inherits `--config` from [`gcx pages`](#gcx-pages-flags).
@@ -25582,6 +28548,8 @@ Inherits `--agent`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`
 ### `gcx resources push` {#gcx-resources-push}
 
 Push resources to Grafana using a specific format. See examples below for more details.
+
+Push is an idempotent upsert: resources that do not exist on the server are created, and resources that already exist are updated. Running it repeatedly with the same input is safe, for example in CI/CD pipelines.
 
 ```shell
 gcx resources push [RESOURCE_SELECTOR]... [flags]
@@ -27688,6 +30656,63 @@ Inherits `--config` from [`gcx traces`](#gcx-traces-flags).
 
 Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
 
+### `gcx traces exceptions` {#gcx-traces-exceptions}
+
+List exception groups from error spans on a Tempo datasource.
+
+TRACEQL is an optional spanset such as '{ resource.service.name = "checkout" }'.
+Omit it to include every service. The command adds status = error, samples at
+most --limit traces (default 300, 10 spans each), and groups messages the way
+the Exceptions tab does, with one row per service. Counts are occurrences of
+that row. If Tempo omits matching spans, the counts are lower bounds; narrow
+the spanset rather than raising --limit.
+
+Each row links to the Exceptions tab for that service and exception type.
+With no time flags, the window is the last hour. Use --share-link or --open
+for the span query in Explore, and --drilldown-link or --open-drilldown for
+this spanset in the Exceptions tab. Those tab URLs do not carry --limit.
+
+```shell
+gcx traces exceptions [TRACEQL] [flags]
+```
+
+**Examples**
+
+```shell
+# Group error-span exceptions for one service over the last hour
+  gcx traces exceptions -d UID '{ resource.service.name = "checkout" }' --since 1h
+
+  # Every service
+  gcx traces exceptions --since 1h
+
+  # JSON for an agent, with a smaller sample
+  gcx traces exceptions -d UID '{ resource.service.name = "checkout" }' --since 1h --limit 50 -o json
+```
+
+**Flags**
+
+```text
+  -d, --datasource string   Datasource UID (required unless datasources.tempo is configured)
+      --drilldown-link      Print the Grafana Traces Drilldown Exceptions URL for the exception sample to stderr
+      --error-on-empty      Fail if the sample contains no exception groups
+      --expr string         TraceQL spanset (alternative to the positional argument). Omit both to include every service
+      --from string         Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
+  -h, --help                help for exceptions
+      --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --limit int           Maximum traces to sample (1-300). Each trace contributes at most 10 spans (default 300)
+      --open                Open the executed query in Grafana Explore
+      --open-drilldown      Open the exception sample in Grafana Traces Drilldown Exceptions
+  -o, --output string       Output format. One of: agents, csv, json, table, wide, yaml (default "table")
+      --share-link          Print the Grafana Explore URL for the executed query to stderr
+      --since string        Duration before --to, or now if omitted (e.g., 30m, 6h, 7d); mutually exclusive with --from
+      --to string           End time (RFC3339, Unix timestamp, or relative like 'now')
+```
+
+Inherits `--config` from [`gcx traces`](#gcx-traces-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
 ### `gcx traces get` {#gcx-traces-get}
 
 Retrieve a single trace by its trace ID from a Tempo datasource.
@@ -28017,8 +31042,12 @@ no disable it. The --agent flag takes precedence.
 ### `GCX_AGENT_NAME`
 
 Name identifies the calling agent and enables agent mode unless disabled
-explicitly. Use a supported name from the agent detection reference.
-Unknown names are ignored and are never sent in usage telemetry.
+explicitly. Supported names are `aider`, `amazon-q`, `amp`, `augment`,
+`claude-code`, `cline`, `codex`, `crush`, `cursor`, `devin`,
+`factory-droid`, `gemini-cli`, `github-copilot`, `goose`, `hermes`,
+`junie`, `kilo-code`, `kiro`, `openclaw`, `opencode`, `openhands`, `pi`,
+and `qwen-code`. Unknown names are ignored and are never sent in usage
+telemetry.
 
 ### `GCX_AUTO_APPROVE`
 
@@ -28168,10 +31197,15 @@ Overrides the sm provider's url configuration.
 
 ### `GCX_AGENT_SPILL_BYTES`
 
-Spill threshold in bytes for the `agents` codec (default `102400` = 100 KiB). `0` disables spilling. Invalid values use the default. See output.md.
+Spill threshold in bytes for the `agents` codec (default `102400` = 100 KiB). `0` disables spilling. Invalid values use the default.
 
 
-### `CLAUDECODE`, `CLAUDE_CODE`
+### `CLAUDECODE`
+
+Boolean identity signal
+
+
+### `CLAUDE_CODE`
 
 Boolean identity signal
 
@@ -28181,7 +31215,12 @@ Boolean identity signal
 Boolean identity signal
 
 
-### `GITHUB_COPILOT`, `COPILOT_CLI`
+### `GITHUB_COPILOT`
+
+Boolean identity signal
+
+
+### `COPILOT_CLI`
 
 Boolean identity signal
 
@@ -28216,7 +31255,12 @@ Boolean identity signal
 Boolean identity signal
 
 
-### `CODEX_THREAD_ID`, `CODEX_SESSION_ID`
+### `CODEX_THREAD_ID`
+
+Non-empty session marker
+
+
+### `CODEX_SESSION_ID`
 
 Non-empty session marker
 
