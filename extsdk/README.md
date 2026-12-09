@@ -1,7 +1,9 @@
 # gcx extension SDK
 
-`github.com/grafana/gcx/extsdk` is the Go SDK for [gcx extensions](../docs/sources/guides/extensions.md). An extension is an executable that gcx starts when a user runs `gcx ext <name> [args...]`. It communicates with `gcx` using [go-plugin](https://github.com/hashicorp/go-plugin) .
+`github.com/grafana/gcx/extsdk` is the Go SDK for [gcx extensions](../docs/sources/guides/extensions.md). An extension communicates with `gcx` using [go-plugin](https://github.com/hashicorp/go-plugin).
 
+> [!NOTE]
+> gcx extensions are experimental. The SDK interface should be considered unstable.
 
 Here is an example extension, which fetches a Grafana instance's version from gcx:
 
@@ -17,13 +19,15 @@ import (
 
 func main() {
 	extsdk.Serve(func(ctx context.Context, gcx *extsdk.GCX, args []string) error {
-		var health struct {
-			Version string `json:"version"`
+		var settings struct {
+			BuildInfo struct {
+				Version string `json:"version"`
+			} `json:"buildInfo"`
 		}
-		if err := gcx.DecodeJSON(ctx, &health, "api", "/api/health"); err != nil {
+		if err := gcx.DecodeJSON(ctx, &settings, "api", "/api/frontend/settings"); err != nil {
 			return err
 		}
-		fmt.Println("Grafana", health.Version)
+		fmt.Println("Grafana", settings.BuildInfo.Version)
 		return nil
 	})
 }
@@ -36,19 +40,19 @@ The SDK gives an extension two ways to run gcx commands:
 
 Some more notes about extensions:
 
-- Commands use the same context from when the user ran `gcx ext`, so the extension doesn't need to handle credentials.
-- Authors should write the extension's own output to `os.Stdout` and `os.Stderr`. `gcx` forwards both.
-- Authors should return an `*extsdk.ExitError` to exit with a specific code.
+- Commands use the same context, configuration file and agent mode as the user's `gcx ext` run, so the extension doesn't need to handle credentials. Flags in `Request.Args` override them.
+- Authors should write the extension's own output to `os.Stdout` and `os.Stderr`. `gcx` forwards both while the `RunFunc` runs; output written after it returns, for example by a goroutine, is lost.
+- Authors should return an `*extsdk.ExitError` to exit with a specific code from 1 to 255. Any other code, or any other error, exits 1. A returned error is printed to stderr as `Error: <message>`.
 - `GCX.AgentMode()` reports whether gcx runs in agent mode, so an extension can print JSON instead of text, or refuse to start a terminal UI an agent can't use.
-- `GCX.Interactive()` reports whether gcx's stdin and stdout are both terminals outside agent mode. The extension's own stdout and stderr are always pipes, so a prompt or terminal UI must open the terminal itself, for example `/dev/tty`. `GCX.ContextName()` and `GCX.Server()` return the context the extension's commands use and its Grafana URL, for example to link to Grafana. Neither carries credentials.
+- `GCX.Interactive()` reports whether gcx's stdin and stdout are both terminals outside agent mode. The extension's own stdout and stderr are always pipes, so a prompt or terminal UI must open the terminal itself, for example `/dev/tty`.
+- `GCX.ContextName()` and `GCX.Server()` return the context the extension's commands use and its Grafana URL, for example to link to Grafana. Neither carries credentials. `ContextName()` is empty when gcx couldn't load its configuration.
 - The error from `GCX.Execute` is only non-nil when the command couldn't run. A command that has a non-zero exit still returns its output, because gcx exits 4 on a partial failure but prints the results that succeeded. Therefore, check `Result.ExitCode`, or call `Result.Err()` to check whether the command succeeded.
-- `Host.Execute` streams a command's output in chunks as it is written and sends its exit code as the last event, so output size isn't limited by gRPC's message size.
-- A request's stdin can be up to 64 MiB.
+- Command output has no size limit. A request's stdin can be up to about 64 MiB.
 
 
 #### Other languages
 
-We only provide an interface for Go, but extensions can in theory be written in other languages. Check the protocol definitions in [`proto/extension.proto`](proto/extension.proto).
+We only provide an interface for Go, but extensions can in theory be written in other languages. Check the protocol definitions in [`proto/extension.proto`](proto/extension.proto). `Host.Execute` streams a command's output in chunks as it is written and sends its exit code as the last event, so output size isn't limited by gRPC's message size.
 
 #### Protocol changes
 
