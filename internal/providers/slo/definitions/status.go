@@ -34,15 +34,22 @@ type StatusResult struct {
 	BurnRate  *float64 `json:"burnRate,omitempty"`
 	SLI1h     *float64 `json:"sli1h,omitempty"`
 	SLI1d     *float64 `json:"sli1d,omitempty"`
-	Status    string   `json:"status"`
+	// Groups and BreachingGroups are set only for SLOs whose SLI has more than one series:
+	// groupByLabels, or a freeform query that splits by label.
+	Groups          *int   `json:"groups,omitempty"`
+	BreachingGroups *int   `json:"breachingGroups,omitempty"`
+	Status          string `json:"status"`
 }
 
 // MetricData holds the parsed PromQL results for a single SLO UUID.
+// For grouped SLOs, SLI, SLI1h and SLI1d hold the combined SLI across all
+// groups, or the worst group when the SLO has no _rate_5m recording rules.
 type MetricData struct {
-	SLI      *float64
-	BurnRate *float64
-	SLI1h    *float64
-	SLI1d    *float64
+	SLI       *float64
+	BurnRate  *float64
+	SLI1h     *float64
+	SLI1d     *float64
+	GroupSLIs []float64
 }
 
 // ---------------------------------------------------------------------------
@@ -169,6 +176,15 @@ func BuildStatusResults(slos []Slo, metrics map[string]MetricData) []StatusResul
 				budget := ComputeBudget(*m.SLI, objective)
 				r.Budget = &budget
 			}
+			if len(m.GroupSLIs) > 1 {
+				groups, breaching := len(m.GroupSLIs), 0
+				for _, v := range m.GroupSLIs {
+					if v < objective {
+						breaching++
+					}
+				}
+				r.Groups, r.BreachingGroups = &groups, &breaching
+			}
 		}
 
 		r.Status = ComputeStatus(s, r.SLI, objective)
@@ -244,13 +260,16 @@ func FetchMetrics(ctx context.Context, client *prometheus.Client, slos []Slo) ma
 
 		specs := make([]querySpec, 0, 4)
 		if q, err := BuildMetricQuery("grafana_slo_sli_window", uuidRegex); err == nil {
-			specs = append(specs, querySpec{q, func(m *MetricData, val *float64) { m.SLI = val }})
+			specs = append(specs, querySpec{q, func(m *MetricData, val *float64) {
+				m.SLI = minSLI(m.SLI, val)
+				m.GroupSLIs = append(m.GroupSLIs, *val)
+			}})
 		}
 		if q, err := BuildMetricQuery("grafana_slo_sli_1h", uuidRegex); err == nil {
-			specs = append(specs, querySpec{q, func(m *MetricData, val *float64) { m.SLI1h = val }})
+			specs = append(specs, querySpec{q, func(m *MetricData, val *float64) { m.SLI1h = minSLI(m.SLI1h, val) }})
 		}
 		if q, err := BuildMetricQuery("grafana_slo_sli_1d", uuidRegex); err == nil {
-			specs = append(specs, querySpec{q, func(m *MetricData, val *float64) { m.SLI1d = val }})
+			specs = append(specs, querySpec{q, func(m *MetricData, val *float64) { m.SLI1d = minSLI(m.SLI1d, val) }})
 		}
 		if q, err := BuildBurnRateQuery(uuidRegex); err == nil {
 			specs = append(specs, querySpec{q, func(m *MetricData, val *float64) { m.BurnRate = val }})
@@ -279,7 +298,71 @@ func FetchMetrics(ctx context.Context, client *prometheus.Client, slos []Slo) ma
 		_ = g.Wait() // errors are handled gracefully (NODATA)
 	}
 
+	fetchCombinedSLIs(ctx, client, slos, result)
+
 	return result
+}
+
+// combinedQueryConcurrency caps the combined SLI queries in flight. Each query
+// covers a single SLO because batching a 28d subquery across SLOs exceeds
+// Mimir's per-query chunk limit on large stacks.
+const combinedQueryConcurrency = 8
+
+// fetchCombinedSLIs replaces the per-series SLIs of grouped SLOs with the SLI
+// the Grafana SLO app judges compliance on: total success over total events
+// across every group. SLOs without _rate_5m recording rules keep the worst group.
+func fetchCombinedSLIs(ctx context.Context, client *prometheus.Client, slos []Slo, result map[string]MetricData) {
+	var grouped []Slo
+	for _, s := range slos {
+		if s.DestinationDatasource != nil && s.DestinationDatasource.UID != "" && len(s.Objectives) > 0 && len(result[s.UUID].GroupSLIs) > 1 {
+			grouped = append(grouped, s)
+		}
+	}
+
+	var mu sync.Mutex
+	g, gCtx := errgroup.WithContext(ctx)
+	g.SetLimit(combinedQueryConcurrency)
+	for _, s := range grouped {
+		windows := []struct {
+			window string
+			setter func(*MetricData, *float64)
+		}{
+			{s.Objectives[0].Window, func(m *MetricData, val *float64) { m.SLI = val }},
+			{"1h", func(m *MetricData, val *float64) { m.SLI1h = val }},
+			{"1d", func(m *MetricData, val *float64) { m.SLI1d = val }},
+		}
+		for _, w := range windows {
+			q, err := BuildCombinedSLIQuery(s.UUID, w.window)
+			if err != nil {
+				continue
+			}
+			g.Go(func() error {
+				resp := queryMetric(gCtx, client, s.DestinationDatasource.UID, q)
+				if resp == nil || len(resp.Data.Result) != 1 {
+					return nil
+				}
+				if val := parseSampleValue(resp.Data.Result[0]); val != nil {
+					mu.Lock()
+					m := result[s.UUID]
+					w.setter(&m, val)
+					result[s.UUID] = m
+					mu.Unlock()
+				}
+				return nil
+			})
+		}
+	}
+	_ = g.Wait() // errors are handled gracefully (worst group stays)
+}
+
+// minSLI keeps the worst series: grouped SLOs return one SLI series per group,
+// and without _rate_5m rules to combine them a healthy group must not mask a
+// breaching one.
+func minSLI(cur, val *float64) *float64 {
+	if cur == nil || *val < *cur {
+		return val
+	}
+	return cur
 }
 
 // BuildMetricQuery builds a simple label-filtered PromQL query for a metric.
@@ -287,6 +370,26 @@ func BuildMetricQuery(metricName, uuidRegex string) (string, error) {
 	expr, err := promql.Vector(metricName).
 		LabelMatchRegexp(uuidLabel, uuidRegex).
 		Build()
+	if err != nil {
+		return "", err
+	}
+	return expr.String(), nil
+}
+
+// BuildCombinedSLIQuery builds the SLO app's window SLI for one SLO: success
+// over total events summed across every group. It matches the app's dashboard
+// query, including the < +Inf filter that drops NaN samples.
+func BuildCombinedSLIQuery(uuid, window string) (string, error) {
+	sumOverWindow := func(metric string) *promql.AggregationExprBuilder {
+		return promql.Sum(promql.SumOverTime(
+			promql.Subquery(promql.Lt(promql.Vector(metric).Label(uuidLabel, uuid), promql.N(math.Inf(1)))).
+				Range(window).Resolution("5m"),
+		))
+	}
+	expr, err := promql.ClampMax(promql.Div(
+		sumOverWindow("grafana_slo_success_rate_5m"),
+		sumOverWindow("grafana_slo_total_rate_5m"),
+	), 1).Build()
 	if err != nil {
 		return "", err
 	}
@@ -388,6 +491,7 @@ func StatusTable() cmdio.Table[StatusResult] {
 			{Header: "BURN_RATE", Visible: cmdio.WideOnly, Content: func(r StatusResult) string { return formatOptionalBurnRate(r.BurnRate) }},
 			{Header: "SLI_1H", Visible: cmdio.WideOnly, Content: func(r StatusResult) string { return formatOptionalPercent(r.SLI1h) }},
 			{Header: "SLI_1D", Visible: cmdio.WideOnly, Content: func(r StatusResult) string { return formatOptionalPercent(r.SLI1d) }},
+			{Header: "BREACHING_GROUPS", Visible: cmdio.WideOnly, Content: formatBreachingGroups},
 			{Header: "STATUS", Content: func(r StatusResult) string { return r.Status }},
 		},
 	}
@@ -458,6 +562,13 @@ func formatOptionalBudget(v *float64) string {
 		return "--"
 	}
 	return fmt.Sprintf("%.1f%%", *v*100)
+}
+
+func formatBreachingGroups(r StatusResult) string {
+	if r.Groups == nil || r.BreachingGroups == nil {
+		return "--"
+	}
+	return fmt.Sprintf("%d/%d", *r.BreachingGroups, *r.Groups)
 }
 
 func formatOptionalBurnRate(v *float64) string {

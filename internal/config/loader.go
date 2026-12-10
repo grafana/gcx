@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -1599,7 +1600,8 @@ func loadExplicit(ctx context.Context, path string, opts loadOptions, overrides 
 // config file. Returns nil when diagnostics are not configured in any layer.
 func LoadDiagnostics(ctx context.Context) *DiagnosticsConfig {
 	var result *DiagnosticsConfig
-	for _, path := range diagnosticsSourcePaths(ctx) {
+	paths, _ := diagnosticsSourcePaths(ctx)
+	for _, path := range paths {
 		d, err := readDiagnostics(path)
 		if err != nil || d == nil {
 			continue
@@ -1616,20 +1618,20 @@ func LoadDiagnostics(ctx context.Context) *DiagnosticsConfig {
 
 // diagnosticsSourcePaths returns config file paths in low→high precedence order,
 // honoring the GCX_CONFIG explicit-file bypass exactly as LoadLayered does.
-func diagnosticsSourcePaths(ctx context.Context) []string {
+func diagnosticsSourcePaths(ctx context.Context) ([]string, error) {
 	if envPath := os.Getenv(ConfigFileEnvVar); envPath != "" {
-		return []string{envPath}
+		return []string{envPath}, nil
 	}
 	sources, err := DiscoverSources()
 	if err != nil {
 		logging.FromContext(ctx).Debug("diagnostics: source discovery failed", "error", err.Error())
-		return nil
+		return nil, err
 	}
 	paths := make([]string, 0, len(sources))
 	for _, s := range sources {
 		paths = append(paths, s.Path)
 	}
-	return paths
+	return paths, nil
 }
 
 // readDiagnostics decodes a config file and returns only its diagnostics block.
@@ -1660,6 +1662,86 @@ func readDiagnostics(path string) (*DiagnosticsConfig, error) {
 		return nil, err
 	}
 	return cfg.Diagnostics, nil
+}
+
+// LoadContextNames returns the lowercased names of the user's contexts, stacks
+// and Cloud entries, plus every stack slug gcx could resolve (explicit, derived
+// from the Grafana server URL, or from GRAFANA_CLOUD_STACK and GRAFANA_SERVER),
+// from the layered config and any extra config files. Like LoadDiagnostics it
+// never probes the OS keychain and never auto-creates a config file: it exists
+// so the telemetry parse-failure filter can redact tokens that name the user's
+// own contexts or stacks without prompting or touching secrets.
+//
+// The bool is false when any config file exists but can't be read or decoded,
+// so a caller using the names as a deny-list can fail closed.
+func LoadContextNames(ctx context.Context, extraPaths ...string) ([]string, bool) {
+	seen := map[string]bool{}
+	var names []string
+	add := func(s string) {
+		s = strings.ToLower(s)
+		if s == "" || seen[s] {
+			return
+		}
+		seen[s] = true
+		names = append(names, s)
+	}
+	addServer := func(g *GrafanaConfig) {
+		if g != nil {
+			slug, _ := StackSlugFromServerURL(g.Server)
+			add(slug)
+		}
+	}
+	add(os.Getenv("GRAFANA_CLOUD_STACK"))
+	addServer(&GrafanaConfig{Server: os.Getenv("GRAFANA_SERVER")})
+
+	paths, err := diagnosticsSourcePaths(ctx)
+	if err != nil {
+		return names, false
+	}
+	codec := &format.YAMLCodec{BytesAsBase64: true}
+	for _, path := range append(paths, extraPaths...) {
+		contents, err := readConfigFile(path)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil || validateDeclaredConfigVersion(path, contents) != nil {
+			return names, false
+		}
+		if isLegacyConfig(contents) {
+			var lc legacyConfig
+			if err := codec.Decode(bytes.NewBuffer(contents), &lc); err != nil {
+				return names, false
+			}
+			for name, c := range lc.Contexts {
+				add(name)
+				if c != nil && c.Cloud != nil {
+					add(c.Cloud.Stack)
+				}
+				if c != nil {
+					addServer(c.Grafana)
+				}
+			}
+			continue
+		}
+		var cfg Config
+		if err := codec.Decode(bytes.NewBuffer(contents), &cfg); err != nil {
+			return names, false
+		}
+		for name := range cfg.Contexts {
+			add(name)
+		}
+		for name, stack := range cfg.Stacks {
+			add(name)
+			if stack != nil {
+				add(stack.Slug)
+				addServer(stack.Grafana)
+			}
+		}
+		for name := range cfg.Cloud {
+			add(name)
+		}
+	}
+	return names, true
 }
 
 func annotateErrorWithSource(filename string, contents []byte, err error) error {

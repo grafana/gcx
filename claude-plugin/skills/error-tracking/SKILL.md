@@ -141,6 +141,8 @@ gcx et heatmaps create --name "Checkout by region" --field region --window-days 
 
 ## Triage
 
+To see who assigned or unassigned someone, use `gcx et errors activity list <error> --project checkout-api --type assignment`.
+
 Find the errors with `errors list`, show a table of id, message, current status and proposed change, and wait for a yes. Then:
 
 | Goal | Command |

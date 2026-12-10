@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"slices"
 	"time"
 
 	"github.com/grafana/gcx/internal/config"
+	dsloki "github.com/grafana/gcx/internal/datasources/loki"
 	dsquery "github.com/grafana/gcx/internal/datasources/query"
 	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/grafana/gcx/internal/query/bigquery"
@@ -58,6 +60,11 @@ type genericQueryRequest struct {
 	limit       int
 	limitSet    bool
 	table       string
+
+	// configFile and contextName are the --config and --context values, used
+	// to build follow-up commands that target the same Grafana.
+	configFile  string
+	contextName string
 
 	// warn is the command's stderr. dispatchPostgres and dispatchPinot write
 	// LIMIT-cap (and, for Pinot, skip) notices here so they stay off stdout.
@@ -191,18 +198,24 @@ func dispatchLoki(ctx context.Context, req genericQueryRequest) (any, error) {
 		return nil, fmt.Errorf("failed to create client: %w", err)
 	}
 
-	resp, err := client.Query(ctx, req.uid, loki.QueryRequest{
+	lokiReq := loki.QueryRequest{
 		Query: req.expr,
 		Start: req.start,
 		End:   req.end,
 		Step:  req.step,
 		Limit: req.limit,
-	})
+	}
+	issued := time.Now()
+	resp, err := client.Query(ctx, req.uid, lokiReq)
 	if err != nil {
 		return nil, fmt.Errorf("query failed: %w", err)
 	}
 
 	dsquery.SurfaceLogLimit(req.warn, resp, req.limit)
+	windowStart, windowEnd := lokiReq.CoveredRange(issued, time.Now())
+	dsquery.SurfaceDroppedLogs(req.warn, resp, dsloki.GenericDroppedLogsCommand(
+		os.Args[0], req.configFile, req.contextName, req.uid, req.expr,
+		windowStart, windowEnd, req.limit, req.limitSet))
 	return resp, nil
 }
 
@@ -264,7 +277,7 @@ func dispatchClickHouse(ctx context.Context, req genericQueryRequest) (any, erro
 	}
 
 	clickhouseReq := clickhouse.QueryRequest{
-		RawSQL: clickhouse.EnforceLimit(req.expr, 100, 1000),
+		RawSQL: clickhouse.EnforceLimit(req.expr, req.sqlLimit(), 1000),
 		Start:  req.start,
 		End:    req.end,
 	}
@@ -316,7 +329,7 @@ func dispatchBigQuery(ctx context.Context, req genericQueryRequest) (any, error)
 		return nil, fmt.Errorf("failed to create client: %w", err)
 	}
 
-	sql, capped := bigquery.EnforceLimit(req.expr, 100, 1000)
+	sql, capped := bigquery.EnforceLimit(req.expr, req.sqlLimit(), 1000)
 	if capped {
 		cmdio.Warning(req.warn, "LIMIT in query exceeds the maximum of 1000 and was capped")
 	}
@@ -342,7 +355,7 @@ func dispatchMSSQL(ctx context.Context, req genericQueryRequest) (any, error) {
 	}
 
 	const maxLimit = 1000
-	sql, eff, capped := mssql.EnforceTopSentinel(req.expr, 100, maxLimit)
+	sql, eff, capped := mssql.EnforceTopSentinel(req.expr, req.sqlLimit(), maxLimit)
 
 	mssqlReq := mssql.QueryRequest{
 		RawSQL: sql,
@@ -369,7 +382,7 @@ func dispatchMySQL(ctx context.Context, req genericQueryRequest) (any, error) {
 		return nil, fmt.Errorf("failed to create client: %w", err)
 	}
 
-	sql, capped := mysql.EnforceLimit(req.expr, 100, 1000)
+	sql, capped := mysql.EnforceLimit(req.expr, req.sqlLimit(), 1000)
 	if capped {
 		cmdio.Warning(req.warn, "LIMIT in query exceeds the maximum of 1000 and was capped")
 	}
@@ -397,7 +410,7 @@ func dispatchPostgres(ctx context.Context, req genericQueryRequest) (any, error)
 		return nil, fmt.Errorf("failed to create client: %w", err)
 	}
 
-	sql, capped := postgres.EnforceLimit(req.expr, 100, 1000)
+	sql, capped := postgres.EnforceLimit(req.expr, req.sqlLimit(), 1000)
 	if capped {
 		cmdio.Warning(req.warn, "LIMIT in query exceeds the maximum of 1000 and was capped")
 	}
@@ -417,6 +430,15 @@ func dispatchPostgres(ctx context.Context, req genericQueryRequest) (any, error)
 	}
 
 	return resp, nil
+}
+
+// sqlLimit is the row cap for the SQL datasources. The generic flag defaults to
+// Loki's limit, so an omitted --limit keeps the SQL default of 100.
+func (r genericQueryRequest) sqlLimit() int {
+	if !r.limitSet {
+		return 100
+	}
+	return r.limit
 }
 
 // pinotLimitFromGeneric maps the auto-detecting query command's --limit to an

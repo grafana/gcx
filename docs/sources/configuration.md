@@ -122,7 +122,7 @@ Each command picks its context in this order:
 3. The `current-context` field in the configuration file.
 4. The `default` context.
 
-Environment variables such as `GRAFANA_SERVER` then override individual fields of the selected context for that invocation only.
+Environment variables such as `GRAFANA_SERVER` then override individual fields of the selected context for that command only.
 
 ## Useful commands
 
