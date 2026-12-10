@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -81,6 +82,14 @@ func TestPrepareRefusesWholeBatch(t *testing.T) {
 		{"multiple references", "//# sourceMappingURL=other.js.map\n//# sourceMappingURL=b.js.map", okMap, "b.js"},
 		{"block map reference", "x();\n/*# sourceMappingURL=other.map */", okMap, "b.js"},
 		{"different file", "x();", `{"version":3,"file":"other.js","sources":[],"mappings":""}`, "b.js"},
+		{"Hermes offsets", "x();", `{"version":3,"sources":[],"mappings":"","x_hermes_function_offsets":{}}`, "b.js"},
+		{"names are not an array", "x();", `{"version":3,"sources":[],"mappings":"","names":false}`, "b.js"},
+		{"invalid source content", "x();", `{"version":3,"sources":["b.ts"],"mappings":"A","sourcesContent":42}`, "b.js"},
+		{"invalid name element", "x();", `{"version":3,"sources":[],"mappings":"","names":[null]}`, "b.js"},
+		{"invalid content element", "x();", `{"version":3,"sources":["b.ts"],"mappings":"","sourcesContent":[false]}`, "b.js"},
+		{"invalid sourceRoot", "x();", `{"version":3,"sources":[],"mappings":"","sourceRoot":false}`, "b.js"},
+		{"invalid ignoreList", "x();", `{"version":3,"sources":[],"mappings":"","ignoreList":["b.ts"]}`, "b.js"},
+		{"embedded CSS map directive", `const css = "/*# sourceMappingURL=theme.css.map */";` + "\n//# sourceMappingURL=b.js.map", okMap, "b.js"},
 		{"other version", "x();", `{"version":2,"sources":[],"mappings":""}`, "b.js"},
 		{"sections", "x();", `{"version":3,"sources":[],"mappings":"","sections":[]}`, "b.js"},
 		{"duplicate mappings", "x();", `{"version":3,"sources":[],"mappings":"","mappings":"A"}`, "b.js"},
@@ -177,6 +186,30 @@ func TestPreparedPairUploadsUnchanged(t *testing.T) {
 	require.Equal(t, []tarEntry{{"app.js.map", beforeMap}, {"app.js", beforeJS}}, untgz(t, e.body))
 	require.Equal(t, beforeJS, contents(t, js))
 	require.Equal(t, beforeMap, contents(t, sm))
+}
+
+func TestPrepareModuleWithLocalWindow(t *testing.T) {
+	dir := scratchEnv(t)
+	js := write(t, dir, "app.mjs", `const window={}; export {window};`)
+	sm := write(t, dir, "app.mjs.map", `{"version":3,"sources":["app.ts"],"names":[],"ignoreList":[],"sourceRoot":"","sourcesContent":[null],"mappings":"AAAA"}`)
+	_, err := prepare(t, js)
+	require.NoError(t, err)
+	var m struct {
+		ID string `json:"debug_id"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(contents(t, sm)), &m))
+	require.NotEmpty(t, m.ID)
+	// Optionally execute the prepared ES module, with browser globals but no network or SDK.
+	// The CLI itself does not require a JavaScript runtime.
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("Node is not available for the module execution check")
+	}
+	cmd := exec.CommandContext(t.Context(), node, "--input-type=module", "--eval", `globalThis.window=globalThis;globalThis.self=globalThis;await import('./app.mjs');for(const [stack,id] of Object.entries(globalThis._sentryDebugIds||{})){if(stack.includes('app.mjs'))console.log(id);}`)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, "%s", out)
+	require.Equal(t, m.ID, strings.TrimSpace(string(out)))
 }
 
 func TestPrepareBrowserPair(t *testing.T) {

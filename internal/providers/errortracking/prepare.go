@@ -3,6 +3,7 @@ package errortracking
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -37,12 +38,16 @@ func newPrepareCommand() *cobra.Command {
 Supply a .js or .mjs bundle, its sibling <bundle>.map, or a directory of such
 pairs. Each map must be a separate, regular v3 map. If the bundle has a
 sourceMappingURL, it must be a final line comment naming that sibling.
-Use --dry-run to check all pairs first. Repeating preparation verifies the
+The check also rejects directive-like text inside strings rather than guessing
+whether it is executable. Use the existing upsert without preparation for
+these bundles. Use --dry-run to check all pairs first. Repeating preparation verifies the
 exact inputs and leaves prepared files untouched. Foreign IDs are not replaced.
 
 The runtime footer preserves executable line and column positions. If a
 synchronous exception stops the bundle before the footer runs, the SDK cannot
-report its ID. Prepare before computing content hashes, integrity attributes,
+report its ID. The footer needs a browser global reachable through globalThis,
+self or window. It cannot register if the bundle shadows all three.
+Prepare before computing content hashes, integrity attributes,
 signatures or compressed copies. Do not run a build or deploy concurrently:
 each file is replaced separately. If interrupted, rebuild from clean inputs.
 Upload the prepared artifacts separately with sourcemaps upsert --release.`,
@@ -148,7 +153,7 @@ func readPrepareFile(path string, total *int64) (prepareFile, []byte, error) {
 
 func checkReplacement(f prepareFile) error {
 	if f.info.Mode().Perm()&0o222 == 0 {
-		return fmt.Errorf("%s is read-only", f.path)
+		return &fs.PathError{Op: "prepare read-only file", Path: f.path, Err: fs.ErrPermission}
 	}
 	for _, suffix := range []string{".gz", ".br"} {
 		_, err := os.Lstat(f.path + suffix)
@@ -162,13 +167,22 @@ func checkReplacement(f prepareFile) error {
 	return nil
 }
 
+// A missing argument or sibling is bad input. A file that exists but cannot
+// be accessed must keep its underlying error for the process diagnostic.
+func prepareInputError(cmd *cobra.Command, err error) error {
+	if _, ok := errors.AsType[*fs.PathError](err); ok && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return usage(cmd, printable(err.Error()))
+}
+
 func (o *prepareOpts) Validate(cmd *cobra.Command, paths []string) ([]prepareFile, error) {
 	if err := validIO(cmd, &o.IO); err != nil {
 		return nil, err
 	}
 	bundles, err := preparePaths(paths)
 	if err != nil {
-		return nil, usage(cmd, printable(err.Error()))
+		return nil, prepareInputError(cmd, err)
 	}
 	var files []prepareFile
 	var total int64
@@ -178,11 +192,11 @@ func (o *prepareOpts) Validate(cmd *cobra.Command, paths []string) ([]prepareFil
 		}
 		bundle, js, err := readPrepareFile(path, &total)
 		if err != nil {
-			return nil, usage(cmd, printable(err.Error()))
+			return nil, prepareInputError(cmd, err)
 		}
 		sourceMap, sm, err := readPrepareFile(path+".map", &total)
 		if err != nil {
-			return nil, usage(cmd, printable(err.Error()))
+			return nil, prepareInputError(cmd, err)
 		}
 		bundle.output, sourceMap.output, err = stampPair(path, js, sm)
 		if err != nil {
@@ -191,7 +205,7 @@ func (o *prepareOpts) Validate(cmd *cobra.Command, paths []string) ([]prepareFil
 		if bundle.output != nil {
 			for _, f := range []prepareFile{bundle, sourceMap} {
 				if err := checkReplacement(f); err != nil {
-					return nil, usage(cmd, printable(err.Error()))
+					return nil, prepareInputError(cmd, err)
 				}
 			}
 			total += int64(len(bundle.output) - len(js) + len(sourceMap.output) - len(sm))
@@ -245,9 +259,19 @@ func (r prepareReceipt) line() string {
 		return fmt.Sprintf("Validated %d files; no files written.", r.Summary.Succeeded+r.Summary.Skipped)
 	}
 	if len(r.Failures) > 0 {
-		return fmt.Sprintf("Prepared %d files before failure at %s: %s", r.Summary.Succeeded, r.Failures[0].Target.Name, r.Failures[0].Error)
+		return fmt.Sprintf("Preparation stopped at %s: %s (files written: %d)", r.Failures[0].Target.Name, r.Failures[0].Error, r.Summary.Succeeded)
 	}
 	return fmt.Sprintf("Prepared %d files; %d unchanged.", r.Summary.Succeeded, r.Summary.Skipped)
+}
+
+func (o *prepareOpts) emitReceipt(cmd *cobra.Command, r prepareReceipt) error {
+	// Explicit selectors and formats apply to the receipt, not the artifacts.
+	for _, flag := range []string{"output", "json", "jq"} {
+		if cmd.Flags().Changed(flag) {
+			return emit(cmd, &o.IO, r)
+		}
+	}
+	return cmdio.EmitArtifactResult(cmd.OutOrStdout(), r, func(w io.Writer) error { return o.IO.Encode(w, r) })
 }
 
 func (o *prepareOpts) run(cmd *cobra.Command, files []prepareFile) error {
@@ -295,7 +319,7 @@ func (o *prepareOpts) run(cmd *cobra.Command, files []prepareFile) error {
 			r.Summary.Failed++
 			r.Failures = append(r.Failures, cmdio.MutationFailure{Target: cmdio.MutationTarget{Name: f.path}, Error: printable(err.Error()) + "; rebuild from clean inputs before deploying"})
 			r.Summary.Skipped += len(files) - i - 1
-			if emitErr := emit(cmd, &o.IO, r); emitErr != nil {
+			if emitErr := o.emitReceipt(cmd, r); emitErr != nil {
 				return emitErr
 			}
 			return gcxerrors.NewEmittedError(gcxerrors.ExitPartialFailure, err)
@@ -303,5 +327,5 @@ func (o *prepareOpts) run(cmd *cobra.Command, files []prepareFile) error {
 		r.Files = append(r.Files, cmdio.ArtifactFile{Path: f.path})
 		r.Summary.Succeeded++
 	}
-	return emit(cmd, &o.IO, r)
+	return o.emitReceipt(cmd, r)
 }

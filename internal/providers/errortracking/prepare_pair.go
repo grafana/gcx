@@ -36,7 +36,10 @@ func mapStamp(id string) []byte { return []byte(`,"debug_id":"` + id + `"`) }
 // The SDK parses this stack to associate the generated file URL with its ID.
 // A footer preserves directive prologues and every executable coordinate.
 func registration(id string) []byte {
-	return []byte(fmt.Sprintf("\n;try{(function(g){var s=new g.Error().stack;if(s)(g._sentryDebugIds||(g._sentryDebugIds={}))[s]=\"%s\"})(window)}catch(_){}\n//# debugId=%s\n", id, id))
+	// A module can have a local variable named window. Prefer the standard
+	// globalThis, then the browser's self. Check for the actual Window proxy.
+	const browserGlobal = `typeof globalThis==="object"&&globalThis&&globalThis.window===globalThis?globalThis:typeof self==="object"&&self&&self.window===self?self:window`
+	return []byte(fmt.Sprintf("\n;try{(function(g){var s=new g.Error().stack;if(s)(g._sentryDebugIds||(g._sentryDebugIds={}))[s]=\"%s\"})(%s)}catch(_){}\n//# debugId=%s\n", id, browserGlobal, id))
 }
 
 var (
@@ -99,6 +102,48 @@ func mapFields(sm []byte) (map[string]json.RawMessage, error) {
 	return fields, nil
 }
 
+// Check element types without decoding and retaining all original sources in
+// sourcesContent. mapFields already checked that the complete JSON is valid.
+type mapString struct{ null bool }
+
+func (v *mapString) UnmarshalJSON(b []byte) error {
+	v.null = bytes.Equal(b, []byte("null"))
+	if v.null || b[0] == '"' {
+		return nil
+	}
+	return errors.New("expected a string or null")
+}
+
+func validStringList(raw json.RawMessage, nullable bool) bool {
+	var values []mapString
+	return json.Unmarshal(raw, &values) == nil && values != nil && (nullable || !slices.Contains(values, mapString{null: true}))
+}
+
+func checkMapLayout(fields map[string]json.RawMessage) error {
+	if fields["x_hermes_function_offsets"] != nil {
+		return errors.New("cannot prepare Hermes source maps")
+	}
+	if string(fields["version"]) != "3" || fields["sections"] != nil || !validStringList(fields["sources"], true) || !bytes.HasPrefix(fields["mappings"], []byte(`"`)) {
+		return errors.New("expected a regular version 3 map with sources and string mappings, not an indexed map")
+	}
+	if v := fields["names"]; v != nil && !validStringList(v, false) {
+		return errors.New("map names must be an array of strings")
+	}
+	if v := fields["sourcesContent"]; v != nil && !validStringList(v, true) {
+		return errors.New("map sourcesContent must be an array of strings or null entries")
+	}
+	if v := fields["sourceRoot"]; v != nil && v[0] != '"' && !bytes.Equal(v, []byte("null")) {
+		return errors.New("map sourceRoot must be a string or null")
+	}
+	if v := fields["ignoreList"]; v != nil {
+		var indices []*uint32
+		if json.Unmarshal(v, &indices) != nil || indices == nil || slices.Contains(indices, nil) {
+			return errors.New("map ignoreList must be an array of source indices")
+		}
+	}
+	return nil
+}
+
 // stampPair returns nil outputs for an already prepared pair. Keep every
 // original byte (including JSON whitespace) so verification needs no sidecar.
 func stampPair(path string, js, sm []byte) ([]byte, []byte, error) {
@@ -111,11 +156,8 @@ func stampPair(path string, js, sm []byte) ([]byte, []byte, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	var sources []string
-	if string(fields["version"]) != "3" || fields["sections"] != nil ||
-		json.Unmarshal(fields["sources"], &sources) != nil || sources == nil ||
-		!bytes.HasPrefix(fields["mappings"], []byte(`"`)) {
-		return nil, nil, errors.New("expected a regular version 3 map with sources and string mappings, not an indexed map")
+	if err := checkMapLayout(fields); err != nil {
+		return nil, nil, err
 	}
 	if v := fields["file"]; v != nil {
 		var file string
