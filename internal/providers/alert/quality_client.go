@@ -14,12 +14,8 @@ import (
 	"github.com/grafana/gcx/internal/providers"
 )
 
-// Route and query parameter names of the non-compliant rules endpoint. The
-// endpoint spec fixes the group, limit and offset, and the paging defaults.
-// Every other name below is a GUESS to verify once the endpoint is deployed.
 const (
 	qualityAPIPrefix = "/apis/alertrulequality.alerting.grafana.app/v0alpha1"
-	// GUESS: route path segment under the namespace.
 	qualityRoutePath = "non-compliant-rules"
 
 	// qualityMaxLimit is the endpoint's page size cap.
@@ -27,20 +23,18 @@ const (
 	// qualityDefaultLimit is the endpoint's page size when no limit is sent.
 	qualityDefaultLimit = 50
 
-	paramLimit  = "limit"
-	paramOffset = "offset"
-	// GUESS: the names below are not fixed by the spec.
-	paramFolder      = "folder"
-	paramTeam        = "team"
-	paramGroup       = "group"
-	paramRuleName    = "ruleName"
-	paramSearch      = "search"
-	paramLabel       = "label"
-	paramMissing     = "missing"
-	paramEnforcement = "enforcement"
+	paramLimit        = "limit"
+	paramOffset       = "offset"
+	paramFolder       = "folder"
+	paramTeam         = "team"
+	paramGroup        = "group"
+	paramRuleName     = "ruleName"
+	paramSearch       = "search"
+	paramLabel        = "label"
+	paramMissingField = "missingField"
+	paramEnforcement  = "enforcement"
 )
 
-// Enforcement filter values. GUESS: the value spellings are not fixed by the spec.
 const (
 	QualityEnforced   = "enforced"
 	QualityDetectOnly = "detect-only"
@@ -65,13 +59,13 @@ type QualityQuery struct {
 func (q QualityQuery) values() url.Values {
 	v := url.Values{}
 	for param, val := range map[string]string{
-		paramFolder:      q.Folder,
-		paramTeam:        q.Team,
-		paramGroup:       q.Group,
-		paramRuleName:    q.RuleName,
-		paramSearch:      q.Search,
-		paramMissing:     q.Missing,
-		paramEnforcement: q.Enforcement,
+		paramFolder:       q.Folder,
+		paramTeam:         q.Team,
+		paramGroup:        q.Group,
+		paramRuleName:     q.RuleName,
+		paramSearch:       q.Search,
+		paramMissingField: q.Missing,
+		paramEnforcement:  q.Enforcement,
 	} {
 		if val != "" {
 			v.Set(param, val)
@@ -116,10 +110,17 @@ func (c *Client) ListNonCompliantRules(ctx context.Context, q QualityQuery) (*Qu
 	if err != nil {
 		return nil, fmt.Errorf("failed to read response: %w", err)
 	}
-	// The field names are unconfirmed, so a missing one must fail instead of decoding to zero values.
 	var keys map[string]json.RawMessage
 	if err := json.Unmarshal(body, &keys); err != nil {
 		return nil, fmt.Errorf("failed to decode response: %w", err)
+	}
+	// The route existed before it honored filters and pagination.
+	if matched := keys["matched"]; len(matched) == 0 || string(matched) == "null" {
+		return nil, &gcxerrors.DetailedError{
+			Summary:     gcxerrors.SummaryEndpointNotAvailable,
+			Details:     "The alert quality response lacks a matched count.",
+			Suggestions: []string{"Use a Grafana instance that supports alert quality filters and pagination"},
+		}
 	}
 	for _, k := range []string{"rules", "nonCompliant", "total"} {
 		if _, ok := keys[k]; !ok {
