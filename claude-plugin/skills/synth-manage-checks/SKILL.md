@@ -29,6 +29,7 @@ Pick the type from the target format (full decision tree and per-type templates:
 | Domain name (DNS lookup) | DNS |
 | `host:port` | TCP |
 | URL with routing path analysis | Traceroute |
+| Multi-step or scripted user journey (login, checkout, chained requests) | Scripted / Browser / MultiHTTP — see [Complex Check Types](references/check-types.md#complex-check-types-scripted-browser-multihttp) |
 
 If unsure, ask the user what they want to test (availability, DNS, port connectivity, routing).
 
@@ -153,7 +154,7 @@ After creating or updating:
 ```
 Check: <job-name>
 Target: <target>
-Type: <HTTP|Ping|DNS|TCP|Traceroute>
+Type: <HTTP|Ping|DNS|TCP|Traceroute|Scripted|Browser|MultiHTTP>
 Probes: <count> selected (<list>)
 Result: <created (id=<ID>) | updated>
 
