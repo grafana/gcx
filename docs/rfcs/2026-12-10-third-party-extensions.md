@@ -6,13 +6,13 @@
 
 ## Context
 
-Every gcx command is compiled into the gcx binary, so the only way to add one is to land it in this repository. That doesn't suit commands that a partner, a customer or another team want to own and release themselves, such as a migration tool for one customer's legacy setup.
+gcx commands are mostly non-interactive, and there is some interest in extending gcx's feature set to build richer experiences in the TUI.
 
-An extension is a separate program that adds a command to gcx. Someone installs it with `gcx ext install`, then runs it with `gcx ext NAME`. gcx calls it, and it can run gcx commands of its own, for example to read dashboards or create alerts.
+An extension mechanism for gcx would allow internal and external authors to add their own commands to gcx. Extensions can also be shared, publicly or privately, with others.
 
 ## Decision
 
-- **Commands live under `gcx ext NAME`.** gcx flags go before `NAME` and every argument after it reaches the extension unchanged. The `ext` verbs and a few likely future verbs (`search`, `info`, `describe`, `run`) are reserved, so an extension can't shadow them. Extensions never become top-level commands, which keeps them visibly third-party and stops them colliding with commands gcx adds later.
+- **Commands are called with `gcx ext NAME`.** gcx flags go before `NAME` and every argument after it reaches the extension unchanged. The `ext` verbs and a few likely future verbs (`search`, `info`, `describe`, `run`) are reserved, so an extension can't shadow them.
 - **An extension is a [go-plugin](https://github.com/hashicorp/go-plugin) gRPC plugin.** gcx starts it as a child process and calls `Run`. The extension calls back into gcx through one generic `Host.Execute` call, which runs any gcx command in a new gcx process with the same context, config file and agent mode. An extension gets every gcx command, current and future, without SDK changes, and never handles credentials.
 - **Output goes through `Host.Output`.** go-plugin's own stdio forwarding lost output written just before `Run` returned. The catch is that an extension's stdout and stderr are always pipes, so a prompt or terminal UI must open the terminal itself.
 - **Binaries only.** go-plugin needs a gRPC handshake, so scripts aren't supported directly. A Go SDK (`extsdk`, a separate Go module) does the handshake. The protocol is in `extsdk/proto/extension.proto`, so other languages can implement it.
@@ -23,13 +23,12 @@ An extension is a separate program that adds a command to gcx. Someone installs 
 
 ## Alternatives considered
 
-- **A plain subprocess that calls the `gcx` binary itself**, with the context passed in environment variables. It's simpler, but every extension would need to find gcx, pass the context and agent mode on every call, and parse output by hand. A wrong context means writing to the wrong stack.
-- **A typed API per gcx command**, such as `ListDashboards`. Every new gcx command would need SDK and protocol changes.
-- **Top-level commands (`gcx NAME`)**, as gh and kubectl do. Extensions would collide with commands gcx adds later and look like built-in ones.
+- **A plain subprocess that calls the `gcx` binary itself**, with the context passed in environment variables. It's simpler, but every extension would need to find gcx, pass the context and agent mode on every call, and parse output by hand. By using go-plugin instead, we also allow ourselves the option to add a wider set of typed commands per resource type in the future.
+- **A typed API per gcx command**, such as `ListDashboards`. Every new gcx command would need SDK and protocol changes. We might add these later, incrementally
 
 ## Consequences
 
-- gcx's command output, mostly JSON, becomes an API that extensions depend on, with no schema or versioning promise yet.
+- gcx's command output, mostly JSON, becomes an API that extensions depend on, with no schema or versioning promise -- yet.
 - The protocol becomes a compatibility contract once `extsdk` is tagged. gcx and the SDK each keep a generated copy of it, and a test checks they match.
 - Extensions don't appear in `gcx commands` or `gcx help-tree`, so agents can't discover them.
 - Nothing gcx installs is reviewed. The install warning and docs say so.
