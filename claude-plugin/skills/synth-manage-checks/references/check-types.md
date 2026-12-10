@@ -16,9 +16,8 @@
 What is the target?
 ├── URL (https:// or http://)
 │   ├── Need to trace routing/hops? → Traceroute
-│   ├── Need to validate a multi-step or scripted user journey (script,
-│   │   browser, or chained requests)? → see
-│   │   [Complex Check Types](#complex-check-types-scripted-browser-multihttp)
+│   ├── Need a multi-step or scripted user journey (script, browser,
+│   │   or chained requests)? → Complex check types (see below)
 │   └── Standard availability/response? → HTTP
 ├── Hostname or IP address (no port)
 │   └── → Ping
@@ -27,6 +26,8 @@ What is the target?
 └── host:port (TCP connectivity)
     └── → TCP
 ```
+
+For the complex branch, see [Complex Check Types](#complex-check-types-scripted-browser-multihttp).
 
 ## Alert Sensitivity
 
