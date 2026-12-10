@@ -14,6 +14,8 @@ type CreateLodestoneRequest struct {
 	Title          string   `json:"title,omitempty"`
 	TeamNames      []string `json:"teamNames,omitempty"`
 	AgentProfileID string   `json:"agentProfileId,omitempty"`
+	// Callback receives this investigation's result when a run finishes.
+	Callback *RequestCallback `json:"callback,omitempty"`
 }
 
 // CreateLodestoneResponse is the response from POST /investigations/lodestone.
