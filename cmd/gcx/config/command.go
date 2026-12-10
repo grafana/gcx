@@ -542,7 +542,60 @@ func listContextsCmd(configOpts *Options) *cobra.Command {
 	return cmd
 }
 
+// Statuses reported for each step of a `config check` context.
+const (
+	checkStatusOK      = "ok"
+	checkStatusError   = "error"
+	checkStatusWarning = "warning"
+	checkStatusSkipped = "skipped"
+)
+
+// checkStep is the outcome of one check (configuration, connectivity, version).
+type checkStep struct {
+	Status  string `json:"status" yaml:"status"`
+	Message string `json:"message,omitempty" yaml:"message,omitempty"`
+}
+
+// checkContextResult is the structured outcome of checking one context.
+type checkContextResult struct {
+	Name           string    `json:"name" yaml:"name"`
+	Status         string    `json:"status" yaml:"status"`
+	AuthMethod     string    `json:"auth-method,omitempty" yaml:"auth-method,omitempty"`
+	ContextType    string    `json:"context-type,omitempty" yaml:"context-type,omitempty"`
+	Configuration  checkStep `json:"configuration" yaml:"configuration"`
+	Connectivity   checkStep `json:"connectivity" yaml:"connectivity"`
+	GrafanaVersion checkStep `json:"grafana-version" yaml:"grafana-version"`
+	Suggestions    []string  `json:"suggestions,omitempty" yaml:"suggestions,omitempty"`
+}
+
+// checkResult is the single shape passed to every codec for `config check`
+// (Pattern 13: format-agnostic data). It carries diagnostics only: no
+// credentials or tokens are ever included.
+type checkResult struct {
+	ConfigFile     string               `json:"config-file" yaml:"config-file"`
+	CurrentContext checkStep            `json:"current-context" yaml:"current-context"`
+	Contexts       []checkContextResult `json:"contexts" yaml:"contexts"`
+	Failed         int                  `json:"failed" yaml:"failed"`
+}
+
+// checkTextCodec is the default codec for `config check`. The human report is
+// written while the checks run, so Encode is only reached for the structured
+// formats and never for the default text output.
+type checkTextCodec struct{}
+
+func (c *checkTextCodec) Format() format.Format { return "text" }
+
+func (c *checkTextCodec) Decode(io.Reader, any) error {
+	return errors.New("text codec does not support decoding")
+}
+
+func (c *checkTextCodec) Encode(io.Writer, any) error {
+	return errors.New("text codec renders the report while the checks run")
+}
+
 func checkCmd(configOpts *Options) *cobra.Command {
+	opts := &ioOpts{}
+
 	cmd := &cobra.Command{
 		Use:   "check",
 		Args:  cobra.NoArgs,
@@ -552,17 +605,35 @@ func checkCmd(configOpts *Options) *cobra.Command {
 Without --context, checks every configured context. With --context, checks only the selected context.`,
 		Example: `
 	gcx config check
-	gcx config check --context production`,
+	gcx config check --context production
+
+	# Structured output for scripts and agents; failed checks still exit non-zero
+	gcx config check -o json`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := opts.Validate(); err != nil {
+				return err
+			}
+
 			cfg, err := configOpts.LoadConfigTolerant(cmd.Context())
 			if err != nil {
 				return err
 			}
 
+			// Any format other than the default text report renders the
+			// collected results once, after every context has been checked.
+			// Agent mode keeps its prose report unless an output flag was
+			// passed explicitly.
+			explicitFormat := cmd.Flags().Changed("output") || cmd.Flags().Changed("json") || cmd.Flags().Changed("jq")
+			structured := opts.IO.OutputFormat != "text" && (explicitFormat || !agent.IsAgentMode())
+			result := checkResult{ConfigFile: cfg.Source, Contexts: []checkContextResult{}}
+
 			stdout := cmd.OutOrStdout()
 			reportWriter := stdout
 			var agentReport bytes.Buffer
-			if agent.IsAgentMode() {
+			switch {
+			case structured:
+				reportWriter = io.Discard
+			case agent.IsAgentMode():
 				reportWriter = &agentReport
 			}
 
@@ -584,12 +655,16 @@ Without --context, checks every configured context. With --context, checks only 
 			switch {
 			case cfg.CurrentContext == "":
 				cmdio.Error(reportWriter, "Current context: %s", cmdio.Red("<undefined>"))
+				result.CurrentContext = checkStep{Status: checkStatusError, Message: "<undefined>"}
 				recordFailure(nil)
 			case !cfg.HasContext(cfg.CurrentContext):
-				cmdio.Error(reportWriter, "Current context: %s", cmdio.Red(config.ContextNotFound(cfg.CurrentContext, nil).Error()))
+				notFound := config.ContextNotFound(cfg.CurrentContext, nil).Error()
+				cmdio.Error(reportWriter, "Current context: %s", cmdio.Red(notFound))
+				result.CurrentContext = checkStep{Status: checkStatusError, Message: notFound}
 				recordFailure(nil)
 			default:
 				cmdio.Success(reportWriter, "Current context: %s", cmdio.Green(cfg.CurrentContext))
+				result.CurrentContext = checkStep{Status: checkStatusOK, Message: cfg.CurrentContext}
 			}
 
 			fmt.Fprintln(reportWriter)
@@ -622,13 +697,14 @@ Without --context, checks every configured context. With --context, checks only 
 
 			bufs := make([]bytes.Buffer, len(names))
 			errs := make([]error, len(names))
+			results := make([]checkContextResult, len(names))
 			source := configOpts.ConfigSource()
 
 			g, gctx := errgroup.WithContext(cmd.Context())
 			g.SetLimit(shared.DefaultMaxConcurrency)
 			for i, name := range names {
 				g.Go(func() error {
-					errs[i] = checkContext(gctx, &cfg, cfg.Contexts[name], source, &bufs[i])
+					errs[i] = checkContext(gctx, &cfg, cfg.Contexts[name], source, &bufs[i], &results[i])
 					return nil
 				})
 			}
@@ -636,6 +712,7 @@ Without --context, checks every configured context. With --context, checks only 
 
 			for i := range names {
 				_, _ = io.Copy(reportWriter, &bufs[i])
+				result.Contexts = append(result.Contexts, results[i])
 				if errs[i] == nil {
 					continue
 				}
@@ -648,13 +725,15 @@ Without --context, checks every configured context. With --context, checks only 
 				recordFailure(errs[i])
 			}
 
+			result.Failed = failedChecks
+
+			exitCode := checkExitCode(failureExitCodes)
+
+			if structured {
+				return encodeCheckResult(&opts.IO, stdout, result, exitCode)
+			}
+
 			if failedChecks != 0 {
-				exitCode := gcxerrors.ExitGeneralError
-				if len(failureExitCodes) == 1 {
-					for code := range failureExitCodes {
-						exitCode = code
-					}
-				}
 				if agent.IsAgentMode() {
 					if _, err := cmd.ErrOrStderr().Write(agentReport.Bytes()); err != nil {
 						return fmt.Errorf("write configuration check report: %w", err)
@@ -681,10 +760,43 @@ Without --context, checks every configured context. With --context, checks only 
 		},
 	}
 
+	opts.setup(cmd.Flags(), "text", &checkTextCodec{})
+
 	return cmd
 }
 
-func checkContext(ctx context.Context, cfg *config.Config, gCtx *config.Context, source config.Source, stdout io.Writer) error {
+// checkExitCode picks the exit code for failed checks: the shared code when
+// every failure agrees, the general error code otherwise.
+func checkExitCode(failureExitCodes map[int]struct{}) int {
+	if len(failureExitCodes) == 1 {
+		for code := range failureExitCodes {
+			return code
+		}
+	}
+	return gcxerrors.ExitGeneralError
+}
+
+// encodeCheckResult writes the structured report. It is the complete output,
+// so a failed check only carries the exit status.
+func encodeCheckResult(outOpts *cmdio.Options, w io.Writer, result checkResult, exitCode int) error {
+	if err := outOpts.Encode(w, result); err != nil {
+		return err
+	}
+	if result.Failed == 0 {
+		return nil
+	}
+	return fmt.Errorf("%d configuration check(s) failed: %w", result.Failed, gcxerrors.NewAlreadyReportedError(exitCode))
+}
+
+func checkContext(ctx context.Context, cfg *config.Config, gCtx *config.Context, source config.Source, stdout io.Writer, res *checkContextResult) error {
+	*res = checkContextResult{
+		Name:           gCtx.Name,
+		Status:         checkStatusError,
+		Configuration:  checkStep{Status: checkStatusSkipped},
+		Connectivity:   checkStep{Status: checkStatusSkipped},
+		GrafanaVersion: checkStep{Status: checkStatusSkipped},
+	}
+
 	title := "Context: "
 	titleLen := len(title) + len(gCtx.Name)
 	title += cmdio.Bold(gCtx.Name)
@@ -703,6 +815,7 @@ func checkContext(ctx context.Context, cfg *config.Config, gCtx *config.Context,
 	printSuggestions := func(err error) {
 		detailedErr := fail.ErrorToDetailedError(err)
 		if detailedErr != nil && len(detailedErr.Suggestions) != 0 {
+			res.Suggestions = append(res.Suggestions, detailedErr.Suggestions...)
 			cmdio.Info(stdout, "Suggestions:\n")
 			for _, suggestion := range detailedErr.Suggestions {
 				fmt.Fprintf(stdout, "  • %s\n", suggestion)
@@ -715,6 +828,7 @@ func checkContext(ctx context.Context, cfg *config.Config, gCtx *config.Context,
 	fmt.Fprintln(stdout, cmdio.Yellow(strings.Repeat("=", titleLen)))
 
 	if err := gCtx.Validate(ctx); err != nil {
+		res.Configuration = checkStep{Status: checkStatusError, Message: summarizeError(err)}
 		cmdio.Error(stdout, "Configuration: %s", cmdio.Red(summarizeError(err)))
 		cmdio.Warning(stdout, "Connectivity: %s", cmdio.Yellow("skipped"))
 		cmdio.Warning(stdout, "Grafana version: %s", cmdio.Yellow("skipped")+"\n")
@@ -723,12 +837,14 @@ func checkContext(ctx context.Context, cfg *config.Config, gCtx *config.Context,
 		return err
 	}
 
+	res.Configuration = checkStep{Status: checkStatusOK, Message: "valid"}
 	cmdio.Success(stdout, "Configuration: %s", cmdio.Green("valid"))
 
 	authMethod, err := gCtx.EffectiveGrafanaAuthMethod()
 	if err != nil {
 		// Validate above uses the same selector, so this is defensive against a
 		// future validation/transport drift rather than an expected branch.
+		res.Configuration = checkStep{Status: checkStatusError, Message: err.Error()}
 		cmdio.Error(stdout, "Configuration: %s", cmdio.Red(err.Error()))
 		cmdio.Warning(stdout, "Connectivity: %s", cmdio.Yellow("skipped"))
 		cmdio.Warning(stdout, "Grafana version: %s", cmdio.Yellow("skipped")+"\n")
@@ -740,6 +856,7 @@ func checkContext(ctx context.Context, cfg *config.Config, gCtx *config.Context,
 	case !strings.EqualFold(authMethod, gCtx.Grafana.AuthMethod):
 		authMethod += " (environment override)"
 	}
+	res.AuthMethod = authMethod
 	cmdio.Info(stdout, "Auth method: %s", authMethod)
 
 	isCloud := gCtx.IsCloud()
@@ -747,10 +864,12 @@ func checkContext(ctx context.Context, cfg *config.Config, gCtx *config.Context,
 	if isCloud {
 		contextType = "Grafana Cloud"
 	}
+	res.ContextType = contextType
 	cmdio.Info(stdout, "Context type: %s", contextType)
 
 	restCfg, err := gCtx.ToRESTConfig(ctx)
 	if err != nil {
+		res.Configuration = checkStep{Status: checkStatusError, Message: err.Error()}
 		cmdio.Error(stdout, "Configuration: %s", cmdio.Red(err.Error()))
 		cmdio.Warning(stdout, "Connectivity: %s", cmdio.Yellow("skipped"))
 		cmdio.Warning(stdout, "Grafana version: %s", cmdio.Yellow("skipped")+"\n")
@@ -759,16 +878,19 @@ func checkContext(ctx context.Context, cfg *config.Config, gCtx *config.Context,
 	restCfg.WireTokenPersistence(ctx, source, gCtx.Name, gCtx.Stack, cfg.Sources)
 
 	if _, err := discovery.NewDefaultRegistry(ctx, restCfg); err != nil {
+		res.Connectivity = checkStep{Status: checkStatusError, Message: summarizeError(err)}
 		cmdio.Error(stdout, "Connectivity: %s", cmdio.Red(summarizeError(err)))
 		cmdio.Warning(stdout, "Grafana version: %s", cmdio.Yellow("skipped")+"\n")
 		printSuggestions(err)
 		return err
 	}
 
+	res.Connectivity = checkStep{Status: checkStatusOK, Message: "online"}
 	cmdio.Success(stdout, "Connectivity: %s", cmdio.Green("online"))
 
 	version, raw, err := grafana.GetVersion(ctx, gCtx)
 	if err != nil {
+		res.GrafanaVersion = checkStep{Status: checkStatusError, Message: summarizeError(err)}
 		cmdio.Error(stdout, "Grafana version: %s", cmdio.Red(summarizeError(err))+"\n")
 		printSuggestions(err)
 		return err
@@ -779,17 +901,26 @@ func checkContext(ctx context.Context, cfg *config.Config, gCtx *config.Context,
 		// Grafana Cloud (dev/ops) environments don't expose the version
 		// field via /api/health. Report the platform instead of a cryptic
 		// "hidden by server" line.
+		res.GrafanaVersion = checkStep{Status: checkStatusOK, Message: "Grafana Cloud"}
+		res.Status = checkStatusOK
 		cmdio.Success(stdout, "Grafana version: %s", cmdio.Green("Grafana Cloud")+"\n")
 	case version == nil && raw == "":
+		res.GrafanaVersion = checkStep{Status: checkStatusWarning, Message: "hidden by server (anonymous /api/health)"}
+		res.Status = checkStatusOK
 		cmdio.Warning(stdout, "Grafana version: %s\n", cmdio.Yellow("hidden by server (anonymous /api/health)"))
 	case version == nil:
+		res.GrafanaVersion = checkStep{Status: checkStatusWarning, Message: "unparseable: " + raw}
+		res.Status = checkStatusOK
 		cmdio.Warning(stdout, "Grafana version: %s\n", cmdio.Yellow("unparseable: "+raw))
 	case version.Major() < 12:
 		err := &grafana.VersionIncompatibleError{Version: version}
+		res.GrafanaVersion = checkStep{Status: checkStatusError, Message: err.Error()}
 		cmdio.Error(stdout, "Grafana version: %s", cmdio.Red(err.Error())+"\n")
 		printSuggestions(err)
 		return err
 	default:
+		res.GrafanaVersion = checkStep{Status: checkStatusOK, Message: version.String()}
+		res.Status = checkStatusOK
 		cmdio.Success(stdout, "Grafana version: %s", cmdio.Green(version.String())+"\n")
 	}
 

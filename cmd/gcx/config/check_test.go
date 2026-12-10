@@ -2,6 +2,7 @@ package config_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -220,6 +221,118 @@ current-context: target
 			assert.Contains(t, output, tc.wantOutput)
 		})
 	}
+}
+
+func TestCheckCommandJSONOutput(t *testing.T) {
+	clearConfigCheckEnvironment(t)
+	t.Setenv("GRAFANA_TOKEN", "super-secret-token")
+	server := httptest.NewServer(checkServerHandler(func(w http.ResponseWriter) {
+		_, _ = w.Write([]byte(`{"version":"12.0.0"}`))
+	}))
+	t.Cleanup(server.Close)
+	path := writeCheckConfig(t, fmt.Sprintf(`version: 1
+stacks:
+  target:
+    grafana:
+      server: %q
+      org-id: 1
+      auth-method: token
+contexts:
+  target:
+    stack: target
+current-context: target
+`, server.URL))
+
+	for _, args := range [][]string{
+		{"check", "--config", path, "-o", "json"},
+		{"check", "--config", path, "--output", "json"},
+	} {
+		output, err := runConfigCmd(t, args...)
+
+		require.NoError(t, err)
+		assert.NotContains(t, output, "super-secret-token")
+		var got struct {
+			CurrentContext struct {
+				Status  string `json:"status"`
+				Message string `json:"message"`
+			} `json:"current-context"`
+			Failed   int `json:"failed"`
+			Contexts []struct {
+				Name          string `json:"name"`
+				Status        string `json:"status"`
+				Configuration struct {
+					Status string `json:"status"`
+				} `json:"configuration"`
+				Connectivity struct {
+					Status string `json:"status"`
+				} `json:"connectivity"`
+				GrafanaVersion struct {
+					Status  string `json:"status"`
+					Message string `json:"message"`
+				} `json:"grafana-version"`
+			} `json:"contexts"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(output), &got), output)
+		assert.Equal(t, "ok", got.CurrentContext.Status)
+		assert.Equal(t, "target", got.CurrentContext.Message)
+		assert.Zero(t, got.Failed)
+		require.Len(t, got.Contexts, 1)
+		assert.Equal(t, "target", got.Contexts[0].Name)
+		assert.Equal(t, "ok", got.Contexts[0].Status)
+		assert.Equal(t, "ok", got.Contexts[0].Configuration.Status)
+		assert.Equal(t, "ok", got.Contexts[0].Connectivity.Status)
+		assert.Equal(t, "ok", got.Contexts[0].GrafanaVersion.Status)
+		assert.Equal(t, "12.0.0", got.Contexts[0].GrafanaVersion.Message)
+	}
+}
+
+func TestCheckCommandJSONOutputReportsFailuresAndKeepsExitStatus(t *testing.T) {
+	clearConfigCheckEnvironment(t)
+	path := writeCheckConfig(t, `version: 1
+contexts:
+  first: {}
+  second: {}
+current-context: first
+`)
+
+	output, err := runConfigCmd(t, "check", "--config", path, "-o", "json")
+
+	require.ErrorIs(t, err, gcxerrors.ErrAlreadyReported)
+	require.ErrorContains(t, err, "2 configuration check(s) failed")
+	var got struct {
+		Failed   int `json:"failed"`
+		Contexts []struct {
+			Name          string `json:"name"`
+			Status        string `json:"status"`
+			Configuration struct {
+				Status  string `json:"status"`
+				Message string `json:"message"`
+			} `json:"configuration"`
+			Connectivity struct {
+				Status string `json:"status"`
+			} `json:"connectivity"`
+		} `json:"contexts"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(output), &got), output)
+	assert.Equal(t, 2, got.Failed)
+	require.Len(t, got.Contexts, 2)
+	for i, name := range []string{"first", "second"} {
+		assert.Equal(t, name, got.Contexts[i].Name)
+		assert.Equal(t, "error", got.Contexts[i].Status)
+		assert.Equal(t, "error", got.Contexts[i].Configuration.Status)
+		assert.NotEmpty(t, got.Contexts[i].Configuration.Message)
+		assert.Equal(t, "skipped", got.Contexts[i].Connectivity.Status)
+	}
+	assert.NotContains(t, output, "Context: first", "structured output must not include the text report")
+}
+
+func TestCheckCommandRejectsUnknownOutputFormat(t *testing.T) {
+	clearConfigCheckEnvironment(t)
+	path := writeCheckConfig(t, "version: 1\ncontexts: {}\n")
+
+	_, err := runConfigCmd(t, "check", "--config", path, "-o", "bogus")
+
+	require.ErrorContains(t, err, "unknown output format")
 }
 
 func checkServerHandler(health func(http.ResponseWriter)) http.HandlerFunc {
