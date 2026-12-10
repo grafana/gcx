@@ -254,7 +254,9 @@ func newCommand(version string, pp []providers.Provider) *cobra.Command {
 		if strings.Contains(err.Error(), "--log-http-payload") && strings.Contains(err.Error(), "flag has been renamed") {
 			err = errors.New("--log-http-payload has been renamed; use --insecure-log-http-payload instead")
 		}
-		return commandUsageError(cmd, err)
+		// Carry the failing command out with the error so the exit path can
+		// classify the parse_error usage event.
+		return commandUsageError(cmd, &flagParseError{cmd: cmd, err: err})
 	})
 
 	rootCmd.SetOut(os.Stdout)
