@@ -936,12 +936,13 @@ func (c *OnCallClient) GetOrganization(ctx context.Context) (*Organization, erro
 
 // --- Resolution Notes ---
 
-func (c *OnCallClient) ListResolutionNotes(ctx context.Context, alertGroupID string) ([]ResolutionNote, error) {
+func (c *OnCallClient) ListResolutionNotes(ctx context.Context, alertGroupID string, opts ...ListOption) ([]ResolutionNote, error) {
 	params := url.Values{}
 	if alertGroupID != "" {
-		params.Set("alert_group_id", alertGroupID)
+		params.Set("alert_group", alertGroupID)
 	}
-	return collectAll(iterResources[ResolutionNote](ctx, c, pathWithParams(resolutionNotesPath, params), "resolution note"))
+	cfg := ApplyListOpts(opts)
+	return collectN(iterResources[ResolutionNote](ctx, c, pathWithParams(resolutionNotesPath, params), "resolution note"), cfg.Limit)
 }
 
 func (c *OnCallClient) GetResolutionNote(ctx context.Context, id string) (*ResolutionNote, error) {
