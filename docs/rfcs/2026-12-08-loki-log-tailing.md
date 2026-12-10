@@ -12,9 +12,9 @@ Add `gcx logs tail`, a command that streams newly arrived Loki log lines to the 
 
 ## Scope
 
-In scope: a `gcx logs tail` command for log queries using LogQL. Reconnect with resume, an optional replay window, and the selector-breadth guardrail.
+In scope: a `gcx logs tail` command for log queries using LogQL, also mounted as `gcx datasources loki tail` from the same command factory, as `query` is. Reconnect with resume, an optional replay window, and the selector-breadth guardrail.
 
-Out of scope for this RFC: a `gcx datasources loki tail` command (see [Future possibilities](#future-possibilities)), a polling fallback, tailing metric queries, Grafana Live (`/api/live/ws`), and non-Loki signals.
+Out of scope for this RFC: a polling fallback, tailing metric queries, Grafana Live (`/api/live/ws`), and non-Loki signals.
 
 ## User experience
 
@@ -37,7 +37,7 @@ If the connection drops, gcx reconnects and carries on without repeating lines i
 
 Tailing opens `GET /api/datasources/proxy/uid/<datasource-uid>/loki/api/v1/tail` with the parameters `query`, `start` and `limit`, and a WebSocket upgrade, using `gorilla/websocket`, which gcx already depends on. `NamespacedRESTConfig.AuthHeader` supplies the `Authorization` header the configured transport would send: a fresh OAuth access token (refreshed through the same lifecycle as every other OAuth request), a service-account bearer token, or basic-auth credentials. TLS settings, the HTTP proxy and any configured dial function come from the same REST config. The upgrade also carries the `X-Grafana-Caller-Id` and `X-Query-Tags: Source=gcx` headers other Loki requests send, and is logged at debug level.
 
-This is an exception to the [transport rule](../../ARCHITECTURE.md#transport-and-runtime-boundaries) that every HTTP client goes through the REST configuration chain or `httputils`. An `http.RoundTripper` cannot hand over the raw connection a WebSocket needs once upgraded, so the dialer reuses the REST config's credentials, TLS, proxy and dial settings rather than its transport wrappers, and skips their retries and request logging. The WebAssembly build has no sockets, and its host transport carries HTTP requests only, so `logs tail` is left out of that build (`tail_wasip1.go` registers no command). The exception needs maintainer approval in the implementing PR.
+This is an exception to the [transport rule](../../ARCHITECTURE.md#transport-and-runtime-boundaries) that every HTTP client goes through the REST configuration chain or `httputils`. An `http.RoundTripper` cannot hand over the raw connection a WebSocket needs once upgraded, so the dialer reuses the REST config's credentials, TLS, proxy and dial settings rather than its transport wrappers, and skips their retries and request logging. The WebAssembly build has no sockets, and its host transport carries HTTP requests only, so both tail entry points are left out of that build: the wasip1 variants of the logs provider and the Loki datasource provider register no tail command. The exception needs maintainer approval in the implementing PR.
 
 In OAuth mode the REST host is a proxy endpoint with a path prefix. The tail path is appended to that prefix, as for ordinary requests, not substituted for it.
 
@@ -157,7 +157,6 @@ Technical validation:
 
 ## Future possibilities
 
-- A `gcx datasources loki tail` command mirroring the existing `query` pairing, sharing the implementation.
 - A polling fallback for environments that block WebSocket upgrades.
 - Tailing for other signals if their backends offer a push endpoint.
 
