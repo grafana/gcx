@@ -41,7 +41,7 @@ The SDK gives an extension the ability to use gcx as a data layer. The SDK has t
 
 - `GCX.Execute` runs any gcx command in a new gcx process and returns its stdout, stderr and exit code.
 - `GCX.Stream` allows you to stream a gcx command's output, instead of waiting for them to buffer. This is useful for streaming output such as server-sent events.
-- `GCX.ExperimentalDo` sends one HTTP request to the stack from the gcx process that runs the extension, like `gcx api` without starting a new process each time. It returns `ErrExperimentalHTTPUnsupported` when the gcx running the extension is too old, so you can fall back to `gcx api` through `GCX.Execute`. Like everything prefixed `Experimental`, it may change or be removed in any release.
+- `GCX.ExperimentalDo` sends one HTTP request to the stack from the gcx process that runs the extension, like `gcx api` without starting a new process each time. It returns `ErrHTTPUnsupported` when the gcx running the extension is too old, so you can fall back to `gcx api` through `GCX.Execute`. As its name says, it's experimental and may change or be removed in any release.
 
 There are some other methods for understanding the context from which the extension is called:
 

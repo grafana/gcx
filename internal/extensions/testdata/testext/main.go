@@ -81,7 +81,7 @@ func main() {
 			return err
 		case "http":
 			// http METHOD PATH BODY: a stack request with a header and a body.
-			resp, err := gcx.ExperimentalDo(ctx, extsdk.ExperimentalHTTPRequest{
+			resp, err := gcx.ExperimentalDo(ctx, extsdk.HTTPRequest{
 				Method: args[1], Path: args[2], Header: http.Header{"X-Test": {"yes"}}, Body: []byte(args[3]),
 			})
 			if err != nil {
@@ -97,7 +97,7 @@ func main() {
 		case "http-stream":
 			// The stack never ends this response, so the first line must
 			// arrive while it is still open, and Close must end it.
-			resp, err := gcx.ExperimentalDo(ctx, extsdk.ExperimentalHTTPRequest{Path: args[1]})
+			resp, err := gcx.ExperimentalDo(ctx, extsdk.HTTPRequest{Path: args[1]})
 			if err != nil {
 				return err
 			}

@@ -12,18 +12,14 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-// ErrExperimentalHTTPUnsupported is returned by [GCX.ExperimentalDo] when the
-// gcx running the extension predates stack requests. Run `gcx api` through
-// [GCX.Execute] instead.
-//
-// Experimental: it may change or be removed in any release.
-var ErrExperimentalHTTPUnsupported = errors.New("this gcx cannot send stack requests for extensions; update gcx")
+// ErrHTTPUnsupported is returned by [GCX.ExperimentalDo] when the gcx running
+// the extension predates stack requests. Run `gcx api` through [GCX.Execute]
+// instead.
+var ErrHTTPUnsupported = errors.New("this gcx cannot send stack requests for extensions; update gcx")
 
-// ExperimentalHTTPRequest is one request to the Grafana stack of the context
-// the extension runs in.
-//
-// Experimental: it may change or be removed in any release.
-type ExperimentalHTTPRequest struct {
+// HTTPRequest is one request to the Grafana stack of the context the
+// extension runs in, sent with [GCX.ExperimentalDo].
+type HTTPRequest struct {
 	// Method defaults to GET.
 	Method string
 	// Path and query relative to the stack's URL, such as /api/health.
@@ -41,7 +37,7 @@ type ExperimentalHTTPRequest struct {
 // request.
 //
 // Experimental: it may change or be removed in any release.
-func (g *GCX) ExperimentalDo(ctx context.Context, req ExperimentalHTTPRequest) (*http.Response, error) {
+func (g *GCX) ExperimentalDo(ctx context.Context, req HTTPRequest) (*http.Response, error) {
 	// reqCtx ends the request when the body is closed. Errors are reported
 	// against ctx, so closing the body doesn't read as a cancellation.
 	reqCtx, cancel := context.WithCancel(ctx)
@@ -79,16 +75,16 @@ func (g *GCX) ExperimentalDo(ctx context.Context, req ExperimentalHTTPRequest) (
 	}, nil
 }
 
-// httpError reports a gcx without the call as
-// [ErrExperimentalHTTPUnsupported], so an extension can fall back to
-// `gcx api`, and a refused request by its message alone.
+// httpError reports a gcx without the call as [ErrHTTPUnsupported], so an
+// extension can fall back to `gcx api`, and a refused request by its message
+// alone.
 func httpError(ctx context.Context, err error) error {
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return ctxErr
 	}
 	if s, ok := status.FromError(err); ok {
 		if s.Code() == codes.Unimplemented {
-			return ErrExperimentalHTTPUnsupported
+			return ErrHTTPUnsupported
 		}
 		return errors.New(s.Message())
 	}

@@ -32,8 +32,8 @@ func (failedStream) Recv() (*extensionpb.HTTPEvent, error) {
 
 func TestExperimentalDoOnAnOlderGCX(t *testing.T) {
 	g := &GCX{host: oldHost{}}
-	if err := do(t.Context(), g); !errors.Is(err, ErrExperimentalHTTPUnsupported) {
-		t.Fatalf("got %v, want ErrExperimentalHTTPUnsupported", err)
+	if err := do(t.Context(), g); !errors.Is(err, ErrHTTPUnsupported) {
+		t.Fatalf("got %v, want ErrHTTPUnsupported", err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -44,7 +44,7 @@ func TestExperimentalDoOnAnOlderGCX(t *testing.T) {
 
 // do sends a request that is meant to fail and returns its error.
 func do(ctx context.Context, g *GCX) error {
-	resp, err := g.ExperimentalDo(ctx, ExperimentalHTTPRequest{Path: "/api/health"})
+	resp, err := g.ExperimentalDo(ctx, HTTPRequest{Path: "/api/health"})
 	if resp != nil {
 		resp.Body.Close()
 	}
