@@ -12,9 +12,8 @@ import (
 )
 
 // HeadersTransport is what carries configured gateway headers on the goapi
-// client wire path (go-openapi Submit bypasses TransportConfig.HTTPHeaders),
-// and on the login target-detection client, which the localhost end-to-end
-// login tests bypass — so it gets its own check.
+// client wire path and on the login target-detection client, which the
+// localhost end-to-end login tests bypass — so it gets its own check.
 func TestHeadersTransportAddsHeaders(t *testing.T) {
 	var got string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -23,12 +22,13 @@ func TestHeadersTransportAddsHeaders(t *testing.T) {
 	}))
 	defer server.Close()
 
+	serverURL, err := url.Parse(server.URL)
+	require.NoError(t, err)
 	client := &http.Client{Transport: &httputils.HeadersTransport{
 		Base:    http.DefaultTransport,
 		Headers: map[string]string{"X-Auth-Token": "secret"},
+		Hosts:   []string{serverURL.Host},
 	}}
-	serverURL, err := url.Parse(server.URL)
-	require.NoError(t, err)
 	req := &http.Request{
 		Method: http.MethodGet,
 		URL:    serverURL,
@@ -37,6 +37,60 @@ func TestHeadersTransportAddsHeaders(t *testing.T) {
 	require.NoError(t, err)
 	defer resp.Body.Close()
 	assert.Equal(t, "secret", got)
+}
+
+// HeadersTransport must fail closed on an empty or nil Hosts list: the headers
+// are a credential for one authority, and a caller that cannot name that
+// authority must not have them sent anywhere, including a cross-host redirect
+// target.
+func TestHeadersTransportFailsClosedWithoutHosts(t *testing.T) {
+	var got string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header.Get("X-Auth-Token")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	serverURL, err := url.Parse(server.URL)
+	require.NoError(t, err)
+	for _, hosts := range [][]string{nil, {}} {
+		client := &http.Client{Transport: &httputils.HeadersTransport{
+			Base:    http.DefaultTransport,
+			Headers: map[string]string{"X-Auth-Token": "secret"},
+			Hosts:   hosts,
+		}}
+		req := &http.Request{Method: http.MethodGet, URL: serverURL}
+		resp, err := client.Do(req)
+		require.NoError(t, err)
+		resp.Body.Close()
+		assert.Empty(t, got, "headers must not be sent when Hosts is empty or nil")
+	}
+}
+
+// An outer explicit transport (such as `gcx api -H`) may already have set the
+// header before this transport runs; the configured value must not clobber it.
+func TestHeadersTransportPreservesExistingHeader(t *testing.T) {
+	var got string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header.Get("X-Auth-Token")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	serverURL, err := url.Parse(server.URL)
+	require.NoError(t, err)
+	client := &http.Client{Transport: &httputils.HeadersTransport{
+		Base:    http.DefaultTransport,
+		Headers: map[string]string{"X-Auth-Token": "configured"},
+		Hosts:   []string{serverURL.Host},
+	}}
+	req := &http.Request{Method: http.MethodGet, URL: serverURL}
+	req.Header = http.Header{}
+	req.Header.Set("X-Auth-Token", "explicit")
+	resp, err := client.Do(req)
+	require.NoError(t, err)
+	resp.Body.Close()
+	assert.Equal(t, "explicit", got, "an already-set header must win over the configured value")
 }
 
 // Host scoping keeps a gateway credential on the hosts the caller trusts: a
