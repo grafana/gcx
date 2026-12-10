@@ -236,7 +236,7 @@ gcx resources get dashboards --json metadata.name,spec.title
 gcx resources get dashboards --jq '.items | length'
 ```
 
-For unfiltered JSON-like output, `gcx` can suggest these flags once per command. It adds a hint on `stderr` after inline output of at least 8 KiB. An eligible spilled document carries the hint in its receipt. A command that uses `--json`, `--jq`, or a fixed default output format omits this field-selection hint.
+When unfiltered JSON output is 8 KiB or larger, `gcx` writes a hint to `stderr` that suggests these flags, once per command. A spill receipt includes the same hint. Commands that use `--json` or `--jq`, or that have a fixed output format, don't print it.
 
 ### Detect incomplete lists
 
@@ -280,7 +280,7 @@ A large result can fill an agent's context window. When a result is larger than 
 }
 ```
 
-The receipt includes a `preview_sample` of at most 2 KiB, never the complete result. The optional `preview_truncated` flag reports entries omitted by that byte budget. The agent reads the file in `spilled_to` for the full data.
+The receipt includes a `preview_sample` of at most 2 KiB, never the complete result. The optional `preview_truncated` field is `true` when the preview leaves out entries to stay under 2 KiB. The agent reads the file in `spilled_to` for the full data.
 
 To avoid spilling, agents can pass `-o json` or redirect `stdout` to a file. To change the threshold, set [`GCX_AGENT_SPILL_BYTES`](../cli-reference/#gcx_agent_spill_bytes) in the agent's environment (`0` turns spilling off).
 

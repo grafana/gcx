@@ -191,12 +191,12 @@ Configure this path with the `--path`/`-p` flags.
 
 ### Keep references valid across environments
 
-`gcx` moves the resource envelope between environments: it removes server-managed fields on pull and sets the target namespace on push. It does not rewrite what a resource refers to. A dashboard that names a datasource UID that does not exist in the target environment pushes successfully and then fails to load its panels.
+When you move resources between environments, `gcx` changes only server-managed fields, which it removes on pull, and the namespace, which it sets on push. It doesn't rewrite what a resource refers to. A dashboard that names a data source UID that doesn't exist in the target environment pushes successfully and then fails to load its panels.
 
 To keep references valid:
 
-- Give each datasource the same UID in every environment.
-- Select datasources in dashboards through a datasource template variable instead of a fixed UID.
+- Give each data source the same UID in every environment.
+- Use a data source template variable in dashboards instead of a fixed UID.
 
 ## Name pulled files by title
 
@@ -242,7 +242,7 @@ Follow this workflow to back up all Grafana resources from one instance and late
 
 ## Cluster-scoped resources
 
-Some resource types are cluster-scoped. These types do not belong to a namespace.
+Cluster-scoped resource types don't belong to a namespace, so the current context's namespace doesn't apply to them.
 For example, the `kgatlas.ext.grafana.app` group serves the cluster-scoped type `SystemKgSchema`.
 To see the scope of each type, run:
 
@@ -250,21 +250,16 @@ To see the scope of each type, run:
 gcx resources list-types -o wide
 ```
 
-The `SCOPE` column shows `Namespaced` or `Cluster`.
-The JSON and YAML outputs show the same value in the `scope` field.
-The JSON and YAML outputs list every cluster-scoped type. If a cluster-scoped type has no OpenAPI schema, its entry has no `schema` field.
-When `gcx` fetches schemas, which it does by default, the JSON and YAML outputs leave out each namespaced type that has no OpenAPI schema.
-To list every type, add `--no-schema`.
+The `SCOPE` column shows `Namespaced` or `Cluster`, and the JSON and YAML outputs show the same value in the `scope` field.
+The JSON and YAML outputs list every cluster-scoped type, without a `schema` field if the type has no OpenAPI schema. By default, they leave out namespaced types that have no OpenAPI schema. To list every type, add `--no-schema`.
 
-You can read cluster-scoped types with `gcx resources get` only:
+Only `gcx resources get` reads cluster-scoped types:
 
 - `gcx resources get` reads a cluster-scoped type when you name it, for example `gcx resources get systemkgschemas`. Without a resource selector, it includes cluster-scoped types.
-- `gcx resources pull` does not include cluster-scoped types, because they are not part of a backup of your stack. Without a resource selector, it skips them. If a selector names a cluster-scoped type, the command fails with exit code 2.
-- `gcx resources push`, `gcx resources edit` and `gcx resources delete` refuse cluster-scoped types and send no change to Grafana.
+- `gcx resources pull` doesn't include cluster-scoped types, because they aren't part of a backup of your stack. Without a resource selector, it skips them. If a selector names a cluster-scoped type, the command fails with exit code 2.
+- `gcx resources push`, `gcx resources edit`, and `gcx resources delete` refuse cluster-scoped types and send no change to Grafana.
 
-The app that serves a type controls whether `gcx` can see it. It sets this in its app manifest.
-
-The namespace of the current context does not apply to cluster-scoped types.
+Whether `gcx` can see a type depends on the app manifest of the app that serves it.
 
 ## Incident descriptions
 
