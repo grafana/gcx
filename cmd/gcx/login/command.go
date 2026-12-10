@@ -320,6 +320,12 @@ func runLogin(cmd *cobra.Command, flags *loginOpts, args []string) error {
 		if err := signupTargetConflict(cfg, contextName); err != nil {
 			return err
 		}
+	} else if existing := cfg.Contexts[contextName]; contextName != "" && (existing == nil || existing.Stack == "") {
+		// Refuse before the browser opens. persistContext repeats the check for
+		// a name derived from the server after authentication.
+		if sharing := login.ContextsSharingStack(cfg, contextName); len(sharing) > 0 {
+			return login.StackSharedError(contextName, sharing)
+		}
 	}
 	// Every gate between here and login.Run — mutation planning, auto-local
 	// credential policy, binding verification, the server-override preflight —
