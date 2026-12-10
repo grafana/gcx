@@ -588,8 +588,8 @@ func bundled(file, body, bundle string) string {
 func TestUpsertBundles(t *testing.T) {
 	e := newUpsertEnv(t)
 	const (
-		mainJS = "var t={pay(){}};t.pay();"
-		appJS  = "function a(){}a();"
+		mainJS = `var t={release:"v1 a/b",pay(){}};t.pay();`
+		appJS  = `function a(){return"v1 a/b"}a();`
 	)
 	e.runCases(t, []upsertCase{
 		{name: "a map with its bundle next to it goes up as one archive with both", calls: sent(),
@@ -609,6 +609,16 @@ func TestUpsertBundles(t *testing.T) {
 				assert.Equal(t, []tarEntry{{"app.js.map", appMap}, {"app.js", appJS}, {"vendor.js.map", vendorMap}}, untgz(t, e.body))
 				assert.JSONEq(t, e.mutation(`[`+bundled("app.js.map", appMap, appJS)+`,`+entry("vendor.js.map", vendorMap)+`]`,
 					nativeList("skipped", "dist/._app.js", "dist/lone.js")), out)
+			}},
+		{name: "a warning says when no uploaded bundle contains the release", calls: sent(),
+			write: map[string]string{"main.js": "var t={pay(){}};t.pay();"},
+			check: func(t *testing.T, out string, _ error) {
+				t.Helper()
+				e.asArchive(t)
+				assert.JSONEq(t, e.mutation(`[`+bundled("main.js.map", okMap, "var t={pay(){}};t.pay();")+`]`, ""), out)
+				assert.Equal(t, "warn: None of the uploaded bundles contains release v1 a/b. "+
+					"An event carries the release only if the app's code sets it, so frames from this build stay minified "+
+					"unless the build writes the release into the bundle. Ignore this if the app sets its release at runtime.\n", e.stderr.String())
 			}},
 		{name: "text shows the bundle size", format: "text", calls: sent(),
 			write: map[string]string{"main.js": mainJS},
@@ -792,8 +802,8 @@ func TestUpsertBundles(t *testing.T) {
 func TestUpsertUnreadableBundles(t *testing.T) {
 	e := newUpsertEnv(t)
 	const (
-		mainJS = "var t={pay(){}};t.pay();"
-		appJS  = "function a(){}a();"
+		mainJS = `var t={release:"v1 a/b",pay(){}};t.pay();`
+		appJS  = `function a(){return"v1 a/b"}a();`
 	)
 	e.runCases(t, []upsertCase{
 		{name: "bundles that cannot be read are skipped, and the map still goes up", files: []string{"dist"}, calls: sent(),
@@ -841,8 +851,8 @@ func TestUpsertUnreadableBundles(t *testing.T) {
 func TestUpsertBundleOrder(t *testing.T) {
 	e := newUpsertEnv(t)
 	const (
-		mainJS = "var t={pay(){}};t.pay();"
-		appJS  = "function a(){}a();"
+		mainJS = `var t={release:"v1 a/b",pay(){}};t.pay();`
+		appJS  = `function a(){return"v1 a/b"}a();`
 	)
 	e.runCases(t, []upsertCase{
 		{name: "a bundle whose comment names the map wins over the bundle next to the map", files: []string{"maps", "js"}, calls: sent(),
@@ -902,7 +912,7 @@ func TestUpsertBundleOrder(t *testing.T) {
 
 func TestUpsertBundleComments(t *testing.T) {
 	e := newUpsertEnv(t)
-	const appJS = "function a(){}a();\n"
+	const appJS = "function a(){return\"v1 a/b\"}a();\n"
 	rows := []struct {
 		name, bundle string
 		taken        bool

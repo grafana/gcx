@@ -480,7 +480,8 @@ bundles it did not find. A bundle without a map is not sent. A bundle that is
 over the 256 MiB limit is left out with a warning while its map still goes
 up, and so are two bundles of the same name from other directories, since
 gcx cannot tell which one the map needs. sourcemaps status shows whether the
-names are ready.
+names are ready. gcx warns when none of the uploaded bundles contains the
+release, since an event carries the release only if the app's code sets it.
 
 The upload uses a Cloud token with the sourcemaps:write scope
 (cloud.<name>.token or GRAFANA_CLOUD_TOKEN), plus
@@ -583,6 +584,12 @@ apply-sourcemap. ` + noDryRun,
 						"Add the bundle to the files passed with -f to see the method names from your source code. To see which map, run: " + status
 				}
 				cmdio.EmitWarn(cmd.ErrOrStderr(), printable(warning))
+			}
+			sent := slices.ContainsFunc(opts.maps, func(m mapFile) bool { return m.bundle != nil })
+			if sent && !slices.ContainsFunc(opts.maps, func(m mapFile) bool { return bytes.Contains(m.bundle, []byte(opts.Release)) }) {
+				cmdio.EmitWarn(cmd.ErrOrStderr(), printable(fmt.Sprintf("None of the uploaded bundles contains release %s. "+
+					"An event carries the release only if the app's code sets it, so frames from this build stay minified "+
+					"unless the build writes the release into the bundle. Ignore this if the app sets its release at runtime.", opts.Release)))
 			}
 			return nil
 		},
