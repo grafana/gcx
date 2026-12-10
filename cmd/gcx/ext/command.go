@@ -4,6 +4,7 @@
 package ext
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -68,7 +69,7 @@ func Command() *cobra.Command {
 	return cmd
 }
 
-func newStore() (*extensions.Store, error) {
+func newStore(ctx context.Context) (*extensions.Store, error) {
 	dir, err := extensions.DefaultDir()
 	if err != nil {
 		return nil, err
@@ -76,12 +77,12 @@ func newStore() (*extensions.Store, error) {
 	return &extensions.Store{
 		Dir:        dir,
 		GCXVersion: version.Get(),
-		HTTPClient: httputils.NewClient(httputils.ClientOpts{Timeout: 10 * time.Minute}),
+		HTTPClient: httputils.NewClient(ctx, httputils.ClientOpts{Timeout: 10 * time.Minute}),
 	}, nil
 }
 
 func run(cmd *cobra.Command, opts *extOpts, name string, args []string) error {
-	store, err := newStore()
+	store, err := newStore(cmd.Context())
 	if err != nil {
 		return err
 	}
@@ -166,7 +167,7 @@ func installCommand() *cobra.Command {
 				code := gcxerrors.ExitCancelled
 				return &gcxerrors.DetailedError{Summary: "install cancelled", ExitCode: &code}
 			}
-			store, err := newStore()
+			store, err := newStore(cmd.Context())
 			if err != nil {
 				return err
 			}
@@ -196,7 +197,7 @@ func listCommand() *cobra.Command {
 			if err := out.Validate(); err != nil {
 				return err
 			}
-			store, err := newStore()
+			store, err := newStore(cmd.Context())
 			if err != nil {
 				return err
 			}
@@ -229,7 +230,7 @@ func uninstallCommand() *cobra.Command {
 			if err := out.Validate(); err != nil {
 				return err
 			}
-			store, err := newStore()
+			store, err := newStore(cmd.Context())
 			if err != nil {
 				return err
 			}
@@ -261,7 +262,7 @@ func updateCommand() *cobra.Command {
 			if err := out.Validate(); err != nil {
 				return err
 			}
-			store, err := newStore()
+			store, err := newStore(cmd.Context())
 			if err != nil {
 				return err
 			}
