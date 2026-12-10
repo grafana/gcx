@@ -1,11 +1,11 @@
 ---
-title: Use and publish extensions
+title: Use and publish gcx extensions
 labels:
   products:
     - cloud
     - enterprise
     - oss
-description: Install, run, update and publish gcx extensions.
+description: Install, run, update, and publish gcx extensions.
 keywords:
   - gcx
   - extensions
@@ -16,47 +16,49 @@ noindex: true
 weight: 40
 ---
 
-# `gcx` extensions
+# Use and publish `gcx` extensions
 
-`gcx` extensions are git repositories that provide additional gcx commands.
+`gcx` extensions are executables that add commands to `gcx`. You install an extension from a git repository or a local directory. The repository holds a manifest, `gcx-extension.yaml`, which tells `gcx` where to download the executable for your OS and architecture.
 
 {{< admonition type="warning" >}}
-`gcx ext` is [experimental](../../overview/#experimental-commands): its commands, the manifest format and the extension SDK may change without notice.
+`gcx ext` is [experimental](../../overview/#experimental-commands): its commands, the manifest format, and the extension SDK may change without notice.
 {{< /admonition >}}
 
 {{< admonition type="warning" >}}
-Extensions are third-party programs. They run with your permissions and have the same access as you, including to the credentials `gcx` has saved. Grafana Labs does not review or support them. Only install extensions that you have reviewed and trust.
+Extensions are third-party programs. They run with your permissions and have the same access as you, including to the credentials `gcx` has saved. Grafana Labs doesn't review or support them. Only install extensions that you have reviewed and trust.
 {{< /admonition >}}
 
 ## Install extensions
 
-You can install an extension from any git repository. `gcx` installs the latest release tag and downloads the executable listed in the extension's manifest:
+`gcx` installs an extension from the repository's highest semantic version tag, such as `v1.2.0`, and ignores pre-release tags. It then downloads the executable listed in the manifest at that tag:
 
 ```shell
 gcx ext install https://github.com/example/gcx-hello.git
 ```
 
-You will be asked to confirm the install. Use `--force` or set `GCX_AUTO_APPROVE` to skip the confirmation.
+`gcx` asks you to confirm the install. To skip the confirmation, use `--force` or set `GCX_AUTO_APPROVE=true`. In agent mode, the install fails unless you use one of them.
 
-`gcx ext` requires git for installing extensions. git URLs starting with `https://`, `ssh://` and `user@host:path` are accepted. For a private repository, use a git credential helper or an SSH URL, because `gcx` rejects URLs with credentials in them - like `https://user:token@...`.
+Installing from a repository requires git. `gcx` accepts `https://`, `ssh://`, `file://`, and `user@host:path` URLs. For a private repository, use a git credential helper or an SSH URL. `gcx` rejects URLs that contain credentials, such as `https://user:token@...`.
 
 ## Run extensions
 
-Run extensions with `gcx ext <extension-name>`.
+Run an extension with `gcx ext <EXTENSION_NAME>`.
 
-Flags for `gcx` go before the extension name, and every argument after it is passed to the extension:
+`gcx` flags go before the extension name. Every argument after the name is passed to the extension:
 
 ```shell
-# --name world passed to the extension
+# --name world is passed to the extension
 gcx ext hello --name world
 
 # --context prod is passed to gcx
 gcx --context prod ext hello
 ```
 
-By default, `gcx` commands run by the extension use the same context used when the extension is called.
+The `gcx` commands an extension runs use the same context, configuration file, and agent mode that you called the extension with, unless the extension overrides them.
 
-Manage installed extensions with these commands:
+## Manage extensions
+
+Use these commands to list, update, and uninstall extensions:
 
 ```shell
 # list all installed extensions
@@ -72,15 +74,15 @@ gcx ext update hello
 gcx ext uninstall hello
 ```
 
+`gcx ext update` installs the latest semantic version tag when it's newer than the installed one. It skips extensions installed from a local directory.
+
 `gcx` installs extensions under `$XDG_DATA_HOME/gcx/extensions`, which defaults to `~/.local/share/gcx/extensions`.
 
 ## Build an extension
 
-We have tried to make it as easy as possible to build and share your own extensions. We provide a small SDK to help your extension interact with gcx, and extensions can be installed from any git repository.
+To ease the process of building your own extension, use the available [Go extension SDK](https://github.com/grafana/gcx/tree/main/extsdk). Extensions in other languages must implement the SDK's [gRPC protocol](https://github.com/grafana/gcx/blob/main/extsdk/proto/extension.proto).
 
-Build the extension with the [Go extension SDK](https://github.com/grafana/gcx/tree/main/extsdk). Extensions in other languages must implement the SDK's gRPC protocol.
-
-While you develop the extension, install it from its local directory. Add a simple `gcx-extension.yaml` whose `path` points at your build; `gcx` runs that file in place, so rebuilding needs no reinstall. You can leave this "local" path entry in the manifest when you release it.
+While you develop, install the extension from its local directory. Add a `gcx-extension.yaml` with a `path` entry that points at your build:
 
 ```yaml
 name: hello
@@ -97,13 +99,15 @@ gcx ext install .
 gcx ext hello
 ```
 
+`gcx` runs the executable in place, so you don't need to reinstall after a rebuild. If you change the manifest, run `gcx ext uninstall hello` and install it again. You can keep the `path` entry in the manifest when you publish: `gcx` uses it only for local installs.
+
 ## Publish an extension
 
-Once you are ready to share your extension, you will need to add release rows to `gcx-extension.yaml`, and downloadable builds for each OS and architecture your extension supports. The `gcx ext install` and `gcx ext update`  commands use tags to know whether there is something to update to, so you will need to use tags to version your extensions. The manifest tells gcx where the relevant binaries are available. There is guidance below on creating builds for multiple architectures.
+To share an extension, add a `platforms` entry with a download `url` for each OS and architecture you support, and tag each release with a semantic version. `gcx` reads the manifest at the tag, so commit the manifest before you tag. Use the same version in the tag and in `version`, because `gcx ext list` shows `version`.
 
-### The extension manifest
+### Extension manifest
 
-Below is an example manifest, along with a description of what each property is for.
+This example manifest has release entries for two platforms and a `path` entry for local development:
 
 ```yaml
 name: hello
@@ -126,23 +130,24 @@ platforms:
 
 | Field | Description |
 | :- | :- |
-| `name` | The command name, made up of lowercase letters, digits and hyphens. It can't be one of the `gcx ext` verbs: `describe`, `help`, `info`, `install`, `list`, `run`, `search`, `uninstall` or `update`. |
-| `version` | The extension version, using semVer. |
-| `description` | A short description of the extension, shown by `gcx ext list`. |
-| `minGCXVersion` | Optional. The oldest `gcx` version supported by the extension. |
-| `platforms` | One entry per OS and architecture, using Go's `GOOS` and `GOARCH` names. |
-| `platforms[].url` | An `https://` URL of the executable, or of a `.tar.gz`, `.tgz` or `.zip` archive holding it. |
-| `platforms[].sha256` | Optional. The hex SHA-256 checksum of the file at `url`, which `gcx` checks the download against. Archives carry their own checksums, so it's most useful for bare executables. Wrap the checksum in "quotes": YAML reads a checksum made only of digits as a number. |
-| `platforms[].bin` | The executable's path inside the archive. Required for archives. |
-| `platforms[].path` | An executable relative to the manifest, used only by local installs. `os` and `arch` can be `*`. |
+| `name` | The command name. It must start with a lowercase letter and contain only lowercase letters, digits, and hyphens. It can't be a reserved name: `describe`, `help`, `info`, `install`, `list`, `run`, `search`, `uninstall`, or `update`. |
+| `version` | The extension version, as a semantic version. |
+| `description` | Optional. A short description, shown by `gcx ext list`. |
+| `minGCXVersion` | Optional. The oldest `gcx` version the extension supports. |
+| `platforms` | One entry per OS and architecture. Each entry needs exactly one of `url` or `path`. |
+| `platforms[].os`, `platforms[].arch` | Go's `GOOS` and `GOARCH` names, such as `linux` and `amd64`. Entries with a `path` can use `*`. |
+| `platforms[].url` | An `https://` URL of the executable, or of a `.tar.gz`, `.tgz`, or `.zip` archive that contains it. |
+| `platforms[].sha256` | Optional. The hex SHA-256 checksum of the file at `url`. `gcx` rejects a download that doesn't match. Quote the value, because YAML reads a checksum made only of digits as a number. |
+| `platforms[].bin` | The executable's path inside the archive. Required for archives. For a bare executable, `gcx` names the file after the extension. |
+| `platforms[].path` | An executable relative to the manifest, used only by local installs. |
 
 ### Release a version
 
-You can use [GoReleaser](https://goreleaser.com) to build for each platform at once. `gcx` is built with it, so refer to `gcx`'s [`.goreleaser.yaml`](https://github.com/grafana/gcx/blob/main/.goreleaser.yaml) for references. You can ignore the Docker and signing sections in there.
+You can use [GoReleaser](https://goreleaser.com) to build for each platform at once. `gcx` is built with GoReleaser, so you can use its [`.goreleaser.yaml`](https://github.com/grafana/gcx/blob/main/.goreleaser.yaml) for reference. You can ignore its Docker and signing sections.
 
-Here is an example workflow you could use to release extensions on GitHub:
+To release an extension on GitHub:
 
-1. (One time only:) Add a `.goreleaser.yaml` to the extension's repository:
+1. Once per repository, add a `.goreleaser.yaml`:
 
    ```yaml
    version: 2
@@ -160,7 +165,7 @@ Here is an example workflow you could use to release extensions on GitHub:
            formats: [zip]
    ```
 
-1. Update `version` and the `url` of each `platforms` row in the manifest for the new release. Set `bin` to `hello`, or `hello.exe` for Windows.
+1. In the manifest, update `version` and the `url` of each release entry. Windows URLs end in `.zip`. Set `bin` to `hello`, or `hello.exe` for Windows.
 
 1. Commit the manifest, tag it, and publish the release. GoReleaser needs a `GITHUB_TOKEN` with permission to create releases:
 
