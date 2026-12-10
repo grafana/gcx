@@ -360,17 +360,13 @@ func viewCmd(configOpts *Options) *cobra.Command {
 					return fmt.Errorf("could not redact secrets from configuration: %w", err)
 				}
 
+				registered := providers.All()
 				for _, stack := range cfg.Stacks {
 					if stack != nil && stack.Grafana != nil {
 						stack.Grafana.Server = config.DisplayServer(stack.Grafana.Server)
 					}
 					if stack != nil && stack.Providers != nil {
-						providers.RedactSecrets(stack.Providers, providers.All())
-					}
-				}
-				for _, gCtx := range cfg.Contexts {
-					if gCtx != nil && gCtx.Grafana != nil {
-						gCtx.Grafana.Server = config.DisplayServer(gCtx.Grafana.Server)
+						providers.RedactSecrets(stack.Providers, registered)
 					}
 				}
 			}

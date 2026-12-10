@@ -60,8 +60,8 @@ func DisplayServer(server string) string {
 	return server
 }
 
-func tokenServerSource() string {
-	if envServer := os.Getenv("GRAFANA_SERVER"); LooksLikeToken(envServer) {
+func tokenServerSource(server string) string {
+	if envServer := os.Getenv("GRAFANA_SERVER"); envServer != "" && envServer == server {
 		return "The GRAFANA_SERVER value"
 	}
 	return "The configured server value"

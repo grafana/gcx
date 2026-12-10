@@ -422,6 +422,9 @@ func NewNamespacedRESTConfig(ctx context.Context, cfg Context) (NamespacedRESTCo
 			Message: "context references no stack with grafana config",
 		}
 	}
+	if LooksLikeToken(cfg.Grafana.Server) {
+		return NamespacedRESTConfig{}, TokenAsServerError{Source: tokenServerSource(cfg.Grafana.Server)}
+	}
 	authSelection, err := cfg.validatedGrafanaAuthSelection()
 	if err != nil {
 		return NamespacedRESTConfig{}, err

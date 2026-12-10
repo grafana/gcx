@@ -2,6 +2,8 @@ package config_test
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/grafana/gcx/internal/config"
@@ -67,6 +69,44 @@ func TestContextValidateRejectsTokenAsServerWithoutLeaking(t *testing.T) {
 			},
 		}
 		err := cfgCtx.Validate(context.Background())
+		require.Error(t, err)
+		var tokenErr config.TokenAsServerError
+		require.ErrorAs(t, err, &tokenErr)
+		assert.Contains(t, err.Error(), "GRAFANA_SERVER")
+		assert.NotContains(t, err.Error(), secretToken)
+	})
+}
+
+func TestLoadAndToRESTConfigRejectsTokenAsServerWithoutLeaking(t *testing.T) {
+	const secretToken = "Bearer glsa_never_resolve_via_rest_config"
+
+	t.Run("saved server token via Load and ToRESTConfig", func(t *testing.T) {
+		t.Setenv("GRAFANA_SERVER", "")
+		cfgPath := filepath.Join(t.TempDir(), "gcx.yaml")
+		cfgYAML := "version: 1\ncurrent-context: dev\nstacks:\n  dev:\n    grafana:\n      server: " + secretToken + "\ncontexts:\n  dev:\n    stack: dev\n"
+		require.NoError(t, os.WriteFile(cfgPath, []byte(cfgYAML), 0o600))
+
+		loaded, err := config.Load(context.Background(), config.ExplicitConfigFile(cfgPath))
+		require.NoError(t, err)
+
+		_, err = loaded.GetCurrentContext().ToRESTConfig(context.Background())
+		require.Error(t, err)
+		var tokenErr config.TokenAsServerError
+		require.ErrorAs(t, err, &tokenErr)
+		assert.Contains(t, err.Error(), "configured server")
+		assert.NotContains(t, err.Error(), secretToken)
+	})
+
+	t.Run("GRAFANA_SERVER override via ToRESTConfig", func(t *testing.T) {
+		t.Setenv("GRAFANA_SERVER", secretToken)
+		cfgCtx := &config.Context{
+			Name: "dev",
+			Grafana: &config.GrafanaConfig{
+				Server:   secretToken,
+				APIToken: "some-token",
+			},
+		}
+		_, err := cfgCtx.ToRESTConfig(context.Background())
 		require.Error(t, err)
 		var tokenErr config.TokenAsServerError
 		require.ErrorAs(t, err, &tokenErr)
