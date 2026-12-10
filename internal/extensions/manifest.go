@@ -19,10 +19,11 @@ import (
 // source directory or git repository.
 const ManifestFile = "gcx-extension.yaml"
 
-// reservedNames are the ext subcommands; an extension cannot shadow them.
+// reservedNames are the ext subcommands, plus verbs gcx may add later, so an
+// extension can't shadow them.
 //
 //nolint:gochecknoglobals
-var reservedNames = []string{"help", "install", "list", "uninstall", "update"}
+var reservedNames = []string{"describe", "help", "info", "install", "list", "run", "search", "uninstall", "update"}
 
 var namePattern = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 

@@ -25,7 +25,7 @@ weight: 40
 Extensions are third-party programs. They run with your permissions and have the same access as you, including to the credentials `gcx` has saved. Grafana Labs does not review or support them. Only install extensions that you have reviewed and trust.
 {{< /admonition >}}
 
-## Install and run extensions
+## Install extensions
 
 You can install an extension from any git repository. `gcx` installs the latest release tag and downloads the executable listed in the extension's manifest:
 
@@ -35,10 +35,19 @@ gcx ext install https://github.com/example/gcx-hello.git
 
 You will be asked to confirm the install. Using `--force` or `GCX_AUTO_APPROVE` the confirmation.
 
-`gcx ext` requires git to install extensions. git URLs starting with `https://`, `ssh://` and `user@host:path` are accepted. For a private repository, use a git credential helper or an SSH URL: `gcx` rejects URLs with credentials in them, such as `https://user:token@...`, because it stores and prints the source URL. Flags for `gcx` go before the extension name, and every argument after it is passed to the extension:
+`gcx ext` requires git for installing extensions. git URLs starting with `https://`, `ssh://` and `user@host:path` are accepted. For a private repository, use a git credential helper or an SSH URL, because `gcx` rejects URLs with credentials in them - like `https://user:token@...`.
+
+## Run extensions
+
+Run extensions with `gcx ext <extension-name>`.
+
+Flags for `gcx` go before the extension name, and every argument after it is passed to the extension:
 
 ```shell
+# --name world passed to the extension
 gcx ext hello --name world
+
+# --context prod is passed to gcx
 gcx --context prod ext hello
 ```
 
@@ -47,9 +56,16 @@ By default, `gcx` commands run by the extension use the same context used when t
 Manage installed extensions with these commands:
 
 ```shell
+# list all installed extensions
 gcx ext list
+
+# update all installed extensions
 gcx ext update
+
+# update a specific extension
 gcx ext update hello
+
+# uninstall an extension
 gcx ext uninstall hello
 ```
 
@@ -57,7 +73,7 @@ gcx ext uninstall hello
 
 ## Build an extension
 
-Build the extension with the [Go extension SDK](https://github.com/grafana/gcx/tree/main/extsdk). Extensions in other languages implement the SDK's gRPC protocol.
+Build the extension with the [Go extension SDK](https://github.com/grafana/gcx/tree/main/extsdk). Extensions in other languages must implement the SDK's gRPC protocol.
 
 While you develop it, install the extension from its local directory. `gcx` runs the executable at the manifest's `path` entry in place, so rebuilding it needs no reinstall:
 

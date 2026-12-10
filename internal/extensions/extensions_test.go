@@ -223,6 +223,7 @@ func TestInstallRejectsInvalidManifests(t *testing.T) {
 		{"unknown field", "name: x\nversion: 1.0.0\nplatform: []\n", "unknown field"},
 		{"bad name", "name: Hello\nversion: 1.0.0\nplatforms: [{os: '*', arch: '*', path: x}]\n", "must start with a lowercase letter"},
 		{"reserved name", "name: list\nversion: 1.0.0\nplatforms: [{os: '*', arch: '*', path: x}]\n", "reserved"},
+		{"name reserved for a future verb", "name: search\nversion: 1.0.0\nplatforms: [{os: '*', arch: '*', path: x}]\n", "reserved"},
 		{"bad version", "name: x\nversion: latest\nplatforms: [{os: '*', arch: '*', path: x}]\n", "not a semantic version"},
 		{"no platforms", "name: x\nversion: 1.0.0\n", "at least one platform"},
 		{"url and path", "name: x\nversion: 1.0.0\nplatforms: [{os: linux, arch: amd64, path: x, url: 'https://e/x', sha256: " + sum + "}]\n", "exactly one of url and path"},
