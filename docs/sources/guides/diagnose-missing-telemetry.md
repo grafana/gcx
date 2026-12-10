@@ -25,7 +25,7 @@ You can investigate directly or use an agent with `gcx` existing skills. Start w
 Before you begin, make sure to:
 
 - Follow [Install gcx](../../installation) if `gcx version` is unavailable.
-- Follow [Install Agent Skills](https://github.com/grafana/gcx#install-agent-skills) for your harness. Start a session that can discover the installed skills. The existing `debug-with-grafana` skill handles investigation; `setup-gcx` helps with setup.
+- Follow [Install `gcx` skills for agents](../../use-gcx-with-agents/#install-gcx-agent-skills) for your harness. Start a session that can discover the installed skills. The existing `debug-with-grafana` skill handles investigation; `setup-gcx` helps with setup.
 - Use a reachable Grafana instance supported by your `gcx` version, with access to the relevant datasources. A static instrumentation check alone does not provide a telemetry destination.
 - If you have no backend, [start docker-otel-lgtm](https://github.com/grafana/docker-otel-lgtm#run-the-docker-image)   for a local development sink. Setting up a sink does not authorize changing an existing application's exporter. A local proof does not establish that your production destination works.
 - Know which application or fixture you may inspect. Do not enumerate unrelated containers, environments, or services to compensate for missing context.
@@ -87,6 +87,20 @@ Keep in mind the following:
 - A returned value proves that query path works, not that the application emitted metrics. 
 
 With `--error-on-empty`, an empty response exits unsuccessfully; without it, a successful empty query, an invalid query, and a failed connection are different observations. The flag is supported on the Prometheus query, Loki logs/metrics, Tempo search/metrics, and Pyroscope query commands, but it's not a generic flag for unrelated datasource query commands.
+
+### Check range-query resolution
+
+For Prometheus range queries, set `--step` when investigating short-lived changes:
+
+```bash
+gcx metrics query 'vector(1)' --datasource 'PROMETHEUS_DATASOURCE_UID' \
+  --since 1h --step 1s -o json \
+  --config "$GCX_CONFIG" --context diagnostics
+```
+
+gcx derives the point budget from the range and step so Grafana's default budget doesn't reduce the requested resolution. The minimum step is `1ms`; Grafana and the datasource enforce their own query limits. Omitting `--step` or passing `--step 0s` preserves the default interval behavior.
+
+JSON output includes the requested and observed timestamp spacing in `resolution`. gcx warns when they differ. Datasource limits or gaps in data can increase the observed spacing, so a coarser result alone doesn't prove that samples are missing from storage.
 
 ## Use an agent for diagnostics
 

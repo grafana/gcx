@@ -3,6 +3,7 @@ package kg_test
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -141,10 +142,14 @@ func TestParseInsightFlag(t *testing.T) {
 		{in: "name=~Sat", want: kg.InsightMatcher{Key: "name", Op: "CONTAINS", Value: "Sat"}},
 		{in: "severity=critical", want: kg.InsightMatcher{Key: "severity", Op: "=", Value: "critical"}},
 		{in: "Name=Foo", want: kg.InsightMatcher{Key: "name", Op: "=", Value: "Foo"}},
+		{in: "name=a=~b", want: kg.InsightMatcher{Key: "name", Op: "=", Value: "a=~b"}},
 		{in: "severity=~crit", wantErr: "substring match"},
 		{in: "scope=foo", wantErr: "unsupported key"},
 		{in: "no-equals", wantErr: "expected 'any'"},
 		{in: "=value", wantErr: "expected 'any'"},
+		{in: "--from", wantErr: `--insight "--from": a predicate cannot start with "-"`},
+		{in: "--from=2026-01-01T00:00:00Z", wantErr: "use --insight any"},
+		{in: "-o", wantErr: `--insight "-o": a predicate cannot start with "-"`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.in, func(t *testing.T) {
@@ -152,6 +157,36 @@ func TestParseInsightFlag(t *testing.T) {
 			if tt.wantErr != "" {
 				require.Error(t, err)
 				assert.Contains(t, err.Error(), tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func TestParsePropertyFlag(t *testing.T) {
+	tests := []struct {
+		in      string
+		want    kg.PropertyMatcher
+		wantErr bool
+	}{
+		{in: "env=prod", want: kg.PropertyMatcher{Name: "env", Op: "=", Value: "prod"}},
+		{in: "env=~pro", want: kg.PropertyMatcher{Name: "env", Op: "CONTAINS", Value: "pro"}},
+		{in: "env=", want: kg.PropertyMatcher{Name: "env", Op: "=", Value: ""}},
+		{in: "env=~", want: kg.PropertyMatcher{Name: "env", Op: "CONTAINS", Value: ""}},
+		// An exact match whose value happens to contain "=~" stays exact.
+		{in: "pattern=a=~b", want: kg.PropertyMatcher{Name: "pattern", Op: "=", Value: "a=~b"}},
+		{in: "pattern=~a=b", want: kg.PropertyMatcher{Name: "pattern", Op: "CONTAINS", Value: "a=b"}},
+		{in: "no-equals", wantErr: true},
+		{in: "=value", wantErr: true},
+		{in: "=~value", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.in, func(t *testing.T) {
+			got, err := kg.ParsePropertyFlag(tt.in)
+			if tt.wantErr {
+				require.Error(t, err)
 				return
 			}
 			require.NoError(t, err)
@@ -572,38 +607,86 @@ func TestSuppressionsUpsert_DryRun_RemoteOnlyIgnored(t *testing.T) {
 	assert.False(t, writeHit, "dry-run must not write")
 }
 
-// System-managed fields (managedBy) are populated by the backend, not the input
-// file, so an entry whose user fields match remote must report no change even
-// when remote carries a managedBy the file omits — otherwise the diff would show
-// a spurious removal for a field upsert does not touch.
-func TestSuppressionsUpsert_DryRun_SystemFieldsIgnored(t *testing.T) {
-	writeHit := false
-	remote := kg.Suppressions{DisabledAlertConfigs: []kg.Suppression{
-		{Name: "my-suppression", MatchLabels: map[string]string{"alertname": "ErrorRatioBreach"}, ManagedBy: "terraform"},
-	}}
-	server := httptest.NewServer(suppressionsDryRunHandler(t, http.StatusOK, "", remote, &writeHit))
-	defer server.Close()
+// managedBy is sent on upsert and stored as given, so dry-run must treat it like
+// any other field: every managedBy difference is a change shown in the diff.
+func TestSuppressionsUpsert_DryRun_ManagedBy(t *testing.T) {
+	entry := func(managedBy string) kg.Suppression {
+		return kg.Suppression{Name: "my-suppression", MatchLabels: map[string]string{"alertname": "ErrorRatioBreach"}, ManagedBy: managedBy}
+	}
+	tests := []struct {
+		name        string
+		remote      []kg.Suppression
+		input       string
+		wantChanges []kg.SuppressionChange
+		wantDiffHas []string
+	}{
+		{
+			name:        "file omits remote managedBy",
+			remote:      []kg.Suppression{entry("terraform")},
+			input:       localSuppressionYAML,
+			wantChanges: []kg.SuppressionChange{{Name: "my-suppression", Action: "modify"}},
+			wantDiffHas: []string{"-      managedBy: terraform"},
+		},
+		{
+			name:   "file keeps remote managedBy",
+			remote: []kg.Suppression{entry("terraform")},
+			input:  localSuppressionYAML + "    managedBy: terraform\n",
+		},
+		{
+			name:        "file adds managedBy the remote lacks",
+			remote:      []kg.Suppression{entry("")},
+			input:       localSuppressionYAML + "    managedBy: terraform\n",
+			wantChanges: []kg.SuppressionChange{{Name: "my-suppression", Action: "modify"}},
+			wantDiffHas: []string{"+      managedBy: terraform"},
+		},
+		{
+			name:        "file and remote managedBy differ",
+			remote:      []kg.Suppression{entry("terraform")},
+			input:       localSuppressionYAML + "    managedBy: ui\n",
+			wantChanges: []kg.SuppressionChange{{Name: "my-suppression", Action: "modify"}},
+			wantDiffHas: []string{"-      managedBy: terraform", "+      managedBy: ui"},
+		},
+		{
+			name:        "added entry carries managedBy",
+			input:       localSuppressionYAML + "    managedBy: terraform\n",
+			wantChanges: []kg.SuppressionChange{{Name: "my-suppression", Action: "add"}},
+			wantDiffHas: []string{"+      managedBy: terraform"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			writeHit := false
+			remote := kg.Suppressions{DisabledAlertConfigs: tt.remote}
+			server := httptest.NewServer(suppressionsDryRunHandler(t, http.StatusOK, "", remote, &writeHit))
+			defer server.Close()
 
-	var stdout, stderr bytes.Buffer
-	cmd := kg.NewSuppressionsCommand(writeLoaderFor(server))
-	cmd.SilenceUsage = true
-	cmd.SilenceErrors = true
-	cmd.SetArgs([]string{"upsert", "-f", "-", "--dry-run", "-o", "json"})
-	// localSuppressionYAML has the same name/matchLabels but no managedBy.
-	cmd.SetIn(bytes.NewBufferString(localSuppressionYAML))
-	cmd.SetOut(&stdout)
-	cmd.SetErr(&stderr)
+			var stdout bytes.Buffer
+			cmd := kg.NewSuppressionsCommand(writeLoaderFor(server))
+			cmd.SilenceUsage = true
+			cmd.SilenceErrors = true
+			cmd.SetArgs([]string{"upsert", "-f", "-", "--dry-run", "-o", "json"})
+			cmd.SetIn(bytes.NewBufferString(tt.input))
+			cmd.SetOut(&stdout)
+			cmd.SetErr(&bytes.Buffer{})
 
-	require.NoError(t, cmd.Execute())
+			require.NoError(t, cmd.Execute())
 
-	var got kg.SuppressionsDryRunResult
-	require.NoError(t, json.Unmarshal(stdout.Bytes(), &got))
-	assert.True(t, got.Valid)
-	assert.False(t, got.Changed, "managedBy is a system field; user fields are unchanged")
-	assert.Empty(t, got.Changes)
-	assert.Empty(t, got.Diff, "system-only differences must not appear in the diff")
-	assert.NotContains(t, stdout.String(), "managedBy")
-	assert.False(t, writeHit, "dry-run must not write")
+			var got kg.SuppressionsDryRunResult
+			require.NoError(t, json.Unmarshal(stdout.Bytes(), &got))
+			assert.True(t, got.Valid)
+			assert.Equal(t, len(tt.wantChanges) > 0, got.Changed)
+			if len(tt.wantChanges) == 0 {
+				assert.Empty(t, got.Changes)
+				assert.Empty(t, got.Diff)
+			} else {
+				assert.Equal(t, tt.wantChanges, got.Changes)
+			}
+			for _, line := range tt.wantDiffHas {
+				assert.Contains(t, got.Diff, line)
+			}
+			assert.False(t, writeHit, "dry-run must not write")
+		})
+	}
 }
 
 // TestRcaWorkbenchURL_CompoundUnitSince pins down that a compound PromQL
@@ -629,4 +712,148 @@ func TestRcaWorkbenchURL_EmptySinceUsesEpochMillis(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "1000", u.Query().Get("start"))
 	assert.Equal(t, "2000", u.Query().Get("end"))
+}
+
+func TestSuppressionsUpsert_Shapes(t *testing.T) {
+	tests := []struct {
+		name  string
+		input string
+		want  []kg.Suppression
+	}{
+		{name: "wrapper", input: "disabledAlertConfigs:\n  - name: a\n  - name: b\n", want: []kg.Suppression{{Name: "a"}, {Name: "b"}}},
+		{name: "bare list as printed by list", input: "- name: a\n- name: b\n", want: []kg.Suppression{{Name: "a"}, {Name: "b"}}},
+		{name: "bare single suppression", input: "name: a\nmatchLabels:\n  job: api\n", want: []kg.Suppression{{Name: "a", MatchLabels: map[string]string{"job": "api"}}}},
+		{name: "trailing separator is allowed", input: "- name: a\n---\n", want: []kg.Suppression{{Name: "a"}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var upserted []kg.Suppression
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var got kg.Suppression
+				if !assert.NoError(t, json.NewDecoder(r.Body).Decode(&got)) {
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				upserted = append(upserted, got)
+				w.WriteHeader(http.StatusOK)
+			}))
+			defer server.Close()
+
+			cmd := kg.NewSuppressionsCommand(writeLoaderFor(server))
+			cmd.SetArgs([]string{"upsert", "-f", "-"})
+			cmd.SetIn(bytes.NewBufferString(tt.input))
+			cmd.SetOut(&bytes.Buffer{})
+			require.NoError(t, cmd.Execute())
+			assert.Equal(t, tt.want, upserted)
+		})
+	}
+}
+
+func TestSuppressionsUpsert_RoundTripsListOutput(t *testing.T) {
+	remote := kg.Suppressions{DisabledAlertConfigs: []kg.Suppression{
+		{Name: "first", MatchLabels: map[string]string{"job": "api"}},
+		{Name: "second", MatchLabels: map[string]string{"alertname": "ErrorRatioBreach"}, ManagedBy: "terraform"},
+	}}
+	var upserted []kg.Suppression
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet:
+			w.Header().Set("Content-Type", "application/json")
+			assert.NoError(t, json.NewEncoder(w).Encode(remote))
+		case http.MethodPost:
+			var got kg.Suppression
+			if !assert.NoError(t, json.NewDecoder(r.Body).Decode(&got)) {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			upserted = append(upserted, got)
+			w.WriteHeader(http.StatusOK)
+		default:
+			t.Errorf("unexpected method %s", r.Method)
+			w.WriteHeader(http.StatusMethodNotAllowed)
+		}
+	}))
+	defer server.Close()
+
+	var listed bytes.Buffer
+	listCmd := kg.NewSuppressionsCommand(writeLoaderFor(server))
+	listCmd.SetArgs([]string{"list", "-o", "yaml"})
+	listCmd.SetOut(&listed)
+	require.NoError(t, listCmd.Execute())
+
+	cmd := kg.NewSuppressionsCommand(writeLoaderFor(server))
+	cmd.SetArgs([]string{"upsert", "-f", "-"})
+	cmd.SetIn(&listed)
+	cmd.SetOut(&bytes.Buffer{})
+	require.NoError(t, cmd.Execute())
+	// managedBy must survive the round trip: the backend stores what the request carries.
+	assert.Equal(t, remote.DisabledAlertConfigs, upserted)
+}
+
+func TestSuppressionsUpsert_RejectsBadInput(t *testing.T) {
+	tests := []struct {
+		name    string
+		input   string
+		wantErr string
+	}{
+		{name: "mistyped key in wrapper", input: "disabledAlertConfigs:\n  - name: a\n    matchlabels:\n      job: api\n", wantErr: "field matchlabels not found"},
+		{name: "mistyped key in bare list", input: "- name: a\n  matchlabels:\n    job: api\n", wantErr: "field matchlabels not found"},
+		{name: "mistyped key in bare suppression", input: "name: a\nmatchlabels:\n  job: api\n", wantErr: "field matchlabels not found"},
+		{name: "second document", input: "- name: a\n---\n- name: b\n", wantErr: "multiple YAML documents are not supported"},
+		{name: "scalar root", input: "just a string\n", wantErr: "expected a suppression, a list of suppressions, or a disabledAlertConfigs wrapper"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				t.Errorf("no request may be sent, got %s %s", r.Method, r.URL.Path)
+				w.WriteHeader(http.StatusInternalServerError)
+			}))
+			defer server.Close()
+
+			cmd := kg.NewSuppressionsCommand(writeLoaderFor(server))
+			cmd.SilenceUsage = true
+			cmd.SilenceErrors = true
+			cmd.SetArgs([]string{"upsert", "-f", "-"})
+			cmd.SetIn(bytes.NewBufferString(tt.input))
+			err := cmd.Execute()
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "failed to parse suppressions file")
+			assert.Contains(t, err.Error(), tt.wantErr)
+		})
+	}
+}
+
+func TestSuppressionsUpsert_RejectsEmptyName(t *testing.T) {
+	tests := []struct {
+		name    string
+		input   string
+		wantErr string
+	}{
+		{name: "bare single", input: "matchLabels:\n  job: api\n", wantErr: "suppression 0 has an empty name"},
+		{name: "list entry", input: "- name: a\n- matchLabels:\n    job: api\n", wantErr: "suppression 1 has an empty name"},
+	}
+	for _, tt := range tests {
+		for _, dryRun := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s dry-run=%t", tt.name, dryRun), func(t *testing.T) {
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					t.Errorf("no request may be sent, got %s %s", r.Method, r.URL.Path)
+					w.WriteHeader(http.StatusInternalServerError)
+				}))
+				defer server.Close()
+
+				args := []string{"upsert", "-f", "-"}
+				if dryRun {
+					args = append(args, "--dry-run")
+				}
+				cmd := kg.NewSuppressionsCommand(writeLoaderFor(server))
+				cmd.SilenceUsage = true
+				cmd.SilenceErrors = true
+				cmd.SetArgs(args)
+				cmd.SetIn(bytes.NewBufferString(tt.input))
+				err := cmd.Execute()
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), tt.wantErr)
+			})
+		}
+	}
 }

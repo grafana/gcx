@@ -14,7 +14,7 @@ import (
 )
 
 // Agent-mode wait lines follow the shared stream envelope contract
-// (docs/design/agent-mode.md §6.4, same vocabulary as the assistant A2A
+// (docs/design/output.md#declare-the-output-protocol, same vocabulary as the assistant A2A
 // stream): every JSONL line carries `type` + `schema_version` discriminators.
 // Progress-side lines (banner, per-poll status, poll errors) are tagged
 // cmdio.StreamEventType on stderr; the fused terminal WaitResult is tagged

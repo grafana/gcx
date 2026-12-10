@@ -6,13 +6,14 @@ import (
 	"fmt"
 
 	"github.com/grafana/gcx/internal/config"
+	"github.com/grafana/gcx/internal/grafanameta"
 	"github.com/grafana/gcx/internal/logs"
 	"github.com/grafana/gcx/internal/resources"
 	"github.com/grafana/gcx/internal/resources/adapter"
 	"github.com/grafana/gcx/internal/resources/discovery"
 	"github.com/grafana/gcx/internal/resources/dynamic"
+	"github.com/grafana/gcx/internal/shared"
 	"github.com/grafana/grafana-app-sdk/logging"
-	"github.com/grafana/grafana/pkg/apimachinery/utils"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -126,7 +127,7 @@ func (p *Pusher) Push(ctx context.Context, request PushRequest) (*OperationSumma
 	supported := p.supportedDescriptors()
 
 	if request.MaxConcurrency < 1 {
-		request.MaxConcurrency = 1
+		request.MaxConcurrency = shared.DefaultMaxConcurrency
 	}
 	var err error
 	request.preflight, err = p.newPushPreflight(ctx, request, supported)
@@ -424,6 +425,7 @@ func (p *Pusher) upsertResource(
 	if nativePolicy {
 		obj = *resources.PrepareNativeCreate(&obj)
 	}
+	grafanameta.GrantCreatorPermissions(&obj)
 	applied, err := p.client.Create(ctx, desc, &obj, metav1.CreateOptions{
 		DryRun: dryRunOpts,
 	})
@@ -441,14 +443,14 @@ func (p *Pusher) upsertResource(
 func preserveManagerIdentity(outgoing, existing *unstructured.Unstructured) {
 	outgoingAnnotations := outgoing.GetAnnotations()
 	liveAnnotations := existing.GetAnnotations()
-	if outgoingAnnotations[utils.AnnoKeyManagerKind] != string(resources.ResourceManagerKind) ||
-		outgoingAnnotations[utils.AnnoKeyManagerIdentity] == "" ||
-		liveAnnotations[utils.AnnoKeyManagerKind] != string(resources.ResourceManagerKind) ||
-		liveAnnotations[utils.AnnoKeyManagerIdentity] == "" {
+	if outgoingAnnotations[grafanameta.AnnoKeyManagerKind] != string(resources.ResourceManagerKind) ||
+		outgoingAnnotations[grafanameta.AnnoKeyManagerIdentity] == "" ||
+		liveAnnotations[grafanameta.AnnoKeyManagerKind] != string(resources.ResourceManagerKind) ||
+		liveAnnotations[grafanameta.AnnoKeyManagerIdentity] == "" {
 		return
 	}
 
-	outgoingAnnotations[utils.AnnoKeyManagerIdentity] = liveAnnotations[utils.AnnoKeyManagerIdentity]
+	outgoingAnnotations[grafanameta.AnnoKeyManagerIdentity] = liveAnnotations[grafanameta.AnnoKeyManagerIdentity]
 	outgoing.SetAnnotations(outgoingAnnotations)
 }
 

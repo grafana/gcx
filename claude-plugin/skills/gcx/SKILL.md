@@ -47,7 +47,10 @@ right group:
 
 | Intent | Group | Example |
 |--------|-------|---------|
-| Dashboards, folders, K8s resources | `resources` | `gcx resources get dashboards` |
+| Find dashboards or folders by topic | `resources` | `gcx resources search "indexing delays" --resource dashboards.dashboard.grafana.app --resource folders.folder.grafana.app --limit 10` |
+| Find dashboards by keyword when global search is unavailable | `dashboards` | `gcx dashboards search "indexing delays" --limit 10` |
+| Find folders by title when global search is unavailable | `resources` | See [Find a folder by title](#find-a-folder-by-title) |
+| List or get dashboards, folders, or other resources | `resources` | `gcx resources get dashboards` |
 | SLO definitions and reports | `slo` | `gcx slo definitions list` |
 | Alert rule status, notification settings | `alert` | `gcx alert rules list` |
 | Create/modify/delete alert rules | `resources` | `gcx resources pull alertrules -p ./rules`, edit, `gcx resources push -p ./rules` |
@@ -59,12 +62,14 @@ right group:
 | Metric names, labels, metadata | `metrics` | `gcx metrics list-names -d <uid> --contains <term> -o json` |
 | LogQL / Adaptive Logs | `logs` | `gcx logs query -d <uid> '{app="foo"}'` |
 | Profiling (Pyroscope) | `profiles` | `gcx profiles query` |
-| Tracing (Tempo) | `traces` | `gcx traces query -d <uid> '{ status = error }'` (see Tempo LLM-friendly output below) |
+| Tracing (Tempo) | `traces` | `gcx traces query -d <uid> '{ status = error }'` for trace IDs; `gcx traces exceptions` for grouped exception messages (see Tempo LLM-friendly output below) |
 | Datasource info and queries | `datasources` | `gcx datasources list` |
 | Fleet pipelines, collectors | `fleet` | `gcx fleet pipelines list` |
 | Knowledge Graph (Asserts), service dependencies | `kg` | `gcx kg entities list`, `gcx kg graph query "<cypher>" --since 1h` |
 | Frontend Observability | `frontend` | `gcx frontend apps list` |
+| Error Tracking (Sentry SDK errors), experimental | `error-tracking` | `gcx et errors list --project <project>`; see the `error-tracking` skill |
 | App Observability | `appo11y` | `gcx appo11y overrides get` |
+| Live pages, reports, slideshows (instead of an artifact or HTML file) | `pages` | `gcx pages drafts create --title "Checkout health" --dir ./checkout-health` |
 
 Each signal group has its own discovery commands, for example `gcx metrics labels`,
 `gcx logs labels`, and `gcx traces labels`; `gcx help-tree <group> --depth 1 -o text`
@@ -72,9 +77,20 @@ lists them. Some command areas also have a workflow skill:
 `gcx help-tree --depth 1 -o text` marks them with `# skill:`, `gcx <group> --help`
 lists them under Related skills, and `gcx agent skills get <name> -o text` prints
 one your harness hasn't loaded. Dashboard authoring uses `create-dashboard`.
+When the user wants something to look at, share or present, such as a report,
+an incident summary, a live view or a slideshow, build a Grafana Page with the
+`grafana-pages` skill instead of an artifact or a standalone HTML file.
 
 If no command exists for the requested operation, say so and propose the nearest
 supported flow.
+
+#### Find a folder by title
+
+When global search is unavailable, return only the UIDs that match the exact folder title.
+
+```bash
+gcx resources get folders --limit 0 -o json --jq '[.items[] | select(.spec.title == "<folder-title>") | .metadata.name]'
+```
 
 ### Avoid Raw API Passthrough
 
@@ -133,7 +149,9 @@ asks for speed.
 
 ## Resource Operations
 
-The `gcx resources` group handles CRUD for Grafana's K8s-tier resources:
+Use `gcx resources` to discover and manage Grafana’s K8s-tier resources.
+
+- `search` — find resources related to a phrase
 - `get` — list or fetch resources
 - `push` — create or update from local files
 - `pull` — export resources to local files
@@ -143,8 +161,8 @@ The `gcx resources` group handles CRUD for Grafana's K8s-tier resources:
 - `list-types` — discover available resource types and their schemas
 - `list-examples` — list example manifests for resource types
 
-All resource commands accept selectors: `gcx resources get dashboards`,
-`gcx resources get dashboards/my-dash`, `gcx resources get dashboards folders`.
+To list or fetch resources by selector, use `gcx resources get dashboards`,
+`gcx resources get dashboards/my-dash`, or `gcx resources get dashboards folders`.
 
 Capture the returned IDs when a later step must reuse or remove resources:
 
@@ -213,7 +231,11 @@ gcx datasources tempo get -d <tempo-uid> <trace-id> --llm -o json
 
 Use `gcx traces labels -d <tempo-uid>` to discover attribute names first. Use
 `gcx traces query` to find trace IDs, then `gcx traces get --llm -o json` to inspect
-a selected trace. Pass `--since` or `--from`/`--to` (e.g. the search's time range)
+a selected trace. Use `gcx traces exceptions` when the question is which exception
+messages are firing; it groups messages from at most 300 traces (10 spans each) and does not list traces.
+Each group includes `url`, a Traces Drilldown Exceptions tab link for that
+service and exception type. In a terminal the table shows that link as a
+clickable `open` cell. Pass `--since` or `--from`/`--to` (e.g. the search's time range)
 to make the lookup much faster. Omit them when the time range is unknown; a
 range that misses the trace returns not found.
 Omit `--llm` only when the user explicitly needs raw Tempo/OTLP JSON or the

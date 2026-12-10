@@ -16,7 +16,7 @@ import (
 	"github.com/spf13/pflag"
 )
 
-// scoreListMeta builds finalized §15.4 truncation metadata for a score list
+// scoreListMeta builds finalized truncation metadata for a score list
 // page: nil when the page is complete, otherwise a ListMeta carrying the
 // safety-cap flag (when safetyCap bounded the fetch) and an argv-derived
 // continuation command. safetyCap is 0 for sources with no client-side cap.
@@ -80,7 +80,7 @@ func NewListScoresCommand(loader *providers.ConfigLoader) *cobra.Command {
 
 // ruleScoresEnvelope wraps rule score rows in the list envelope so stdout is
 // `{"items": [...]}` — never a bare array — and truncation metadata can ride
-// in-band in list_meta (output.md §15.2/§15.6). The table/wide codec recognizes
+// in-band in list_meta (docs/design/output.md#shape-and-bound-structured-results). The table/wide codec recognizes
 // this shape; json/yaml/agents codecs serialize it verbatim and `--json list`
 // discovery follows the items key.
 type ruleScoresEnvelope struct {

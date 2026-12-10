@@ -171,7 +171,7 @@ func AccessPoliciesURL(orgSlug string) string {
 //	{"items": [...]}    (non-empty)
 //	{"items": []}       (empty — never null)
 //
-// docs/design/output.md §101: all list endpoints emit the items envelope.
+// docs/design/output.md#shape-and-bound-structured-results.
 // The Items slice is initialized via make([]T, 0) in the command layer to
 // guarantee [] (not null) for empty results.
 

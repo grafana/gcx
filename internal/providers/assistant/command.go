@@ -19,6 +19,8 @@ import (
 	"github.com/grafana/gcx/internal/httputils"
 	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/grafana/gcx/internal/providers"
+	changereviewcmd "github.com/grafana/gcx/internal/providers/assistant/changereview"
+	githubaccountcmd "github.com/grafana/gcx/internal/providers/assistant/githubaccount"
 	mcpserverscmd "github.com/grafana/gcx/internal/providers/assistant/mcpservers"
 	watcherscmd "github.com/grafana/gcx/internal/providers/assistant/watchers"
 	"github.com/spf13/cobra"
@@ -93,6 +95,8 @@ made through gcx. See ` + docs.AssistantPricing + `.`,
 	cmd.AddCommand(investigations.Commands(loader))
 	cmd.AddCommand(mcpserverscmd.Commands(loader))
 	cmd.AddCommand(watcherscmd.Commands(loader))
+	cmd.AddCommand(changereviewcmd.Commands(loader))
+	cmd.AddCommand(githubaccountcmd.Commands(loader))
 	return cmd
 }
 
@@ -349,19 +353,7 @@ func newAssistantStreamingHTTPClient(ctx context.Context, streamTimeoutSeconds i
 		streamTimeoutSeconds = 300
 	}
 	d := time.Duration(streamTimeoutSeconds) * time.Second
-	if httputils.PayloadLogging(ctx) {
-		return httputils.NewClient(httputils.ClientOpts{
-			Timeout: d,
-			// NewClient applies the first middleware closest to the base
-			// transport, so the dump runs last and shows every header that
-			// reaches the wire.
-			Middlewares: []httputils.Middleware{
-				httputils.RequestResponseLoggingMiddleware,
-				httputils.LoggingMiddleware,
-			},
-		})
-	}
-	return httputils.NewClient(httputils.ClientOpts{Timeout: d})
+	return httputils.NewClient(ctx, httputils.ClientOpts{Timeout: d})
 }
 
 // newAssistantStreamingHTTPClientForRESTConfig materializes the configured

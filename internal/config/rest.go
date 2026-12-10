@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -25,10 +27,14 @@ type NamespacedRESTConfig struct {
 
 	Namespace string
 
+	OrgID int64
+
 	// GrafanaURL is the user-facing Grafana server URL (e.g., "https://mystack.grafana.net").
 	// This is always the original grafana.server value, even when Host is rewritten
 	// to a proxy endpoint for OAuth mode. Use this for deep link URLs, not Host.
 	GrafanaURL string
+
+	authMode grafanaAuthMode
 
 	// oauthTransport holds a reference to the RefreshTransport when OAuth proxy
 	// mode is active, allowing callers to wire the OnRefresh callback after
@@ -45,6 +51,11 @@ type NamespacedRESTConfig struct {
 	// the source context was resolved. OAuth refresh callbacks can execute much
 	// later and reload only the owning layer, so they must not recompute it.
 	keychainPolicy keychainPolicy
+}
+
+// HasAuthentication reports whether the resolved config has a selected Grafana credential.
+func (n *NamespacedRESTConfig) HasAuthentication() bool {
+	return n.authMode != grafanaAuthUnknown
 }
 
 // IsOAuthProxy reports whether the config is using OAuth proxy mode.
@@ -490,14 +501,15 @@ func NewNamespacedRESTConfig(ctx context.Context, cfg Context) (NamespacedRESTCo
 		rcfg.Password = cfg.Grafana.Password
 	}
 
-	// Namespace
-	namespace := resolveNamespace(ctx, selectedGrafana)
-
 	// Wrap transport with debug logging so `-vvv` shows every HTTP request.
 	// When --insecure-log-http-payload is set, also add full request/response body dumps.
 	// Outermost layer: retry for rate limiting (429) and transient errors.
 	prevWrap := rcfg.WrapTransport
 	payloadLogging := httputils.PayloadLogging(ctx)
+	grafanaEndpoint, err := url.Parse(rcfg.Host)
+	if err != nil {
+		return NamespacedRESTConfig{}, err
+	}
 	rcfg.WrapTransport = func(rt http.RoundTripper) http.RoundTripper {
 		rt = httputils.WireTransport(rt)
 		// Innermost layer: dump the bytes that reach the wire, after every
@@ -509,6 +521,9 @@ func NewNamespacedRESTConfig(ctx context.Context, cfg Context) (NamespacedRESTCo
 		if prevWrap != nil {
 			rt = prevWrap(rt)
 		}
+		if cfg.Grafana.OrgID != 0 {
+			rt = &grafanaOrgTransport{base: rt, endpoint: grafanaEndpoint, orgID: strconv.FormatInt(cfg.Grafana.OrgID, 10)}
+		}
 		rt = &httputils.LoggingRoundTripper{Base: rt}
 		rt = &retry.Transport{Base: rt}
 		// Outermost layer: stamp the caller-id header so every datasource query
@@ -517,12 +532,36 @@ func NewNamespacedRESTConfig(ctx context.Context, cfg Context) (NamespacedRESTCo
 		return &httputils.CallerIDTransport{Base: rt}
 	}
 
+	// Namespace
+	namespace := resolveNamespace(ctx, selectedGrafana, authSelection.mode)
+
 	return NamespacedRESTConfig{
 		Config:                 rcfg,
 		Namespace:              namespace,
+		OrgID:                  cfg.Grafana.OrgID,
 		GrafanaURL:             strings.TrimSuffix(cfg.Grafana.Server, "/"),
+		authMode:               authSelection.mode,
 		oauthTransport:         oauthTransport,
 		oauthCredentialBinding: oauthCredentialBinding,
 		keychainPolicy:         cfg.keychainPolicy,
 	}, nil
+}
+
+// The REST transport is also reused for direct Cloud and product APIs, whose
+// organisation identifiers are unrelated to Grafana's org-id.
+type grafanaOrgTransport struct {
+	base     http.RoundTripper
+	endpoint *url.URL
+	orgID    string
+}
+
+func (t *grafanaOrgTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL.Scheme != t.endpoint.Scheme || req.URL.Host != t.endpoint.Host ||
+		(t.endpoint.Path != "" && !strings.HasPrefix(req.URL.Path, strings.TrimSuffix(t.endpoint.Path, "/")+"/")) ||
+		req.Header.Get("X-Grafana-Org-Id") != "" {
+		return t.base.RoundTrip(req)
+	}
+	clone := req.Clone(req.Context())
+	clone.Header.Set("X-Grafana-Org-Id", t.orgID)
+	return t.base.RoundTrip(clone)
 }

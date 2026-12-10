@@ -10,6 +10,7 @@ For discussions, join `#gcx` on [Grafana Community Slack](https://grafana.slack.
 - [Reporting bugs](#reporting-bugs)
 - [Proposing new functionality](#proposing-new-functionality)
 - [Contributing code](#contributing-code)
+  - [Rules and code conventions](#rules-and-code-conventions)
   - [Submitting a pull request](#submitting-a-pull-request)
   - [Using AI to contribute](#using-ai-to-contribute)
   - [Code ownership](#code-ownership)
@@ -34,7 +35,7 @@ Please report security vulnerabilities privately through the [security policy](h
 
 Have an idea for gcx? Use the [Feature proposal form](https://github.com/grafana/gcx/issues/new?template=2-feature-proposal.yml) to explain the problem you want to solve and show how the feature would work, with usage examples where helpful. The [project vision](VISION.md) and [design guidelines](DESIGN.md) can help you shape your proposal.
 
-For a new command, consider its [name and placement](docs/design/command-naming.md) and whether it should be [experimental](docs/design/experimental-commands.md). If you have a technical approach in mind, include a short outline that fits the [architecture](ARCHITECTURE.md). You don't need a complete design to suggest an idea.
+For a new command, consider its [name and placement](docs/design/command-naming.md) and whether it should be [experimental](docs/design/command-naming.md#mark-experimental-commands-before-release). If you have a technical approach in mind, include a short outline that fits the [architecture](ARCHITECTURE.md). You don't need a complete design to suggest an idea.
 
 If you're unsure where your idea fits, ask us in Slack or [GitHub discussions](https://github.com/grafana/gcx/discussions). We're happy to help you work through it.
 
@@ -46,16 +47,33 @@ For other code contributions, please start with an issue accepted by the team. L
 
 For new features, please submit an RFC as a PR using the [RFC template](.agents/skills/create-rfc/references/rfc-template.md) before you start coding. This gives us a chance to agree on the design and how it fits with the rest of the project. See the [RFC guide](docs/rfcs/README.md) for details and [Code ownership](#code-ownership) for the product-team exception.
 
+### Rules and code conventions
+
+Three documents hold the project's rules. Check a change against them while you plan it:
+
+- [VISION.md](VISION.md) — whether the change belongs in gcx.
+- [ARCHITECTURE.md](ARCHITECTURE.md#rules) — layering, the resource pipeline, providers, configuration and transport.
+- [DESIGN.md](DESIGN.md) — command grammar, output and agent mode.
+
+Code conventions:
+
+- **Commands use the options pattern:** an `opts` struct, `setup(flags)`, `Validate()`, and a constructor that wires them. Validation inside `RunE` reports errors after side effects have started and cannot be unit-tested.
+- **New behavior ships with tests.** Prefer [table-driven tests](https://go.dev/wiki/TableDrivenTests).
+- **Prefer the standard library over a small dependency.** Don't add a `go.mod` dependency when the part you use is small enough to write yourself, roughly 100 lines or less.
+- **Every linter suppression says why.** A `//nolint` directive carries a comment explaining the exception.
+- **Commit messages and PR titles follow [Conventional Commits](https://www.conventionalcommits.org/):** `type(scope): subject`, for example `fix(traces): handle empty results`. PRs are squash-merged, so the PR title becomes the commit on `main`, and the release changelog is generated from those commit subjects.
+
 ### Submitting a pull request
 
 To help us review your PR, please:
 
-1. Add or update tests and documentation for the behavior you changed.
-2. Run `GCX_AGENT_MODE=false mise run all` to check skills, lint, tests, the build, the Docker image, and documentation. See [Development environment](#development-environment) for setup. Generated references are updated during releases; leave them unchanged in command PRs.
-3. Sign your commits. See Grafana's [signed-commit requirement](https://community.grafana.com/t/action-required-signed-commits-mandatory-for-all-grafana-repositories/163404).
-4. Use a descriptive PR title such as `fix(traces): handle empty results` or `docs: clarify setup` and the repository's [PR template](.github/pull_request_template.md).
+1. Batch small related fixes into one PR, for example several bug fixes in the same provider or the same kind of fix across commands. Use one commit and one test per fix, and list each fix in the PR body. Each PR costs a review and a CI run, so a dozen one-line PRs take far longer to land than one batch. Keep features and unrelated areas in separate PRs.
+2. Add or update tests and documentation for the behavior you changed. [Documentation maintenance](docs/contributing/doc-maintenance.md) says which document to update.
+3. Run `mise run all`; it needs Docker. See [Development environment](#development-environment) for setup. Generated references are updated during releases; leave them unchanged in command PRs.
+4. Sign your commits. See Grafana's [signed-commit requirement](https://community.grafana.com/t/action-required-signed-commits-mandatory-for-all-grafana-repositories/163404).
+5. Use a Conventional Commits title such as `fix(traces): handle empty results` or `docs: clarify setup`, and fill in the repository's [PR template](.github/pull_request_template.md).
 
-Before we can merge your PR, the required CI checks need to pass and a code owner needs to approve it. Please work through actionable feedback from automated review and human reviewers, and ask if anything is unclear. If you are contributing from a fork, a maintainer may need to approve the CI runs.
+Before we can merge your PR, the required CI checks need to pass and a code owner needs to approve it. Please work through actionable feedback from automated review and human reviewers, and ask if anything is unclear. See [Pull request review labels](docs/contributing/review-labels.md) for how `status/*` and `rating/*` labels track automated review state. If you are contributing from a fork, a maintainer may need to approve the CI runs.
 
 ### Using AI to contribute
 
@@ -96,7 +114,7 @@ Some mise commands for local development:
 $ mise run build           # build to bin/gcx
 $ mise run lint            # run golangci-lint
 $ mise run tests           # run all tests
-$ mise run all             # lint + tests + build + docker:build + docs
+$ mise run all             # every local check, including Docker image and docs
 $ mise tasks               # list all available tasks
 ```
 

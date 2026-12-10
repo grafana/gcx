@@ -41,6 +41,7 @@ import (
 	_ "github.com/grafana/gcx/internal/providers/dashboards"      // Provider registrations — blank imports trigger init() self-registration.
 	_ "github.com/grafana/gcx/internal/providers/datasources"     // Provider registrations — blank imports trigger init() self-registration.
 	_ "github.com/grafana/gcx/internal/providers/dbo11y"          // Provider registrations — blank imports trigger init() self-registration.
+	_ "github.com/grafana/gcx/internal/providers/errortracking"   // Provider registrations — blank imports trigger init() self-registration.
 	_ "github.com/grafana/gcx/internal/providers/faro"            // Provider registrations — blank imports trigger init() self-registration.
 	_ "github.com/grafana/gcx/internal/providers/fleet"           // Provider registrations — blank imports trigger init() self-registration.
 	_ "github.com/grafana/gcx/internal/providers/instrumentation" // Provider registrations — blank imports trigger init() self-registration.
@@ -50,7 +51,10 @@ import (
 	_ "github.com/grafana/gcx/internal/providers/logs"            // Provider registrations — blank imports trigger init() self-registration.
 	_ "github.com/grafana/gcx/internal/providers/metrics"         // Provider registrations — blank imports trigger init() self-registration.
 	_ "github.com/grafana/gcx/internal/providers/ml"              // Provider registrations — blank imports trigger init() self-registration.
+	_ "github.com/grafana/gcx/internal/providers/org"             // Organization user commands.
+	_ "github.com/grafana/gcx/internal/providers/pages"           // Provider registrations — blank imports trigger init() self-registration.
 	_ "github.com/grafana/gcx/internal/providers/profiles"        // Provider registrations — blank imports trigger init() self-registration.
+	_ "github.com/grafana/gcx/internal/providers/scim"            // Provider registrations — blank imports trigger init() self-registration.
 	_ "github.com/grafana/gcx/internal/providers/slo"             // Provider registrations — blank imports trigger init() self-registration.
 	_ "github.com/grafana/gcx/internal/providers/stacks"          // Provider registrations — blank imports trigger init() self-registration.
 	_ "github.com/grafana/gcx/internal/providers/synth"           // Provider registrations — blank imports trigger init() self-registration.
@@ -250,7 +254,9 @@ func newCommand(version string, pp []providers.Provider) *cobra.Command {
 		if strings.Contains(err.Error(), "--log-http-payload") && strings.Contains(err.Error(), "flag has been renamed") {
 			err = errors.New("--log-http-payload has been renamed; use --insecure-log-http-payload instead")
 		}
-		return commandUsageError(cmd, err)
+		// Carry the failing command out with the error so the exit path can
+		// classify the parse_error usage event.
+		return commandUsageError(cmd, &flagParseError{cmd: cmd, err: err})
 	})
 
 	rootCmd.SetOut(os.Stdout)
@@ -293,7 +299,7 @@ func newCommand(version string, pp []providers.Provider) *cobra.Command {
 	// Note: Provider adapter factories are registered by providers.Register()
 	// in each provider's init(), which consumes Provider.TypedRegistrations()
 	// (no separate adapter.Register() calls exist outside it — see
-	// CONSTITUTION.md § Architecture Invariants). The discovery.Registry picks
+	// ARCHITECTURE.md § Rules, "Register each provider atomically through providers.Register()"). The discovery.Registry picks
 	// them up via adapter.RegisterAll() when resource commands create a
 	// registry instance.
 

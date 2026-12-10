@@ -1,8 +1,10 @@
 package httputils
 
 import (
+	"mime"
 	"net/http"
 	"net/http/httputil"
+	"time"
 
 	"github.com/grafana/grafana-app-sdk/logging"
 )
@@ -49,7 +51,9 @@ func (rt RequestResponseLoggingRoundTripper) RoundTrip(req *http.Request) (*http
 		return resp, err
 	}
 
-	respStr, err := httputil.DumpResponse(resp, true)
+	// An event stream may never end, so dump only its headers.
+	mediaType, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+	respStr, err := httputil.DumpResponse(resp, mediaType != "text/event-stream")
 	if err != nil {
 		logger.Debug("cannot dump http response", "error", err)
 	} else {
@@ -59,7 +63,8 @@ func (rt RequestResponseLoggingRoundTripper) RoundTrip(req *http.Request) (*http
 	return resp, nil
 }
 
-// LoggingRoundTripper logs HTTP method, URL, and response status at appropriate levels.
+// LoggingRoundTripper logs HTTP method, URL, response status and duration at
+// appropriate levels.
 //
 // Successful responses (2xx/3xx) and client errors (4xx) are logged at Debug,
 // visible with -vvv. Server errors (5xx) and transport failures are logged at
@@ -72,16 +77,18 @@ func (t *LoggingRoundTripper) RoundTrip(req *http.Request) (*http.Response, erro
 	logger := logging.FromContext(req.Context())
 	logger.Debug("http request", "method", req.Method, "url", req.URL.String())
 
+	start := time.Now()
 	resp, err := t.Base.RoundTrip(req)
+	duration := time.Since(start)
 	if err != nil {
-		logger.Warn("http error", "method", req.Method, "url", req.URL.String(), "error", err)
+		logger.Warn("http error", "method", req.Method, "url", req.URL.String(), "duration", duration, "error", err)
 		return nil, err
 	}
 
 	if resp.StatusCode >= 500 {
-		logger.Warn("http response", "method", req.Method, "url", req.URL.String(), "status", resp.StatusCode)
+		logger.Warn("http response", "method", req.Method, "url", req.URL.String(), "status", resp.StatusCode, "duration", duration)
 	} else {
-		logger.Debug("http response", "method", req.Method, "url", req.URL.String(), "status", resp.StatusCode)
+		logger.Debug("http response", "method", req.Method, "url", req.URL.String(), "status", resp.StatusCode, "duration", duration)
 	}
 	return resp, nil
 }

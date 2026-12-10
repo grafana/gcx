@@ -41,8 +41,10 @@ func newClient(cmd *cobra.Command, loader *providers.ConfigLoader) (*assistantmc
 }
 
 // newCRUDAndClient builds the shared TypedCRUD[MCPServer] the create/update/
-// delete commands route their data access through (CONSTITUTION §37-41), plus
-// the raw client retained only for the non-CRUD OAuth validate/initiate step.
+// delete commands route their data access through (ARCHITECTURE.md § Rules,
+// "Route dedicated provider CRUD through the adapter's TypedCRUD[T]"),
+// plus the raw client retained only for the non-CRUD OAuth validate/initiate
+// step.
 // Both share one resolved config so no extra round trip is spent.
 func newCRUDAndClient(cmd *cobra.Command, loader *providers.ConfigLoader) (*adapter.TypedCRUD[mcpserver.MCPServer], *assistantmcp.Client, error) {
 	client, namespace, err := newClient(cmd, loader)
@@ -144,7 +146,7 @@ func manifestHeaders(inputs []assistantmcp.Header) []mcpserver.MCPServerHeader {
 }
 
 // applyUpdate overlays a partial CLI update onto the current server manifest.
-// scope, name, and url form the immutable natural-key identity (RFC 022
+// scope, name, and url form the immutable natural-key identity (MCP servers RFC
 // Decision 3), so an attempt to change any of them via update is a clear
 // error rather than a silent no-op — delete and recreate to change identity. Headers follow the CLI write-intent model: no --header flags
 // (nil) preserves every current header; any --header flags become the full

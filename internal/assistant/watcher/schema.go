@@ -62,7 +62,11 @@ func buildWatcherSchema() json.RawMessage {
 		"labels":                 map[string]any{"type": "object", "additionalProperties": str, "default": map[string]string{}},
 		"automaticRecalibration": enabled(),
 		"notifications":          schemaObject(map[string]any{"slack": slack, "teams": channel(), "alerting": alerting, "webhook": webhook}),
-		"investigation":          schemaObject(map[string]any{"enabled": boolean, "teamAccess": stringsArray}),
+		"investigation": schemaObject(map[string]any{
+			"enabled": boolean, "teamAccess": stringsArray,
+			"severity":      map[string]any{"type": "string", "pattern": `\S`, "description": "Known values: critical, warning-and-critical. Other strings are validated by the API.", "default": defaultInvestigationSeverity},
+			"maxPer24Hours": map[string]any{"type": "integer", "minimum": 0, "maximum": maxInvestigationsPer24Hours, "default": 0, "description": "Most automatic launches in a rolling 24 hours; 0 means unlimited."},
+		}),
 	}, "title", "prompt")
 	envelope := schemaObject(map[string]any{
 		"apiVersion": map[string]any{"const": WatcherAPIVersion}, "kind": map[string]any{"const": WatcherKind},
@@ -105,7 +109,7 @@ func WatcherExample() json.RawMessage {
 				"alerting": map[string]any{"enabled": false, "severity": "critical", "routingTree": "example-policy-tree"},
 				"webhook":  map[string]any{"enabled": false, "severity": "critical", "url": map[string]any{"fromEnv": "WATCHER_WEBHOOK_URL"}, "bearerToken": map[string]any{"fromEnv": "WATCHER_WEBHOOK_TOKEN"}, "signingSecret": map[string]any{"fromFile": "./secrets/webhook-signing-key"}},
 			},
-			"investigation": map[string]any{"enabled": false, "teamAccess": []string{"example-team"}},
+			"investigation": map[string]any{"enabled": false, "teamAccess": []string{"example-team"}, "severity": "critical", "maxPer24Hours": 5},
 		},
 	}
 	data, err := json.Marshal(example)

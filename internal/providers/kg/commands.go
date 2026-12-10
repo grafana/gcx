@@ -167,6 +167,11 @@ func (f *scopeFlags) validateScopes(ctx context.Context, client *Client) error {
 	return nil
 }
 
+// windowGiven reports whether the caller passed --from, --to or --since.
+func (f *scopeFlags) windowGiven() bool {
+	return f.from != "" || f.to != "" || f.since != ""
+}
+
 func (f *scopeFlags) scopeMap() map[string]string {
 	scope := map[string]string{}
 	if f.env != "" {
@@ -190,20 +195,18 @@ func resolveTimeEpochMs(since string) (int64, int64, error) {
 		return now - 3600000, now, nil
 	}
 	d, err := time.ParseDuration(since)
-	//nolint:nestif
 	if err != nil {
-		// Try common suffixes: 7d, 30d, etc.
-		if strings.HasSuffix(since, "d") {
-			days := since[:len(since)-1]
-			var n int
-			if _, err := fmt.Sscanf(days, "%d", &n); err == nil {
-				d = time.Duration(n) * 24 * time.Hour
-			} else {
-				return 0, 0, fmt.Errorf("invalid duration %q", since)
-			}
-		} else {
+		// Try the "Nd" day suffix (7d, 30d). Atoi, not Sscanf, so trailing
+		// junk such as "1.5d" errors instead of being read as one day.
+		days, ok := strings.CutSuffix(since, "d")
+		if !ok {
 			return 0, 0, fmt.Errorf("invalid duration %q: %w", since, err)
 		}
+		n, perr := strconv.Atoi(days)
+		if perr != nil {
+			return 0, 0, fmt.Errorf("invalid duration %q", since)
+		}
+		d = time.Duration(n) * 24 * time.Hour
 	}
 	return now - d.Milliseconds(), now, nil
 }
@@ -261,14 +264,27 @@ func scopeStr(scope map[string]string) string {
 //	name=value   — exact match (EQUALS)
 //	name=~value  — substring match (CONTAINS); mirrors PromQL label-selector syntax
 func parsePropertyFlag(s string) (PropertyMatcher, error) {
-	if name, value, ok := strings.Cut(s, "=~"); ok && name != "" {
-		return PropertyMatcher{Name: name, Op: "CONTAINS", Value: value}, nil
-	}
-	name, value, ok := strings.Cut(s, "=")
-	if !ok || name == "" {
+	name, op, value, ok := splitMatcher(s)
+	if !ok {
 		return PropertyMatcher{}, fmt.Errorf("--property %q: expected format name=value or name=~value", s)
 	}
-	return PropertyMatcher{Name: name, Op: "=", Value: value}, nil
+	return PropertyMatcher{Name: name, Op: op, Value: value}, nil
+}
+
+// splitMatcher splits a "name=value" or "name=~value" filter at its first "="
+// and reports the operator: "=" for an exact match, "CONTAINS" when the "="
+// is directly followed by "~". Splitting at the first "=" keeps a value that
+// itself contains "=~" (for example "pattern=a=~b") intact. The last result is
+// false when there is no "=" or the name is empty.
+func splitMatcher(s string) (string, string, string, bool) {
+	name, value, found := strings.Cut(s, "=")
+	if !found || name == "" {
+		return "", "", "", false
+	}
+	if rest, contains := strings.CutPrefix(value, "~"); contains {
+		return name, "CONTAINS", rest, true
+	}
+	return name, "=", value, true
 }
 
 // insightMatcher is one predicate from --insight, applied client-side against
@@ -294,18 +310,14 @@ func parseInsightFlag(s string) (insightMatcher, error) {
 	if strings.EqualFold(strings.TrimSpace(s), "any") {
 		return insightMatcher{}, nil
 	}
-	if name, value, ok := strings.Cut(s, "=~"); ok && name != "" {
-		m := insightMatcher{Key: strings.ToLower(name), Op: "CONTAINS", Value: value}
-		if err := validateInsightMatcher(m); err != nil {
-			return insightMatcher{}, err
-		}
-		return m, nil
+	if strings.HasPrefix(s, "-") {
+		return insightMatcher{}, fmt.Errorf("--insight %q: a predicate cannot start with \"-\"; use --insight any to match any insight, or --insight key=value", s)
 	}
-	name, value, ok := strings.Cut(s, "=")
-	if !ok || name == "" {
+	name, op, value, ok := splitMatcher(s)
+	if !ok {
 		return insightMatcher{}, fmt.Errorf("--insight %q: expected 'any' or format key=value / key=~value", s)
 	}
-	m := insightMatcher{Key: strings.ToLower(name), Op: "=", Value: value}
+	m := insightMatcher{Key: strings.ToLower(name), Op: op, Value: value}
 	if err := validateInsightMatcher(m); err != nil {
 		return insightMatcher{}, err
 	}
@@ -353,19 +365,7 @@ func searchByTypes(ctx context.Context, cmd *cobra.Command, client *Client, enti
 	}
 	var allResults []SearchResult
 	for _, et := range entityTypes {
-		matchers := append([]PropertyMatcher{{Name: "name", Op: "IS NOT NULL", Type: "String"}}, propertyFilters...)
-		req := SearchRequest{
-			TimeCriteria: &TimeCriteria{Start: startMs, End: endMs},
-			FilterCriteria: []EntityMatcher{{
-				EntityType:                 et,
-				HavingAssertion:            assertionsOnly,
-				HavingPropagatedAssertions: assertionsOnly && includePropagated,
-				PropertyMatchers:           matchers,
-			}},
-			ScopeCriteria: sc,
-			PageNum:       pageNum,
-		}
-		page, err := client.Search(ctx, req)
+		page, err := searchTypePage(ctx, client, et, assertionsOnly, includePropagated, sc, startMs, endMs, pageNum, propertyFilters)
 		if err != nil {
 			var apiErr *APIError
 			if errors.As(err, &apiErr) && apiErr.IsServerError() {
@@ -374,7 +374,7 @@ func searchByTypes(ctx context.Context, cmd *cobra.Command, client *Client, enti
 			}
 			return nil, fmt.Errorf("search entity type %s: %w", et, err)
 		}
-		if page.MaxLimitHit || (!page.LastPage && len(page.Entities) > 0) {
+		if hasMorePages(page) {
 			cmdio.EmitHint(cmd.ErrOrStderr(),
 				fmt.Sprintf("more results available for type %q (page %d returned %d) — use --page %d or narrow with --property/--namespace",
 					et, pageNum, len(page.Entities), pageNum+1),
@@ -872,8 +872,18 @@ func newSuppressionsCommand(loader RESTConfigLoader) *cobra.Command {
 Applies the entries in the input file, creating each suppression when absent or
 updating it when present. Remote suppressions absent from the file are never
 deleted. Use --dry-run to validate against the backend and preview the diff,
-scoped to the entries in the input file, without uploading.`,
+scoped to the entries in the input file, without uploading.
+
+The input may be a disabledAlertConfigs wrapper, one bare suppression, or a bare
+list of suppressions (what suppressions list prints). Field names are
+case-sensitive and unknown fields are rejected.
+
+managedBy is sent as given: keep it, as list prints it, to preserve a Terraform
+owner. An entry that omits it is stored without one.`,
 		Example: `  gcx kg suppressions upsert -f suppressions.yaml
+
+  # Re-apply everything list prints:
+  gcx kg suppressions list -o yaml | gcx kg suppressions upsert -f -
 
   # Validate against the backend and preview the diff without uploading:
   gcx kg suppressions upsert -f suppressions.yaml --dry-run
@@ -891,13 +901,19 @@ scoped to the entries in the input file, without uploading.`,
 			if err != nil {
 				return err
 			}
-			var suppressions Suppressions
-			if err := yaml.Unmarshal(data, &suppressions); err != nil {
+			parsed, err := parseSuppressions(data)
+			if err != nil {
 				return fmt.Errorf("failed to parse suppressions file: %w", err)
 			}
-			if len(suppressions.DisabledAlertConfigs) == 0 {
+			if len(parsed) == 0 {
 				return errors.New("no suppressions found in file")
 			}
+			for i, s := range parsed {
+				if s.Name == "" {
+					return fmt.Errorf("suppression %d has an empty name", i)
+				}
+			}
+			suppressions := Suppressions{DisabledAlertConfigs: parsed}
 			cfg, err := loader.LoadGrafanaConfig(cmd.Context())
 			if err != nil {
 				return err
@@ -912,6 +928,8 @@ scoped to the entries in the input file, without uploading.`,
 			total := len(suppressions.DisabledAlertConfigs)
 			result := cmdio.NewBatchMutation("upserted")
 			for i, s := range suppressions.DisabledAlertConfigs {
+				// managedBy is sent as given: the backend replaces the whole entry
+				// by name, so omitting it would clear a stored "terraform" owner.
 				if err := client.UpsertSuppression(cmd.Context(), s); err != nil {
 					failure := fmt.Errorf("failed to upsert suppression %q (%d/%d succeeded): %w", s.Name, i, total, err)
 					if i == 0 {
@@ -1138,6 +1156,23 @@ back directly. Field names are case-sensitive, and unknown fields are rejected.`
 // (one config, or a list of configs) as well as an alertConfigs wrapper, and
 // rejects unknown fields so a misspelled key isn't silently dropped.
 func parseNotificationConfigs(data []byte) ([]AlertConfig, error) {
+	return parseConfigShapes(data, "a notification config", "configs", "alertConfigs", "an alertConfigs wrapper",
+		func(w AlertConfigs) []AlertConfig { return w.AlertConfigs })
+}
+
+// parseSuppressions accepts the shapes suppressions list prints (a list of
+// suppressions), one suppression, or a disabledAlertConfigs wrapper, and rejects
+// unknown fields so a misspelled key isn't silently dropped.
+func parseSuppressions(data []byte) ([]Suppression, error) {
+	return parseConfigShapes(data, "a suppression", "suppressions", "disabledAlertConfigs", "a disabledAlertConfigs wrapper",
+		func(w Suppressions) []Suppression { return w.DisabledAlertConfigs })
+}
+
+// parseConfigShapes decodes data as a list of T, a single T, or a wrapper W
+// identified by its top-level wrapperKey, with unknown fields rejected. singular
+// and plural name the item, and wrapperDesc the wrapper, in the error shown when
+// the input is none of those.
+func parseConfigShapes[T, W any](data []byte, singular, plural, wrapperKey, wrapperDesc string, unwrap func(W) []T) ([]T, error) {
 	var document yaml.Node
 	if err := yaml.Unmarshal(data, &document); err != nil {
 		return nil, err
@@ -1166,36 +1201,36 @@ func parseNotificationConfigs(data []byte) ([]AlertConfig, error) {
 				return err
 			}
 			if len(extra.Content) > 0 && extra.Content[0].Tag != "!!null" {
-				return errors.New("multiple YAML documents are not supported; put the configs in one list")
+				return fmt.Errorf("multiple YAML documents are not supported; put the %s in one list", plural)
 			}
 		}
 	}
 
 	switch root.Kind {
 	case yaml.SequenceNode:
-		var configs []AlertConfig
-		if err := decodeStrict(&configs); err != nil {
+		var items []T
+		if err := decodeStrict(&items); err != nil {
 			return nil, err
 		}
-		return configs, nil
+		return items, nil
 	case yaml.MappingNode:
 		for i := 0; i < len(root.Content); i += 2 {
-			if root.Content[i].Value != "alertConfigs" {
+			if root.Content[i].Value != wrapperKey {
 				continue
 			}
-			var wrapped AlertConfigs
+			var wrapped W
 			if err := decodeStrict(&wrapped); err != nil {
 				return nil, err
 			}
-			return wrapped.AlertConfigs, nil
+			return unwrap(wrapped), nil
 		}
-		var config AlertConfig
-		if err := decodeStrict(&config); err != nil {
+		var item T
+		if err := decodeStrict(&item); err != nil {
 			return nil, err
 		}
-		return []AlertConfig{config}, nil
+		return []T{item}, nil
 	default:
-		return nil, errors.New("expected a notification config, a list of configs, or an alertConfigs wrapper")
+		return nil, fmt.Errorf("expected %s, a list of %s, or %s", singular, plural, wrapperDesc)
 	}
 }
 
@@ -1342,17 +1377,17 @@ func runSuppressionsDryRun(cmd *cobra.Command, ioOpts *cmdio.Options, client *Cl
 // absent from the file are ignored — `upsert` never deletes — so surfacing
 // them would only add noise.
 //
-// System-managed fields (see forDiff) are excluded from both the comparison and
-// the diff: they are populated by the backend, not the user, so showing them as
-// added/removed would misrepresent what `upsert` actually changes.
+// managedBy is compared like any other field: an upsert replaces the stored entry
+// of the same name with the request as sent, so a file that omits managedBy
+// clears a "terraform" owner.
 func buildSuppressionsDryRunResult(remote, local *Suppressions) (SuppressionsDryRunResult, error) {
 	remoteByName := make(map[string]Suppression, len(remote.DisabledAlertConfigs))
 	for _, s := range remote.DisabledAlertConfigs {
 		remoteByName[s.Name] = s
 	}
 
-	// remoteScoped/localScoped hold the entries the diff compares — file order,
-	// system fields stripped. Added entries appear only in localScoped.
+	// remoteScoped/localScoped hold the entries the diff compares, in file
+	// order. Added entries appear only in localScoped.
 	// changes is non-nil so it serializes as [] rather than null when empty.
 	changes := []SuppressionChange{}
 	var (
@@ -1360,17 +1395,15 @@ func buildSuppressionsDryRunResult(remote, local *Suppressions) (SuppressionsDry
 		localScoped  Suppressions
 	)
 	for _, s := range local.DisabledAlertConfigs {
-		localCmp := forDiff(s)
 		r, ok := remoteByName[s.Name]
 		if !ok {
 			changes = append(changes, SuppressionChange{Name: s.Name, Action: "add"})
-			localScoped.DisabledAlertConfigs = append(localScoped.DisabledAlertConfigs, localCmp)
+			localScoped.DisabledAlertConfigs = append(localScoped.DisabledAlertConfigs, s)
 			continue
 		}
-		remoteCmp := forDiff(r)
-		remoteScoped.DisabledAlertConfigs = append(remoteScoped.DisabledAlertConfigs, remoteCmp)
-		localScoped.DisabledAlertConfigs = append(localScoped.DisabledAlertConfigs, localCmp)
-		if !suppressionEqual(remoteCmp, localCmp) {
+		remoteScoped.DisabledAlertConfigs = append(remoteScoped.DisabledAlertConfigs, r)
+		localScoped.DisabledAlertConfigs = append(localScoped.DisabledAlertConfigs, s)
+		if !suppressionEqual(r, s) {
 			changes = append(changes, SuppressionChange{Name: s.Name, Action: "modify"})
 		}
 	}
@@ -1394,16 +1427,6 @@ func buildSuppressionsDryRunResult(remote, local *Suppressions) (SuppressionsDry
 	}
 	result.Diff = diff
 	return result, nil
-}
-
-// forDiff returns a copy of s with system-managed fields cleared, so dry-run
-// comparison and diffing consider only the user-authored fields (name,
-// matchLabels). managedBy is set by the backend (e.g. "terraform"), not the
-// input file, so including it would flag unchanged entries as modified and show
-// spurious removals in the diff.
-func forDiff(s Suppression) Suppression {
-	s.ManagedBy = ""
-	return s
 }
 
 func suppressionEqual(a, b Suppression) bool {
@@ -1690,10 +1713,10 @@ func reportRulesDryRun(cmd *cobra.Command, kind string, result RulesDryRunResult
 	}
 }
 
-// modelRulesForDiff returns a copy of m with system-managed fields cleared, so
-// dry-run comparison and diffing consider only the user-authored fields.
-// managedBy is set by the backend (e.g. "terraform"), not the input file, so
-// including it would flag unchanged configs as modified.
+// modelRulesForDiff returns a copy of m with managedBy cleared, so dry-run
+// comparison and diffing consider only the user-authored fields. Unlike
+// suppressions (see buildSuppressionsDryRunResult), whether the model-rules
+// backend clears an omitted managedBy is unverified, so it stays out of the diff.
 func modelRulesForDiff(m ModelRules) ModelRules {
 	m.ManagedBy = ""
 	return m
@@ -1909,6 +1932,15 @@ Pick the read verb by what you start with:
   list       Default for listing and basic lookups: an entity's identity, scope,
              and properties. Filter to one known entity with
              '--property name=<name>'. Cheap — use this for plain lookups.
+             It returns at most --limit entities (default 50); when it
+             stops there, only a hint on stderr says so. --limit 0 follows
+             the backend's pages, up to 50 per type; pages can leave out
+             rows at their boundaries, and when they repeat rows, a hint
+             says how many. For an exact count, use 'gcx kg graph query'
+             with count(); for a complete list, page through it with SKIP
+             and LIMIT, ordered by keys that are unique per row (with ties
+             in the ORDER BY keys, pages can repeat rows and leave out
+             others).
   correlate  You have a firing alert (its labels) but not the entity → find
              which entity the alert hangs off. The "I have an alert, which
              entity is it?" entry point.
@@ -1919,7 +1951,13 @@ Pick the read verb by what you start with:
              aggregates, and paths, use 'gcx kg graph query'.`,
 	}
 
-	// list subcommand
+	cmd.AddCommand(newEntitiesListCommand(loader), newCorrelateCommand(loader), newEntitiesInspectCommand(loader), newCypherCommand(loader),
+		newEntitiesCreateCommand(loader), newEntitiesDeleteCommand(loader))
+	return cmd
+}
+
+// newEntitiesListCommand returns 'gcx kg entities list'.
+func newEntitiesListCommand(loader RESTConfigLoader) *cobra.Command {
 	var (
 		listType        string
 		listScope       scopeFlags
@@ -1939,6 +1977,17 @@ PromQL/Loki queries — job, namespace, container, image, etc.), and a small
 snapshot of its current insights. Filter to a single entity with
 '--property name=<exact-name>'.
 
+It returns at most --limit entities (default 50); when the limit cuts the
+list short, the rows carry no marker and only a hint on stderr says so.
+--limit 0 follows the backend's pages, up to 50 per type. The backend can
+leave out some rows at page boundaries, so the row count can fall short of
+the true count; list drops the rows a later page repeats, and a hint on
+stderr says how many. For an exact count, use 'gcx kg graph query' with
+count(); for a complete list, page through it with SKIP and LIMIT, ordered
+by keys that are unique per row. With ties in the ORDER BY keys, pages can
+repeat some rows and leave out others. Entities can share a name and scope,
+so check the keys first: a count() grouped by them shows any that repeat.
+
 For an entity's full insight timeline or related entities for root-cause
 analysis, use 'gcx kg entities inspect' instead.`,
 		Example: `  gcx kg entities list --type Service --env <env> --namespace <namespace> --property name=<service-name>
@@ -1946,6 +1995,14 @@ analysis, use 'gcx kg entities inspect' instead.`,
   gcx kg entities list --type Service --env <env> --insight name=Saturation --insight severity=critical
   gcx kg entities list --type Service --env <env> --property name=~api --insight severity=critical
   gcx kg entities list --type Service --env <env> --insight severity=critical --json name,scope`,
+		// A bare --insight takes the next argument as its value. Reject a
+		// flag-looking value here: PreRunE runs before cobra's required-flag
+		// check, which would otherwise report the swallowed flag (for example
+		// --type) as missing, and before RunE, where the leftover value would
+		// surface as an unrelated time-window error.
+		PreRunE: func(cmd *cobra.Command, _ []string) error {
+			return rejectFlagLikeInsight(cmd, listInsightRaw, os.Args[1:])
+		},
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := listOpts.IO.Validate(); err != nil {
 				return err
@@ -1965,46 +2022,72 @@ analysis, use 'gcx kg entities inspect' instead.`,
 			if err := listScope.validateScopes(cmd.Context(), client); err != nil {
 				return err
 			}
-			entityTypes, err := resolveEntityTypes(cmd, client, listType)
+			propertyFilters, nameFilter, insightMatchers, err := parseListFilters(listPropertyRaw, listInsightRaw)
 			if err != nil {
 				return err
 			}
-			var propertyFilters []PropertyMatcher
-			for _, raw := range listPropertyRaw {
-				pm, err := parsePropertyFlag(raw)
-				if err != nil {
-					return err
-				}
-				propertyFilters = append(propertyFilters, pm)
-			}
-			var insightMatchers []insightMatcher
-			for _, raw := range listInsightRaw {
-				im, err := parseInsightFlag(raw)
-				if err != nil {
-					return err
-				}
-				insightMatchers = append(insightMatchers, im)
-			}
-			// --insight requests inlined assertion data so we can filter client-side.
-			fetchInsights := len(insightMatchers) > 0
-			results, err := searchByTypes(cmd.Context(), cmd, client, entityTypes, fetchInsights, true, listScope.scopeCriteria(), startMs, endMs, listPage, propertyFilters)
-			if err != nil {
-				return err
+			search := typeSearch{
+				// --insight requests inlined assertion data so we can filter client-side.
+				assertionsOnly:    len(insightMatchers) > 0,
+				includePropagated: true,
+				sc:                listScope.scopeCriteria(),
+				startMs:           startMs,
+				endMs:             endMs,
+				propertyFilters:   propertyFilters,
 			}
 			if len(insightMatchers) > 0 {
-				results = filterByInsightMatchers(results, insightMatchers)
+				search.keep = func(rs []SearchResult) []SearchResult {
+					return filterByInsightMatchers(rs, insightMatchers)
+				}
+			}
+			maxPages := maxListPages
+			if !cmd.Flags().Changed("limit") {
+				maxPages = maxDefaultListPages
+			}
+			run := func(entityType string) ([]SearchResult, error) {
+				entityTypes, err := resolveEntityTypes(cmd, client, entityType)
+				if err != nil {
+					return nil, err
+				}
+				if cmd.Flags().Changed("page") {
+					rs, err := searchByTypes(cmd.Context(), cmd, client, entityTypes, search.assertionsOnly, search.includePropagated, search.sc, startMs, endMs, listPage, propertyFilters)
+					if err != nil {
+						return nil, err
+					}
+					return search.filter(rs), nil
+				}
+				return searchByTypesAllPages(cmd.Context(), cmd, client, entityTypes, search, listOpts.Limit, maxPages)
+			}
+			results, err := run(listType)
+			// The type is checked only when the search finds nothing, so a
+			// lookup that finds entities costs no extra call.
+			if listType != "" && ((err == nil && len(results) == 0) || isClientAPIError(err)) {
+				checked, cerr := checkEntityType(cmd.Context(), client, listType, typeCheck{
+					verb:        "list",
+					name:        nameFilter,
+					search:      search,
+					windowGiven: listScope.windowGiven(),
+					flags:       listSuggestionFlags(listPropertyRaw, listInsightRaw, listScope),
+				})
+				if cerr != nil {
+					return cerr
+				}
+				if checked != listType {
+					results, err = run(checked)
+				}
+			}
+			if err != nil {
+				return err
 			}
 			results = adapter.TruncateSlice(results, listOpts.Limit)
 			if listOpts.Limit > 0 && int64(len(results)) >= listOpts.Limit {
-				cmdio.EmitHint(cmd.ErrOrStderr(),
-					fmt.Sprintf("--limit of %d reached — results may be truncated; raise --limit or pass --limit 0 for all", listOpts.Limit),
-					"")
+				cmdio.EmitHint(cmd.ErrOrStderr(), listLimitHint(listOpts.Limit, cmd.Flags().Changed("page")), "")
 			}
 			return listOpts.IO.Encode(cmd.OutOrStdout(), results)
 		},
 	}
 	listCmd.Flags().StringVar(&listType, "type", "", "Entity type to list (run 'gcx kg meta schema' to see available types)")
-	listCmd.Flags().IntVar(&listPage, "page", 0, "Page number (0-based)")
+	listCmd.Flags().IntVar(&listPage, "page", 0, "Return only this backend page (0-based); without --page, list follows the backend's pages until --limit is reached")
 	listCmd.Flags().StringArrayVar(&listPropertyRaw, "property", nil, "Filter by property: name=value (exact) or name=~value (contains); repeatable (run 'gcx kg meta schema' to list property names)")
 	listCmd.Flags().StringArrayVar(&listInsightRaw, "insight", nil, "Filter to entities with an active insight: 'any' (has any insight) or key=value (key=~value for substring; name only); valid keys: name, severity (critical|warning|info); repeatable — multiple predicates must match the same assertion")
 	listScope.register(listCmd)
@@ -2013,10 +2096,83 @@ analysis, use 'gcx kg entities inspect' instead.`,
 	listCmd.Flags().Lookup("site").Usage = "Site scope (run 'gcx kg meta scopes' to see valid values)"
 	listOpts.setup(listCmd.Flags())
 	_ = listCmd.MarkFlagRequired("type")
+	return listCmd
+}
 
-	cmd.AddCommand(listCmd, newCorrelateCommand(loader), newEntitiesInspectCommand(loader), newCypherCommand(loader),
-		newEntitiesCreateCommand(loader), newEntitiesDeleteCommand(loader))
-	return cmd
+// parseListFilters parses list's --property and --insight values. nameFilter
+// is the value of an exact --property name=<value>, if one was given.
+func parseListFilters(propertyRaw, insightRaw []string) ([]PropertyMatcher, string, []insightMatcher, error) {
+	var propertyFilters []PropertyMatcher // stays nil without --property, as before
+	nameFilter := ""
+	for _, raw := range propertyRaw {
+		pm, err := parsePropertyFlag(raw)
+		if err != nil {
+			return nil, "", nil, err
+		}
+		if pm.Name == "name" && pm.Op == "=" {
+			nameFilter = pm.Value
+		}
+		propertyFilters = append(propertyFilters, pm)
+	}
+	var insightMatchers []insightMatcher
+	for _, raw := range insightRaw {
+		im, err := parseInsightFlag(raw)
+		if err != nil {
+			return nil, "", nil, err
+		}
+		insightMatchers = append(insightMatchers, im)
+	}
+	return propertyFilters, nameFilter, insightMatchers, nil
+}
+
+// rejectFlagLikeInsight returns a usage error for the first --insight value
+// that starts with "-". argv is the invocation's arguments: when the value is
+// the argument after a bare --insight, the error says that --insight took it
+// as its value; otherwise (as with --insight=<value>) it names the value.
+func rejectFlagLikeInsight(cmd *cobra.Command, insightRaw, argv []string) error {
+	for _, raw := range insightRaw {
+		if !strings.HasPrefix(raw, "-") {
+			continue
+		}
+		if followsBareFlag(argv, "--insight", raw) {
+			return gcxerrors.NewCommandUsageError(cmd, fmt.Sprintf("--insight needs a value, but it took the next argument %q as its value; use --insight any to match any insight, or --insight key=value", raw), nil)
+		}
+		_, err := parseInsightFlag(raw)
+		return gcxerrors.NewCommandUsageError(cmd, "", err)
+	}
+	return nil
+}
+
+// followsBareFlag reports whether value is the argument right after flag
+// given without "=<value>" in argv, before any "--".
+func followsBareFlag(argv []string, flag, value string) bool {
+	for i := 0; i+1 < len(argv); i++ {
+		if argv[i] == "--" {
+			return false
+		}
+		if argv[i] == flag && argv[i+1] == value {
+			return true
+		}
+	}
+	return false
+}
+
+// listSuggestionFlags renders the caller's filters for a suggested list command.
+func listSuggestionFlags(propertyRaw, insightRaw []string, scope scopeFlags) []string {
+	scopeArgs := scope.args()
+	flags := make([]string, 0, len(propertyRaw)+len(insightRaw)+len(scopeArgs))
+	flags = append(flags, flagArgs("--property", propertyRaw)...)
+	flags = append(flags, flagArgs("--insight", insightRaw)...)
+	return append(flags, scopeArgs...)
+}
+
+// listLimitHint is the hint list prints when it returned --limit entities.
+func listLimitHint(limit int64, singlePage bool) string {
+	msg := fmt.Sprintf("--limit of %d reached — results may be truncated; raise --limit", limit)
+	if !singlePage {
+		msg += fmt.Sprintf(" (--limit 0 follows up to %d backend pages per type)", maxListPages)
+	}
+	return msg + "; for an exact count use 'gcx kg graph query' with count()"
 }
 
 type entitiesListOpts struct {
@@ -2028,7 +2184,7 @@ func (o *entitiesListOpts) setup(flags *pflag.FlagSet) {
 	cmdio.RegisterTable(&o.IO, EntityTable())
 	o.IO.DefaultFormat("table")
 	o.IO.BindFlags(flags)
-	flags.Int64Var(&o.Limit, "limit", 50, "Maximum number of items to return (0 for all; the backend may still page results — use --page to paginate)")
+	flags.Int64Var(&o.Limit, "limit", 50, "Maximum number of entities to return; list fetches further backend pages as needed, up to 10 per type when --limit is not passed and 50 when it is (0 means no limit, still at most 50 pages)")
 }
 
 func EntityTable() cmdio.Table[SearchResult] {
@@ -2432,57 +2588,89 @@ narrow to one entity), which is cheaper and returns those fields directly.`,
 			if err != nil {
 				return err
 			}
-			scope := inspectScope.scopeMap()
-			if scope == nil {
-				discovered, err := discoverEntityScope(cmd, client, entityType, name, inspectDomain, startMs, endMs)
-				if err != nil {
-					return err
-				}
-				scope = discovered
-			}
-
-			hideOlderHours, hideChronicPct := ioOpts.resolveInsightFilters(cmd.Flags())
-
-			llmReq := LLMSummaryRequest{
-				StartTime: startMs,
-				EndTime:   endMs,
-				EntityKeys: []EntityKey{{
-					Type:  entityType,
-					Name:  name,
-					Scope: toAnyMap(scope),
-				}},
-				SuggestionSrcEntities:                         []EntityKey{},
-				AlertCategories:                               ioOpts.InsightCategories,
-				HideAssertionsOlderThanNHours:                 hideOlderHours,
-				HideAssertionsPresentMoreThanPercentageOfTime: hideChronicPct,
-				IncludeSuggestions:                            true,
-				IncludeRcaPatterns:                            false,
-			}
-			result, err := client.LLMSummary(cmd.Context(), llmReq)
-			if err != nil {
-				var apiErr *APIError
-				if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound {
-					if hint := inspectScopeHint(cmd.Context(), client, entityType, name, startMs, endMs); hint != "" {
-						return fmt.Errorf("%w\n\n%s", err, hint)
+			// lookup inspects entityType/name. notFound reports that the
+			// entity was not found, which is when the type is checked.
+			lookup := func(entityType string) (map[string]any, map[string]string, bool, error) {
+				scope := inspectScope.scopeMap()
+				if scope == nil {
+					discovered, err := discoverEntityScope(cmd, client, entityType, name, inspectDomain, startMs, endMs)
+					if err != nil {
+						return nil, nil, false, err
 					}
+					scope = discovered
 				}
+
+				hideOlderHours, hideChronicPct := ioOpts.resolveInsightFilters(cmd.Flags())
+
+				llmReq := LLMSummaryRequest{
+					StartTime: startMs,
+					EndTime:   endMs,
+					EntityKeys: []EntityKey{{
+						Type:  entityType,
+						Name:  name,
+						Scope: toAnyMap(scope),
+					}},
+					SuggestionSrcEntities:                         []EntityKey{},
+					AlertCategories:                               ioOpts.InsightCategories,
+					HideAssertionsOlderThanNHours:                 hideOlderHours,
+					HideAssertionsPresentMoreThanPercentageOfTime: hideChronicPct,
+					IncludeSuggestions:                            true,
+					IncludeRcaPatterns:                            false,
+				}
+				result, err := client.LLMSummary(cmd.Context(), llmReq)
+				if err != nil {
+					var apiErr *APIError
+					if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound {
+						if hint := inspectScopeHint(cmd.Context(), client, entityType, name, startMs, endMs); hint != "" {
+							return nil, nil, true, fmt.Errorf("%w\n\n%s", err, hint)
+						}
+						return nil, nil, true, err
+					}
+					return nil, nil, false, err
+				}
+				// The llm-summary endpoint echoes an empty "rcaPatterns" array (we
+				// request IncludeRcaPatterns: false). Drop it when empty so inspect
+				// output doesn't carry a permanently-empty field.
+				if p, ok := result["rcaPatterns"].([]any); ok && len(p) == 0 {
+					delete(result, "rcaPatterns")
+				}
+				if isEmptyLLMResult(result) {
+					scopeDesc := ""
+					if len(scope) > 0 {
+						scopeDesc = " in " + scopeStr(scope)
+					}
+					if hint := inspectScopeHint(cmd.Context(), client, entityType, name, startMs, endMs); hint != "" {
+						return nil, nil, true, fmt.Errorf("%s/%s not found%s\n\n%s", entityType, name, scopeDesc, hint)
+					}
+					return nil, nil, true, fmt.Errorf("%s/%s not found%s\nRun 'gcx kg entities list --type %s --property name=~%s' to find matching entities and their correct scope", entityType, name, scopeDesc, entityType, name)
+				}
+				return result, scope, false, nil
+			}
+			result, scope, notFound, err := lookup(entityType)
+			if notFound {
+				search := typeSearch{
+					sc:              inspectScope.scopeCriteria(),
+					startMs:         startMs,
+					endMs:           endMs,
+					propertyFilters: []PropertyMatcher{{Name: "name", Op: "=", Value: name}},
+				}
+				checked, cerr := checkEntityType(cmd.Context(), client, entityType, typeCheck{
+					verb:        "inspect",
+					name:        name,
+					search:      search,
+					windowGiven: inspectScope.windowGiven(),
+					flags:       inspectScope.args(),
+				})
+				if cerr != nil {
+					return cerr
+				}
+				if checked != entityType {
+					entityType = checked
+					result, scope, _, err = lookup(checked)
+				}
+			}
+			if err != nil {
 				return err
-			}
-			// The llm-summary endpoint echoes an empty "rcaPatterns" array (we
-			// request IncludeRcaPatterns: false). Drop it when empty so inspect
-			// output doesn't carry a permanently-empty field.
-			if p, ok := result["rcaPatterns"].([]any); ok && len(p) == 0 {
-				delete(result, "rcaPatterns")
-			}
-			if isEmptyLLMResult(result) {
-				scopeDesc := ""
-				if len(scope) > 0 {
-					scopeDesc = " in " + scopeStr(scope)
-				}
-				if hint := inspectScopeHint(cmd.Context(), client, entityType, name, startMs, endMs); hint != "" {
-					return fmt.Errorf("%s/%s not found%s\n\n%s", entityType, name, scopeDesc, hint)
-				}
-				return fmt.Errorf("%s/%s not found%s\nRun 'gcx kg entities list --type %s --property name=~%s' to find matching entities and their correct scope", entityType, name, scopeDesc, entityType, name)
 			}
 			if u := rcaWorkbenchURL(cfg.GrafanaURL, entityType, name, scope, startMs, endMs, inspectScope.since); u != "" {
 				if ioOpts.ShareLink {
@@ -2621,7 +2809,31 @@ func newSummaryCommand(loader RESTConfigLoader) *cobra.Command {
 	ioOpts := &summaryOpts{}
 	cmd := &cobra.Command{
 		Use:   "stats",
-		Short: "Show entity and active-insight counts, broken down by type, severity, and insight name.",
+		Short: "Show entity counts by type and active-insight counts by category (with per-name counts) and severity.",
+		Long: fmt.Sprintf(`Show entity counts by type and active-insight counts by category (with
+per-name counts) and severity, for the requested window (the last hour by
+default; pass --from/--to for older data).
+
+entities.total and entities.byType leave out the graph's catalog records: the
+counted types that 'kg meta schema' does not list for the same window. They are
+listed separately under entities.internal, and insights on them still count in
+the insight totals. If the schema cannot be read, stats warns on stderr and
+leaves out only the graph's catalog record types (Account, EntityType, Env and
+Schema).
+
+--type limits only the insight counts; the entity counts always cover every
+type.
+
+insights.byCategory splits insights.total by the insights' categories (for
+example failure, error, anomaly, saturation and amend; insights without one count
+under unknown), each with its own total and byName. Every active insight counts
+in exactly one category, so the byCategory totals add up to insights.total.
+
+stats follows each entity type's search pages while the server reports more,
+up to %d pages per type. insights.incompleteTypes lists every type whose
+insight-carrying entities it could not read in full (the server's result limit,
+more pages than that, a server error, or a rate limit that persisted through
+gcx's retries); insights on the entities it did not read are not counted.`, statsMaxSearchPages),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := ioOpts.IO.Validate(); err != nil {
 				return err
@@ -2642,73 +2854,167 @@ func newSummaryCommand(loader RESTConfigLoader) *cobra.Command {
 				return err
 			}
 
-			counts, err := client.CountEntityTypes(cmd.Context(), startMs, endMs, summaryScope.scopeCriteria())
-			if err != nil {
+			// The schema for the same window tells which counted types are
+			// the graph's catalog records (see isCatalogType). Reading it is
+			// best effort: without it, only the catalog record types are
+			// left out of the entity totals.
+			var (
+				counts    map[string]int64
+				listed    map[string]bool
+				schemaErr error
+			)
+			g, gCtx := errgroup.WithContext(cmd.Context())
+			g.Go(func() error {
+				var countErr error
+				counts, countErr = client.CountEntityTypes(gCtx, startMs, endMs, summaryScope.scopeCriteria())
+				return countErr
+			})
+			g.Go(func() error {
+				schemaResp, err := client.FetchGraphSchema(gCtx, startMs, endMs)
+				if err != nil {
+					schemaErr = err
+					return nil //nolint:nilerr // Best effort: reported below, and the split falls back to isCatalogRecordType.
+				}
+				listed = listedSchemaTypes(schemaResp)
+				return nil
+			})
+			if err := g.Wait(); err != nil {
 				return err
 			}
-			typeCounts := map[string]int64{}
-			var entityTypes []string
-			var totalEntities int64
-			for t, cnt := range counts {
-				totalEntities += cnt
-				if cnt > 0 {
-					typeCounts[t] = cnt
+			if schemaErr != nil {
+				fmt.Fprintf(cmd.ErrOrStderr(), "warning: could not read the graph schema (%v); entities.total leaves out only the graph's catalog record types\n", schemaErr)
+			}
+			entities := summarizeEntityCounts(counts, listed)
+			// Every counted type is searched for insights, catalog types
+			// included: catalog records can carry active insights of their
+			// own.
+			entityTypes := make([]string, 0, len(counts))
+			for t, n := range counts {
+				if n > 0 {
 					entityTypes = append(entityTypes, t)
 				}
 			}
+			sort.Strings(entityTypes)
 			if summaryEntityType != "" {
 				entityTypes = []string{summaryEntityType}
 			}
-			results, err := searchByTypes(cmd.Context(), cmd, client, entityTypes, true, false, summaryScope.scopeCriteria(), startMs, endMs, 0, nil)
+			results, incomplete, err := searchInsightCarriers(cmd.Context(), cmd.ErrOrStderr(), client, entityTypes, summaryScope.scopeCriteria(), startMs, endMs)
 			if err != nil {
 				return err
 			}
-			sevCounts := map[string]int{}
-			nameCounts := map[string]int{}
-			totalInsights := 0
-			for _, r := range results {
-				assertions, _ := r.Assertion["assertions"].([]any)
-				for _, a := range assertions {
-					m, ok := a.(map[string]any)
-					if !ok {
-						continue
-					}
-					totalInsights++
-					name, _ := m["assertionName"].(string)
-					if name == "" {
-						name = "UNKNOWN"
-					}
-					nameCounts[name]++
-					sev, _ := m["severity"].(string)
-					if sev == "" {
-						sevCounts["UNKNOWN"]++
-					} else {
-						sevCounts[strings.ToUpper(sev)]++
-					}
-				}
-			}
-			type entitiesSummary struct {
-				Total  int64            `json:"total" yaml:"total"`
-				ByType map[string]int64 `json:"byType" yaml:"byType"`
-			}
-			type insightsSummary struct {
-				Total      int            `json:"total" yaml:"total"`
-				BySeverity map[string]int `json:"bySeverity" yaml:"bySeverity"`
-				ByName     map[string]int `json:"byName" yaml:"byName"`
-			}
+			insights := summarizeInsights(results)
+			insights.IncompleteTypes = incomplete
 			return ioOpts.IO.Encode(cmd.OutOrStdout(), struct {
 				Entities entitiesSummary `json:"entities" yaml:"entities"`
 				Insights insightsSummary `json:"insights" yaml:"insights"`
 			}{
-				Entities: entitiesSummary{Total: totalEntities, ByType: typeCounts},
-				Insights: insightsSummary{Total: totalInsights, BySeverity: sevCounts, ByName: nameCounts},
+				Entities: entities,
+				Insights: insights,
 			})
 		},
 	}
 	summaryScope.register(cmd)
-	cmd.Flags().StringVar(&summaryEntityType, "type", "", "Limit to a specific entity type")
+	cmd.Flags().StringVar(&summaryEntityType, "type", "", "Limit the insight counts to one entity type (entity counts always cover every type)")
 	ioOpts.setup(cmd.Flags())
 	return cmd
+}
+
+// entityCount is a total with its per-type breakdown.
+type entityCount struct {
+	Total  int64            `json:"total" yaml:"total"`
+	ByType map[string]int64 `json:"byType" yaml:"byType"`
+}
+
+// entitiesSummary is the entities block of `kg stats`. Total and ByType
+// leave out the graph's catalog records (see isCatalogType), which are
+// reported under Internal.
+type entitiesSummary struct {
+	Total    int64            `json:"total" yaml:"total"`
+	ByType   map[string]int64 `json:"byType" yaml:"byType"`
+	Internal *entityCount     `json:"internal,omitempty" yaml:"internal,omitempty"`
+}
+
+// summarizeEntityCounts splits per-type entity counts into the graph's own
+// catalog records (see isCatalogType; listed is the set of types the schema
+// lists for the same window) and every other type. Types with a zero count
+// are dropped.
+func summarizeEntityCounts(counts map[string]int64, listed map[string]bool) entitiesSummary {
+	out := entitiesSummary{ByType: map[string]int64{}}
+	for t, n := range counts {
+		if n <= 0 {
+			continue
+		}
+		if isCatalogType(t, listed) {
+			if out.Internal == nil {
+				out.Internal = &entityCount{ByType: map[string]int64{}}
+			}
+			out.Internal.ByType[t] = n
+			out.Internal.Total += n
+			continue
+		}
+		out.ByType[t] = n
+		out.Total += n
+	}
+	return out
+}
+
+// insightGroup is one category's share of the active insights.
+type insightGroup struct {
+	Total  int            `json:"total" yaml:"total"`
+	ByName map[string]int `json:"byName" yaml:"byName"`
+}
+
+// insightsSummary is the insights block of `kg stats`. IncompleteTypes
+// lists the entity types whose insight-carrying entities could not all be
+// read, so their insights are undercounted.
+type insightsSummary struct {
+	Total           int                     `json:"total" yaml:"total"`
+	ByCategory      map[string]insightGroup `json:"byCategory" yaml:"byCategory"`
+	BySeverity      map[string]int          `json:"bySeverity" yaml:"bySeverity"`
+	IncompleteTypes []string                `json:"incompleteTypes,omitempty" yaml:"incompleteTypes,omitempty"`
+}
+
+// summarizeInsights counts the active insights on the given entities by
+// severity and by category (each category with its own per-name counts).
+// Missing names, severities and categories count as UNKNOWN / unknown.
+func summarizeInsights(results []SearchResult) insightsSummary {
+	out := insightsSummary{
+		ByCategory: map[string]insightGroup{},
+		BySeverity: map[string]int{},
+	}
+	for _, r := range results {
+		assertions, _ := r.Assertion["assertions"].([]any)
+		for _, a := range assertions {
+			m, ok := a.(map[string]any)
+			if !ok {
+				continue
+			}
+			out.Total++
+			name, _ := m["assertionName"].(string)
+			if name == "" {
+				name = "UNKNOWN"
+			}
+			sev, _ := m["severity"].(string)
+			if sev == "" {
+				out.BySeverity["UNKNOWN"]++
+			} else {
+				out.BySeverity[strings.ToUpper(sev)]++
+			}
+			cat, _ := m["category"].(string)
+			cat = strings.ToLower(cat)
+			if cat == "" {
+				cat = "unknown"
+			}
+			g, ok := out.ByCategory[cat]
+			if !ok {
+				g = insightGroup{ByName: map[string]int{}}
+			}
+			g.Total++
+			g.ByName[name]++
+			out.ByCategory[cat] = g
+		}
+	}
+	return out
 }
 
 type summaryOpts struct {
@@ -3076,11 +3382,13 @@ func AlertCorrelateTable() cmdio.Table[GraphEntity] {
 // ---------------------------------------------------------------------------
 
 // processGraphSchema converts a raw GraphSchemaResponse into a KGSchemaResult.
+// It leaves out the graph's catalog record types (see isCatalogRecordType) and
+// the relationships that touch them.
 func processGraphSchema(resp GraphSchemaResponse) KGSchemaResult {
-	ignoredTypes := map[string]bool{"Account": true, "Env": true}
 	ignoredProps := map[string]bool{"Discovered": true, "Updated": true, "labelsForName": true}
 
 	idToName := make(map[int64]string)
+	catalogIDs := make(map[int64]bool)
 	typeProps := make(map[string]map[string]bool)
 
 	for _, e := range resp.Data.Entities {
@@ -3088,7 +3396,10 @@ func processGraphSchema(resp GraphSchemaResponse) KGSchemaResult {
 		if name == "" {
 			name = "Unknown"
 		}
-		if ignoredTypes[name] {
+		if isCatalogRecordType(name) {
+			if e.ID != nil {
+				catalogIDs[*e.ID] = true
+			}
 			continue
 		}
 		if e.ID != nil {
@@ -3136,7 +3447,7 @@ func processGraphSchema(resp GraphSchemaResponse) KGSchemaResult {
 	relSet := make(map[string]bool)
 	for _, edge := range resp.Data.Edges {
 		rel := strings.TrimSpace(edge.Type)
-		if rel == "" {
+		if rel == "" || catalogIDs[edge.Source] || catalogIDs[edge.Destination] {
 			continue
 		}
 		src := idToName[edge.Source]
@@ -3310,6 +3621,12 @@ func (c *DescribeTextCodec) Encode(w io.Writer, v any) error {
 		sections = append(sections, telHeader+"\n\n"+strings.Join(telSections, "\n\n"))
 	}
 
+	for _, key := range []string{"logs", "traces", "profiles"} {
+		if note, ok := out.Notes[key]; ok {
+			sections = append(sections, "Note ("+key+"): "+note)
+		}
+	}
+
 	if out.Metrics != nil {
 		sections = append(sections, formatMetricSection(*out.Metrics))
 	}
@@ -3427,11 +3744,30 @@ func newDescribeScopesCmd(loader RESTConfigLoader) *cobra.Command {
 	return cmd
 }
 
-func newDescribeLogsCmd(loader RESTConfigLoader) *cobra.Command {
+// drillDownNote is the notes entry for a drill-down section the server
+// returned no configs for.
+func drillDownNote(signal, backend string) string {
+	return "the server returned no " + signal + " drill-down configs for this stack " +
+		"(not a failed request), so there is no entity-property to " +
+		backend + " label mapping to show"
+}
+
+// drillDownSection describes one of kg meta logs, traces and profiles.
+type drillDownSection struct {
+	// use is the command name and the section's notes key.
+	use, short string
+	// backend names the datasource in notes (Loki, Tempo, Pyroscope) and
+	// signal names the configs (log, trace, profile).
+	backend, signal string
+	// fetch reads the section's configs and reports whether there were none.
+	fetch func(ctx context.Context, client *Client) (out KGMetadataOutput, empty bool, err error)
+}
+
+func newDrillDownCmd(loader RESTConfigLoader, sec drillDownSection) *cobra.Command {
 	opts := &describeOpts{}
 	cmd := &cobra.Command{
-		Use:   "logs",
-		Short: "Show Loki label mappings for log drilldown.",
+		Use:   sec.use,
+		Short: sec.short,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := opts.IO.Validate(); err != nil {
 				return err
@@ -3444,71 +3780,51 @@ func newDescribeLogsCmd(loader RESTConfigLoader) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			logResp, err := client.FetchLogConfigs(cmd.Context())
+			out, empty, err := sec.fetch(cmd.Context(), client)
 			if err != nil {
 				return err
 			}
-			return opts.IO.Encode(cmd.OutOrStdout(), KGMetadataOutput{Logs: logResp.LogDrilldownConfigs})
+			if empty {
+				out.Notes = map[string]string{sec.use: drillDownNote(sec.signal, sec.backend)}
+			}
+			return opts.IO.Encode(cmd.OutOrStdout(), out)
 		},
 	}
 	opts.setup(cmd.Flags())
 	return cmd
+}
+
+func newDescribeLogsCmd(loader RESTConfigLoader) *cobra.Command {
+	return newDrillDownCmd(loader, drillDownSection{
+		use: "logs", short: "Show Loki label mappings for log drilldown.",
+		backend: "Loki", signal: "log",
+		fetch: func(ctx context.Context, client *Client) (KGMetadataOutput, bool, error) {
+			resp, err := client.FetchLogConfigs(ctx)
+			return KGMetadataOutput{Logs: resp.LogDrilldownConfigs}, len(resp.LogDrilldownConfigs) == 0, err
+		},
+	})
 }
 
 func newDescribeTracesCmd(loader RESTConfigLoader) *cobra.Command {
-	opts := &describeOpts{}
-	cmd := &cobra.Command{
-		Use:   "traces",
-		Short: "Show Tempo label mappings for trace drilldown.",
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := opts.IO.Validate(); err != nil {
-				return err
-			}
-			cfg, err := loader.LoadGrafanaConfig(cmd.Context())
-			if err != nil {
-				return err
-			}
-			client, err := NewClient(cfg)
-			if err != nil {
-				return err
-			}
-			traceResp, err := client.FetchTraceConfigs(cmd.Context())
-			if err != nil {
-				return err
-			}
-			return opts.IO.Encode(cmd.OutOrStdout(), KGMetadataOutput{Traces: traceResp.TraceDrilldownConfigs})
+	return newDrillDownCmd(loader, drillDownSection{
+		use: "traces", short: "Show Tempo label mappings for trace drilldown.",
+		backend: "Tempo", signal: "trace",
+		fetch: func(ctx context.Context, client *Client) (KGMetadataOutput, bool, error) {
+			resp, err := client.FetchTraceConfigs(ctx)
+			return KGMetadataOutput{Traces: resp.TraceDrilldownConfigs}, len(resp.TraceDrilldownConfigs) == 0, err
 		},
-	}
-	opts.setup(cmd.Flags())
-	return cmd
+	})
 }
 
 func newDescribeProfilesCmd(loader RESTConfigLoader) *cobra.Command {
-	opts := &describeOpts{}
-	cmd := &cobra.Command{
-		Use:   "profiles",
-		Short: "Show Pyroscope label mappings for profile drilldown.",
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := opts.IO.Validate(); err != nil {
-				return err
-			}
-			cfg, err := loader.LoadGrafanaConfig(cmd.Context())
-			if err != nil {
-				return err
-			}
-			client, err := NewClient(cfg)
-			if err != nil {
-				return err
-			}
-			profileResp, err := client.FetchProfileConfigs(cmd.Context())
-			if err != nil {
-				return err
-			}
-			return opts.IO.Encode(cmd.OutOrStdout(), KGMetadataOutput{Profiles: profileResp.ProfileDrilldownConfigs})
+	return newDrillDownCmd(loader, drillDownSection{
+		use: "profiles", short: "Show Pyroscope label mappings for profile drilldown.",
+		backend: "Pyroscope", signal: "profile",
+		fetch: func(ctx context.Context, client *Client) (KGMetadataOutput, bool, error) {
+			resp, err := client.FetchProfileConfigs(ctx)
+			return KGMetadataOutput{Profiles: resp.ProfileDrilldownConfigs}, len(resp.ProfileDrilldownConfigs) == 0, err
 		},
-	}
-	opts.setup(cmd.Flags())
-	return cmd
+	})
 }
 
 func newDescribeAllCmd(loader RESTConfigLoader) *cobra.Command {
@@ -3553,6 +3869,13 @@ func newDescribeAllCmd(loader RESTConfigLoader) *cobra.Command {
 				}
 				out.Errors[key] = err.Error()
 			}
+			// recordEmptySection must be called with mu held.
+			recordEmptySection := func(key, signal, backend string) {
+				if out.Notes == nil {
+					out.Notes = make(map[string]string)
+				}
+				out.Notes[key] = drillDownNote(signal, backend)
+			}
 			g.Go(func() error {
 				schemaResp, schemaErr := client.FetchGraphSchema(gCtx, startMs, endMs)
 				if schemaErr != nil {
@@ -3584,6 +3907,9 @@ func newDescribeAllCmd(loader RESTConfigLoader) *cobra.Command {
 				}
 				mu.Lock()
 				out.Logs = logResp.LogDrilldownConfigs
+				if len(out.Logs) == 0 {
+					recordEmptySection("logs", "log", "Loki")
+				}
 				mu.Unlock()
 				return nil
 			})
@@ -3595,6 +3921,9 @@ func newDescribeAllCmd(loader RESTConfigLoader) *cobra.Command {
 				}
 				mu.Lock()
 				out.Traces = traceResp.TraceDrilldownConfigs
+				if len(out.Traces) == 0 {
+					recordEmptySection("traces", "trace", "Tempo")
+				}
 				mu.Unlock()
 				return nil
 			})
@@ -3606,6 +3935,9 @@ func newDescribeAllCmd(loader RESTConfigLoader) *cobra.Command {
 				}
 				mu.Lock()
 				out.Profiles = profileResp.ProfileDrilldownConfigs
+				if len(out.Profiles) == 0 {
+					recordEmptySection("profiles", "profile", "Pyroscope")
+				}
 				mu.Unlock()
 				return nil
 			})

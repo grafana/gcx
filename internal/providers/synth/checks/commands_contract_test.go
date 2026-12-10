@@ -667,7 +667,7 @@ func TestChecksTestSourceFlags(t *testing.T) {
 		_, _, err := runChecks(t, srv.URL, false, "", "test", "5594", "-f", manifest)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "mutually exclusive")
-		// A usage error maps to exit 2 (docs/design/exit-codes.md).
+		// A usage error maps to exit 2 (docs/design/errors.md#map-the-outcome-to-an-exit-code).
 		var usageErr *gcxerrors.UsageError
 		require.ErrorAs(t, err, &usageErr)
 
@@ -1034,11 +1034,12 @@ func TestChecksStatusEmptyContract(t *testing.T) {
 	tests := []struct {
 		name       string
 		agentMode  bool
+		args       []string
 		wantStdout string
-		checkEmpty bool
 	}{
-		{name: "human default keeps prose notice", wantStdout: "🛈 No checks found.\n"},
-		{name: "agent mode emits one empty JSON document", agentMode: true, checkEmpty: true},
+		{name: "human default prints the empty table", args: []string{"status"}, wantStdout: "NAME  JOB  TARGET  SUCCESS  LATENCY  STATUS\n"},
+		{name: "human graph prints nothing", args: []string{"status", "-o", "graph"}, wantStdout: ""},
+		{name: "agent mode emits one empty JSON document", agentMode: true, args: []string{"status"}, wantStdout: "[]\n"},
 	}
 
 	for _, tc := range tests {
@@ -1046,15 +1047,17 @@ func TestChecksStatusEmptyContract(t *testing.T) {
 			st := &checkAPIState{probesOnline: true}
 			srv := newCheckServer(t, st)
 
-			stdout, _, err := runChecks(t, srv.URL, tc.agentMode, "", "status")
+			stdout, stderr, err := runChecks(t, srv.URL, tc.agentMode, "", tc.args...)
 			require.NoError(t, err)
 
-			if tc.checkEmpty {
-				doc, ok := decodeSingleJSONValue(t, stdout).([]any)
-				require.True(t, ok, "empty status must encode as a JSON array, got: %q", stdout)
-				assert.Empty(t, doc)
+			assert.Equal(t, tc.wantStdout, stdout)
+			if tc.agentMode {
+				var rec map[string]any
+				require.NoError(t, json.Unmarshal([]byte(strings.TrimSpace(stderr)), &rec), "stderr: %q", stderr)
+				assert.Equal(t, "hint", rec["class"])
+				assert.Equal(t, "no checks found", rec["summary"])
 			} else {
-				assert.Equal(t, tc.wantStdout, stdout)
+				assert.Equal(t, "hint: no checks found\n", stderr)
 			}
 		})
 	}
@@ -1313,16 +1316,28 @@ func TestChecksTimelineContract(t *testing.T) {
 		}
 	}
 
-	t.Run("clamp notice goes to stderr, no-data notice keeps human stdout", func(t *testing.T) {
-		srv := newCheckServer(t, newState())
+	humanTests := []struct {
+		name       string
+		args       []string
+		wantStdout string
+	}{
+		{name: "default graph prints nothing", wantStdout: ""},
+		{name: "table prints the empty table", args: []string{"-o", "table"}, wantStdout: "PROBE  TIMESTAMP  SUCCESS\n"},
+	}
+	for _, tc := range humanTests {
+		t.Run("no data: "+tc.name+" and the notices go to stderr", func(t *testing.T) {
+			srv := newCheckServer(t, newState())
 
-		stdout, stderr, err := runChecks(t, srv.URL, false, "", "timeline", "42", "--datasource-uid", "test-uid")
-		require.NoError(t, err)
+			args := append([]string{"timeline", "42", "--datasource-uid", "test-uid"}, tc.args...)
+			stdout, stderr, err := runChecks(t, srv.URL, false, "", args...)
+			require.NoError(t, err)
 
-		// --since default (6h) exceeds check age (30m) → clamped.
-		assert.Contains(t, stderr, "window adjusted to match")
-		assert.Equal(t, "🛈 No time-series data available for check 42.\n", stdout)
-	})
+			assert.Equal(t, tc.wantStdout, stdout)
+			// --since default (6h) exceeds check age (30m) → clamped.
+			assert.Contains(t, stderr, "window adjusted to match")
+			assert.Contains(t, stderr, "hint: no time-series data available for check 42\n")
+		})
+	}
 
 	t.Run("agent mode emits one JSON document even with no data", func(t *testing.T) {
 		srv := newCheckServer(t, newState())
@@ -1337,5 +1352,6 @@ func TestChecksTimelineContract(t *testing.T) {
 		require.True(t, ok, "Series must serialize as an array, not null")
 		assert.Empty(t, series)
 		assert.Contains(t, stderr, "window adjusted to match")
+		assert.Contains(t, stderr, `"summary":"no time-series data available for check 42"`)
 	})
 }

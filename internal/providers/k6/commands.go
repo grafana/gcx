@@ -891,7 +891,7 @@ func newRunsListCommand(loader CloudConfigLoader) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "list [id-or-name]",
 		Short: "List test runs for a load test.",
-		Long:  "List test runs for a load test.\n\nUse JSON or YAML to inspect the returned run configuration, including options.thresholds. Threshold expressions are configuration, not evaluated results.",
+		Long:  "List test runs for a load test. Table output uses the current result, then legacy result_status, or - when neither is present. JSON omits absent result and result_status keys.\n\nJSON and YAML retain run configuration, including options.thresholds; threshold expressions are configuration, not evaluated results.",
 		Example: `  # Inspect configured run thresholds
   gcx k6 runs list --id 6 --json id,options.thresholds`,
 		Args: cobra.RangeArgs(0, 1),
@@ -939,9 +939,9 @@ func newRunsListCommand(loader CloudConfigLoader) *cobra.Command {
 func TestRunTable() cmdio.Table[TestRunStatus] {
 	return cmdio.Table[TestRunStatus]{Columns: []cmdio.Column[TestRunStatus]{
 		{Header: "ID", Content: func(r TestRunStatus) string { return strconv.Itoa(r.ID) }},
-		{Header: "TEST ID", Content: func(r TestRunStatus) string { return strconv.Itoa(r.LoadTestID) }},
+		{Header: "TEST ID", Content: func(r TestRunStatus) string { return strconv.Itoa(r.TestID) }},
 		{Header: "STATUS", Content: func(r TestRunStatus) string { return r.Status }},
-		{Header: "RESULT", Content: func(r TestRunStatus) string { return resultStatusString(r.ResultStatus) }},
+		{Header: "RESULT", Content: func(r TestRunStatus) string { return r.resultString() }},
 		{Header: "CREATED", Content: func(r TestRunStatus) string { return tableTimestamp(r.Created) }},
 		{Header: "ENDED", Content: func(r TestRunStatus) string { return tableTimestamp(r.Ended) }},
 	}}
@@ -1029,8 +1029,8 @@ func EnvVarTable() cmdio.Table[EnvVar] {
 		{Header: "ID", Content: func(e EnvVar) string { return strconv.Itoa(e.ID) }},
 		{Header: "NAME", Content: func(e EnvVar) string { return e.Name }},
 		{Header: "VALUE", Content: func(e EnvVar) string {
-			if len(e.Value) > 40 {
-				return e.Value[:37] + "..."
+			if r := []rune(e.Value); len(r) > 40 {
+				return string(r[:37]) + "..."
 			}
 			return e.Value
 		}},
@@ -1959,7 +1959,7 @@ func newTestrunStatusCommand(loader CloudConfigLoader) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "status [test-name]",
 		Short: "Show the most recent test run status for a k6 load test.",
-		Long:  "Show the most recent test run status for a k6 load test.\n\nUse JSON or YAML to inspect the returned run configuration, including options.thresholds. Threshold expressions are configuration, not evaluated results.",
+		Long:  "Show the most recent test run status for a k6 load test. Text output uses the current result, then legacy result_status, or - when neither is present. JSON omits absent result and result_status keys.\n\nJSON and YAML retain run configuration, including options.thresholds; threshold expressions are configuration, not evaluated results.",
 		Example: `  # Inspect configured run thresholds
   gcx k6 test-run status --id 6 --json id,options.thresholds`,
 		Args: cobra.RangeArgs(0, 1),
@@ -2026,7 +2026,7 @@ func newTestrunRunsListCommand(loader CloudConfigLoader) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "list [test-name]",
 		Short: "List all test runs for a k6 load test.",
-		Long:  "List all test runs for a k6 load test.\n\nUse JSON or YAML to inspect the returned run configuration, including options.thresholds. Threshold expressions are configuration, not evaluated results.",
+		Long:  "List all test runs for a k6 load test. Table output uses the current result, then legacy result_status, or - when neither is present. JSON omits absent result and result_status keys.\n\nJSON and YAML retain run configuration, including options.thresholds; threshold expressions are configuration, not evaluated results.",
 		Example: `  # Inspect configured run thresholds
   gcx k6 test-run runs list --id 6 --json id,options.thresholds`,
 		Args: cobra.RangeArgs(0, 1),
@@ -2081,6 +2081,11 @@ func slugifyK8sName(s string) string {
 	result := strings.Trim(b.String(), "-")
 	if len(result) > 63 {
 		result = strings.TrimRight(result[:63], "-")
+	}
+	if result == "" {
+		// A name with no ASCII letters or digits would otherwise yield an empty
+		// metadata.name, which Kubernetes rejects.
+		return "k6-test"
 	}
 	return result
 }

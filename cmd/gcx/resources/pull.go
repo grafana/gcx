@@ -1,13 +1,13 @@
 package resources
 
 import (
-	"errors"
 	"io"
 	"path/filepath"
 	"sort"
 
 	cmdconfig "github.com/grafana/gcx/cmd/gcx/config"
 	"github.com/grafana/gcx/cmd/gcx/fail"
+	"github.com/grafana/gcx/internal/config"
 	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/grafana/gcx/internal/resources"
 	"github.com/grafana/gcx/internal/resources/adapter"
@@ -107,7 +107,7 @@ func (opts *pullOpts) Validate() error {
 	}
 
 	if opts.Path == "" {
-		return errors.New("--path is required")
+		return &fail.UsageError{Message: "--path is required"}
 	}
 
 	return opts.OnError.Validate()
@@ -189,19 +189,7 @@ func pullCmd(configOpts *cmdconfig.Options) *cobra.Command {
 				return err
 			}
 
-			res, err := FetchResources(ctx, FetchRequest{
-				ExcludeReadOnly: opts.SkipReadOnly,
-				Config:          cfg,
-				Warn:            cmd.ErrOrStderr(),
-				// Strip server fields from the resources.
-				// This includes fields like `resourceVersion`, `uid`, etc.
-				Processors: []remote.Processor{
-					&process.ServerFieldsStripper{},
-					adapter.PullFieldsStripper{},
-				},
-				ExcludeManaged: !opts.IncludeManaged,
-				StopOnError:    opts.OnError.StopOnError(),
-			}, args)
+			res, err := fetchResources(ctx, opts.fetchRequest(cfg, cmd.ErrOrStderr()), args, rejectClusterScoped("pull"))
 			if err != nil {
 				return err
 			}
@@ -337,4 +325,25 @@ func pullCmd(configOpts *cmdconfig.Options) *cobra.Command {
 	opts.setup(cmd.Flags())
 
 	return cmd
+}
+
+// fetchRequest builds the fetch for a pull. Only a pull needs datasources in
+// full; get, delete and edit keep the cheap listing. Cluster-scoped kinds are
+// not part of a stack backup, so a pull without a selector skips them.
+func (opts *pullOpts) fetchRequest(cfg config.NamespacedRESTConfig, warn io.Writer) FetchRequest {
+	return FetchRequest{
+		ExcludeReadOnly:      opts.SkipReadOnly,
+		ExcludeClusterScoped: true,
+		Config:               cfg,
+		Warn:                 warn,
+		// Strip server fields from the resources.
+		// This includes fields like `resourceVersion`, `uid`, etc.
+		Processors: []remote.Processor{
+			&process.ServerFieldsStripper{},
+			adapter.PullFieldsStripper{},
+		},
+		ExcludeManaged:  !opts.IncludeManaged,
+		StopOnError:     opts.OnError.StopOnError(),
+		CompleteListing: true,
+	}
 }

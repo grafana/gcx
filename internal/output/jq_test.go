@@ -180,6 +180,62 @@ func TestJQCodec_EncodePreservesLargeIntegerPrecision(t *testing.T) {
 	assert.Equal(t, "9007199254740994\n", buf.String())
 }
 
+func TestJQCodec_EncodePreservesUnstructuredListMetadata(t *testing.T) {
+	t.Parallel()
+
+	newList := func() unstructured.UnstructuredList {
+		return unstructured.UnstructuredList{
+			Object: map[string]any{
+				"apiVersion": "v1",
+				"metadata": map[string]any{
+					"continue":           "token-1",
+					"resourceVersion":    "42",
+					"remainingItemCount": int64(7),
+				},
+				// Items field must win over a stale items key in Object.
+				"items": []any{map[string]any{"name": "stale"}},
+			},
+			Items: []unstructured.Unstructured{
+				{Object: map[string]any{"name": "a"}},
+				{Object: map[string]any{"name": "b"}},
+			},
+		}
+	}
+
+	tests := []struct {
+		name  string
+		query string
+		want  string
+	}{
+		{"continue token", ".metadata.continue", "\"token-1\"\n"},
+		{"resource version", ".metadata.resourceVersion", "\"42\"\n"},
+		{"remaining count", ".metadata.remainingItemCount", "7\n"},
+		{"item traversal", ".items[].name", "\"a\"\n\"b\"\n"},
+		{"items authoritative", ".items | length", "2\n"},
+	}
+
+	for _, tt := range tests {
+		for _, form := range []string{"value", "pointer"} {
+			t.Run(tt.name+"/"+form, func(t *testing.T) {
+				t.Parallel()
+
+				query, err := gojq.Parse(tt.query)
+				require.NoError(t, err)
+
+				var input any = newList()
+				if form == "pointer" {
+					l := newList()
+					input = &l
+				}
+
+				var buf bytes.Buffer
+				require.NoError(t, cmdio.NewJQCodec(query).Encode(&buf, input))
+				assert.Equal(t, tt.want, buf.String())
+			})
+		}
+	}
+}
+
 // TestJQCodec_RuntimeErrorShape verifies that a runtime jq failure returns a
 // JQRuntimeError carrying a compact description of the input shape (top-level
 // type, capped field paths) so the expression can be corrected in one retry.

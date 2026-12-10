@@ -10,7 +10,7 @@ Contents:
   [T6](#t6-description-rot-and-scope) description rot ·
   [T7](#t7-naming-against-the-frozen-surface) naming ·
   [T8](#t8-tests-that-cannot-fail) tests · [T9](#t9-filtering-semantics) filtering ·
-  [T10](#t10-fix-pushes) fix pushes · [T11](#t11-skills-and-generated-docs) skills and docs ·
+  [T10](#t10-fix-pushes) fix pushes · [T11](#t11-docs-rfcs-and-skills) docs, RFCs, and skills ·
   [T12](#t12-over-engineering) over-engineering
 
 These are the defect classes that repeatedly consume gcx review rounds. Every
@@ -70,7 +70,7 @@ review output. Neither is a blocker.
 | adds tests | [T8](#t8-tests-that-cannot-fail) |
 | filters, matches, or searches | [T9](#t9-filtering-semantics) |
 | is a fix pushed in response to review | [T10](#t10-fix-pushes) |
-| touches either skill tree or generated docs | [T11](#t11-skills-and-generated-docs) |
+| touches docs, RFCs, or skills, or changes user-visible or architectural behavior | [T11](#t11-docs-rfcs-and-skills) |
 | adds an interface, exported symbol, flag, package, or dependency | [T12](#t12-over-engineering) |
 
 ## T1: Any new or changed leaf
@@ -154,13 +154,12 @@ That judgment is exactly what authors get wrong.
 reads a page as the whole inventory — wrong but plausible instead of big but
 correct. So the partiality has to be disclosed somewhere the caller will see it.
 
-**Where, per output shape** — `docs/design/output.md` §15.2 settles this, and it
-is not "always in the payload":
+See [bounded results](../../../../docs/design/output.md#shape-and-bound-structured-results) for the disclosure rules.
 
 | Output shape | Disclosure |
 |---|---|
 | Envelope (items + sibling keys) | `list_meta` in the payload, via the shared helpers |
-| **Bare array**, already released | **stderr hint only.** §15.2: bare arrays "cannot carry the signal; they get the stderr hint only and should migrate to an envelope when their consumers can absorb the shape change". So the envelope migration is sanctioned, but it is a breaking output change: treat it as an explicit compatibility migration — verify consumers can absorb it, and do not slip it into an unrelated feature PR. Otherwise keep the array, emit the stderr hint, and record the migration as a follow-up. (The frozen-surface rule is not the authority here — it covers command paths, aliases, flags and positional syntax. CONSTITUTION does lock payload shape in one narrower place: pre-contract envelopes named in § Dual-Purpose Design "retain their locked forms until their own versioned migrations") |
+| Released bare array | Preserve the array and emit a stderr hint. Coordinate an envelope migration with consumers. |
 | New command, your choice of shape | choose an envelope, so the signal has somewhere to live |
 
 **The shared mechanism** (for the envelope case): `internal/output/listmeta.go` —
@@ -169,7 +168,7 @@ is not "always in the payload":
 `TruncatePagedList` for paginated ones), `AttachListMeta` to finalize, and
 `EmitListTruncationHint` after the payload.
 
-**Its status, stated accurately:** `docs/design/output.md` §15 is marked **PROPOSED** (#387 Track C) and is implemented as an *opt-in* contract, migrated so far only to the exemplar commands §15 names — read it there, since which commands have migrated changes as the contract rolls out. It is **not** a repo-wide requirement and **not** mandatory for every new list command. Note also that a client-side-capped source must not use the binder, because "0 means all" would be dishonest there — it discloses the cap via `ListMeta.Cap` and the cap-variant hint instead. Use the contract in `docs/design/output.md` when planning further migrations.
+The shared metadata helpers are opt-in. Bind an unlimited mode only if the source can honor it. A capped source discloses its ceiling through `ListMeta.Cap` and a continuation hint.
 
 Also check the zero-result path: a field your success schema declares as an
 array must not serialize as `null` when empty, in the machine formats your
@@ -183,14 +182,12 @@ a file with a receipt, and pre-truncation defeats it.
 
 ## T4: Errors
 
-- Summaries in `cmd/gcx/fail/` converters must come from the closed vocabulary
-  in `docs/design/errors.md` §"Summary vocabulary". That scope is the converters
-  — it is not a constraint on arbitrary command error text.
-- Exit codes per `docs/design/exit-codes.md` (0-6). Unknown flags and invalid
+- Use the [summary vocabulary](../../../../docs/design/errors.md#summary-vocabulary) for `cmd/gcx/fail/` converters.
+- Exit codes per `docs/design/errors.md#map-the-outcome-to-an-exit-code` (0-6). Unknown flags and invalid
   positional arguments are wrapped as usage errors by the root command and
   exit **2**, as do unknown commands, missing required flags, and usage errors
   raised through `fail.NewCommandUsageError`. Verify the actual exit code for
-  each changed error path; §2.3 describes the Cobra usage-error handling.
+  each changed error path.
 - Invalid input reports the rejected value, the expected format or allowed
   values, and a runnable corrected call. "invalid selector" alone strands both
   humans and agents.
@@ -253,7 +250,7 @@ Released names are frozen within the major version — a wrong name is not
 fixable later, which is why this question has repeatedly consumed review rounds
 when left to review time. It is answerable in minutes.
 
-Read the placement and catalog-facet rules in [command naming](../../../../docs/design/command-naming.md), including the [addressability precedents](../../../../docs/design/command-naming.md#addressability-precedents), then check the real tree:
+Read the placement and catalog-facet rules in [command naming](../../../../docs/design/command-naming.md), including the [identity and filter rules](../../../../docs/design/command-naming.md#distinguish-identity-from-filters-and-relationship-operands), then check the real tree:
 
 ```bash
 bin/gcx help-tree
@@ -366,30 +363,25 @@ the current tree ([Evidence discipline](#evidence-discipline)) before repeating
 them, and withdraw the ones that no longer hold — explicitly, so the author knows
 they are closed rather than forgotten.
 
-## T11: Skills and generated docs
+## T11: Docs, RFCs, and skills
 
-Keep the released reference unchanged in command PRs. `mise run tag` generates
-references with the upcoming version and includes them in the release changelog
-PR. Run `mise run docs` to validate the checked-in pages.
+Five checks. Work all five. Skip anything CI already enforces (`cmd/gcx/root/docdrift_test.go`, `cmd/gcx/root/optionspattern_test.go`, `.github/workflows/pr-body-check.yml`, `validate-skills`, and `mise run docs`).
 
-Underscore-prefixed identifiers (a metrics `__name__`) render as bold markdown unless backticked. Help text carrying a removed config key or a stale default is a regression multiplier — it lands on several generated pages at once. Update architecture guidance when responsibilities or boundaries change; adding a package alone needs no documentation entry.
+1. **Provider-vs-core placement.** Check changed doc paths and `.github/CODEOWNERS` against [provider vs. core placement](../../../../docs/contributing/doc-maintenance.md#provider-vs-core-placement) (new product doc files require a CODEOWNERS line; editing existing shared pages or adding bundled skills does not).
+2. **RFC amendments.** When the diff edits `docs/rfcs/` or changes behavior covered by an existing RFC, classify the change using [RFC amendments](../../../../docs/rfcs/README.md#amendments) as written, without inventing a separate threshold. When a PR diverges from an `accepted` RFC without editing the RFC file, anchor the finding at the changed command entrypoint (or in the summary if cross-cutting).
+3. **One-home rule and three-part test.** Check architecture, design, and contributor docs plus `.agents/skills/` against [style for humans and agents](../../../../docs/contributing/doc-maintenance.md#style-for-humans-and-agents) and [the three-part test](../../../../docs/contributing/doc-maintenance.md#what-belongs-in-a-doc-the-three-part-test) (excluding `docs/sources/` user tables and standalone `claude-plugin/skills/`).
+4. **Companion doc routing.** Check behavioral and contract changes against [what to update](../../../../docs/contributing/doc-maintenance.md#what-to-update); verify existing owning docs were updated without asking for a brand-new guide unless the change requires one.
+5. **Generated docs, drift allowances, and skill routing.** Backtick underscore-prefixed identifiers (a metrics `__name__` renders as bold markdown otherwise). Help text carrying a removed config key or stale default lands on several generated pages at once. Flag any new allowance in `cmd/gcx/root/skillsdrift_test.go` or `cmd/gcx/root/docdrift_test.go` that masks an unshipped command or broken reference in an `active` skill.
 
-Sweep both the portable user skills and repo-local contributor skills for
-routing your change affects:
+   Sweep both the portable user skills, repo-local contributor skills, and `internal/agent/command_skills.go` for routing your change affects — including replaced commands, removed flags or error strings, and overlapping sibling skill descriptions:
 
-```bash
-rg -n "<your command or the path it replaces>" claude-plugin/skills .agents/skills
-```
+   ```bash
+   rg -n "<command, flag, or removed error string>" claude-plugin/skills .agents/skills internal/agent/command_skills.go
+   ```
 
-The drift test only catches invocations of commands that no longer exist — it
-does not catch a skill still steering agents to a now-suboptimal path (an
-uncapped discovery route your new command supersedes). List affected skills even
-if updating them is deferred.
+   The drift test only catches invocations of commands that no longer exist — it does not catch a skill still steering agents to a now-suboptimal path (an uncapped discovery route your new command supersedes). List affected skills even if updating them is deferred.
 
-Where a style guide and the entire surrounding command family disagree — a
-punctuation or phrasing convention the family never adopted — raise the conflict
-for the docs owner rather than silently following either side. The guide itself
-may be the piece that is out of step.
+   Where a style guide and the entire surrounding command family disagree — a punctuation or phrasing convention the family never adopted — raise the conflict for the docs owner rather than silently following either side. The guide itself may be the piece that is out of step.
 
 ## T12: Over-engineering
 

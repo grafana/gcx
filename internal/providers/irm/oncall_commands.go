@@ -5,12 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/grafana/gcx/internal/format"
+	"github.com/grafana/gcx/internal/gcxerrors"
 	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/grafana/gcx/internal/providers"
 	"github.com/grafana/gcx/internal/resources/adapter"
@@ -565,6 +567,8 @@ func newTeamsCmd(loader OnCallConfigLoader) *cobra.Command {
 			func(ctx context.Context, c OnCallAPI, name string) (*Team, error) { return c.GetTeam(ctx, name) }),
 		newGetSubcommand(loader, "Get a team by ID.",
 			func(ctx context.Context, c OnCallAPI, name string) (*Team, error) { return c.GetTeam(ctx, name) }),
+		newTeamGetHoursCmd(loader),
+		newTeamUpdateHoursCmd(loader),
 	)
 	return cmd
 }
@@ -628,6 +632,96 @@ func newOrganizationsCmd(loader OnCallConfigLoader) *cobra.Command {
 	return cmd
 }
 
+const resolutionNoteListDefaultLimit = 50
+
+type resolutionNoteListOpts struct {
+	listOpts
+
+	AlertGroup    string
+	alertGroupSet bool
+	Limit         int
+}
+
+func (o *resolutionNoteListOpts) setup(flags *pflag.FlagSet) {
+	o.listOpts.setup(flags, "resolution-notes")
+	flags.StringVar(&o.AlertGroup, "alert-group", "", "Filter by alert group ID (must not be blank when set)")
+	o.IO.BindListLimit(flags, &o.Limit, "resolution notes", resolutionNoteListDefaultLimit)
+}
+
+func (o *resolutionNoteListOpts) Validate() error {
+	o.AlertGroup = strings.TrimSpace(o.AlertGroup)
+	if o.alertGroupSet && o.AlertGroup == "" {
+		return &gcxerrors.UsageError{
+			Message:     "--alert-group must not be blank: provide an alert group ID or omit the flag to list across alert groups",
+			Suggestions: []string{"Find alert group IDs: gcx irm oncall alert-groups list"},
+		}
+	}
+	return nil
+}
+
+func newResolutionNoteListSubcommand(loader OnCallConfigLoader) *cobra.Command {
+	opts := &resolutionNoteListOpts{}
+	cmd := &cobra.Command{
+		Use:   "list",
+		Short: "List resolution notes.",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			opts.alertGroupSet = cmd.Flags().Changed("alert-group")
+			if err := opts.Validate(); err != nil {
+				return err
+			}
+			if err := opts.IO.Validate(); err != nil {
+				return err
+			}
+
+			ctx := cmd.Context()
+			fetchLimit := opts.Limit
+			if opts.Limit > 0 {
+				// Over-fetch by one so TruncatePagedList can detect whether more notes exist.
+				fetchLimit = opts.Limit + 1
+			}
+			crud, namespace, err := newTypedCRUD(
+				ctx,
+				loader,
+				func(ctx context.Context, c OnCallAPI) ([]ResolutionNote, error) {
+					return c.ListResolutionNotes(ctx, opts.AlertGroup, WithLimit(fetchLimit))
+				},
+				func(ctx context.Context, c OnCallAPI, name string) (*ResolutionNote, error) {
+					return c.GetResolutionNote(ctx, name)
+				},
+			)
+			if err != nil {
+				return err
+			}
+
+			typedObjs, err := crud.List(ctx, 0)
+			if err != nil {
+				return err
+			}
+
+			specs := make([]ResolutionNote, len(typedObjs))
+			for i, obj := range typedObjs {
+				specs[i] = obj.Spec
+			}
+			specs, meta := cmdio.TruncatePagedList(specs, opts.Limit)
+			meta = cmdio.AttachListMeta(meta, os.Args)
+
+			objs, err := itemsToUnstructured(specs, "ResolutionNote", "id", namespace)
+			if err != nil {
+				return err
+			}
+
+			if err := opts.IO.Encode(cmd.OutOrStdout(), objs); err != nil {
+				return err
+			}
+			cmdio.EmitListTruncationHint(cmd.ErrOrStderr(), meta)
+			return nil
+		},
+	}
+	opts.setup(cmd.Flags())
+	return cmd
+}
+
 func newResolutionNotesCmd(loader OnCallConfigLoader) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "resolution-notes",
@@ -635,13 +729,7 @@ func newResolutionNotesCmd(loader OnCallConfigLoader) *cobra.Command {
 		Aliases: []string{"resolution-note", "rn"},
 	}
 	cmd.AddCommand(
-		newListSubcommand(loader, "resolution-notes", "ResolutionNote", "List resolution notes.", "id",
-			func(ctx context.Context, c OnCallAPI) ([]ResolutionNote, error) {
-				return c.ListResolutionNotes(ctx, "")
-			},
-			func(ctx context.Context, c OnCallAPI, name string) (*ResolutionNote, error) {
-				return c.GetResolutionNote(ctx, name)
-			}),
+		newResolutionNoteListSubcommand(loader),
 		newGetSubcommand(loader, "Get a resolution note by ID.",
 			func(ctx context.Context, c OnCallAPI, name string) (*ResolutionNote, error) {
 				return c.GetResolutionNote(ctx, name)
@@ -737,8 +825,8 @@ func orDash(s string) string {
 }
 
 func truncate(s string, maxLen int) string {
-	if len(s) > maxLen {
-		return s[:maxLen-3] + "..."
+	if utf8.RuneCountInString(s) > maxLen {
+		return string([]rune(s)[:maxLen-3]) + "..."
 	}
 	return s
 }
@@ -892,13 +980,13 @@ func webhookTable() cmdio.Table[unstructured.Unstructured] {
 // summary, severity, state, runbookURL, subject, timestamps, links,
 // alertsCount, raw) defined on oncalltypes.AlertGroupStatus.
 // The table codec below mirrors the locked SRE-persona column shape for
-// `irm oncall alert-groups list` (see RFC 020 §6).
+// `irm oncall alert-groups list` (see alert-group RFC §6).
 
 // SubjectLabelPriority is the column-rendering priority for AlertGroup
 // subject labels: keys present in this list are picked first (in order);
 // remaining keys fall back to alphabetical order.
 //
-//nolint:gochecknoglobals // stable shape, configured per RFC 020 §6.
+//nolint:gochecknoglobals // stable shape, configured per alert-group RFC §6.
 var SubjectLabelPriority = []string{
 	"service",
 	"job",
@@ -914,7 +1002,7 @@ var SubjectLabelPriority = []string{
 // DimensionsLabelPriority is the column-rendering priority for per-Alert
 // dimensions labels (`pod` is the dominant single-row discriminator).
 //
-//nolint:gochecknoglobals // stable shape, configured per RFC 020 §6.
+//nolint:gochecknoglobals // stable shape, configured per alert-group RFC §6.
 var DimensionsLabelPriority = []string{
 	"pod",
 	"instance",
@@ -1132,12 +1220,12 @@ func (c *alertGroupTableCodec) Encode(w io.Writer, v any) error {
 		fixedColsWidth int
 	)
 	if c.Wide {
-		// Wide layout (RFC 020 §6): ID, TITLE, TEAM, SEVERITY, STATE, RULE, SUBJECT, ALERTS, AGE
+		// Wide layout (alert-group RFC §6): ID, TITLE, TEAM, SEVERITY, STATE, RULE, SUBJECT, ALERTS, AGE
 		t = style.NewTable("ID", "TITLE", "TEAM", "SEVERITY", "STATE", "RULE", "SUBJECT", "ALERTS", "AGE")
 		colWidths = []int{16, 0, 0, 10, 14, 0, 0, 8, 12}
 		t.MultilineCells(true) // SUBJECT cell embeds newlines in wide mode.
 	} else {
-		// Default layout (RFC 020 §6): ID, TITLE, SEVERITY, STATE, TEAM, SUBJECT, AGE
+		// Default layout (alert-group RFC §6): ID, TITLE, SEVERITY, STATE, TEAM, SUBJECT, AGE
 		t = style.NewTable("ID", "TITLE", "SEVERITY", "STATE", "TEAM", "SUBJECT", "AGE")
 		colWidths = []int{16, 0, 10, 14, 0, 0, 12}
 	}
@@ -1322,7 +1410,7 @@ func slackChannelTable() cmdio.Table[unstructured.Unstructured] {
 // --- Alert codec (typed: accepts []alertEnvelope) ---
 //
 // Emitted by `irm oncall alert-groups list-alerts <id>`. Locked column set
-// (RFC 020 §6 + brief): default = ID, STATE, DIMENSIONS, COUNT.
+// (alert-group RFC §6 + brief): default = ID, STATE, DIMENSIONS, COUNT.
 // Wide adds RULE before DIMENSIONS. DIMENSIONS is the per-alert label diff
 // vs the parent group's commonLabels; under default collapse mode rows
 // represent unique label sets and COUNT is the count of stored alerts that
