@@ -103,6 +103,24 @@ func (o *sessionsGetReplayOpts) Validate() error {
 	if o.Save == "" {
 		return errors.New("--save is required")
 	}
+	saveDir := filepath.Dir(o.Save)
+	info, err := os.Stat(saveDir)
+	if err != nil {
+		return fmt.Errorf("replay output directory %q: %w", saveDir, err)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("replay output directory %q is not a directory", saveDir)
+	}
+	if info, err := os.Stat(o.Save); err == nil {
+		if info.IsDir() {
+			return fmt.Errorf("replay output path %q is a directory", o.Save)
+		}
+	} else {
+		var pathErr *os.PathError
+		if errors.As(err, &pathErr) && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("replay output path %q: %w", o.Save, err)
+		}
+	}
 	if o.IO.OutputFormat != "json" {
 		return fmt.Errorf("output format %q cannot be used with get-replay: use -o json", o.IO.OutputFormat)
 	}
@@ -145,17 +163,14 @@ boundaries are preserved because separate recordings can overlap in time.`,
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := opts.Validate(); err != nil {
+				if _, ok := errors.AsType[*os.PathError](err); ok {
+					return err
+				}
 				return gcxerrors.NewCommandUsageError(cmd, err.Error(), err)
 			}
 			appID, err := parseReplayAppID(opts.App)
 			if err != nil {
 				return gcxerrors.NewCommandUsageError(cmd, err.Error(), err)
-			}
-			if err := validateReplaySavePath(opts.Save); err != nil {
-				if !errors.Is(err, os.ErrNotExist) {
-					return gcxerrors.NewCommandUsageError(cmd, err.Error(), err)
-				}
-				return err
 			}
 			ctx := cmd.Context()
 			cfg, err := loader.LoadGrafanaConfig(ctx)
@@ -200,25 +215,6 @@ boundaries are preserved because separate recordings can overlap in time.`,
 	}
 	opts.setup(cmd.Flags())
 	return cmd
-}
-
-func validateReplaySavePath(path string) error {
-	saveDir := filepath.Dir(path)
-	info, err := os.Stat(saveDir)
-	if err != nil {
-		return fmt.Errorf("replay output directory %q: %w", saveDir, err)
-	}
-	if !info.IsDir() {
-		return fmt.Errorf("replay output directory %q is not a directory", saveDir)
-	}
-	if info, err := os.Stat(path); err == nil {
-		if info.IsDir() {
-			return fmt.Errorf("replay output path %q is a directory", path)
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("replay output path %q: %w", path, err)
-	}
-	return nil
 }
 
 func sessionReplayURL(host, appID, sessionID string) string {

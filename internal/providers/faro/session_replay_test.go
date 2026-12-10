@@ -3,7 +3,6 @@ package faro //nolint:testpackage // Exercises the unexported replay command and
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -344,7 +343,7 @@ func TestSessionsGetReplayValidatesFlagsBeforeIO(t *testing.T) {
 		require.ErrorContains(t, err, tt.wantErr)
 		var usageErr *gcxerrors.UsageError
 		if strings.Contains(tt.wantErr, "replay output directory") {
-			assert.False(t, errors.As(err, &usageErr), "missing output directory should preserve its filesystem error")
+			assert.NotErrorAs(t, err, &usageErr, "missing output directory should preserve its filesystem error")
 		} else {
 			require.ErrorAs(t, err, &usageErr)
 		}
