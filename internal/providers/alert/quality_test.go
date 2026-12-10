@@ -51,6 +51,7 @@ func sampleQualityList() alert.QualityList {
 		},
 		NonCompliant:    2,
 		Total:           8,
+		Matched:         2,
 		ComplianceScore: &score,
 	}
 }
@@ -96,28 +97,27 @@ func TestQualityListFlagsMapToQuery(t *testing.T) {
 
 	_, _, err := runCmdSplit(t, alert.NewQualityListCommandForTest(loader), []string{
 		"list",
-		"--folder", "f1",
+		"--folder", "Operations/Payments",
 		"--team", "t1",
 		"--group", "g1",
 		"--rule-name", "r1",
 		"--search", "latency",
 		"--label", "team=payments",
 		"--label", "env=~prod.*",
-		"--missing", "runbook_url",
+		"--missing", "annotation:runbook_url",
 		"--enforcement", "enforced",
 		"--limit", "25",
 	}, "")
 	require.NoError(t, err)
 
-	// The parameter names other than limit and offset are guesses until the
-	// endpoint lands; update them in quality_client.go and here together.
-	assert.Equal(t, "f1", got.Get("folder"))
+	assert.Equal(t, "Operations/Payments", got.Get("folder"))
 	assert.Equal(t, "t1", got.Get("team"))
 	assert.Equal(t, "g1", got.Get("group"))
 	assert.Equal(t, "r1", got.Get("ruleName"))
 	assert.Equal(t, "latency", got.Get("search"))
 	assert.Equal(t, []string{"team=payments", "env=~prod.*"}, got["label"])
-	assert.Equal(t, "runbook_url", got.Get("missing"))
+	assert.Equal(t, "annotation:runbook_url", got.Get("missingField"))
+	assert.False(t, got.Has("missing"))
 	assert.Equal(t, "enforced", got.Get("enforcement"))
 	assert.Equal(t, "25", got.Get("limit"))
 	assert.False(t, got.Has("offset"))
@@ -149,14 +149,14 @@ func TestQualityListAllPagesThroughCap(t *testing.T) {
 		offset, _ := strconv.Atoi(q.Get("offset"))
 		end := min(offset+500, totalRules)
 		score := 4.0
-		page := alert.QualityList{NonCompliant: totalRules, Total: 2000, ComplianceScore: &score}
+		page := alert.QualityList{NonCompliant: totalRules, Total: 2000, Matched: totalRules, ComplianceScore: &score}
 		for i := offset; i < end; i++ {
 			page.Rules = append(page.Rules, alert.QualityRule{RuleUID: "rule-" + strconv.Itoa(i)})
 		}
 		writeJSON(w, page)
 	})
 
-	stdout, _, err := runCmdSplit(t, alert.NewQualityListCommandForTest(loader), []string{"list", "--all", "--team", "t1"}, "")
+	stdout, _, err := runCmdSplit(t, alert.NewQualityListCommandForTest(loader), []string{"list", "--all", "--team", "t1", "-o", "json"}, "")
 	require.NoError(t, err)
 
 	assert.Equal(t, []string{"", "500", "1000"}, offsets)
@@ -174,7 +174,7 @@ func TestQualityListAllOnExactMultipleEndsOnEmptyPage(t *testing.T) {
 	calls := 0
 	loader := newQualityFixture(t, func(w http.ResponseWriter, r *http.Request) {
 		calls++
-		page := alert.QualityList{NonCompliant: 500, Total: 500}
+		page := alert.QualityList{NonCompliant: 500, Total: 500, Matched: 500}
 		if r.URL.Query().Get("offset") == "" {
 			for i := range 500 {
 				page.Rules = append(page.Rules, alert.QualityRule{RuleUID: "rule-" + strconv.Itoa(i)})
@@ -193,7 +193,7 @@ func TestQualityListAllIgnoresReportedCount(t *testing.T) {
 
 	loader := newQualityFixture(t, func(w http.ResponseWriter, r *http.Request) {
 		// The reported count is wrong (0), the pages are not.
-		page := alert.QualityList{NonCompliant: 0, Total: 700}
+		page := alert.QualityList{NonCompliant: 0, Total: 700, Matched: 700}
 		offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
 		for i := offset; i < min(offset+500, 700); i++ {
 			page.Rules = append(page.Rules, alert.QualityRule{RuleUID: "rule-" + strconv.Itoa(i)})
@@ -201,7 +201,7 @@ func TestQualityListAllIgnoresReportedCount(t *testing.T) {
 		writeJSON(w, page)
 	})
 
-	stdout, _, err := runCmdSplit(t, alert.NewQualityListCommandForTest(loader), []string{"list", "--all"}, "")
+	stdout, _, err := runCmdSplit(t, alert.NewQualityListCommandForTest(loader), []string{"list", "--all", "-o", "json"}, "")
 	require.NoError(t, err)
 	doc, ok := decodeSingleJSONDocument(t, stdout).(map[string]any)
 	require.True(t, ok)
@@ -216,7 +216,7 @@ func TestQualityListMissingResponseFieldFails(t *testing.T) {
 	for _, key := range []string{"rules", "nonCompliant", "total"} {
 		t.Run(key, func(t *testing.T) {
 			loader := newQualityFixture(t, func(w http.ResponseWriter, _ *http.Request) {
-				doc := map[string]any{"rules": []any{}, "nonCompliant": 0, "total": 0}
+				doc := map[string]any{"rules": []any{}, "nonCompliant": 0, "total": 0, "matched": 0}
 				delete(doc, key)
 				writeJSON(w, doc)
 			})
@@ -236,7 +236,7 @@ func TestQualityListAllFailsWhenEndpointIgnoresOffset(t *testing.T) {
 	calls := 0
 	loader := newQualityFixture(t, func(w http.ResponseWriter, _ *http.Request) {
 		calls++
-		page := alert.QualityList{NonCompliant: 5000, Total: 5000}
+		page := alert.QualityList{NonCompliant: 5000, Total: 5000, Matched: 5000}
 		for i := range 500 {
 			page.Rules = append(page.Rules, alert.QualityRule{RuleUID: "rule-" + strconv.Itoa(i)})
 		}
@@ -254,28 +254,28 @@ func TestQualityListPartialPageDiscloses(t *testing.T) {
 	setAgentMode(t, true)
 
 	for name, tc := range map[string]struct {
-		args []string
-		argv []string
-		page int
+		limit []string
+		page  int
 	}{
-		"default limit":        {args: []string{"list"}, page: 50, argv: []string{"gcx", "alert", "quality", "list", "--team", "t1"}},
-		"explicit limit":       {args: []string{"list", "--limit", "3"}, page: 3, argv: []string{"gcx", "alert", "quality", "list", "--team", "t1", "--limit", "3"}},
-		"explicit limit equal": {args: []string{"list", "--limit=3"}, page: 3, argv: []string{"gcx", "alert", "quality", "list", "--team", "t1", "--limit=3"}},
+		"default limit":        {page: 50},
+		"explicit limit":       {limit: []string{"--limit", "3"}, page: 3},
+		"explicit limit equal": {limit: []string{"--limit=3"}, page: 3},
 	} {
 		t.Run(name, func(t *testing.T) {
+			args := append([]string{"list", "--team", "t1"}, tc.limit...)
 			saved := os.Args
-			os.Args = tc.argv
+			os.Args = append([]string{"gcx"}, args...)
 			t.Cleanup(func() { os.Args = saved })
 
 			loader := newQualityFixture(t, func(w http.ResponseWriter, _ *http.Request) {
-				page := alert.QualityList{NonCompliant: 800, Total: 900}
+				page := alert.QualityList{NonCompliant: 800, Total: 900, Matched: 700}
 				for i := range tc.page {
 					page.Rules = append(page.Rules, alert.QualityRule{RuleUID: "rule-" + strconv.Itoa(i)})
 				}
 				writeJSON(w, page)
 			})
 
-			stdout, stderr, err := runCmdSplit(t, alert.NewQualityListCommandForTest(loader), tc.args, "")
+			stdout, stderr, err := runCmdSplit(t, alert.NewQualityListCommandForTest(loader), args, "")
 			require.NoError(t, err)
 
 			doc, ok := decodeSingleJSONDocument(t, stdout).(map[string]any)
@@ -284,18 +284,84 @@ func TestQualityListPartialPageDiscloses(t *testing.T) {
 			require.True(t, ok)
 			assert.Equal(t, true, meta["truncated"])
 			assert.InDelta(t, tc.page, meta["returned"], 0)
-			assert.Equal(t, "gcx alert quality list --team t1 --all", meta["continue"])
+			assert.Equal(t, "gcx list --team=t1 --all", meta["continue"])
 			assert.NotContains(t, meta, "cap")
 			assert.Contains(t, stderr, "--all")
 		})
 	}
 }
 
+func TestQualityListContinuationPreservesParsedFilters(t *testing.T) {
+	setAgentMode(t, true)
+
+	saved := os.Args
+	os.Args = []string{"gcx", "list", "--search", "--limit", "--label", "team=payments", "--label", "env=prod", "--limit", "1", "--"}
+	t.Cleanup(func() { os.Args = saved })
+
+	var queries []url.Values
+	loader := newQualityFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		queries = append(queries, q)
+		page := sampleQualityList()
+		if q.Get("limit") == "1" {
+			page.Rules = page.Rules[:1]
+		}
+		writeJSON(w, page)
+	})
+
+	stdout, _, err := runCmdSplit(t, alert.NewQualityListCommandForTest(loader), os.Args[1:], "")
+	require.NoError(t, err)
+	doc, ok := decodeSingleJSONDocument(t, stdout).(map[string]any)
+	require.True(t, ok)
+	meta, ok := doc["list_meta"].(map[string]any)
+	require.True(t, ok)
+	continuation, ok := meta["continue"].(string)
+	require.True(t, ok)
+	args := strings.Fields(continuation)
+	require.NotEmpty(t, args)
+	require.Equal(t, "gcx", args[0])
+	_, _, err = runCmdSplit(t, alert.NewQualityListCommandForTest(loader), args[1:], "")
+	require.NoError(t, err)
+	require.Len(t, queries, 2)
+	assert.Equal(t, "500", queries[1].Get("limit"))
+	queries[0].Del("limit")
+	queries[1].Del("limit")
+	assert.Equal(t, queries[0], queries[1])
+}
+
+func TestQualityListUsesMatchedCountForFilteredPage(t *testing.T) {
+	setAgentMode(t, true)
+	loader := newQualityFixture(t, func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, map[string]any{"rules": sampleQualityList().Rules, "nonCompliant": 20, "total": 25, "matched": 2})
+	})
+
+	stdout, stderr, err := runCmdSplit(t, alert.NewQualityListCommandForTest(loader), []string{"list", "--limit", "2", "--team", "t1"}, "")
+	require.NoError(t, err)
+	doc, ok := decodeSingleJSONDocument(t, stdout).(map[string]any)
+	require.True(t, ok)
+	assert.InDelta(t, 2, doc["matched"], 0)
+	assert.InDelta(t, 20, doc["nonCompliant"], 0)
+	assert.NotContains(t, doc, "list_meta")
+	assert.Empty(t, stderr)
+}
+
+func TestQualityListRejectsRouteWithoutPagingAndFiltering(t *testing.T) {
+	setAgentMode(t, true)
+	loader := newQualityFixture(t, func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, map[string]any{"rules": sampleQualityList().Rules, "nonCompliant": 2, "total": 8})
+	})
+
+	stdout, _, err := runCmdSplit(t, alert.NewQualityListCommandForTest(loader), []string{"list", "--team", "t1"}, "")
+	require.ErrorContains(t, err, "matched")
+	assert.Equal(t, gcxerrors.SummaryEndpointNotAvailable, fail.ErrorToDetailedError(err).Summary)
+	assert.Empty(t, stdout)
+}
+
 func TestQualityListPartialPageJSONProjection(t *testing.T) {
 	setAgentMode(t, true)
 
 	loader := newQualityFixture(t, func(w http.ResponseWriter, _ *http.Request) {
-		page := alert.QualityList{NonCompliant: 800, Total: 900}
+		page := alert.QualityList{NonCompliant: 800, Total: 900, Matched: 700}
 		for i := range 3 {
 			page.Rules = append(page.Rules, alert.QualityRule{RuleUID: "rule-" + strconv.Itoa(i), Title: "t"})
 		}
@@ -356,6 +422,7 @@ func TestQualityListHumanTable(t *testing.T) {
 
 	assert.Contains(t, stdout, "Compliance score: 7.5 / 10")
 	assert.Contains(t, stdout, "Non-compliant rules: 2 of 8")
+	assert.Contains(t, stdout, "Matching rules: 2")
 	assert.Contains(t, stdout, "rule-1")
 	assert.Contains(t, stdout, "terraform")
 	assert.Contains(t, stdout, "annotation:runbook_url!, label:team")
@@ -416,10 +483,19 @@ func TestQualityListFlagValidation(t *testing.T) {
 		"empty missing":   {"list", "--missing", ""},
 		"empty enforce":   {"list", "--enforcement", ""},
 		"empty label":     {"list", "--label", ""},
+		"blank search":    {"list", "--search", "  "},
+		"blank label":     {"list", "--label", "  "},
+		"bare missing":    {"list", "--missing", "runbook_url"},
+		"unknown kind":    {"list", "--missing", "tag:owner"},
+		"missing key":     {"list", "--missing", "label:"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, _, err := runCmdSplit(t, alert.NewQualityListCommandForTest(loader), args, "")
 			require.Error(t, err)
+			diagnostic := fail.ErrorToDetailedError(err)
+			require.NotNil(t, diagnostic.ExitCode)
+			assert.Equal(t, gcxerrors.ExitUsageError, *diagnostic.ExitCode)
+			assert.Equal(t, gcxerrors.SummaryInvalidCommandUsage, diagnostic.Summary)
 		})
 	}
 }

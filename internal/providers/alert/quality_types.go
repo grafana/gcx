@@ -8,10 +8,11 @@ import cmdio "github.com/grafana/gcx/internal/output"
 type QualityList struct {
 	// Rules is one page of non-compliant rules.
 	Rules []QualityRule `json:"rules"`
-	// NonCompliant is the number of non-compliant rules across all pages.
+	// NonCompliant and Total count non-compliant and checked rules before filtering.
 	NonCompliant int64 `json:"nonCompliant"`
-	// Total is the number of rules checked across all pages.
-	Total int64 `json:"total"`
+	Total        int64 `json:"total"`
+	// Matched counts non-compliant rules matching the filters across all pages.
+	Matched int64 `json:"matched"`
 	// ComplianceScore is the share of compliant rules on a 0 to 10 scale. It is
 	// absent when the policy requires nothing.
 	ComplianceScore *float64 `json:"complianceScore,omitempty"`
