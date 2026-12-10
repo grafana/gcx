@@ -26,6 +26,9 @@ const recordFile = "extension.json"
 // ErrNotInstalled is returned for an extension name with no installation.
 var ErrNotInstalled = errors.New("extension is not installed")
 
+// ErrInvalidSource is returned for an install source gcx doesn't accept.
+var ErrInvalidSource = errors.New("invalid extension source")
+
 // Extension is an installed extension.
 type Extension struct {
 	Name        string `json:"name"`
@@ -117,7 +120,10 @@ func (s *Store) Install(ctx context.Context, source string) (*Extension, error) 
 		return s.installLocal(source)
 	}
 	if !isGitURL(source) {
-		return nil, fmt.Errorf("%s is neither a local directory nor a git URL", source)
+		return nil, fmt.Errorf("%w: %s is neither a local directory nor a git URL", ErrInvalidSource, source)
+	}
+	if clean, ok := withoutCredentials(source); ok {
+		return nil, fmt.Errorf("%w: %s must not contain credentials, which gcx would store and print; use a git credential helper or an SSH URL", ErrInvalidSource, clean)
 	}
 	tag, err := latestTag(ctx, source)
 	if err != nil {

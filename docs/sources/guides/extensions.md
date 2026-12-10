@@ -15,10 +15,9 @@ weight: 40
 
 # `gcx` extensions
 
+`gcx` extensions are git repositories that provide additional gcx commands.
 
-`gcx` extensions are git repositories that provide additional gcx commands. Since `gcx` already fetches data from your Grafana instance, the extension doesn't need to handle credentials or additional configuration. All arguments passed to `gcx ext <name>` are forwarded to the extension.
-
-`gcx ext` is [experimental](../../overview/#experimental-commands): its commands, the manifest format and the extension SDK may change without following the normal semantic versioning conventions.
+`gcx ext` is [experimental](../../overview/#experimental-commands): its commands, the manifest format and the extension SDK may change without notice.
 
 {{< admonition type="warning" >}}
 Extensions are third-party programs. They run with your permissions and have the same access as you, including to the credentials `gcx` has saved. Grafana Labs does not review or support them. Only install extensions that you have reviewed and trust.
@@ -34,7 +33,7 @@ gcx ext install https://github.com/example/gcx-hello.git
 
 `gcx ext install` asks you to confirm the install. `--force` or `GCX_AUTO_APPROVE` skips the question, for example in scripts. In agent mode, one of them is required, so an agent can't install an extension without explicit confirmation.
 
-`gcx ext` requires git to install extensions. git URLs starting with `https://`, `ssh://` and `user@host:path` are accepted. Flags for `gcx` go before the extension name, and every argument after it is passed to the extension:
+`gcx ext` requires git to install extensions. git URLs starting with `https://`, `ssh://` and `user@host:path` are accepted. For a private repository, use a git credential helper or an SSH URL: `gcx` rejects URLs with credentials in them, such as `https://user:token@...`, because it stores and prints the source URL. Flags for `gcx` go before the extension name, and every argument after it is passed to the extension:
 
 ```shell
 gcx ext hello --name world

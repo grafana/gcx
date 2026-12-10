@@ -253,6 +253,19 @@ func TestInstallRejectsUnencryptedSources(t *testing.T) {
 	}
 }
 
+func TestInstallRejectsCredentialsInSource(t *testing.T) {
+	for _, source := range []string{
+		"https://alice:s3cr3t@git.example.com/team/ext.git",
+		"https://s3cr3t@github.com/example/ext.git",
+		"ssh://git:s3cr3t@git.example.com/team/ext.git",
+	} {
+		_, err := newStore(t).Install(t.Context(), source)
+		require.ErrorIs(t, err, extensions.ErrInvalidSource, source)
+		require.ErrorContains(t, err, "must not contain credentials", source)
+		assert.NotContains(t, err.Error(), "s3cr3t", source)
+	}
+}
+
 // releaseRepo is a git repository whose tags publish the test extension
 // through a TLS server.
 type releaseRepo struct {

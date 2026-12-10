@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"regexp"
@@ -24,6 +25,26 @@ func isGitURL(source string) bool {
 		}
 	}
 	return scpLikeURL.MatchString(source)
+}
+
+// withoutCredentials returns source without the user name and password of an
+// https URL, or the password of an ssh URL, and whether it had any. gcx keeps
+// and prints the source, so a token in it would leak.
+func withoutCredentials(source string) (string, bool) {
+	u, err := url.Parse(source)
+	if err != nil || u.User == nil {
+		return source, false
+	}
+	_, hasPassword := u.User.Password()
+	switch {
+	case u.Scheme == "https":
+		u.User = nil
+	case u.Scheme == "ssh" && hasPassword:
+		u.User = url.User(u.User.Username())
+	default:
+		return source, false
+	}
+	return u.String(), true
 }
 
 // latestTag returns the highest release tag, ignoring pre-releases and tags
