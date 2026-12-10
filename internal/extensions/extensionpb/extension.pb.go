@@ -429,6 +429,263 @@ func (*OutputResponse) Descriptor() ([]byte, []int) {
 	return file_extension_proto_rawDescGZIP(), []int{5}
 }
 
+type HTTPRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// GET when empty.
+	Method string `protobuf:"bytes,1,opt,name=method,proto3" json:"method,omitempty"`
+	// Path and query relative to the stack's URL, such as /api/health.
+	Path          string    `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
+	Headers       []*Header `protobuf:"bytes,3,rep,name=headers,proto3" json:"headers,omitempty"`
+	Body          []byte    `protobuf:"bytes,4,opt,name=body,proto3" json:"body,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *HTTPRequest) Reset() {
+	*x = HTTPRequest{}
+	mi := &file_extension_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *HTTPRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*HTTPRequest) ProtoMessage() {}
+
+func (x *HTTPRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_extension_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use HTTPRequest.ProtoReflect.Descriptor instead.
+func (*HTTPRequest) Descriptor() ([]byte, []int) {
+	return file_extension_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *HTTPRequest) GetMethod() string {
+	if x != nil {
+		return x.Method
+	}
+	return ""
+}
+
+func (x *HTTPRequest) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *HTTPRequest) GetHeaders() []*Header {
+	if x != nil {
+		return x.Headers
+	}
+	return nil
+}
+
+func (x *HTTPRequest) GetBody() []byte {
+	if x != nil {
+		return x.Body
+	}
+	return nil
+}
+
+type Header struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Value         string                 `protobuf:"bytes,2,opt,name=value,proto3" json:"value,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Header) Reset() {
+	*x = Header{}
+	mi := &file_extension_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Header) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Header) ProtoMessage() {}
+
+func (x *Header) ProtoReflect() protoreflect.Message {
+	mi := &file_extension_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Header.ProtoReflect.Descriptor instead.
+func (*Header) Descriptor() ([]byte, []int) {
+	return file_extension_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *Header) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *Header) GetValue() string {
+	if x != nil {
+		return x.Value
+	}
+	return ""
+}
+
+type HTTPEvent struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Event:
+	//
+	//	*HTTPEvent_Head
+	//	*HTTPEvent_Body
+	Event         isHTTPEvent_Event `protobuf_oneof:"event"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *HTTPEvent) Reset() {
+	*x = HTTPEvent{}
+	mi := &file_extension_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *HTTPEvent) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*HTTPEvent) ProtoMessage() {}
+
+func (x *HTTPEvent) ProtoReflect() protoreflect.Message {
+	mi := &file_extension_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use HTTPEvent.ProtoReflect.Descriptor instead.
+func (*HTTPEvent) Descriptor() ([]byte, []int) {
+	return file_extension_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *HTTPEvent) GetEvent() isHTTPEvent_Event {
+	if x != nil {
+		return x.Event
+	}
+	return nil
+}
+
+func (x *HTTPEvent) GetHead() *HTTPResponseHead {
+	if x != nil {
+		if x, ok := x.Event.(*HTTPEvent_Head); ok {
+			return x.Head
+		}
+	}
+	return nil
+}
+
+func (x *HTTPEvent) GetBody() []byte {
+	if x != nil {
+		if x, ok := x.Event.(*HTTPEvent_Body); ok {
+			return x.Body
+		}
+	}
+	return nil
+}
+
+type isHTTPEvent_Event interface {
+	isHTTPEvent_Event()
+}
+
+type HTTPEvent_Head struct {
+	// The first event.
+	Head *HTTPResponseHead `protobuf:"bytes,1,opt,name=head,proto3,oneof"`
+}
+
+type HTTPEvent_Body struct {
+	Body []byte `protobuf:"bytes,2,opt,name=body,proto3,oneof"`
+}
+
+func (*HTTPEvent_Head) isHTTPEvent_Event() {}
+
+func (*HTTPEvent_Body) isHTTPEvent_Event() {}
+
+type HTTPResponseHead struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Status        int32                  `protobuf:"varint,1,opt,name=status,proto3" json:"status,omitempty"`
+	Headers       []*Header              `protobuf:"bytes,2,rep,name=headers,proto3" json:"headers,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *HTTPResponseHead) Reset() {
+	*x = HTTPResponseHead{}
+	mi := &file_extension_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *HTTPResponseHead) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*HTTPResponseHead) ProtoMessage() {}
+
+func (x *HTTPResponseHead) ProtoReflect() protoreflect.Message {
+	mi := &file_extension_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use HTTPResponseHead.ProtoReflect.Descriptor instead.
+func (*HTTPResponseHead) Descriptor() ([]byte, []int) {
+	return file_extension_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *HTTPResponseHead) GetStatus() int32 {
+	if x != nil {
+		return x.Status
+	}
+	return 0
+}
+
+func (x *HTTPResponseHead) GetHeaders() []*Header {
+	if x != nil {
+		return x.Headers
+	}
+	return nil
+}
+
 var File_extension_proto protoreflect.FileDescriptor
 
 const file_extension_proto_rawDesc = "" +
@@ -459,12 +716,28 @@ const file_extension_proto_rawDesc = "" +
 	"\x12STREAM_UNSPECIFIED\x10\x00\x12\x11\n" +
 	"\rSTREAM_STDOUT\x10\x01\x12\x11\n" +
 	"\rSTREAM_STDERR\x10\x02\"\x10\n" +
-	"\x0eOutputResponse2O\n" +
+	"\x0eOutputResponse\"\x81\x01\n" +
+	"\vHTTPRequest\x12\x16\n" +
+	"\x06method\x18\x01 \x01(\tR\x06method\x12\x12\n" +
+	"\x04path\x18\x02 \x01(\tR\x04path\x122\n" +
+	"\aheaders\x18\x03 \x03(\v2\x18.gcx.extension.v1.HeaderR\aheaders\x12\x12\n" +
+	"\x04body\x18\x04 \x01(\fR\x04body\"2\n" +
+	"\x06Header\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value\"d\n" +
+	"\tHTTPEvent\x128\n" +
+	"\x04head\x18\x01 \x01(\v2\".gcx.extension.v1.HTTPResponseHeadH\x00R\x04head\x12\x14\n" +
+	"\x04body\x18\x02 \x01(\fH\x00R\x04bodyB\a\n" +
+	"\x05event\"^\n" +
+	"\x10HTTPResponseHead\x12\x16\n" +
+	"\x06status\x18\x01 \x01(\x05R\x06status\x122\n" +
+	"\aheaders\x18\x02 \x03(\v2\x18.gcx.extension.v1.HeaderR\aheaders2O\n" +
 	"\tExtension\x12B\n" +
-	"\x03Run\x12\x1c.gcx.extension.v1.RunRequest\x1a\x1d.gcx.extension.v1.RunResponse2\xa2\x01\n" +
+	"\x03Run\x12\x1c.gcx.extension.v1.RunRequest\x1a\x1d.gcx.extension.v1.RunResponse2\xf4\x01\n" +
 	"\x04Host\x12M\n" +
 	"\aExecute\x12 .gcx.extension.v1.ExecuteRequest\x1a\x1e.gcx.extension.v1.ExecuteEvent0\x01\x12K\n" +
-	"\x06Output\x12\x1d.gcx.extension.v1.OutputChunk\x1a .gcx.extension.v1.OutputResponse(\x01B4Z2github.com/grafana/gcx/extsdk/internal/extensionpbb\x06proto3"
+	"\x06Output\x12\x1d.gcx.extension.v1.OutputChunk\x1a .gcx.extension.v1.OutputResponse(\x01\x12P\n" +
+	"\x10ExperimentalHTTP\x12\x1d.gcx.extension.v1.HTTPRequest\x1a\x1b.gcx.extension.v1.HTTPEvent0\x01B4Z2github.com/grafana/gcx/extsdk/internal/extensionpbb\x06proto3"
 
 var (
 	file_extension_proto_rawDescOnce sync.Once
@@ -479,30 +752,39 @@ func file_extension_proto_rawDescGZIP() []byte {
 }
 
 var file_extension_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_extension_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
+var file_extension_proto_msgTypes = make([]protoimpl.MessageInfo, 10)
 var file_extension_proto_goTypes = []any{
-	(OutputChunk_Stream)(0), // 0: gcx.extension.v1.OutputChunk.Stream
-	(*RunRequest)(nil),      // 1: gcx.extension.v1.RunRequest
-	(*RunResponse)(nil),     // 2: gcx.extension.v1.RunResponse
-	(*ExecuteRequest)(nil),  // 3: gcx.extension.v1.ExecuteRequest
-	(*ExecuteEvent)(nil),    // 4: gcx.extension.v1.ExecuteEvent
-	(*OutputChunk)(nil),     // 5: gcx.extension.v1.OutputChunk
-	(*OutputResponse)(nil),  // 6: gcx.extension.v1.OutputResponse
+	(OutputChunk_Stream)(0),  // 0: gcx.extension.v1.OutputChunk.Stream
+	(*RunRequest)(nil),       // 1: gcx.extension.v1.RunRequest
+	(*RunResponse)(nil),      // 2: gcx.extension.v1.RunResponse
+	(*ExecuteRequest)(nil),   // 3: gcx.extension.v1.ExecuteRequest
+	(*ExecuteEvent)(nil),     // 4: gcx.extension.v1.ExecuteEvent
+	(*OutputChunk)(nil),      // 5: gcx.extension.v1.OutputChunk
+	(*OutputResponse)(nil),   // 6: gcx.extension.v1.OutputResponse
+	(*HTTPRequest)(nil),      // 7: gcx.extension.v1.HTTPRequest
+	(*Header)(nil),           // 8: gcx.extension.v1.Header
+	(*HTTPEvent)(nil),        // 9: gcx.extension.v1.HTTPEvent
+	(*HTTPResponseHead)(nil), // 10: gcx.extension.v1.HTTPResponseHead
 }
 var file_extension_proto_depIdxs = []int32{
-	5, // 0: gcx.extension.v1.ExecuteEvent.output:type_name -> gcx.extension.v1.OutputChunk
-	0, // 1: gcx.extension.v1.OutputChunk.stream:type_name -> gcx.extension.v1.OutputChunk.Stream
-	1, // 2: gcx.extension.v1.Extension.Run:input_type -> gcx.extension.v1.RunRequest
-	3, // 3: gcx.extension.v1.Host.Execute:input_type -> gcx.extension.v1.ExecuteRequest
-	5, // 4: gcx.extension.v1.Host.Output:input_type -> gcx.extension.v1.OutputChunk
-	2, // 5: gcx.extension.v1.Extension.Run:output_type -> gcx.extension.v1.RunResponse
-	4, // 6: gcx.extension.v1.Host.Execute:output_type -> gcx.extension.v1.ExecuteEvent
-	6, // 7: gcx.extension.v1.Host.Output:output_type -> gcx.extension.v1.OutputResponse
-	5, // [5:8] is the sub-list for method output_type
-	2, // [2:5] is the sub-list for method input_type
-	2, // [2:2] is the sub-list for extension type_name
-	2, // [2:2] is the sub-list for extension extendee
-	0, // [0:2] is the sub-list for field type_name
+	5,  // 0: gcx.extension.v1.ExecuteEvent.output:type_name -> gcx.extension.v1.OutputChunk
+	0,  // 1: gcx.extension.v1.OutputChunk.stream:type_name -> gcx.extension.v1.OutputChunk.Stream
+	8,  // 2: gcx.extension.v1.HTTPRequest.headers:type_name -> gcx.extension.v1.Header
+	10, // 3: gcx.extension.v1.HTTPEvent.head:type_name -> gcx.extension.v1.HTTPResponseHead
+	8,  // 4: gcx.extension.v1.HTTPResponseHead.headers:type_name -> gcx.extension.v1.Header
+	1,  // 5: gcx.extension.v1.Extension.Run:input_type -> gcx.extension.v1.RunRequest
+	3,  // 6: gcx.extension.v1.Host.Execute:input_type -> gcx.extension.v1.ExecuteRequest
+	5,  // 7: gcx.extension.v1.Host.Output:input_type -> gcx.extension.v1.OutputChunk
+	7,  // 8: gcx.extension.v1.Host.ExperimentalHTTP:input_type -> gcx.extension.v1.HTTPRequest
+	2,  // 9: gcx.extension.v1.Extension.Run:output_type -> gcx.extension.v1.RunResponse
+	4,  // 10: gcx.extension.v1.Host.Execute:output_type -> gcx.extension.v1.ExecuteEvent
+	6,  // 11: gcx.extension.v1.Host.Output:output_type -> gcx.extension.v1.OutputResponse
+	9,  // 12: gcx.extension.v1.Host.ExperimentalHTTP:output_type -> gcx.extension.v1.HTTPEvent
+	9,  // [9:13] is the sub-list for method output_type
+	5,  // [5:9] is the sub-list for method input_type
+	5,  // [5:5] is the sub-list for extension type_name
+	5,  // [5:5] is the sub-list for extension extendee
+	0,  // [0:5] is the sub-list for field type_name
 }
 
 func init() { file_extension_proto_init() }
@@ -514,13 +796,17 @@ func file_extension_proto_init() {
 		(*ExecuteEvent_Output)(nil),
 		(*ExecuteEvent_ExitCode)(nil),
 	}
+	file_extension_proto_msgTypes[8].OneofWrappers = []any{
+		(*HTTPEvent_Head)(nil),
+		(*HTTPEvent_Body)(nil),
+	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_extension_proto_rawDesc), len(file_extension_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   6,
+			NumMessages:   10,
 			NumExtensions: 0,
 			NumServices:   2,
 		},
