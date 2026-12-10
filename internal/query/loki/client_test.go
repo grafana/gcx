@@ -491,6 +491,37 @@ func TestMetricQueryPreservesSampleValues(t *testing.T) {
 			})
 		}
 	}
+
+	for _, count := range []int{1, 2} {
+		for _, tc := range []struct{ name, entityKey, want string }{
+			{"entity/+Inf", "Inf", "+Inf"},
+			{"entity/-Inf", "NegInf", "-Inf"},
+		} {
+			t.Run(fmt.Sprintf("%s/points=%d", tc.name, count), func(t *testing.T) {
+				timestamps, values, entityIdx := "1250", "null", "0"
+				if count == 2 {
+					timestamps += ",2500"
+					values += ",null"
+					entityIdx += ",1"
+				}
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					fmt.Fprintf(w, `{"results":{"A":{"frames":[{"schema":{"fields":[{"name":"Time","type":"time"},{"name":"Value","type":"number"}]},"data":{"values":[[%s],[%s]],"entities":[null,{%q:[%s]}]}}]}}}`, timestamps, values, tc.entityKey, entityIdx)
+				}))
+				defer server.Close()
+				client, err := loki.NewClient(config.NamespacedRESTConfig{Config: rest.Config{Host: server.URL}})
+				require.NoError(t, err)
+				resp, err := client.MetricQuery(context.Background(), "uid", loki.QueryRequest{Query: "count_over_time({app=\"api\"}[5m])"})
+				require.NoError(t, err)
+				_, rows, err := resp.CSVRecords()
+				require.NoError(t, err)
+				require.Len(t, rows, count)
+				assert.Equal(t, []string{"1.25", tc.want}, rows[0])
+				if count == 2 {
+					assert.Equal(t, []string{"2.5", tc.want}, rows[1])
+				}
+			})
+		}
+	}
 }
 
 func TestClientTagsRequestsAsGCX(t *testing.T) {
