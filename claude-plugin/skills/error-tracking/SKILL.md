@@ -1,7 +1,7 @@
 ---
 name: error-tracking
 description: >-
-  (Experimental) Moves an app from Sentry to Grafana Error Tracking or adds a Sentry SDK, then fixes and triages its errors. Use for Sentry SDKs or DSNs, uploading source maps of a JavaScript app with a Sentry SDK, an Error Tracking error or its ID, the Error Tracking errors a release added or reopened, or events per custom field value across projects. For metrics, logs and traces use debug-with-grafana; Frontend Observability (Faro) apps upload source maps with gcx frontend apps apply-sourcemap.
+  (Experimental) Moves an app from Sentry to Grafana Error Tracking or adds a Sentry SDK, then fixes and triages its errors. Use for Sentry SDKs or DSNs, uploading source maps of a JavaScript app with a Sentry SDK, an Error Tracking error or its ID, the Error Tracking errors a release added or reopened, or events per custom field value across projects. For metrics, logs and traces use debug-with-grafana.
 allowed-tools: Bash, Read, Write, Edit, Grep, Glob, WebFetch
 ---
 
@@ -123,29 +123,20 @@ Wait a few minutes after the deploy so traffic reaches the new code. This uses t
 
 ## Source maps
 
-This is for apps that send errors with a Sentry SDK. A Frontend Observability (Faro) app has no `Sentry.init`, and its maps go up with `gcx frontend apps apply-sourcemap` instead.
+This is for apps that send errors with a Sentry SDK.
 
-Frames resolve only when the maps are uploaded under the exact `release` the SDK sends with each event. An upload under any other release succeeds and changes nothing, and nothing reports it, so check the build before the upload.
+Frames resolve only when the maps are uploaded under the exact `release` the SDK sends with each event. An upload under any other release succeeds and changes nothing.
 
-1. Find the `release` option in each `Sentry.init` and where its value comes from: an environment variable, the package version or the git SHA. If it reads a variable nothing sets, use `<name>@<version>` from `package.json` and tell the person they can pick another, such as the git SHA.
-2. Build the app the way it ships, with the bundler's source maps on, and look for that exact value in the built bundles:
-
-   ```bash
-   RELEASE=<release> npm run build
-   grep -rlF "<release>" dist/ --include='*.js' --include='*.mjs' --include='*.cjs'
-   ```
-
-   No file means the SDK sends no release, or another one. Browsers have no `process.env`, and Vite and esbuild don't fill it in: `release: process.env.RELEASE` builds to `{}.RELEASE`, and the events carry no release.
-3. When it is missing, make the bundler write the value in at build time, rebuild, and look again. This changes only the app's build config, so make it without waiting for a yes and list it in your answer. Vite: `define: { "process.env.RELEASE": JSON.stringify(process.env.RELEASE) }` in `vite.config`, or read `import.meta.env.VITE_RELEASE` in the app. Webpack: `DefinePlugin` with the same key. Don't upload until the value is in the bundle.
-4. Stop and show the release and the files you will send, even when the person asked for the upload. Upload only after a yes, then check:
+1. Find the release the app's SDK sends and where its value comes from. If nothing sets it, use the app's name and version, and tell the person they can pick another, such as the git SHA.
+2. Build the app the way it ships, with source maps on, and search the built files for that exact release string. Browser code has no environment variables, so it has the release only if the build writes it in. When browser code lacks the string, change the build so it writes the release in, rebuild, and search again. This changes only the app's build config, so make it without waiting for a yes and list it in your answer.
+3. Stop and show the release and the files you will send, even when the person asked for the upload. Upload only after a yes, then wait for the names:
 
    ```bash
-   gcx et sourcemaps upsert --project <project> --release <release> -f dist/
-   gcx et sourcemaps list --project <project> --release <release> --limit 0
-   gcx et sourcemaps status --project <project> --release <release>
+   gcx et sourcemaps upsert --project <project> --release <release> -f <build-dir>
+   gcx et sourcemaps status --project <project> --release <release> --wait 10m
    ```
 
-5. Tell the person that every deploy must build and upload with the same release value.
+4. For CI, run the same two commands after the build and before the deploy, with the release value the build writes in.
 
 [sentry-migration.md](references/sentry-migration.md#source-maps) covers the two credentials the upload needs, how gcx pairs each map with its bundle, what `status` shows, and deleting maps.
 
