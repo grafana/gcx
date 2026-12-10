@@ -2,6 +2,7 @@ package extensions_test
 
 import (
 	"archive/tar"
+	"archive/zip"
 	"bytes"
 	"compress/gzip"
 	"context"
@@ -322,29 +323,30 @@ const noChecksum = "none"
 // the test extension. sum overrides the artifact's checksum when set.
 func (r *releaseRepo) release(version, sum string) {
 	r.t.Helper()
-	bin, err := os.ReadFile(testExt)
-	require.NoError(r.t, err)
+	r.releaseArtifact(version, "hello.tar.gz", tarGz(r.t, archiveBin), archiveBin, sum)
+}
 
-	var buf bytes.Buffer
-	gz := gzip.NewWriter(&buf)
-	tw := tar.NewWriter(gz)
-	name := "bin/" + exe("hello")
-	require.NoError(r.t, tw.WriteHeader(&tar.Header{Name: name, Mode: 0o755, Size: int64(len(bin)), Typeflag: tar.TypeReg}))
-	_, err = tw.Write(bin)
-	require.NoError(r.t, err)
-	require.NoError(r.t, tw.Close())
-	require.NoError(r.t, gz.Close())
+// archiveBin is the test extension's path inside release archives.
+var archiveBin = "bin/" + exe("hello") //nolint:gochecknoglobals
 
-	path := "/" + version + "/hello.tar.gz"
-	r.files[path] = buf.Bytes()
+// releaseArtifact tags version with a manifest whose release for this
+// platform is data, served as file. bin is the executable's path inside an
+// archive, or "" for a bare executable.
+func (r *releaseRepo) releaseArtifact(version, file string, data []byte, bin, sum string) {
+	r.t.Helper()
+	path := "/" + version + "/" + file
+	r.files[path] = data
 	checksum := ""
 	switch sum {
 	case "":
-		digest := sha256.Sum256(buf.Bytes())
+		digest := sha256.Sum256(data)
 		checksum = fmt.Sprintf("    sha256: %q\n", hex.EncodeToString(digest[:]))
 	case noChecksum:
 	default:
 		checksum = fmt.Sprintf("    sha256: %q\n", sum)
+	}
+	if bin != "" {
+		bin = "    bin: " + bin + "\n"
 	}
 	writeManifest(r.t, r.dir, fmt.Sprintf(`name: hello
 version: %s
@@ -352,11 +354,83 @@ platforms:
   - os: %s
     arch: %s
     url: %s%s
-%s    bin: %s
-`, strings.TrimPrefix(version, "v"), runtime.GOOS, runtime.GOARCH, r.server.URL, path, checksum, name))
+%s%s`, strings.TrimPrefix(version, "v"), runtime.GOOS, runtime.GOARCH, r.server.URL, path, checksum, bin))
 	r.git("add", ".")
 	r.git("commit", "--quiet", "-m", version)
 	r.git("tag", version)
+}
+
+func testExtBytes(t *testing.T) []byte {
+	t.Helper()
+	bin, err := os.ReadFile(testExt)
+	require.NoError(t, err)
+	return bin
+}
+
+func tarGz(t *testing.T, name string) []byte {
+	t.Helper()
+	bin := testExtBytes(t)
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	require.NoError(t, tw.WriteHeader(&tar.Header{Name: name, Mode: 0o755, Size: int64(len(bin)), Typeflag: tar.TypeReg}))
+	_, err := tw.Write(bin)
+	require.NoError(t, err)
+	require.NoError(t, tw.Close())
+	require.NoError(t, gz.Close())
+	return buf.Bytes()
+}
+
+func zipArchive(t *testing.T, name string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	hdr := &zip.FileHeader{Name: name, Method: zip.Deflate}
+	hdr.SetMode(0o755)
+	w, err := zw.CreateHeader(hdr)
+	require.NoError(t, err)
+	_, err = w.Write(testExtBytes(t))
+	require.NoError(t, err)
+	require.NoError(t, zw.Close())
+	return buf.Bytes()
+}
+
+func TestGitInstallReleaseFormats(t *testing.T) {
+	tests := []struct {
+		name, file, bin string
+		data            func(*testing.T) []byte
+	}{
+		{"tar.gz", "hello.tar.gz", archiveBin, func(t *testing.T) []byte { t.Helper(); return tarGz(t, archiveBin) }},
+		{"zip", "hello.zip", archiveBin, func(t *testing.T) []byte { t.Helper(); return zipArchive(t, archiveBin) }},
+		{"bare executable", exe("hello"), "", testExtBytes},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo := newReleaseRepo(t)
+			repo.releaseArtifact("v0.1.0", tt.file, tt.data(t), tt.bin, noChecksum)
+			store := newStore(t)
+			store.HTTPClient = repo.server.Client()
+
+			ext, err := store.Install(t.Context(), repo.url())
+			require.NoError(t, err)
+			assertRuns(t, ext)
+		})
+	}
+}
+
+func TestGitInstallRejectsCorruptTarGz(t *testing.T) {
+	data := tarGz(t, archiveBin)
+	data[len(data)-8] ^= 0xff // the CRC-32 in gzip's trailer, checked only at the end of the stream
+	repo := newReleaseRepo(t)
+	repo.releaseArtifact("v0.1.0", "hello.tar.gz", data, archiveBin, noChecksum)
+	store := newStore(t)
+	store.HTTPClient = repo.server.Client()
+
+	_, err := store.Install(t.Context(), repo.url())
+	require.ErrorContains(t, err, "gzip: invalid checksum")
+	list, err := store.List()
+	require.NoError(t, err)
+	assert.Empty(t, list, "a failed install leaves nothing behind")
 }
 
 func TestGitInstallAndUpdate(t *testing.T) {

@@ -17,7 +17,9 @@ weight: 40
 
 `gcx` extensions are git repositories that provide additional gcx commands.
 
+{{< admonition type="warning" >}}
 `gcx ext` is [experimental](../../overview/#experimental-commands): its commands, the manifest format and the extension SDK may change without notice.
+{{< /admonition >}}
 
 {{< admonition type="warning" >}}
 Extensions are third-party programs. They run with your permissions and have the same access as you, including to the credentials `gcx` has saved. Grafana Labs does not review or support them. Only install extensions that you have reviewed and trust.
@@ -25,13 +27,13 @@ Extensions are third-party programs. They run with your permissions and have the
 
 ## Install and run extensions
 
-Install an extension from any git repository. `gcx` installs the latest release tag and downloads the executable listed in the extension's manifest:
+You can install an extension from any git repository. `gcx` installs the latest release tag and downloads the executable listed in the extension's manifest:
 
 ```shell
 gcx ext install https://github.com/example/gcx-hello.git
 ```
 
-`gcx ext install` asks you to confirm the install. `--force` or `GCX_AUTO_APPROVE` skips the question, for example in scripts. In agent mode, one of them is required, so an agent can't install an extension without explicit confirmation.
+You will be asked to confirm the install. Using `--force` or `GCX_AUTO_APPROVE` the confirmation.
 
 `gcx ext` requires git to install extensions. git URLs starting with `https://`, `ssh://` and `user@host:path` are accepted. For a private repository, use a git credential helper or an SSH URL: `gcx` rejects URLs with credentials in them, such as `https://user:token@...`, because it stores and prints the source URL. Flags for `gcx` go before the extension name, and every argument after it is passed to the extension:
 

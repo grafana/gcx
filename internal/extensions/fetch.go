@@ -84,7 +84,7 @@ func (s *Store) download(ctx context.Context, url, sum, dst string) error {
 	}
 	defer f.Close()
 	h := sha256.New()
-	if _, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(resp.Body, maxArtifactSize)); err != nil {
+	if err := copyLimited(io.MultiWriter(f, h), resp.Body); err != nil {
 		return fmt.Errorf("download %s: %w", url, err)
 	}
 	if got := hex.EncodeToString(h.Sum(nil)); sum != "" && !strings.EqualFold(got, sum) {
@@ -113,7 +113,15 @@ func extractTarGz(archive, bin, dst string) error {
 			return err
 		}
 		if hdr.Typeflag == tar.TypeReg && path.Clean(hdr.Name) == path.Clean(bin) {
-			return writeFile(dst, tr)
+			if err := writeFile(dst, tr); err != nil {
+				return err
+			}
+			// gzip checks its checksum only at the end of the stream, so read
+			// the rest of the archive to catch a corrupted download.
+			if err := copyLimited(io.Discard, gz); err != nil {
+				return fmt.Errorf("read archive: %w", err)
+			}
+			return nil
 		}
 	}
 }
@@ -142,9 +150,22 @@ func writeFile(dst string, r io.Reader) error {
 	if err != nil {
 		return err
 	}
-	if _, err := io.Copy(f, io.LimitReader(r, maxArtifactSize)); err != nil {
+	if err := copyLimited(f, r); err != nil {
 		f.Close()
 		return err
 	}
 	return f.Close()
+}
+
+// copyLimited copies r to w, failing rather than truncating when r holds more
+// than maxArtifactSize bytes.
+func copyLimited(w io.Writer, r io.Reader) error {
+	n, err := io.Copy(w, io.LimitReader(r, maxArtifactSize+1))
+	if err != nil {
+		return err
+	}
+	if n > maxArtifactSize {
+		return fmt.Errorf("larger than the %d MiB limit", maxArtifactSize>>20)
+	}
+	return nil
 }
