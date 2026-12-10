@@ -153,9 +153,12 @@ type sharingUpdateOpts struct {
 	expires *time.Time
 	// clock is the time expiries are checked against; nil is time.Now.
 	clock func() time.Time
+	// flags tells a flag given an empty value from one left out.
+	flags *pflag.FlagSet
 }
 
 func (o *sharingUpdateOpts) setup(flags *pflag.FlagSet) {
+	o.flags = flags
 	bindIO(&o.IO, flags, renderSharingUpdate)
 	flags.BoolVar(&o.LinkSharing, "link-sharing", false, "Turn link sharing on (--link-sharing) or off (--link-sharing=false): whether anyone in the organization who has the link can open the page")
 	flags.StringVar(&o.LinkExpires, "link-expires", "", "When the link stops opening the page: a date (2027-01-31, the start of that day in UTC) or RFC 3339 time within 365 days, or never")
@@ -170,6 +173,9 @@ func (o *sharingUpdateOpts) Validate() error {
 	now := time.Now()
 	if o.clock != nil {
 		now = o.clock()
+	}
+	if err := o.refuseEmptyValues(); err != nil {
+		return err
 	}
 	if !o.LinkSharingSet && o.LinkExpires == "" && len(o.AddUsers) == 0 && len(o.RemoveUsers) == 0 {
 		return errors.New("nothing to change; pass --link-sharing, --link-expires, --add-user or --remove-user")
@@ -196,6 +202,33 @@ func (o *sharingUpdateOpts) Validate() error {
 		o.expires = expires
 	}
 	return o.IO.Validate()
+}
+
+// refuseEmptyValues refuses flags given an empty value, such as an unset
+// shell variable, which would otherwise read as flags left out, and trims
+// the logins.
+func (o *sharingUpdateOpts) refuseEmptyValues() error {
+	given := func(name string) bool { return o.flags != nil && o.flags.Changed(name) }
+	if given("link-expires") && strings.TrimSpace(o.LinkExpires) == "" {
+		return errors.New("--link-expires needs a value: a date such as 2027-01-31, an RFC 3339 time, or never")
+	}
+	if given("role") && strings.TrimSpace(o.Role) == "" {
+		return fmt.Errorf("--role needs a value: %s or %s", clientpages.RoleViewer, clientpages.RoleEditor)
+	}
+	for _, list := range []struct {
+		flag   string
+		logins []string
+	}{{"add-user", o.AddUsers}, {"remove-user", o.RemoveUsers}} {
+		if given(list.flag) && len(list.logins) == 0 {
+			return fmt.Errorf("--%s needs a Grafana login", list.flag)
+		}
+		for i, login := range list.logins {
+			if list.logins[i] = strings.TrimSpace(login); list.logins[i] == "" {
+				return fmt.Errorf("--%s has an empty login; separate logins with single commas", list.flag)
+			}
+		}
+	}
+	return nil
 }
 
 // parseExpiry reads --link-expires: never, a date, or an RFC 3339 time,
@@ -307,6 +340,9 @@ func (o *sharingUpdateOpts) plan(ctx context.Context, current *clientpages.Entry
 	}
 	shares := slices.Clone(before.SharedWith)
 	for _, login := range o.RemoveUsers {
+		if containsFold(change.Removed, login) {
+			continue
+		}
 		i := slices.IndexFunc(shares, func(s clientpages.Share) bool { return strings.EqualFold(s.Login, login) })
 		if i < 0 {
 			return change, fmt.Errorf("%s isn't shared with %s; see who it is shared with in gcx pages catalog sharing get %s", current.Title, login, current.ID)
@@ -373,16 +409,15 @@ func sameTime(a, b *time.Time) bool {
 type sharingUpdateResult struct {
 	cmdio.SingleMutation
 	sharingChange
-
-	DryRun bool `json:"dryRun,omitempty"`
 }
 
 func newSharingUpdateResult(change sharingChange, dryRun bool) sharingUpdateResult {
-	return sharingUpdateResult{
+	result := sharingUpdateResult{
 		SingleMutation: mutation("updated", cmdio.MutationTarget{Kind: pageKind, Name: change.Before.PageID}, change.changed() && !dryRun),
 		sharingChange:  change,
-		DryRun:         dryRun,
 	}
+	result.DryRun = dryRun
+	return result
 }
 
 func renderSharingUpdate(w io.Writer, value any) error {

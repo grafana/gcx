@@ -125,17 +125,17 @@ Everyone who can view the folder can open the page. To publish without a folder,
 
 Publishing uses the draft's last successful build, not your local files. If the directory has changes you haven't pushed, `publish` warns you and publishes the earlier build, so push first.
 
-A page you pulled, or published before, keeps its folder and sharing, and earlier versions stay in its history. Publish it without `--folder`, `--unlisted`, or `--link-sharing`. To move it to another folder, use Grafana.
+A page you pulled, or published before, keeps its folder, the people it's shared with, and its link sharing, and earlier versions stay in its history. Publish it without `--folder`, `--unlisted`, or `--link-sharing`. To move it to another folder, use Grafana.
 
 ## Change who can open an unlisted page
 
-An unlisted page opens for you, the people you share it with, and, with link sharing, anyone in your organization who has its link. To see its sharing:
+An unlisted page opens for you, the people you share it with, and, with link sharing, anyone in your organization who has its link. To see who it's shared with, with which role, and whether link sharing is on and until when:
 
 ```shell
 gcx pages catalog sharing get PAGE
 ```
 
-To change it, name what changes; people and settings you leave out keep their sharing:
+To change that, name what changes; people and settings you leave out stay as they are:
 
 ```shell
 gcx pages catalog sharing update PAGE --add-user LOGIN --role editor

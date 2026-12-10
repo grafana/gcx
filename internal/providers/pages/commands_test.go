@@ -154,6 +154,10 @@ func TestInvalidFlagsAreUsageErrors(t *testing.T) {
 		{"drafts", "pull", "page-1", "--force"},
 		{"catalog", "get", "page-1", "-o", "xml"},
 		{"drafts", "speaker-notes", "update"},
+		{"catalog", "sharing", "update", "page-1"},
+		{"catalog", "sharing", "update", "page-1", "--link-sharing", "--link-expires", ""},
+		{"catalog", "sharing", "update", "page-1", "--add-user", "ana,"},
+		{"catalog", "sharing", "update", "page-1", "--add-user", "ana", "--role", ""},
 	} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			cmd := Commands()

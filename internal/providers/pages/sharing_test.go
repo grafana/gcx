@@ -233,6 +233,46 @@ func TestSharingUpdateResult(t *testing.T) {
 	assert.Equal(t, true, decoded["changed"])
 	assert.Contains(t, decoded, "before")
 	assert.Contains(t, decoded, "after")
+	assert.NotContains(t, decoded, "dry_run", "a real update is no dry run")
+
+	data, err = json.Marshal(dry)
+	require.NoError(t, err)
+	decoded = map[string]any{}
+	require.NoError(t, json.Unmarshal(data, &decoded))
+	assert.Equal(t, true, decoded["dry_run"], "the shared mutation field")
+	assert.NotContains(t, decoded, "dryRun")
+}
+
+func TestSharingUpdateRefusesEmptyValues(t *testing.T) {
+	for name, tt := range map[string]struct {
+		args []string
+		want string
+	}{
+		"empty expiry":          {[]string{"--link-sharing", "--link-expires", ""}, "--link-expires needs a value"},
+		"blank expiry":          {[]string{"--link-sharing", "--link-expires", " "}, "--link-expires needs a value"},
+		"empty login to add":    {[]string{"--link-sharing", "--add-user", ""}, "--add-user needs a Grafana login"},
+		"empty login to remove": {[]string{"--link-sharing", "--remove-user", ""}, "--remove-user needs a Grafana login"},
+		"trailing comma":        {[]string{"--add-user", "ana,"}, "--add-user has an empty login"},
+		"blank login":           {[]string{"--add-user", " "}, "--add-user has an empty login"},
+		"empty role":            {[]string{"--add-user", "ana", "--role", ""}, "--role needs a value"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			opts := sharingOpts(func(o *sharingUpdateOpts) { require.NoError(t, o.flags.Parse(tt.args)) })
+			opts.LinkSharingSet = opts.flags.Changed("link-sharing")
+			require.ErrorContains(t, opts.Validate(), tt.want)
+		})
+	}
+	opts := sharingOpts(func(o *sharingUpdateOpts) { require.NoError(t, o.flags.Parse([]string{"--add-user", " ana , ben"})) })
+	require.NoError(t, opts.Validate())
+	assert.Equal(t, []string{"ana", "ben"}, opts.AddUsers, "logins are trimmed")
+}
+
+func TestSharingPlanRemovesADuplicateLoginOnce(t *testing.T) {
+	opts := sharingOpts(func(o *sharingUpdateOpts) { o.RemoveUsers = []string{"ana", "ANA"} })
+	require.NoError(t, opts.Validate())
+	change, err := opts.plan(context.Background(), unlistedPage(), &fakeUsers{})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"ana"}, change.Removed)
 }
 
 func TestRenderSharing(t *testing.T) {

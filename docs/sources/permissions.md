@@ -270,13 +270,13 @@ To learn more about roles and permissions for Grafana IRM, refer to [Roles and p
 
 ### Grafana Pages
 
-`gcx pages` commands go through the Grafana Assistant plugin (`grafana-assistant-app`) on your stack. To publish pages or pull and edit published pages, sign in as a Grafana user (`gcx login`). A service account token can build new drafts, but can't publish or edit published pages.
+`gcx pages` commands go through the Grafana Assistant plugin (`grafana-assistant-app`) on your stack. To publish pages, change a published page's sharing (`gcx pages catalog sharing update`, which only the page's author can do), or pull and edit published pages, sign in as a Grafana user (`gcx login`). A service account token can build new drafts, but can't publish or edit published pages.
 
 Every Pages command needs `plugins.app:access` scoped to `plugins:id:grafana-assistant-app`, plus these permissions:
 
 | Access or commands | Required role or permission |
 | --- | --- |
-| Read or pull published pages (`gcx pages catalog list`, `get`, `list-versions`, and `gcx pages drafts pull PAGE`) | `assistant.ext.grafana.app/pages:get` |
+| Read or pull published pages (`gcx pages catalog list`, `get`, `list-versions`, `sharing get`, and `gcx pages drafts pull PAGE`) | `assistant.ext.grafana.app/pages:get` |
 | Create, push, snapshot, and publish drafts, or refresh an existing draft (`gcx pages drafts`) | `assistant.ext.grafana.app/pages:get`, `assistant.ext.grafana.app/pages:create`, `assistant.ext.grafana.app/pages:update`, and `grafana-assistant-app.chats:access` (refreshing an existing draft needs only `pages:get` and `chats:access`) |
 
 `gcx pages drafts snapshot` renders the page in Grafana, which also uses `grafana-assistant-app.settings.pages:read` (included in the built-in Assistant roles). Add this permission to custom roles so pages can load their network access policy.
