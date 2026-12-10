@@ -275,11 +275,7 @@ func (s *Store) installGit(ctx context.Context, source, tag, replacing string) (
 }
 
 func (s *Store) loadManifest(dir string) (*Manifest, error) {
-	m, err := loadManifest(dir)
-	if err != nil {
-		return nil, err
-	}
-	return m, m.checkGCXVersion(s.GCXVersion)
+	return loadManifest(dir, s.GCXVersion)
 }
 
 // commit writes the extension's record into pkg, or a new directory when pkg

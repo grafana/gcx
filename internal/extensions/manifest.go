@@ -50,10 +50,22 @@ type Platform struct {
 	Path   string `yaml:"path,omitempty"`
 }
 
-func loadManifest(dir string) (*Manifest, error) {
+// loadManifest reads and validates the manifest in dir, and checks that
+// gcxVersion meets its minGCXVersion.
+func loadManifest(dir, gcxVersion string) (*Manifest, error) {
 	data, err := os.ReadFile(filepath.Join(dir, ManifestFile))
 	if err != nil {
 		return nil, fmt.Errorf("read extension manifest: %w", err)
+	}
+	// Check minGCXVersion before decoding strictly, so an older gcx reports the
+	// version an extension needs rather than a field it doesn't know yet.
+	var req Manifest
+	if yaml.Unmarshal(data, &req) == nil {
+		if _, err := semver.NewVersion(req.MinGCXVersion); err == nil {
+			if err := req.checkGCXVersion(gcxVersion); err != nil {
+				return nil, err
+			}
+		}
 	}
 	var m Manifest
 	if err := yaml.UnmarshalWithOptions(data, &m, yaml.Strict()); err != nil {

@@ -234,6 +234,7 @@ func TestInstallRejectsInvalidManifests(t *testing.T) {
 		{"bin with a backslash", "name: x\nversion: 1.0.0\nplatforms: [{os: windows, arch: amd64, url: 'https://e/x', sha256: " + sum + ", bin: '..\\..\\x.exe'}]\n", "bin must use /"},
 		{"wildcard release", "name: x\nversion: 1.0.0\nplatforms: [{os: '*', arch: '*', url: 'https://e/x', sha256: " + sum + "}]\n", "must name an os and arch"},
 		{"newer gcx", "name: x\nversion: 1.0.0\nminGCXVersion: 2.0.0\nplatforms: [{os: '*', arch: '*', path: x}]\n", "requires gcx 2.0.0"},
+		{"newer gcx with a field it doesn't know", "name: x\nversion: 1.0.0\nminGCXVersion: 2.0.0\nsignature: abc\nplatforms: [{os: '*', arch: '*', path: x}]\n", "requires gcx 2.0.0"},
 		{"no local path", "name: x\nversion: 1.0.0\nplatforms: [{os: plan9, arch: amd64, path: x}]\n", "no local path"},
 		{"missing executable", "name: x\nversion: 1.0.0\nplatforms: [{os: '*', arch: '*', path: x}]\n", "build it first"},
 	}
