@@ -76,9 +76,20 @@ gcx ext uninstall hello
 
 ## Build an extension
 
+We have tried to make it as easy as possible to build and share your own extensions. We provide a small SDK to help your extension interact with gcx, and extensions can be installed from any git repository.
+
 Build the extension with the [Go extension SDK](https://github.com/grafana/gcx/tree/main/extsdk). Extensions in other languages must implement the SDK's gRPC protocol.
 
-While you develop it, install the extension from its local directory. `gcx` runs the executable at the manifest's `path` entry in place, so rebuilding it needs no reinstall:
+While you develop the extension, install it from its local directory. Add a simple `gcx-extension.yaml` whose `path` points at your build; `gcx` runs that file in place, so rebuilding needs no reinstall. You can leave this "local" path entry in the manifest when you release it.
+
+```yaml
+name: hello
+version: 0.1.0
+platforms:
+  - os: "*"
+    arch: "*"
+    path: bin/hello
+```
 
 ```shell
 go build -o bin/hello .
@@ -88,11 +99,11 @@ gcx ext hello
 
 ## Publish an extension
 
-A published extension is a git repository with a `gcx-extension.yaml` manifest at its root and a downloadable build for each OS and architecture it supports. `gcx ext install` and `gcx ext update` use the latest tag, and read the manifest at that tag. The manifest tells gcx where the relevant binaries are available.
+Once you are ready to share your extension, you will need to add release rows to `gcx-extension.yaml`, and downloadable builds for each OS and architecture your extension supports. The `gcx ext install` and `gcx ext update`  commands use tags to know whether there is something to update to, so you will need to use tags to version your extensions. The manifest tells gcx where the relevant binaries are available. There is guidance below on creating builds for multiple architectures.
 
 ### The extension manifest
 
-Below is an example manifest, along with a description of what each property is for. There is guidance further down for compiling binaries for a Go program.
+Below is an example manifest, along with a description of what each property is for.
 
 ```yaml
 name: hello
@@ -115,23 +126,23 @@ platforms:
 
 | Field | Description |
 | :- | :- |
-| `name` | The command name, made up of lowercase letters, digits and hyphens. |
+| `name` | The command name, made up of lowercase letters, digits and hyphens. It can't be one of the `gcx ext` verbs: `describe`, `help`, `info`, `install`, `list`, `run`, `search`, `uninstall` or `update`. |
 | `version` | The extension version, using semVer. |
 | `description` | A short description of the extension, shown by `gcx ext list`. |
 | `minGCXVersion` | Optional. The oldest `gcx` version supported by the extension. |
 | `platforms` | One entry per OS and architecture, using Go's `GOOS` and `GOARCH` names. |
 | `platforms[].url` | An `https://` URL of the executable, or of a `.tar.gz`, `.tgz` or `.zip` archive holding it. |
-| `platforms[].sha256` | Optional. The hex SHA-256 checksum of the file at `url`, which `gcx` checks the download against. Archives carry their own checksums, so it's most useful for bare executables. Quote it: YAML reads a checksum made only of digits as a number. |
+| `platforms[].sha256` | Optional. The hex SHA-256 checksum of the file at `url`, which `gcx` checks the download against. Archives carry their own checksums, so it's most useful for bare executables. Wrap the checksum in "quotes": YAML reads a checksum made only of digits as a number. |
 | `platforms[].bin` | The executable's path inside the archive. Required for archives. |
 | `platforms[].path` | An executable relative to the manifest, used only by local installs. `os` and `arch` can be `*`. |
 
 ### Release a version
 
-Use [GoReleaser](https://goreleaser.com) to build each platform at once. `gcx` is built with it, so refer to `gcx`'s [`.goreleaser.yaml`](https://github.com/grafana/gcx/blob/main/.goreleaser.yaml) for more ideas, and ignore the Docker and signing sections.
+You can use [GoReleaser](https://goreleaser.com) to build for each platform at once. `gcx` is built with it, so refer to `gcx`'s [`.goreleaser.yaml`](https://github.com/grafana/gcx/blob/main/.goreleaser.yaml) for references. You can ignore the Docker and signing sections in there.
 
-You can create a release for your extension with these steps:
+Here is an example workflow you could use to release extensions on GitHub:
 
-1. (Once:) Add a `.goreleaser.yaml` to the extension's repository:
+1. (One time only:) Add a `.goreleaser.yaml` to the extension's repository:
 
    ```yaml
    version: 2
