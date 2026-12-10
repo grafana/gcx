@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -350,38 +349,17 @@ func newDiscoveryHTTPClient(ctx context.Context, cfg GrafanaConfig) (*http.Clien
 	// Authorization/Cookie-style headers when the host changes, so custom
 	// headers set on the request would follow a discovery redirect to any
 	// host. Each hop re-enters RoundTrip, where the host check scopes them to
-	// the configured server (and, in OAuth mode, the proxy endpoint that
-	// fronts it).
+	// the configured server's authority. In OAuth mode the whoami probe is
+	// routed through the proxy endpoint, but a proxy on a different authority
+	// is a separate backend, not the server's gateway, and must never receive
+	// the credential; a proxy sharing the server's authority already matches
+	// (same rule HeaderHosts applies to the REST config transport).
 	if len(cfg.Headers) > 0 {
 		client.Transport = &httputils.HeadersTransport{
 			Base:    client.Transport,
 			Headers: cfg.Headers,
-			Hosts:   discoveryHeaderHosts(cfg),
+			Hosts:   HeaderHosts(cfg),
 		}
 	}
 	return client, nil
-}
-
-// discoveryHeaderHosts returns the lowercase authorities the discovery probes
-// may reach: the Grafana server itself and, in OAuth mode, the proxy endpoint
-// that fronts it (whoami goes through the proxy). Unlike HeaderHosts for the
-// REST config, the proxy endpoint is included because the whoami probe is
-// deliberately routed through it. The port is part of the match so a
-// same-hostname different-port endpoint never receives the credential.
-// Deduplicated.
-func discoveryHeaderHosts(cfg GrafanaConfig) []string {
-	var hosts []string
-	for _, raw := range []string{cfg.Server, cfg.ProxyEndpoint} {
-		if raw == "" {
-			continue
-		}
-		parsed, err := url.Parse(raw)
-		if err != nil {
-			continue
-		}
-		if host := strings.ToLower(parsed.Host); host != "" {
-			hosts = append(hosts, host)
-		}
-	}
-	return slices.Compact(hosts)
 }
