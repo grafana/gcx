@@ -40,6 +40,11 @@ func TestMutationErrors(t *testing.T) {
 			func(ctx context.Context, c *faro.Client) error { return c.Delete(ctx, "42") }},
 		{"sourcemap delete", http.MethodDelete, appPath + "/42/sourcemaps/batch/b1", "faro: delete sourcemaps for app 42: status %d, body: %s", delAction, delRole,
 			func(ctx context.Context, c *faro.Client) error { return c.DeleteSourcemaps(ctx, "42", []string{"b1"}) }},
+		{"recordings list", http.MethodGet, replayBase + "/sess-abc/recordings", "faro: list recordings for session sess-abc: status %d, body: %s", readAction, readRole,
+			func(ctx context.Context, c *faro.Client) error {
+				_, err := c.ListRecordings(ctx, "42", "sess-abc")
+				return err
+			}},
 		{"recording manifest", http.MethodGet, replayBase + "/sess-abc/recordings/rec-1/manifest", "faro: get manifest for recording rec-1: status %d, body: %s", readAction, readRole,
 			func(ctx context.Context, c *faro.Client) error {
 				_, err := c.GetManifest(ctx, "42", "sess-abc", "rec-1")

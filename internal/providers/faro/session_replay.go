@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/grafana/gcx/internal/gcxerrors"
 	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/grafana/gcx/internal/resources/adapter"
 	"github.com/spf13/cobra"
@@ -85,11 +86,12 @@ type sessionsGetReplayOpts struct {
 func (o *sessionsGetReplayOpts) setup(flags *pflag.FlagSet) {
 	o.IO.PinDefaultFormat("json")
 	o.IO.HideFormat("agents")
+	o.IO.HideFormat("yaml")
 	o.IO.BindFlags(flags)
 	_ = flags.MarkHidden("json")
 	_ = flags.MarkHidden("jq")
 	flags.StringVar(&o.App, "app", "", "Frontend Observability app slug-id or numeric id (required)")
-	flags.StringVar(&o.Save, "save", "", "Path for the complete session replay in the selected -o format (required)")
+	flags.StringVar(&o.Save, "save", "", "Path for the complete session replay JSON file (required)")
 }
 
 func (o *sessionsGetReplayOpts) Validate() error {
@@ -101,27 +103,17 @@ func (o *sessionsGetReplayOpts) Validate() error {
 	if o.Save == "" {
 		return errors.New("--save is required")
 	}
-	saveDir := filepath.Dir(o.Save)
-	info, err := os.Stat(saveDir)
-	if err != nil {
-		return fmt.Errorf("replay output directory %q: %w", saveDir, err)
-	}
-	if !info.IsDir() {
-		return fmt.Errorf("replay output directory %q is not a directory", saveDir)
-	}
-	switch o.IO.OutputFormat {
-	case "json", "yaml":
-	default:
-		return fmt.Errorf("output format %q cannot be used with get-replay: use -o json or -o yaml", o.IO.OutputFormat)
+	if o.IO.OutputFormat != "json" {
+		return fmt.Errorf("output format %q cannot be used with get-replay: use -o json", o.IO.OutputFormat)
 	}
 	if err := o.IO.Validate(); err != nil {
 		return err
 	}
 	if len(o.IO.JSONFields) > 0 || o.IO.JSONDiscovery {
-		return errors.New("--json cannot be used with get-replay: use -o json or -o yaml")
+		return errors.New("--json cannot be used with get-replay: use -o json")
 	}
 	if o.IO.JQActive() {
-		return errors.New("--jq cannot be used with get-replay: use -o json or -o yaml")
+		return errors.New("--jq cannot be used with get-replay: use -o json")
 	}
 	return nil
 }
@@ -138,27 +130,31 @@ func newSessionsGetReplayCommand(loader RESTConfigLoader) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "get-replay <session-id>",
 		Short: "Save all replays for a Frontend Observability session.",
-		Long: `Save every recording in a session to one file. JSON is the default format;
-use -o yaml to write YAML. Each recording contains its complete rrweb event
-stream, assembled from its segments in order. Recording boundaries are preserved
-because separate recordings can overlap in time.`,
+		Long: `Save every recording in a session to one JSON file. Each recording contains
+its complete rrweb event stream, assembled from its segments in order. Recording
+boundaries are preserved because separate recordings can overlap in time.`,
 		Example: `  # Save the replay for a session to a private JSON file.
-  gcx frontend sessions get-replay abc-session-123 --app my-web-app-42 --save replay.json
+  gcx frontend sessions get-replay abc-session-123 --app my-web-app-42 --save replay.json`,
 
-  # Save it as YAML instead.
-  gcx frontend sessions get-replay abc-session-123 --app my-web-app-42 --save replay.yaml -o yaml`,
-		Args: func(_ *cobra.Command, args []string) error {
+		Args: func(cmd *cobra.Command, args []string) error {
 			if len(args) != 1 || strings.TrimSpace(args[0]) == "" {
-				return errors.New("expected one non-empty session ID")
+				err := errors.New("expected one non-empty session ID")
+				return gcxerrors.NewCommandUsageError(cmd, err.Error(), err)
 			}
 			return nil
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := opts.Validate(); err != nil {
-				return err
+				return gcxerrors.NewCommandUsageError(cmd, err.Error(), err)
 			}
 			appID, err := parseReplayAppID(opts.App)
 			if err != nil {
+				return gcxerrors.NewCommandUsageError(cmd, err.Error(), err)
+			}
+			if err := validateReplaySavePath(opts.Save); err != nil {
+				if !errors.Is(err, os.ErrNotExist) {
+					return gcxerrors.NewCommandUsageError(cmd, err.Error(), err)
+				}
 				return err
 			}
 			ctx := cmd.Context()
@@ -178,7 +174,7 @@ because separate recordings can overlap in time.`,
 			if len(recordings) == 0 {
 				return fmt.Errorf("no replay found for session %s with app ID %s (the app may not exist or have no replay)", sessionID, appID)
 			}
-			count, err := saveSessionReplayEvents(ctx, client, appID, sessionID, recordings, opts.Save, opts.IO.OutputFormat)
+			count, err := saveSessionReplayEvents(ctx, client, appID, sessionID, recordings, opts.Save)
 			if err != nil {
 				return err
 			}
@@ -206,6 +202,25 @@ because separate recordings can overlap in time.`,
 	return cmd
 }
 
+func validateReplaySavePath(path string) error {
+	saveDir := filepath.Dir(path)
+	info, err := os.Stat(saveDir)
+	if err != nil {
+		return fmt.Errorf("replay output directory %q: %w", saveDir, err)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("replay output directory %q is not a directory", saveDir)
+	}
+	if info, err := os.Stat(path); err == nil {
+		if info.IsDir() {
+			return fmt.Errorf("replay output path %q is a directory", path)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("replay output path %q: %w", path, err)
+	}
+	return nil
+}
+
 func sessionReplayURL(host, appID, sessionID string) string {
 	host = strings.TrimRight(host, "/")
 	if host == "" {
@@ -215,7 +230,7 @@ func sessionReplayURL(host, appID, sessionID string) string {
 		url.PathEscape(appID) + "/session/" + url.PathEscape(sessionID)
 }
 
-func writeReplayBundleHeader(out io.Writer, appID, sessionID, outputFormat string) error {
+func writeReplayBundleHeader(out io.Writer, appID, sessionID string) error {
 	appJSON, err := json.Marshal(appID)
 	if err != nil {
 		return err
@@ -224,21 +239,13 @@ func writeReplayBundleHeader(out io.Writer, appID, sessionID, outputFormat strin
 	if err != nil {
 		return err
 	}
-	if outputFormat == "yaml" {
-		_, err = fmt.Fprintf(out, "app_id: %s\nsession_id: %s\nrecordings:\n", appJSON, sessionJSON)
-		return err
-	}
 	_, err = fmt.Fprintf(out, "{\"app_id\":%s,\"session_id\":%s,\"recordings\":[\n", appJSON, sessionJSON)
 	return err
 }
 
-func writeReplayRecordingHeader(out io.Writer, recordingID string, outputFormat string, first bool) error {
+func writeReplayRecordingHeader(out io.Writer, recordingID string, first bool) error {
 	idJSON, err := json.Marshal(recordingID)
 	if err != nil {
-		return err
-	}
-	if outputFormat == "yaml" {
-		_, err = fmt.Fprintf(out, "  - id: %s\n    events:\n", idJSON)
 		return err
 	}
 	if !first {
@@ -250,22 +257,11 @@ func writeReplayRecordingHeader(out io.Writer, recordingID string, outputFormat 
 	return err
 }
 
-func writeReplayEvent(out io.Writer, encoder *json.Encoder, event RRWebEvent, outputFormat string, first bool) error {
-	if outputFormat != "yaml" {
-		if !first {
-			if _, err := io.WriteString(out, ",\n"); err != nil {
-				return err
-			}
+func writeReplayEvent(out io.Writer, encoder *json.Encoder, event RRWebEvent, first bool) error {
+	if !first {
+		if _, err := io.WriteString(out, ",\n"); err != nil {
+			return err
 		}
-		if err := encoder.Encode(event); err != nil {
-			return fmt.Errorf("encoding replay event: %w", err)
-		}
-		return nil
-	}
-	// JSON values are valid YAML 1.2 flow values. Indent each event as a block
-	// sequence item so the file remains valid YAML without buffering the bundle.
-	if _, err := io.WriteString(out, "      - "); err != nil {
-		return err
 	}
 	if err := encoder.Encode(event); err != nil {
 		return fmt.Errorf("encoding replay event: %w", err)
@@ -273,29 +269,19 @@ func writeReplayEvent(out io.Writer, encoder *json.Encoder, event RRWebEvent, ou
 	return nil
 }
 
-func writeReplayRecordingFooter(out io.Writer, outputFormat string, eventCount int) error {
-	if outputFormat == "yaml" {
-		if eventCount == 0 {
-			_, err := io.WriteString(out, "      []\n")
-			return err
-		}
-		return nil
-	}
+func writeReplayRecordingFooter(out io.Writer) error {
 	_, err := io.WriteString(out, "]}")
 	return err
 }
 
-func writeReplayBundleFooter(out io.Writer, outputFormat string) error {
-	if outputFormat == "yaml" {
-		return nil
-	}
+func writeReplayBundleFooter(out io.Writer) error {
 	_, err := io.WriteString(out, "]}\n")
 	return err
 }
 
 // saveSessionReplayEvents bundles every recording, preserving boundaries and
 // manifest segment order. The destination stays intact if any read fails.
-func saveSessionReplayEvents(ctx context.Context, client *Client, appID, sessionID string, recordings []RecordingListItem, path, outputFormat string) (int, error) {
+func saveSessionReplayEvents(ctx context.Context, client *Client, appID, sessionID string, recordings []RecordingListItem, path string) (int, error) {
 	manifests, err := fetchReplayManifests(ctx, client, appID, sessionID, recordings)
 	if err != nil {
 		return 0, err
@@ -308,7 +294,7 @@ func saveSessionReplayEvents(ctx context.Context, client *Client, appID, session
 	defer os.Remove(tmp.Name())
 	defer tmp.Close()
 	out := bufio.NewWriterSize(tmp, 64*1024)
-	if err := writeReplayBundleHeader(out, appID, sessionID, outputFormat); err != nil {
+	if err := writeReplayBundleHeader(out, appID, sessionID); err != nil {
 		return 0, err
 	}
 	encoder := json.NewEncoder(out)
@@ -316,7 +302,7 @@ func saveSessionReplayEvents(ctx context.Context, client *Client, appID, session
 	count := 0
 	for i, recording := range recordings {
 		manifest := manifests[i]
-		if err := writeReplayRecordingHeader(out, recording.ID, outputFormat, i == 0); err != nil {
+		if err := writeReplayRecordingHeader(out, recording.ID, i == 0); err != nil {
 			return 0, err
 		}
 		recordingCount := 0
@@ -330,7 +316,7 @@ func saveSessionReplayEvents(ctx context.Context, client *Client, appID, session
 			}
 			for _, segment := range segments {
 				for _, event := range segment.Events {
-					if err := writeReplayEvent(out, encoder, event, outputFormat, recordingCount == 0); err != nil {
+					if err := writeReplayEvent(out, encoder, event, recordingCount == 0); err != nil {
 						return 0, err
 					}
 					recordingCount++
@@ -338,11 +324,11 @@ func saveSessionReplayEvents(ctx context.Context, client *Client, appID, session
 				}
 			}
 		}
-		if err := writeReplayRecordingFooter(out, outputFormat, recordingCount); err != nil {
+		if err := writeReplayRecordingFooter(out); err != nil {
 			return 0, err
 		}
 	}
-	if err := writeReplayBundleFooter(out, outputFormat); err != nil {
+	if err := writeReplayBundleFooter(out); err != nil {
 		return 0, err
 	}
 	if err := out.Flush(); err != nil {
