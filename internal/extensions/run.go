@@ -125,7 +125,13 @@ func (e *Extension) Run(ctx context.Context, opts RunOptions) (int, error) {
 	if err != nil {
 		return 0, contextError(ctx, fmt.Errorf("run extension %s: %w", e.Name, err))
 	}
-	return int(resp.GetExitCode()), nil
+	// Codes outside 1-255 would wrap or read as success, so they exit 1, as in
+	// the SDK. Extensions in other languages don't go through the SDK.
+	code := int(resp.GetExitCode())
+	if code < 0 || code > 255 {
+		code = 1
+	}
+	return code, nil
 }
 
 // contextError returns ctx's error in place of the RPC error it caused. gRPC

@@ -8,21 +8,28 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/grafana/gcx/internal/agent"
 	"github.com/grafana/gcx/internal/extensions"
+	"github.com/grafana/gcx/internal/extensions/extensionpb"
+	"github.com/hashicorp/go-hclog"
+	"github.com/hashicorp/go-plugin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc"
 )
 
 // testExt is testdata/testext built against the extsdk module.
@@ -34,6 +41,10 @@ var testExt string
 func TestMain(m *testing.M) {
 	if os.Getenv("FAKE_GCX") == "1" {
 		os.Exit(fakeGCX())
+	}
+	if code := os.Getenv("FAKE_EXTENSION_EXIT"); code != "" {
+		serveRawExtension(code)
+		return
 	}
 	dir, err := os.MkdirTemp("", "gcx-testext-")
 	if err != nil {
@@ -83,6 +94,41 @@ func fakeGCX() int {
 }
 
 const bigOutput = 70 << 20
+
+// serveRawExtension serves the extension protocol without the SDK, as an
+// extension in another language would, and reports code from Run.
+func serveRawExtension(code string) {
+	n, err := strconv.Atoi(code)
+	if err != nil {
+		panic(err)
+	}
+	plugin.Serve(&plugin.ServeConfig{
+		HandshakeConfig: plugin.HandshakeConfig{ProtocolVersion: 1, MagicCookieKey: "GCX_EXTENSION", MagicCookieValue: "gcx-extension"},
+		Plugins:         map[string]plugin.Plugin{"extension": rawExtension{code: int32(n)}}, //nolint:gosec // test-controlled codes
+		GRPCServer:      plugin.DefaultGRPCServer,
+		Logger:          hclog.NewNullLogger(),
+	})
+}
+
+type rawExtension struct {
+	plugin.NetRPCUnsupportedPlugin
+	extensionpb.UnimplementedExtensionServer
+
+	code int32
+}
+
+func (r rawExtension) GRPCServer(_ *plugin.GRPCBroker, s *grpc.Server) error {
+	extensionpb.RegisterExtensionServer(s, r)
+	return nil
+}
+
+func (rawExtension) GRPCClient(context.Context, *plugin.GRPCBroker, *grpc.ClientConn) (any, error) {
+	return nil, errors.New("not a host")
+}
+
+func (r rawExtension) Run(context.Context, *extensionpb.RunRequest) (*extensionpb.RunResponse, error) {
+	return &extensionpb.RunResponse{ExitCode: r.code}, nil
+}
 
 func exe(name string) string {
 	if runtime.GOOS == "windows" {
@@ -444,6 +490,20 @@ func TestRun(t *testing.T) {
 			assert.Equal(t, tt.code, code)
 			assert.Equal(t, tt.stdout, stdout.String())
 			assert.Equal(t, tt.stderr, stderr.String())
+		})
+	}
+}
+
+func TestRunClampsExitCodes(t *testing.T) {
+	self, err := os.Executable()
+	require.NoError(t, err)
+	ext := &extensions.Extension{Name: "raw", Executable: self}
+	for reported, want := range map[int]int{3: 3, 255: 255, 256: 1, 512: 1, -1: 1} {
+		t.Run(strconv.Itoa(reported), func(t *testing.T) {
+			t.Setenv("FAKE_EXTENSION_EXIT", strconv.Itoa(reported))
+			code, err := ext.Run(t.Context(), extensions.RunOptions{Stdout: io.Discard, Stderr: io.Discard})
+			require.NoError(t, err)
+			assert.Equal(t, want, code)
 		})
 	}
 }
