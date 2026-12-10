@@ -10,6 +10,9 @@ keywords:
   - gcx
   - extensions
   - plugins
+_build:
+  list: false
+noindex: true
 weight: 40
 ---
 
