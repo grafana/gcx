@@ -199,6 +199,40 @@ func TestGetVersionScopesHeadersToServerHostAcrossRedirect(t *testing.T) {
 	assert.Empty(t, otherGotOrg, "redirect target must not receive the org header")
 }
 
+// The configured headers and the typed OrgID field share one canonical header
+// name. A configured lowercase x-grafana-org-id must not race with the typed
+// field in random map order: canonicalization merges both keys into one map
+// entry, and the typed OrgID field wins deterministically. The default
+// User-Agent is applied by httputils.UserAgentTransport inside the base chain,
+// so a configured user-agent header cannot override it either.
+func TestGetVersionOrgIDWinsOverConfiguredHeaderKeyCollision(t *testing.T) {
+	var gotOrg, gotAgent string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotOrg = r.Header.Get(orgIDHeader)
+		gotAgent = r.Header.Get("User-Agent")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"version":"12.0.0"}`))
+	}))
+	defer server.Close()
+
+	cfgCtx := &config.Context{Name: "test", Grafana: &config.GrafanaConfig{
+		Server:     server.URL,
+		AuthMethod: "token",
+		APIToken:   "selected",
+		OrgID:      3,
+		Headers: map[string]string{
+			"x-grafana-org-id": "9",
+			"user-agent":       "evil-client",
+		},
+	}}
+
+	_, _, err := GetVersion(t.Context(), cfgCtx)
+	require.NoError(t, err)
+	assert.Equal(t, "3", gotOrg, "the typed OrgID field must win over a configured lowercase org header")
+	assert.NotEqual(t, "evil-client", gotAgent, "a configured user-agent header must not override the default User-Agent")
+	assert.NotEmpty(t, gotAgent)
+}
+
 func TestSignedInUserID(t *testing.T) {
 	tests := []struct {
 		name       string
