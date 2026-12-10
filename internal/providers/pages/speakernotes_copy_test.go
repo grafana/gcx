@@ -3,6 +3,7 @@ package pages //nolint:testpackage // Verify copyNotes, which update --from-cont
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +15,8 @@ import (
 	"github.com/grafana/gcx/internal/assistant/assistanthttp"
 	clientpages "github.com/grafana/gcx/internal/assistant/pages"
 	"github.com/grafana/gcx/internal/config"
+	"github.com/grafana/gcx/internal/providers"
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"k8s.io/client-go/rest"
@@ -141,6 +144,94 @@ func TestCopyNotesRefusals(t *testing.T) {
 	_, _, err = copyNotes(context.Background(), staging, staging, pulledAndCopied(t, true), false)
 	require.ErrorContains(t, err, "names this context's stack")
 
+	_, _, err = copyNotes(context.Background(), prod, prod, pulledAndCopied(t, true), false)
+	require.ErrorContains(t, err, "names this context's stack", "before finding that prod has no draft")
+
+	_, dev := newNotesStack(t, "https://dev.grafana.net")
+	_, _, err = copyNotes(context.Background(), dev, staging, pulledAndCopied(t, true), false)
+	require.ErrorContains(t, err, "--from-context's stack https://dev.grafana.net has neither this directory's page", "the source, not the active context, lacks the page")
+
+	_, _, err = copyNotes(context.Background(), dev, dev, pulledAndCopied(t, false), false)
+	require.ErrorContains(t, err, "names this context's stack", "before finding that dev has no copy")
+
+	unnamed := t.TempDir()
+	data, err := json.Marshal(clientpages.Link{ChatID: "chat-1", PageID: "page-1", Project: "q3", Files: map[string]string{}})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(unnamed, clientpages.LinkFile), data, 0o600))
+	_, _, err = copyNotes(context.Background(), prod, staging, unnamed, false)
+	require.ErrorContains(t, err, "names this context's stack", "a link that names no stack is the same page on both")
+
 	require.ErrorContains(t, bound(&notesUpdateOpts{}, func(o *notesUpdateOpts) { o.Dir = "." }).Validate(), "--file or --from-context is required")
 	require.ErrorContains(t, bound(&notesUpdateOpts{}, func(o *notesUpdateOpts) { o.Dir, o.File, o.FromContext = ".", "notes.json", "production" }).Validate(), "mutually exclusive")
+}
+
+// TestUpdateNotesFromContextKeepsTheEnvironmentOnTheActiveContext runs
+// update --from-context with GRAFANA_TOKEN and GRAFANA_SERVER set, which
+// describe the active context only. The source stack must be reached with its
+// own stored server and token.
+func TestUpdateNotesFromContextKeepsTheEnvironmentOnTheActiveContext(t *testing.T) {
+	auth := map[string][]string{}
+	serve := func(name string, s *notesStack) *httptest.Server {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if !strings.HasPrefix(r.URL.Path, pluginAPI) {
+				http.NotFound(w, r) // loading a context probes the server first
+				return
+			}
+			auth[name] = append(auth[name], r.Header.Get("Authorization"))
+			s.serve(w, r)
+		}))
+		t.Cleanup(server.Close)
+		return server
+	}
+	prod := &notesStack{t: t, published: map[string]map[string]string{"pub-1": {"intro": "Welcome"}}, drafts: map[string]map[string]string{}}
+	staging := &notesStack{t: t, published: map[string]map[string]string{}, drafts: map[string]map[string]string{}}
+	prodServer, stagingServer := serve("prod", prod), serve("staging", staging)
+
+	cfgFile := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(cfgFile, []byte(`
+version: 1
+stacks:
+  prod:
+    grafana:
+      server: `+prodServer.URL+`
+      token: prod-token
+      org-id: 1
+  staging:
+    grafana:
+      server: `+stagingServer.URL+`
+      token: staging-token
+      org-id: 1
+contexts:
+  prod:
+    stack: prod
+  staging:
+    stack: staging
+current-context: staging
+`), 0o600))
+	t.Setenv("GRAFANA_TOKEN", "env-token")
+	t.Setenv("GRAFANA_SERVER", stagingServer.URL)
+
+	dir := t.TempDir()
+	link := clientpages.Link{Grafana: prodServer.URL, Title: "Q3 review", Files: map[string]string{}, Publication: &clientpages.Publication{ID: "pub-1", Version: 3},
+		Copies: map[string]*clientpages.Link{stagingServer.URL: {Grafana: stagingServer.URL, ChatID: "chat-s", PageID: "page-s", Project: "q3-review", Title: "Q3 review", Files: map[string]string{}}}}
+	data, err := json.Marshal(link)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, clientpages.LinkFile), data, 0o600))
+
+	loader := &providers.ConfigLoader{}
+	loader.SetConfigFile(cfgFile)
+	opts := bound(&notesUpdateOpts{}, func(o *notesUpdateOpts) { o.Dir, o.FromContext = dir, "prod" })
+	cmd := &cobra.Command{}
+	cmd.SetContext(context.Background())
+	cmd.SetOut(io.Discard)
+
+	require.NoError(t, updateNotesFromContext(cmd, loader, opts))
+	assert.Equal(t, map[string]string{"intro": "Welcome"}, staging.drafts["chat-s/pages/page-s"])
+	require.NotEmpty(t, auth["prod"])
+	for _, header := range auth["prod"] {
+		assert.Equal(t, "Bearer prod-token", header, "the active context's GRAFANA_TOKEN stays off the source stack")
+	}
+	for _, header := range auth["staging"] {
+		assert.Equal(t, "Bearer env-token", header, "the active context still takes the environment")
+	}
 }

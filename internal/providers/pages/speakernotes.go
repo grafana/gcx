@@ -352,16 +352,23 @@ func copyNotes(ctx context.Context, from, to *clientpages.Client, dir string, pr
 	if err != nil {
 		return nil, notesChange{}, err
 	}
+	sameStack := errors.New("--from-context names this context's stack; name the stack to copy the notes from")
+	if from.SameStack(to) {
+		return nil, notesChange{}, sameStack
+	}
 	source, err := from.Stack(root)
 	if err != nil {
-		return nil, notesChange{}, err
+		// Stack's message tells you to push with the active context; here
+		// it is --from-context that names a stack without the page.
+		return nil, notesChange{}, fmt.Errorf("--from-context's stack %s has neither this directory's page, which is on %s, nor a copy of it; name the context of a stack the page is on", from.Host(), root.Grafana)
 	}
 	target, err := to.Draft(root)
 	if err != nil {
 		return nil, notesChange{}, fmt.Errorf("%w (gcx pages drafts push --dir %s)", err, dir)
 	}
+	// A link that names no stack is on every stack, so both resolve to it.
 	if source == target {
-		return nil, notesChange{}, errors.New("--from-context names this context's stack; name the stack to copy the notes from")
+		return nil, notesChange{}, sameStack
 	}
 	notes, err := from.PageNotes(ctx, root)
 	if err != nil {
@@ -383,7 +390,13 @@ func updateNotesFromContext(cmd *cobra.Command, loader *providers.ConfigLoader, 
 		fromLoader = *loader
 	}
 	fromLoader.SetContextName(opts.FromContext)
-	from, err := newClient(cmd, &fromLoader)
+	// GRAFANA_* variables describe the active context, so --from-context
+	// loads as stored: GRAFANA_TOKEN must not reach the other stack.
+	fromCfg, err := fromLoader.LoadStoredGrafanaConfig(cmd.Context())
+	if err != nil {
+		return err
+	}
+	from, err := clientFor(fromCfg)
 	if err != nil {
 		return err
 	}

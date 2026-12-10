@@ -17,6 +17,7 @@ import (
 	"github.com/grafana/gcx/internal/agent"
 	"github.com/grafana/gcx/internal/assistant/assistanthttp"
 	clientpages "github.com/grafana/gcx/internal/assistant/pages"
+	"github.com/grafana/gcx/internal/config"
 	"github.com/grafana/gcx/internal/format"
 	"github.com/grafana/gcx/internal/gcxerrors"
 	cmdio "github.com/grafana/gcx/internal/output"
@@ -91,6 +92,11 @@ func newClient(cmd *cobra.Command, loader *providers.ConfigLoader) (*clientpages
 	if err != nil {
 		return nil, err
 	}
+	return clientFor(cfg)
+}
+
+// clientFor is the Pages client of a loaded context.
+func clientFor(cfg config.NamespacedRESTConfig) (*clientpages.Client, error) {
 	base, err := assistanthttp.NewClient(cfg)
 	if err != nil {
 		return nil, err
@@ -621,7 +627,9 @@ copied.`,
 			if err != nil {
 				return err
 			}
-			return opts.IO.Encode(cmd.OutOrStdout(), newPushResult(pushed, target.PageID, opts.Dir))
+			result := newPushResult(pushed, target.PageID, opts.Dir)
+			result.context = config.ContextNameFromCtx(cmd.Context())
+			return opts.IO.Encode(cmd.OutOrStdout(), result)
 		},
 	}
 	agent.MarkExperimental(cmd)
@@ -637,6 +645,9 @@ type pushResult struct {
 	*clientpages.PushResult
 
 	dir string
+	// context is the --context the push ran with, if any, which a command
+	// it suggests needs too.
+	context string
 }
 
 func newPushResult(pushed *clientpages.PushResult, pageID, dir string) pushResult {
@@ -654,8 +665,11 @@ func renderPush(w io.Writer, value any) error {
 	}
 	switch {
 	case r.Copied:
-		command := cmdio.ShellCommand([]string{"gcx", "pages", "drafts", "speaker-notes", "update", "--dir", r.dir, "--from-context", "CONTEXT"})
-		fmt.Fprintf(w, "Copied the page to this stack as a new draft; publishing it makes a page here. Its speaker notes stay on the other stack: copy them with %s, naming that stack's context.\n", command)
+		args := []string{"gcx", "pages", "drafts", "speaker-notes", "update", "--dir", r.dir, "--from-context", "SOURCE_CONTEXT"}
+		if r.context != "" {
+			args = append(args, "--context", r.context)
+		}
+		fmt.Fprintf(w, "Copied the page to this stack as a new draft; publishing it makes a page here. Its speaker notes stay on the other stack: copy them with %s, naming that stack's context as SOURCE_CONTEXT.\n", cmdio.ShellCommand(args))
 	case r.DraftCreated:
 		fmt.Fprintf(w, "Started a draft from the published page; publishing it makes these changes the page's next version.\n")
 	}

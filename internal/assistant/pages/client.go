@@ -249,6 +249,12 @@ func NewClient(base *assistanthttp.Client, host string) *Client {
 	return &Client{base: base, host: strings.TrimSuffix(host, "/")}
 }
 
+// Host is the Grafana server of this client's stack.
+func (c *Client) Host() string { return c.host }
+
+// SameStack reports whether two clients reach the same stack.
+func (c *Client) SameStack(other *Client) bool { return sameHost(c.host, other.host) }
+
 // PageURL is where a published page opens in Grafana.
 func (c *Client) PageURL(id string) string {
 	return c.host + "/a/grafana-assistant-app/pages/" + url.PathEscape(id)
