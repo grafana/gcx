@@ -2,10 +2,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strconv"
 	"strings"
@@ -57,12 +59,20 @@ func main() {
 			_, err := gcx.Stream(ctx, extsdk.Request{Args: args[1:]}, writerFunc(func(p []byte) (int, error) {
 				cancel()
 				return len(p), nil
-			}))
+			}), nil)
 			if ctx.Err() == nil {
 				return fmt.Errorf("command exited before its output arrived: %v", err)
 			}
 			fmt.Println("streamed")
 			return nil
+		case "stream-fail":
+			// The documented way to turn a streamed command's exit into an error.
+			var stderr bytes.Buffer
+			code, err := gcx.Stream(ctx, extsdk.Request{Args: args[1:]}, io.Discard, io.MultiWriter(os.Stderr, &stderr))
+			if err == nil {
+				err = (&extsdk.Result{Stderr: stderr.Bytes(), ExitCode: code}).Err()
+			}
+			return err
 		case "wait":
 			<-ctx.Done()
 			return ctx.Err()

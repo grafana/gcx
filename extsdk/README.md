@@ -36,7 +36,7 @@ func main() {
 The SDK gives an extension the ability to use gcx as a data layer. The SDK has three methods that help get data from a Grafana instance with gcx:
 
 - `GCX.Execute` runs any gcx command in a new gcx process and returns its stdout, stderr and exit code.
-- `GCX.Stream` runs a command like `Execute`, but writes its stdout to an `io.Writer` as the command writes it, such as a stream that only ends when the command exits.
+- `GCX.Stream` writes a command's stdout and stderr to `io.Writer`s as the command writes them, for output that only ends when the command exits, such as server-sent events. It returns the exit code, and its error is only non-nil when the command couldn't run, as with `Execute`. Pass `os.Stderr` to show gcx's warnings and errors to the user as they happen, or `nil` to discard them. To report a failed command, capture stderr too, for example with `io.MultiWriter(os.Stderr, &buf)`, and call `(&extsdk.Result{Stderr: buf.Bytes(), ExitCode: code}).Err()`.
 - `GCX.DecodeJSON` adds `--output json`, decodes stdout and returns an `*ExitError` for any non-zero exit, so it drops partial results. Use `Execute` when you want to catch partial results.
 
 Some more notes about extensions:

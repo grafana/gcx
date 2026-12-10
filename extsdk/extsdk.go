@@ -138,47 +138,67 @@ func (g *GCX) ContextName() string { return g.contextName }
 // Server returns the context's Grafana server URL, or "" when it has none.
 func (g *GCX) Server() string { return g.server }
 
-// Execute runs a gcx command and returns buffered output.
+// Execute runs a gcx command and returns buffered output in Result.
 //
 // err is only not nil if the gcx command could not be run. If gcx runs and
 // returns a non-zero exit code, Execute returns the exit code and output in
 // Result, and err is nil. This allows callers to get partial results.
 func (g *GCX) Execute(ctx context.Context, req Request) (*Result, error) {
-	var stdout bytes.Buffer
-	res, err := g.Stream(ctx, req, &stdout)
+	var stdout, stderr bytes.Buffer
+	code, err := g.run(ctx, req, &stdout, &stderr)
 	if err != nil {
 		return nil, err
 	}
-	res.Stdout = stdout.Bytes()
-	return res, nil
+	return &Result{Stdout: stdout.Bytes(), Stderr: stderr.Bytes(), ExitCode: code}, nil
 }
 
-// Stream runs a gcx command like [GCX.Execute], but writes its stdout to w as
-// the command writes it, and Result.Stdout is empty. Use it to read output
-// before the command exits, such as server-sent events from `gcx api`.
-func (g *GCX) Stream(ctx context.Context, req Request, w io.Writer) (*Result, error) {
+// Stream runs a gcx command and writes its stdout and stderr to the writers
+// as they arrive, then returns the command's exit code once the gcx command
+// returns. Passing nil for stderr is valid, and the stream will be discarded.
+//
+// Use Stream when you want to stream output from the gcx command, instead of
+// waiting for the entire response to load into a buffer.
+//
+// Like with [GCX.Execute], error will only be not nil if the gcx command
+// failed to run. Turn a non-zero exit code into an error by capturing stderr
+// and using [Result.Err]:
+//
+//	var stderr bytes.Buffer
+//	code, err := gcx.Stream(ctx, req, w, &stderr)
+//	if err == nil {
+//		err = (&extsdk.Result{Stderr: stderr.Bytes(), ExitCode: code}).Err()
+//	}
+func (g *GCX) Stream(ctx context.Context, req Request, stdout, stderr io.Writer) (int, error) {
+	if stderr == nil {
+		stderr = io.Discard
+	}
+	return g.run(ctx, req, stdout, stderr)
+}
+
+func (g *GCX) run(ctx context.Context, req Request, stdout, stderr io.Writer) (int, error) {
 	stream, err := g.host.Execute(ctx, &extensionpb.ExecuteRequest{Args: req.Args, Stdin: req.Stdin})
 	if err != nil {
-		return nil, rpcError(ctx, err)
+		return 0, rpcError(ctx, err)
 	}
-	var stderr bytes.Buffer
 	for {
 		event, err := stream.Recv()
 		if err != nil {
 			if errors.Is(err, io.EOF) {
 				err = errors.New("gcx ended the command without an exit code")
 			}
-			return nil, rpcError(ctx, err)
+			return 0, rpcError(ctx, err)
 		}
 		if out := event.GetOutput(); out != nil {
+			w := stdout
 			if out.GetStream() == extensionpb.OutputChunk_STREAM_STDERR {
-				stderr.Write(out.GetData())
-			} else if _, err := w.Write(out.GetData()); err != nil {
-				return nil, fmt.Errorf("write gcx output: %w", err)
+				w = stderr
+			}
+			if _, err := w.Write(out.GetData()); err != nil {
+				return 0, fmt.Errorf("write gcx output: %w", err)
 			}
 			continue
 		}
-		return &Result{Stderr: stderr.Bytes(), ExitCode: int(event.GetExitCode())}, nil
+		return int(event.GetExitCode()), nil
 	}
 }
 
