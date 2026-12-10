@@ -934,9 +934,9 @@ func ValidateHeaders(headers map[string]string, contextName string) error {
 		if !httpguts.ValidHeaderFieldName(name) {
 			return ValidationError{
 				Path:    path,
-				Message: fmt.Sprintf("header name %q is not a valid HTTP header name", name),
+				Message: "header name is not a valid HTTP header name",
 				Suggestions: []string{
-					"Use a valid field name (letters, digits, and !#$%&'*+-.^_`|~) in stacks.<name>.grafana.headers",
+					"Use a valid field name (letters, digits, and !#$%&'*+-.^_`|~)",
 				},
 			}
 		}
