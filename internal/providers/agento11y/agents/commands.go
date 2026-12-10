@@ -44,7 +44,7 @@ func (o *listOpts) setup(flags *pflag.FlagSet) {
 	cmdio.RegisterTable(&o.IO, ListTable())
 	o.IO.DefaultFormat("table")
 	o.IO.BindFlags(flags)
-	flags.IntVar(&o.Limit, "limit", 50, "Maximum number of agents to return")
+	flags.IntVar(&o.Limit, "limit", 50, "Maximum number of agents to return (0 for no limit)")
 }
 
 func newListCommand(loader *providers.ConfigLoader) *cobra.Command {
@@ -52,8 +52,16 @@ func newListCommand(loader *providers.ConfigLoader) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "list",
 		Short: "List agents.",
+		Example: `  # List agents.
+  gcx agento11y agents list
+
+  # Fetch at most 10 agents.
+  gcx agento11y agents list --limit 10`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := opts.IO.Validate(); err != nil {
+				return err
+			}
+			if err := agento11yhttp.ValidateLimit(cmd, opts.Limit); err != nil {
 				return err
 			}
 			client, err := newClient(cmd, loader)

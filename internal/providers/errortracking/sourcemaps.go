@@ -662,12 +662,13 @@ func (s uploadSite) send(ctx context.Context, what, method, endpoint string, bod
 	}
 	req.Header.Set("Authorization", fmt.Sprintf("Bearer %d:%s", s.stackID, s.token))
 
-	// No payload-logging middleware on purpose: --insecure-log-http-payload
-	// would dump the Cloud token in Authorization and the uploaded maps.
-	resp, err := httputils.NewClient(httputils.ClientOpts{
-		Timeout:       timeout,
-		DisableRetry:  true,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	// No payload dump on purpose: --insecure-log-http-payload would dump the
+	// Cloud token in Authorization and the uploaded maps.
+	resp, err := httputils.NewClient(ctx, httputils.ClientOpts{
+		OmitPayloadDump: true,
+		Timeout:         timeout,
+		DisableRetry:    true,
+		CheckRedirect:   func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}).Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("error tracking: %s: %w", what, err)

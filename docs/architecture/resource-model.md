@@ -50,9 +50,21 @@ Dot-qualified input first tries `resource.version.group`. If that is not served,
 
 [`NewDefaultRegistry`](../../internal/resources/discovery/registry.go) discovers server types and adds adapters through `adapter.RegisterAll`. Its per-server HTTP discovery cache has a ten-minute default TTL. `NewStaticRegistry` supports adapter-only use without discovery. Static descriptors and aliases enter the same indexes without constructing clients.
 
-Discovery excludes ignored groups, non-namespaced resources, and subresources. Partially exposed groups retain their group/preferred version but expose only allowlisted names. Preserve these filters so new server kinds cannot bypass an explicit exposure policy.
+Discovery excludes ignored groups and subresources. It keeps cluster-scoped kinds (see [Cluster-scoped kinds](#cluster-scoped-kinds)). Partially exposed groups retain their group/preferred version but expose only allowlisted names. Preserve these filters so new server kinds cannot bypass an explicit exposure policy.
 
 `Registration.GroupAliases` accepts historical groups for an exact kind/version. GVK normalization is shared by matching and routing. Resource name aliases are separate. Old group inputs can warn on stderr; canonical descriptors govern output.
+
+### Cluster-scoped kinds
+
+Discovery keeps kinds that the server reports as cluster-scoped (`Namespaced: false`). `RegistryIndex` sets `Descriptor.ClusterScoped` for them. The zero value means namespaced, so descriptors that providers register statically stay namespaced. `Descriptor.Scope()` returns `Namespaced` or `Cluster`. `list-types` shows it in wide, JSON and YAML output, and JSON and YAML keep every cluster-scoped kind, also when no OpenAPI schema resolves for it. gcx has no allowlist for these kinds: the app manifest of each app controls which kinds the server exposes.
+
+gcx supports only `get` on cluster-scoped kinds:
+
+- `NamespacedClient` sends their requests without a namespace. It does not refuse writes: `adapter.CheckMutation()` refuses `push`, `edit` and `delete` with `resources.ClusterScopedOperationError` before any request.
+- They are not part of a stack backup. Without a selector, `pull` and `dev import` set `PullRequest.ExcludeClusterScoped`, so the puller skips them. `pull` refuses a selector that names one before any read.
+- A refusal for a selector (`pull`, `edit`, `delete`) is a `UsageError` (exit 2). A cluster-scoped manifest in a `push` or `delete --path` batch is a resource failure (exit 4).
+
+The namespace of the current context does not apply to cluster-scoped kinds.
 
 ## Native bindings and typed adapters
 

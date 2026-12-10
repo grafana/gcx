@@ -2864,3 +2864,30 @@ func TestRunCloudOAuthLeavesBrowserCancelUnwrapped(t *testing.T) {
 	var detailedPtr *gcxerrors.DetailedError
 	assert.NotErrorAs(t, err, &detailedPtr, "a cancel must not be wrapped in a DetailedError")
 }
+
+func TestLoginRefusesASharedStackBeforeTheBrowser(t *testing.T) {
+	signupEnvironment(t, "true")
+	browser := stubSignupBrowser(t, nil)
+	var seed config.Config
+	seed.SetStack("fresh", config.StackConfig{Grafana: &config.GrafanaConfig{Server: "https://old.example.invalid"}})
+	seed.SetContext("old", true, config.Context{Stack: "fresh"})
+	path := writeSignupConfig(t, seed)
+	before, err := os.ReadFile(path)
+	require.NoError(t, err)
+
+	cmd := Command()
+	cmd.SilenceErrors = true
+	cmd.SilenceUsage = true
+	cmd.SetOut(&bytes.Buffer{})
+	cmd.SetErr(&bytes.Buffer{})
+	cmd.SetArgs([]string{"fresh", "--config", path, "--server", "https://new.example.invalid", "--oauth", "--yes"})
+	err = cmd.ExecuteContext(t.Context())
+
+	var det gcxerrors.DetailedError
+	require.ErrorAs(t, err, &det)
+	assert.Contains(t, det.Details, `already used by context "old"`)
+	assert.Zero(t, browser.started(), "the refusal must come before the browser step")
+	after, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, string(before), string(after))
+}

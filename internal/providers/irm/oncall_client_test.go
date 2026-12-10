@@ -697,3 +697,45 @@ func TestListFilterEvents_SendsDateParam(t *testing.T) {
 		t.Errorf("query = %v, want %v", gotQuery, want)
 	}
 }
+
+func TestListResolutionNotes_AlertGroupParamAndLimit(t *testing.T) {
+	t.Parallel()
+
+	var gotQueries []map[string][]string
+	client := newTestOnCallClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotQueries = append(gotQueries, r.URL.Query())
+		w.Header().Set("Content-Type", "application/json")
+		page := r.URL.Query().Get("page")
+		if page == "" || page == "1" {
+			json.NewEncoder(w).Encode(map[string]any{ //nolint:errcheck
+				"results": []map[string]any{
+					{"id": "M1", "alert_group": "I1", "text": "one"},
+					{"id": "M2", "alert_group": "I1", "text": "two"},
+				},
+				"next": "https://oncall.example/api/internal/v1/resolution_notes/?alert_group=I1&page=2",
+			})
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]any{ //nolint:errcheck
+			"results": []map[string]any{
+				{"id": "M3", "alert_group": "I1", "text": "three"},
+			},
+			"next": nil,
+		})
+	}))
+
+	notes, err := client.ListResolutionNotes(context.Background(), "I1", irm.WithLimit(2))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(notes) != 2 || notes[0].ID != "M1" || notes[1].ID != "M2" {
+		t.Fatalf("unexpected notes: %+v", notes)
+	}
+	if len(gotQueries) != 1 {
+		t.Fatalf("expected 1 page request when limit is satisfied on page 1, got %d", len(gotQueries))
+	}
+	wantQuery := map[string][]string{"alert_group": {"I1"}}
+	if !reflect.DeepEqual(gotQueries[0], wantQuery) {
+		t.Errorf("query = %v, want %v", gotQueries[0], wantQuery)
+	}
+}

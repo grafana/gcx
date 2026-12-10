@@ -236,7 +236,7 @@ gcx resources get dashboards --json metadata.name,spec.title
 gcx resources get dashboards --jq '.items | length'
 ```
 
-In agent mode, `gcx` writes a hint to `stderr`, as a JSON line, that suggests these flags. It prints the hint once for each command, unless the command already uses `--jq` or `--json list`.
+For unfiltered JSON-like output, `gcx` can suggest these flags once per command. It adds a hint on `stderr` after inline output of at least 8 KiB. An eligible spilled document carries the hint in its receipt. A command that uses `--json`, `--jq`, or a fixed default output format omits this field-selection hint.
 
 ### Detect incomplete lists
 
@@ -259,7 +259,7 @@ If a safety limit stops the command, `list_meta` includes `cap` and no `continue
 
 ### Handle large results
 
-A large result can fill an agent's context window. When a result is larger than 100 KiB, `gcx` writes the full result to a temporary file named `gcx-results-*.json` and prints a short receipt to `stdout` instead:
+A large result can fill an agent's context window. When a result is larger than 24 KiB, `gcx` writes the full result to a temporary file named `gcx-results-*.json` and prints a short receipt to `stdout` instead:
 
 ```json
 {
@@ -271,16 +271,16 @@ A large result can fill an agent's context window. When a result is larger than 
   "total_items": 312,
   "preview_sample": [
     {
-      "metadata": {
-        "name": "prod-overview"
-      }
+      "metadata.name": "prod-overview"
     }
   ],
-  "message": "Response too large for stdout (143200 bytes). Full data written to /tmp/gcx-results-3781234567.json. Read that file for complete results, or rerun with -o json to force inline output."
+  "preview_truncated": true,
+  "message": "Response too large for stdout (143200 bytes). Full data written to /tmp/gcx-results-3781234567.json. Read that file for complete results, or rerun with -o json to force inline output.",
+  "hint": "use --json list / --json field1,field2 for field selection, or --jq '<expr>' for transformation (group_by, filter, count) — no external parsing needed"
 }
 ```
 
-The receipt includes a short `preview_sample`, never the complete result. The agent reads the file in `spilled_to` for the full data.
+The receipt includes a `preview_sample` of at most 2 KiB, never the complete result. The optional `preview_truncated` flag reports entries omitted by that byte budget. The agent reads the file in `spilled_to` for the full data.
 
 To avoid spilling, agents can pass `-o json` or redirect `stdout` to a file. To change the threshold, set [`GCX_AGENT_SPILL_BYTES`](../cli-reference/#gcx_agent_spill_bytes) in the agent's environment (`0` turns spilling off).
 
