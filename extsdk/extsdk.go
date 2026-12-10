@@ -33,8 +33,9 @@ const (
 	pluginName       = "extension"
 )
 
-// RunFunc implements an extension. args are the arguments that followed the
-// extension name. ctx is cancelled when gcx is interrupted.
+// RunFunc implements an extension. args are the arguments that follow the
+// extension name when the extension is invoked. ctx is cancelled if gcx is
+// interrupted.
 //
 // Output written to os.Stdout and os.Stderr is forwarded to gcx's own
 // streams. A returned error is printed to stderr. A nil error exits 0, an
@@ -45,8 +46,8 @@ type RunFunc func(ctx context.Context, gcx *GCX, args []string) error
 // and returns.
 //
 // Serve should be the only function that is called by main in the extension.
-// gcx kills extensions after run returns, so any logic after Serve may get
-// interrupted.
+// gcx kills extensions shortly after run returns, so any logic after Serve may
+// get interrupted.
 func Serve(run RunFunc) {
 	plugin.Serve(&plugin.ServeConfig{
 		HandshakeConfig: handshake(),
@@ -61,13 +62,29 @@ type Request struct {
 	// Args are gcx arguments without the binary name, e.g.
 	// {"dashboards", "list", "-o", "json"}.
 	Args []string
-	// Stdin is passed to the command's standard input, for example a request
-	// body for `gcx api PATH -d @-`. Unlike Args, it isn't limited in size by
-	// the operating system or visible to other users in the process list.
+	// Stdin is the command's standard input. It can be used alongside Args to
+	// "pipe" more arbitrary data to a gcx command, for example, with `-d @-` for
+	// `gcx api`, which sends Stdin as the request body:
+	//
+	//	extsdk.Request{
+	//		Args:  []string{"api", "/api/dashboards/db", "-X", "POST", "-d", "@-"},
+	//		Stdin: body,
+	//	}
+	//
+	// Stdin can also be used with `-f -` Args, for commands that read a manifest,
+	// such as `gcx datasources create`:
+	//
+	//	extsdk.Request{
+	//		Args:  []string{"datasources", "create", "-f", "-"},
+	//		Stdin: manifest,
+	//	}
+	//
+	// Stdin can be used instead of pasting large value literals in as arguments
+	// in Args.s
 	Stdin []byte
 }
 
-// Result is the captured output of a gcx command.
+// Result is the output of a gcx command.
 type Result struct {
 	Stdout   []byte
 	Stderr   []byte
@@ -123,6 +140,7 @@ type ExitError struct {
 	Message string
 }
 
+// Error returns the error message from [ExitError].
 func (e *ExitError) Error() string { return e.Message }
 
 // GCX runs gcx commands on behalf of the extension. Each command runs in a
@@ -135,21 +153,25 @@ type GCX struct {
 	contextName, server string
 }
 
-// AgentMode reports whether gcx runs in agent mode, where its caller is an
-// agent rather than a person.
+// AgentMode reports whether gcx runs in agent mode. gcx defaults to JSON
+// output in agent mode.
 func (g *GCX) AgentMode() bool { return g.agentMode }
 
-// Interactive reports whether gcx's stdin and stdout are both terminals and
-// gcx isn't in agent mode. The extension's own stdout and stderr are always
-// pipes, so to prompt or draw a terminal UI it must open the terminal itself,
-// for example /dev/tty.
+// Interactive reports whether a person is using the extension in a terminal,
+// so it can ask them questions or show a terminal UI. It is false when gcx's
+// input or output is redirected, such as in a script or a pipe, or when gcx
+// is run by an agent (see [GCX.AgentMode]).
+//
+// The extension's os.Stdin is gcx's own input, so it can read keypresses
+// from it. But to draw a prompt or terminal UI, open the terminal directly.
 func (g *GCX) Interactive() bool { return g.interactive }
 
-// ContextName returns the name of the context the extension's commands use,
+// ContextName returns the current gcx context when the extension was called,
 // or "" when gcx couldn't load its configuration.
 func (g *GCX) ContextName() string { return g.contextName }
 
-// Server returns the context's Grafana server URL, or "" when it has none.
+// Server returns the current gcx context's Grafana server URL, or "" when it
+// has none.
 func (g *GCX) Server() string { return g.server }
 
 // Execute runs a gcx command and returns buffered output in Result.

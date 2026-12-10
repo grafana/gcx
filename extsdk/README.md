@@ -52,8 +52,22 @@ Some more notes about extensions:
 - `GCX.ContextName()` and `GCX.Server()` return the context the extension's commands use and its Grafana URL, for example to link to Grafana. Neither carries credentials. `ContextName()` is empty when gcx couldn't load its configuration.
 - `Result.DecodeJSON` decodes the stdout of a command run with `--output json`, after returning an `*ExitError` for any non-zero exit, so it never decodes gcx's error document into your value. It drops partial results; read `Result.Stdout` yourself when you want them.
 - The error from `GCX.Execute` is only non-nil when the command couldn't run. A command that has a non-zero exit still returns its output, because gcx exits 4 on a partial failure but prints the results that succeeded. Therefore, check `Result.ExitCode`, or call `Result.Err()` to check whether the command succeeded.
-- Command output has no size limit. `Request.Stdin` can be up to about 64 MiB. Use it with `-d @-` to send a `gcx api` request body: unlike `Request.Args`, it isn't limited in size by the operating system or visible to other users in the process list.
+- Command output has no size limit.
+- `Request.Stdin` is the command's standard input, and is only read when `Request.Args` ask for it. For example, `-d @-` makes `gcx api` send `Stdin` as the request body, and `-f -` makes commands that read a manifest, such as `gcx datasources create`, read it from `Stdin`:
 
+  ```go
+  res, err := gcx.Execute(ctx, extsdk.Request{
+      Args:  []string{"api", "/api/dashboards/db", "-X", "POST", "-d", "@-", "--output", "json"},
+      Stdin: body,
+  })
+
+  res, err = gcx.Execute(ctx, extsdk.Request{
+      Args:  []string{"datasources", "create", "-f", "-"},
+      Stdin: manifest,
+  })
+  ```
+
+  Use `Stdin` rather than passing data in `Args`: it can be up to about 64 MiB, and isn't limited in size by the operating system or visible to other users in the process list.
 
 #### Other languages
 
