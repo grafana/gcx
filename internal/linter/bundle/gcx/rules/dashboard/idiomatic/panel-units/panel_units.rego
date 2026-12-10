@@ -1,7 +1,7 @@
 # METADATA
 # description: Panels should use valid units.
 # related_resources:
-#  - ref: https://github.com/grafana/gcx/blob/main/docs/reference/linter-rules/dashboard/panel-units.md
+#  - ref: https://github.com/grafana/gcx/blob/main/docs/sources/resources/linter-rules/dashboard/panel-units.md
 #    description: documentation
 # custom:
 #  severity: warning

@@ -65,7 +65,7 @@ func TestLinter_Lint_fileInputs(t *testing.T) {
 	req.ElementsMatch([]linter.RelatedResource{
 		{
 			Description: "documentation",
-			Reference:   "https://github.com/grafana/gcx/blob/main/docs/reference/linter-rules/dashboard/panel-title-description.md",
+			Reference:   "https://github.com/grafana/gcx/blob/main/docs/sources/resources/linter-rules/dashboard/panel-title-description.md",
 		},
 	}, violation.RelatedResources)
 }
@@ -149,7 +149,7 @@ func TestLinter_Lint_directoryInputs(t *testing.T) {
 	req.ElementsMatch([]linter.RelatedResource{
 		{
 			Description: "documentation",
-			Reference:   "https://github.com/grafana/gcx/blob/main/docs/reference/linter-rules/dashboard/panel-title-description.md",
+			Reference:   "https://github.com/grafana/gcx/blob/main/docs/sources/resources/linter-rules/dashboard/panel-title-description.md",
 		},
 	}, violation.RelatedResources)
 }
@@ -335,4 +335,20 @@ func TestLinter_Lint_disableAll_enableResource(t *testing.T) {
 
 	req.Len(report.Violations, 1)
 	req.Equal("alertrule", report.Violations[0].ResourceType)
+}
+
+func TestLinter_Rules_invalidSeverityReturnsError(t *testing.T) {
+	engine, err := linter.New(
+		linter.WithCustomRules([]string{"./testdata/custom-rules/non_string_severity_rule.rego"}),
+	)
+	require.NoError(t, err)
+
+	var rules []linter.Rule
+	require.NotPanics(t, func() {
+		rules, err = engine.Rules(context.TODO())
+	})
+	require.Nil(t, rules)
+	require.ErrorContains(t, err, "dashboard/custom/non_string_severity_rule")
+	require.ErrorContains(t, err, `custom.severity must be "warning" or "error"`)
+	require.ErrorContains(t, err, "got 5")
 }

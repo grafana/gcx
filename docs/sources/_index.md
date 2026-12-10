@@ -13,45 +13,6 @@ keywords:
   - Grafana CLI
   - observability as code
 weight: 1
-cards:
-  items:
-    - title: Overview
-      description: Overview of the `gcx` CLI.
-      href: overview/
-      height: 24
-    - title: Installation
-      description: Install `gcx` with the quick installer, Homebrew, or a prebuilt binary.
-      href: installation/
-      height: 24
-    - title: Authentication
-      description: Options for `gcx` authentication.
-      href: authentication/
-      height: 24
-    - title: Configuration
-      description: Configure `gcx` with the configuration file or using environment variables.
-      href: configuration/
-      height: 24
-    - title: Migrate your configuration
-      description: Move a legacy `gcx` configuration to the version 1 format.
-      href: migrate-configuration/
-      height: 24
-    - title: Usage statistics
-      description: Understand which statistics `gcx` reports to Grafana Labs, and what they're used for. 
-      href: anonymous-usage-statistics/
-      height: 24
-    - title: Keychain credential storage
-      description: Learn how `gcx` stores credentials. 
-      href: keychain/
-      height: 24            
-    - title: User guides
-      description: User guides for dashboards as code, diagnostics, manage resources, and more. 
-      href: guides/
-      height: 24  
-    - title: CLI reference
-      description: Commands, flags, environment variables, and configuration for the latest stable release.
-      href: cli-reference/
-      height: 24          
-  title_class: pt-0 lh-1
 hero:
   title: gcx CLI
   description: Manage Grafana and Grafana Cloud from the terminal and from agentic coding tools.
@@ -73,8 +34,8 @@ It's also integrated with Grafana Assistant, combining the previously fragmented
 
 {{< admonition type="note" >}}
 
-Refer to the [`gcx` repository](https://github.com/grafana/gcx) in GitHub for the complete set of `gcx` documents, including architecture information, user guides, and other reference material.
+Refer to the [`gcx` repository](https://github.com/grafana/gcx) in GitHub for the source code, architecture information, and contributor documentation.
 
 {{< /admonition >}}
 
-{{< card-grid key="cards" type="simple" >}}
+{{< section withDescriptions="true" >}}

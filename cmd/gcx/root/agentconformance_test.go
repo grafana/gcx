@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-// Agent output contract conformance smoke test (docs/design/agent-mode.md):
+// Agent output contract conformance smoke test (docs/design/output.md#declare-the-output-protocol):
 // runs a freshly built gcx binary against offline-runnable commands and
 // asserts, per protocol class:
 //
@@ -127,8 +127,7 @@ func runGcxStreams(t *testing.T, args ...string) (string, string, int) {
 	cmd.Stderr = &errBuf
 	err := cmd.Run()
 	code := 0
-	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) {
+	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
 		code = exitErr.ExitCode()
 	} else if err != nil {
 		t.Fatalf("running gcx %v: %v", args, err)
@@ -461,8 +460,7 @@ func runGcxIsolated(t *testing.T, bin string, args []string) (string, int, bool)
 		return outBuf.String(), -1, true
 	}
 	code := 0
-	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) {
+	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
 		code = exitErr.ExitCode()
 	} else if err != nil {
 		t.Fatalf("running gcx %v: %v", args, err)

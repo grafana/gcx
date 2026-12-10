@@ -1,5 +1,5 @@
 // oncall_actions.go — vanguard implementation of the action-verb pattern
-// (RFC 020 §§ 3.1–3.2). This file is the canonical home for shared types and
+// (docs/rfcs/2026-05-22-oncall-alert-group-shape-and-list-defaults.md §§ 3.1–3.2). This file is the canonical home for shared types and
 // helpers used by all bulk-capable action verbs on alert-groups (acknowledge,
 // resolve, unresolve, silence, unsilence, unacknowledge); the remaining five
 // verbs are mechanical clones of the acknowledge command defined here.
@@ -139,7 +139,7 @@ type mutationTargetError struct {
 func boolPtr(b bool) *bool { return &b }
 
 // ---------------------------------------------------------------------------
-// stderr-side: progress events + diagnostic class records (RFC 020 §§ 3.1, 4.2).
+// stderr-side: progress events + diagnostic class records (alert-group RFC §§ 3.1, 4.2).
 // ---------------------------------------------------------------------------
 
 // actionProgressEvent is a per-target progress record emitted on stderr as
@@ -168,7 +168,7 @@ func emitProgressLine(stderr io.Writer, verbPresent, alertGroupID, eventName str
 	fmt.Fprintf(stderr, "→ %s %s...\n", verbPresent, alertGroupID)
 }
 
-// emitHint writes a hint event to stderr in the form mandated by RFC 020 § 4.2:
+// emitHint writes a hint event to stderr in the form mandated by alert-group RFC § 4.2:
 // agent mode → JSONL; TTY → "hint: <summary>: <command>".
 // Delegates to output.EmitHint — package-private alias kept for call-site
 // brevity within the irm package and backward compat with white-box tests.
@@ -211,10 +211,10 @@ func emitTTYSummary(stderr io.Writer, line string) {
 // alertGroupActionVerbOpts collects the flags shared by every bulk-capable
 // alert-group action verb (acknowledge / resolve / unresolve / silence /
 // unsilence / unacknowledge). Filter flags mirror `alert-groups list`
-// exactly (RFC 020 § 3.4).
+// exactly (alert-group RFC § 3.4).
 type alertGroupActionVerbOpts struct {
 	// IO routes mutation-result output through the codec system
-	// (CONSTITUTION: all output goes through codecs). The default is JSON to
+	// (DESIGN.md#choose-the-result-and-its-protocol: primary output goes through the shared output system). The default is JSON to
 	// preserve the locked MutationResult on-the-wire contract; -o yaml and
 	// -o text are also available via the registered custom codecs.
 	IO cmdio.Options
@@ -806,8 +806,7 @@ func resolveSingleTarget(ctx context.Context, client OnCallAPI, id string) (ackn
 // limit to bound it, so it keeps one of its own rather than acking or
 // resolving an unbounded set. A filter matching more than this still operates
 // silently on the first alertGroupBulkTargetCap raw items before target
-// deduplication; the open disclosure decision is recorded in
-// docs/design/output.md § 15.7 (IRM bulk-by-filter mutations).
+// deduplication.
 const alertGroupBulkTargetCap = 1000
 
 // resolveBulkTargets returns the deduplicated, sorted list of targets to

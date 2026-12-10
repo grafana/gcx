@@ -5,12 +5,14 @@ import (
 
 	cmdconfig "github.com/grafana/gcx/cmd/gcx/config"
 	"github.com/grafana/gcx/internal/format"
+	"github.com/grafana/gcx/internal/gcxerrors"
 	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/grafana/gcx/internal/resources"
 	"github.com/grafana/gcx/internal/resources/discovery"
 	"github.com/grafana/gcx/internal/resources/local"
 	"github.com/grafana/gcx/internal/resources/process"
 	"github.com/grafana/gcx/internal/resources/remote"
+	"github.com/grafana/gcx/internal/shared"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 )
@@ -23,15 +25,17 @@ type pushOpts struct {
 	DryRun             bool
 	OmitManagerFields  bool
 	IncludeManaged     bool
+	IncludeSuccesses   bool
 	AssumeServerDryRun []string
 }
 
 func (opts *pushOpts) setup(flags *pflag.FlagSet) {
 	flags.StringSliceVarP(&opts.Paths, "path", "p", []string{defaultResourcesPath}, "Paths on disk from which to read the resources to push")
-	flags.IntVar(&opts.MaxConcurrent, "max-concurrent", 10, "Maximum number of concurrent operations")
+	flags.IntVar(&opts.MaxConcurrent, "max-concurrent", shared.DefaultMaxConcurrency, "Maximum number of concurrent operations")
 	bindOnErrorFlag(flags, &opts.OnError)
 	flags.BoolVar(&opts.DryRun, "dry-run", opts.DryRun, "If set, the push operation will be simulated, without actually creating or updating any resources")
 	flags.BoolVar(&opts.OmitManagerFields, "omit-manager-fields", opts.OmitManagerFields, "If set, the manager fields will not be appended to the resources")
+	flags.BoolVar(&opts.IncludeSuccesses, "include-successes", opts.IncludeSuccesses, "Include requested and returned resource identities in structured push results")
 	flags.BoolVar(&opts.IncludeManaged, "include-managed", opts.IncludeManaged, "If set, resources managed by other tools will be included in the push operation")
 	bindAssumeServerDryRunFlag(flags, &opts.AssumeServerDryRun)
 	// The push result is a BatchMutation document through the codec system:
@@ -65,7 +69,9 @@ func pushCmd(configOpts *cmdconfig.Options) *cobra.Command {
 		Use:   "push [RESOURCE_SELECTOR]...",
 		Args:  cobra.ArbitraryArgs,
 		Short: "Push resources to Grafana",
-		Long:  "Push resources to Grafana using a specific format. See examples below for more details.",
+		Long: `Push resources to Grafana using a specific format. See examples below for more details.
+
+Push is an idempotent upsert: resources that do not exist on the server are created, and resources that already exist are updated. Running it repeatedly with the same input is safe, for example in CI/CD pipelines.`,
 		Example: `
 	# Everything:
 
@@ -178,27 +184,41 @@ func pushCmd(configOpts *cmdconfig.Options) *cobra.Command {
 			}
 
 			req := remote.PushRequest{
-				Resources:      resourcesList,
-				MaxConcurrency: opts.MaxConcurrent,
-				StopOnError:    opts.OnError.StopOnError(),
-				DryRun:         opts.DryRun,
-				Processors:     procs,
-				IncludeManaged: opts.IncludeManaged,
+				Resources:        resourcesList,
+				MaxConcurrency:   opts.MaxConcurrent,
+				StopOnError:      opts.OnError.StopOnError(),
+				DryRun:           opts.DryRun,
+				Processors:       procs,
+				IncludeManaged:   opts.IncludeManaged,
+				IncludeSuccesses: opts.IncludeSuccesses,
 			}
 
-			summary, err := pusher.Push(ctx, req)
+			summary, pushErr := pusher.Push(ctx, req)
 			reportOperationWarnings(cmd.ErrOrStderr(), summary)
-			if err != nil && !summary.HasSavedMutationFailure() {
-				return err
+			if pushErr != nil && !summary.HasSavedMutationFailure() && (!opts.IncludeSuccesses || summary == nil || len(summary.Successes()) == 0) {
+				return pushErr
 			}
 
+			if opts.IncludeSuccesses && opts.IO.OutputFormat == "text" {
+				cmdio.EmitHint(cmd.ErrOrStderr(), "Returned identities require a structured format (--output json, yaml, or agents); text output shows counts", "")
+			}
 			result := batchMutationFromSummary("pushed", summary, opts.DryRun)
+			if opts.IncludeSuccesses && result.Successes == nil {
+				empty := []cmdio.MutationSuccess{}
+				result.Successes = &empty
+			}
 			// The push is done and its counts are final; a later rendering or
 			// stdout failure does not un-push anything.
-			captureBatchVolume(result.Summary, result.DryRun, err)
+			captureBatchVolume(result.Summary, result.DryRun, pushErr)
 
 			if err := opts.IO.Encode(cmd.OutOrStdout(), result); err != nil {
 				return err
+			}
+			if pushErr != nil && opts.IncludeSuccesses && len(summary.Successes()) > 0 {
+				// The result includes writes completed before the abort. Keep the
+				// original cause and do not write a second result document.
+				cmdio.EmitWarn(cmd.ErrOrStderr(), "push aborted after partial success: "+pushErr.Error())
+				return gcxerrors.NewEmittedError(gcxerrors.ExitPartialFailure, pushErr)
 			}
 
 			if summary.HasSavedMutationFailure() || (opts.OnError.FailOnErrors() && summary.FailedCount() > 0) {

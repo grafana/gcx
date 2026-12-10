@@ -9,11 +9,13 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"unicode"
 
 	"github.com/grafana/gcx/internal/agent"
 	"github.com/grafana/gcx/internal/auth"
 	"github.com/grafana/gcx/internal/config"
 	"github.com/grafana/gcx/internal/credentials"
+	"github.com/grafana/gcx/internal/docs"
 	"github.com/grafana/gcx/internal/httputils"
 	"github.com/grafana/gcx/internal/telemetry/capture"
 )
@@ -36,7 +38,7 @@ func cloudTokenHint(server string) string {
 		"Recommended scopes: stacks:read (required — resolves your stack). Then add per product:\n" +
 		"  metrics:write, logs:write, traces:write — Synthetic Monitoring\n" +
 		"  stacks:write — create or update stacks\n" +
-		"Docs: https://grafana.com/docs/grafana-cloud/security-and-account-management/authentication-and-permissions/access-policies/create-access-policies\n" +
+		"Docs: " + docs.HumanURL(docs.AccessPolicies) + "\n" +
 		"Press Enter to skip (Cloud management features will be unavailable)."
 }
 
@@ -467,7 +469,7 @@ func Run(ctx context.Context, opts *Options) (Result, error) {
 	})
 
 	// Persist the cloud stack ID discovered while building the REST config so
-	// subsequent commands resolve the namespace locally and skip the /bootdata
+	// subsequent commands resolve the namespace locally and skip the discovery
 	// round-trip. On-prem (org) namespaces yield 0 and are left unset. Done
 	// before validation so it also applies on the --force save-anyway path.
 	if sid := restCfg.StackID(); sid != 0 {
@@ -658,6 +660,50 @@ func NormalizeServerURL(raw string) string {
 	return raw
 }
 
+// LooksLikeToken reports whether a server value is a Grafana credential,
+// usually pasted into the wrong prompt. Such a value must never be resolved or
+// printed: it would leak in a DNS query and in error output.
+func LooksLikeToken(server string) bool {
+	host := strings.ToLower(server)
+	// Pasted tokens often arrive quoted or as an Authorization header copied
+	// from a curl command, either bare or after a scheme, so peel those off in
+	// any order.
+	for {
+		prev := host
+		host = strings.TrimLeftFunc(host, func(r rune) bool {
+			return unicode.IsSpace(r) || r == '"' || r == '\''
+		})
+		host = strings.TrimPrefix(host, "https://")
+		host = strings.TrimPrefix(host, "http://")
+		host = strings.TrimPrefix(host, "authorization:")
+		for _, scheme := range []string{"bearer", "token"} {
+			if rest, ok := strings.CutPrefix(host, scheme); ok && rest != "" && unicode.IsSpace(rune(rest[0])) {
+				host = rest
+			}
+		}
+		if host == prev {
+			break
+		}
+	}
+	// Lowercased prefixes of service account tokens, Grafana Cloud access
+	// policy tokens and legacy API keys (base64 of `{"k":"`).
+	for _, prefix := range []string{"glsa_", "glc_", "eyjrijoi"} {
+		if strings.HasPrefix(host, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// DisplayServer returns server for use in messages, hiding a token saved as a
+// server.
+func DisplayServer(server string) string {
+	if LooksLikeToken(server) {
+		return "<token hidden>"
+	}
+	return server
+}
+
 // detectTarget calls DetectFn or falls back to the real DetectTarget.
 // When TLS settings are present, builds a TLS-aware HTTP client for the probe.
 //
@@ -712,7 +758,7 @@ func tlsAwareClient(ctx context.Context, tlsCfg *config.TLS) (*http.Client, erro
 //
 // For on-prem targets, OrgID defaults to 1 when unset. This keeps fresh
 // on-prem logins from tripping over config.GrafanaConfig.validateNamespace
-// (which attempts DiscoverStackID against /bootdata and hard-fails on OSS).
+// (which attempts stack discovery and hard-fails on OSS).
 func resolveGrafanaAuth(ctx context.Context, opts Options, target Target) (string, *config.GrafanaConfig, error) {
 	// Cache hit: StagedContext already has Grafana resolved (previous
 	// retry), reuse without re-running OAuth/token auth.
@@ -821,7 +867,7 @@ func resolveGrafanaAuth(ctx context.Context, opts Options, target Target) (strin
 	}
 
 	// Default OrgID=1 for fresh on-prem logins. Without this, validateNamespace
-	// calls DiscoverStackID (hits /bootdata) which fails on OSS Grafana and
+	// runs stack discovery (whoami, then /bootdata), which fails on OSS Grafana and
 	// produces a confusing hard error on an otherwise valid setup. Cloud
 	// logins leave OrgID=0 so StackID discovery runs normally.
 	if target == TargetOnPrem && grafanaCfg.OrgID == 0 {
@@ -1072,7 +1118,7 @@ func persistContext(ctx context.Context, opts Options, contextName string, tempC
 				Field: "allow-override",
 				Question: fmt.Sprintf(
 					"Context %q already exists with server %s.\nOverride with %s?",
-					contextName, oldServer, newServer,
+					contextName, DisplayServer(oldServer), newServer,
 				),
 				Choices: []string{"yes", "no"},
 			}

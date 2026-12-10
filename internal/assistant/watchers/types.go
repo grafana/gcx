@@ -42,6 +42,7 @@ type Watcher struct {
 	CreatedAt              time.Time         `json:"createdAt"`
 	UpdatedAt              time.Time         `json:"updatedAt"`
 	DefinitionVersion      int64             `json:"definitionVersion"`
+	WebhookVersion         string            `json:"webhookVersion,omitempty"`
 	Temporary              *Temporary        `json:"temporary,omitempty"`
 	StaticLogPolicies      map[string]any    `json:"staticLogPolicies,omitempty"`
 }
@@ -104,9 +105,11 @@ type AlertingAction struct {
 }
 
 type InvestigationAction struct {
-	Enabled     bool     `json:"enabled"`
-	TeamNames   []string `json:"teamNames"`
-	unsupported []string
+	Enabled       bool     `json:"enabled"`
+	TeamNames     []string `json:"teamNames"`
+	MinSeverity   string   `json:"minSeverity,omitempty"`
+	MaxPer24Hours *int     `json:"maxPer24Hours,omitempty"`
+	unsupported   []string
 }
 
 type TokenConsumption struct {

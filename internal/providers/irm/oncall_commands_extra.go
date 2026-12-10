@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/grafana/gcx/internal/format"
+	"github.com/grafana/gcx/internal/gcxerrors"
 	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/grafana/gcx/internal/shared"
 	"github.com/spf13/cobra"
@@ -31,7 +32,7 @@ const alertGroupsListAlertsCap = 100
 const alertGroupListDefaultLimit = 50
 
 // alertGroupsListAlertsConcurrency bounds the N+1 retrieve fan-out.
-const alertGroupsListAlertsConcurrency = 10
+const alertGroupsListAlertsConcurrency = shared.DefaultMaxConcurrency
 
 // ---------------------------------------------------------------------------
 // alert-groups command: list, get, actions, list-alerts
@@ -47,7 +48,7 @@ type alertGroupListOpts struct {
 	// endpoint's `next` cursors to exhaustion.
 	Limit int
 
-	// Filter flags. See RFC 020 § 1 (alert-groups list defaults).
+	// Filter flags. See alert-group RFC § 1 (alert-groups list defaults).
 	States             []string
 	Teams              []string
 	Integrations       []string
@@ -247,7 +248,7 @@ type alertGroupListFilters struct {
 }
 
 // resolveAlertGroupListFilters validates and normalizes the user-facing flag
-// set into wire-ready filters, applying RFC 020 § 1 defaults:
+// set into wire-ready filters, applying alert-group RFC § 1 defaults:
 //   - status defaults to firing+acknowledged+silenced (excluding resolved),
 //   - is_root=true is always applied (excluding child groups merged into parents),
 //   - --all bypasses both defaults,
@@ -455,8 +456,7 @@ func newAlertGroupListCommand(loader OnCallConfigLoader) *cobra.Command {
 			}
 
 			// Truncation hint: the standardized shape shared by all list
-			// commands (see docs/design/output.md § List Truncation
-			// Contract), emitted only when the metadata says the page is
+			// commands (see docs/design/output.md#shape-and-bound-structured-results), emitted only when the metadata says the page is
 			// partial. Replaces the bespoke D2-round-14 doubled-limit hint —
 			// the shared helper suggests the same doubled limit for a
 			// user-bounded page and renders the argv-derived continuation
@@ -824,9 +824,7 @@ type alertGroupPageInfo struct {
 // pagination ends at or before the limit, and always at limit == 0. Nothing
 // is silenced here; each caller decides how to surface the page info. The
 // list command emits list_meta plus stderr hints; resolveBulkTargets
-// discards it, so a bounded bulk-by-filter sweep is still silent. See the
-// open disclosure decision in docs/design/output.md § 15.7
-// (IRM bulk-by-filter mutations).
+// discards it, so a bounded bulk-by-filter sweep is still silent.
 func listAlertGroupsRaw(ctx context.Context, c *OnCallClient, filters alertGroupListFilters, limit int) ([]json.RawMessage, alertGroupPageInfo, error) {
 	params := url.Values{}
 	if w := filters.StartedAt; w != nil {
@@ -980,22 +978,7 @@ func formatRelativeAge(ts string) string {
 			return "-"
 		}
 	}
-	d := time.Since(t)
-	if d < 0 {
-		d = -d
-	}
-	switch {
-	case d < time.Minute:
-		return "just now"
-	case d < time.Hour:
-		return fmt.Sprintf("%dm ago", int(d.Minutes()))
-	case d < 24*time.Hour:
-		return fmt.Sprintf("%dh ago", int(d.Hours()))
-	case d < 7*24*time.Hour:
-		return fmt.Sprintf("%dd ago", int(d.Hours()/24))
-	default:
-		return fmt.Sprintf("%dw ago", int(d.Hours()/(24*7)))
-	}
+	return cmdio.RelativeAge(time.Since(t).Abs())
 }
 
 // alertCollapseKey returns the de-duplication key for an alert envelope:
@@ -1019,7 +1002,7 @@ func alertCollapseKey(env alertEnvelope) string {
 	return "id:" + env.Metadata.Name
 }
 
-// applyAlertCollapse implements the RFC 020 §6 collapse semantics for
+// applyAlertCollapse implements the alert-group RFC §6 collapse semantics for
 // `alert-groups list-alerts`. With history=false (default), groups stored
 // alerts by alertCollapseKey; emits one envelope per unique key with
 // status.occurrences = count within that group; preserves the first-seen
@@ -1077,7 +1060,7 @@ type alertGroupGetRichOpts struct {
 func (o *alertGroupGetRichOpts) setup(flags *pflag.FlagSet) {
 	// Register the table codec so `get` renders the same
 	// single-row layout as `list` and call DefaultFormat("table") — uniform
-	// with the CRUD-data-command default model in CONSTITUTION/DESIGN.
+	// with the CRUD-data-command default model in DESIGN.md.
 	// The codec.Encode method accepts a single `alertGroupEnvelope` value as
 	// well as the list envelope shapes (see alertGroupTableCodec.Encode).
 	o.IO.RegisterCustomCodec("table", &alertGroupTableCodec{})
@@ -1089,7 +1072,7 @@ func (o *alertGroupGetRichOpts) setup(flags *pflag.FlagSet) {
 	flags.BoolVar(&o.IncludeRaw, "include-raw", false, "Include the unprocessed Alertmanager-shape payload under status.raw (hidden by default; the curated status.{target,links,...} blocks are the promoted view of the same data)")
 }
 
-// Validate is a stub to satisfy the CONSTITUTION-required
+// Validate is a stub to satisfy the CONTRIBUTING.md options-pattern
 // opts/setup/Validate/constructor quartet. The flag set has no cross-field
 // invariants beyond what opts.IO.Validate() already enforces.
 func (o *alertGroupGetRichOpts) Validate() error { return nil }
@@ -1166,7 +1149,7 @@ func (o *alertGroupListAlertsOpts) setup(flags *pflag.FlagSet) {
 	flags.BoolVar(&o.History, "history", false, "Opt out of collapse: emit every stored Alert as its own row with status.occurrences=1 (default behaviour collapses re-fires by alert label set)")
 }
 
-// Validate is a stub to satisfy the CONSTITUTION-required
+// Validate is a stub to satisfy the CONTRIBUTING.md options-pattern
 // opts/setup/Validate/constructor quartet. The flag set has no cross-field
 // invariants beyond what opts.IO.Validate() already enforces.
 func (o *alertGroupListAlertsOpts) Validate() error { return nil }
@@ -1243,7 +1226,7 @@ func newAlertGroupListAlertsCommand(loader OnCallConfigLoader) *cobra.Command {
 				return err
 			}
 
-			// Collapse semantics (RFC 020 §6 + brief A2): default mode groups
+			// Collapse semantics (alert-group RFC §6 + brief A2): default mode groups
 			// stored alerts by their AM fingerprint (== hash of labels) and
 			// emits one row per unique label set with occurrences=N. With
 			// --history the collapse is bypassed: every stored alert is its
@@ -1508,12 +1491,14 @@ func newUsersCurrentCommand(loader OnCallConfigLoader) *cobra.Command {
 // ---------------------------------------------------------------------------
 
 type escalateOpts struct {
-	IO        cmdio.Options
-	Title     string
-	Message   string
-	Team      string
-	UserIDs   []string
-	Important bool
+	IO            cmdio.Options
+	Title         string
+	Message       string
+	Team          string
+	UserIDs       []string
+	Important     bool
+	IncidentID    string
+	incidentIDSet bool
 }
 
 func (o *escalateOpts) setup(flags *pflag.FlagSet) {
@@ -1530,11 +1515,22 @@ func (o *escalateOpts) setup(flags *pflag.FlagSet) {
 	flags.StringVar(&o.Team, "team", "", "Team ID")
 	flags.StringSliceVar(&o.UserIDs, "user-ids", nil, "User IDs (comma-separated)")
 	flags.BoolVar(&o.Important, "important", false, "Mark as important")
+	flags.StringVar(&o.IncidentID, "incident-id", "", "Incident ID to associate with the page (optional, must not be blank when set)")
 }
 
 func (o *escalateOpts) Validate() error {
-	if o.Title == "" {
-		return errors.New("--title is required")
+	if strings.TrimSpace(o.Title) == "" {
+		return &gcxerrors.UsageError{
+			Message:     `--title is required and must not be blank. Provide a title, for example --title "Database outage".`,
+			Suggestions: []string{"See examples: gcx irm oncall escalate --help"},
+		}
+	}
+	o.IncidentID = strings.TrimSpace(o.IncidentID)
+	if o.incidentIDSet && o.IncidentID == "" {
+		return &gcxerrors.UsageError{
+			Message:     "--incident-id must not be blank: provide an incident ID or omit the flag to page without linking an incident",
+			Suggestions: []string{"Find incident IDs: gcx irm incidents list"},
+		}
 	}
 	return nil
 }
@@ -1544,7 +1540,20 @@ func newEscalateCommand(loader OnCallConfigLoader) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "escalate",
 		Short: "Create a direct escalation.",
+		Long: `Page users or a team. Use --incident-id to associate the page with an existing incident.
+Incident participants, timeline activity, and context update asynchronously;
+do not repeat a successful page while waiting for those updates.`,
+		Example: `  # Page a user
+  gcx irm oncall escalate --title "Database outage" --user-ids U123
+
+  # Page a team for an incident (IDs: gcx irm incidents list)
+  gcx irm oncall escalate --title "Database outage" --team T123 --incident-id 4
+
+  # Send an important page to multiple users for an incident
+  gcx irm oncall escalate --title "Database outage" --user-ids U123,U456 --important --incident-id 4`,
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			opts.incidentIDSet = cmd.Flags().Changed("incident-id")
 			if err := opts.IO.Validate(); err != nil {
 				return err
 			}
@@ -1572,6 +1581,7 @@ func newEscalateCommand(loader OnCallConfigLoader) *cobra.Command {
 				Team:                    opts.Team,
 				Users:                   users,
 				ImportantTeamEscalation: opts.Important,
+				IncidentID:              opts.IncidentID,
 			}
 
 			result, err := client.CreateDirectPaging(cmd.Context(), input)
@@ -1743,7 +1753,7 @@ type alertGroupItemsEnvelope struct {
 	Items []alertGroupEnvelope `json:"items" yaml:"items"`
 	// ListMeta is attached only when the output is a truncated page, so
 	// agents cannot mistake a page for the complete set. Reserved key —
-	// see docs/design/output.md § List Truncation Contract.
+	// see docs/design/output.md#shape-and-bound-structured-results.
 	ListMeta *cmdio.ListMeta `json:"list_meta,omitempty" yaml:"list_meta,omitempty"`
 }
 

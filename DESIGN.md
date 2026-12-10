@@ -1,183 +1,80 @@
-# Design: gcx
+# Designing gcx commands
 
-> Shared vocabulary for how gcx commands look and feel — for developers and agents implementing new commands or providers.
->
-> This file covers philosophy and intent. Prescriptive implementation rules are in [docs/design/](docs/design/).
-> Enforceable invariants (things that cannot change without explicit human approval) are in [CONSTITUTION.md](CONSTITUTION.md).
+## One CLI for people and agents
 
-## Philosophy
+A person at a terminal and an agent running unattended use the same inputs to request the same operation. Both should be able to predict its effects. Design the operation first. Then decide how callers discover it, authorize it, and recognize the outcome.
 
-gcx is a dual-purpose tool. Every command serves both human operators and AI agents running in pipelines. We optimize for:
+For example, an unknown flag is a usage error in both modes. A person gets a readable correction. An agent using the default protocol gets a structured diagnostic.
 
-- **Predictability** — consistent command grammar, consistent output shapes, consistent error format
-- **Composability** — shell-pipeable, machine-parseable by default in agent mode, stable exit codes
-- **Transparency** — errors tell you what failed and suggest how to fix it; warnings are explicit, not silent
-
-## CLI Grammar
-
-Command structure follows `$AREA $NOUN $VERB`:
-
-```
-gcx slo definitions list
-gcx resources push ./dashboards/
-gcx logs query --from=1h
-gcx irm oncall schedules get my-schedule
+```text
+gcx --agent=false --no-such-option  → stderr: usage diagnostic  → exit 2
+gcx --agent       --no-such-option  → stdout: one gcx.error     → exit 2
 ```
 
-See [CONSTITUTION.md § CLI Grammar](CONSTITUTION.md#cli-grammar) for the authoritative rules (positional arguments, flags, extension commands, verb constraints).
+- **Keep mode, pipe state, and explicit flags independent.** Agent mode selects defaults, a pipe changes terminal capabilities, and explicit flags express the caller's choice. Treating a pipe as agent mode or ignoring explicit flags breaks scripts and prevents people or agents from choosing their format.
 
-## Dual-Purpose Design
+For implementation boundaries, see [the gcx framework](ARCHITECTURE.md).
 
-Every command works identically for humans and agents. Agent mode changes defaults, not behavior.
+## Place and name an operation
 
-| Aspect | Human mode | Agent mode |
-|--------|-----------|------------|
-| Default output | the command's narrow table codec | `agents` (compact JSON with spill) |
-| Colors | On (TTY) | Off |
-| Truncation | On (TTY) | Off |
-| Prompts | Interactive | Non-destructive prompts use defaults; destructive actions need `--force` or enabled `GCX_AUTO_APPROVE` (see [safety.md](docs/design/safety.md) § 3.3) |
+Start with the closest existing command. Place a new domain operation beside the resource it acts on, using `gcx <area> <noun> <verb>` (or `gcx <area> <verb>` when an area has no meaningful noun).
 
-Agent mode is active when `GCX_AGENT_MODE=true`, or when gcx detects a native
-agent marker or a supported explicit identity. See the
-[agent environment reference](docs/design/environment-variables.md#agent-mode-variables).
-An explicitly passed `--agent`/`--agent=false` overrides environment detection
-in both directions; see [agent-mode.md § 6.1](docs/design/agent-mode.md#61-detection).
-Explicit flags always override: `--output json` works in human mode; `--output text` works in agent mode.
+- **Keep bare top-level verbs closed.** Only bootstrapping commands (`signup`, `login`, `setup`) and binary commands (`version`, `help`, `completion`) sit at root; adding domain verbs at root crowds discovery and breaks command grouping.
+- **Place parent-scoped operations under the parent.** If an operation requires a parent's identity, mount it under that parent; mounting it as a standalone noun group misleads callers into expecting unscoped access.
+- **Choose verbs by behavior and keep subjects positional.** Use `get` for one object, `list` to enumerate, and `push` to reconcile manifests. Positional arguments identify subjects; flags modify the operation (for example, `gcx resources push --path ./dashboards`). Avoid adding a second command for an existing operation in the same surface.
+- **Preserve released invocations through the major version.** Released command paths, aliases, flags, and positional syntax keep working across v1.x; breaking them breaks existing scripts and skills. Mark unstable surfaces experimental before release so callers know their compatibility terms.
 
-See [docs/design/agent-mode.md](docs/design/agent-mode.md) for detection logic and opt-out.
+The [command guide](docs/design/command-naming.md) owns placement, naming, and how to evolve an invocation.
 
-## Output Model
+## Make the operation discoverable
 
-**STDOUT** = the result. **STDERR** = diagnostics.
+- **Keep human help and agent metadata attached to the command.** Help must let a caller choose the command, supply required input, and predict its effects (with runnable examples when syntax alone is not enough). Agent metadata must expose effects, availability, experimental status, and output cost; missing or stale metadata causes agents to pick the wrong command or blow context budgets.
 
-- Resource data and operation summaries → stdout
-- Progress feedback, warnings, detailed error messages → stderr
-- Primary output follows the declared protocol through the shared output system; finite commands do not emit ad-hoc prose (see [CONSTITUTION.md § Dual-Purpose Design](CONSTITUTION.md#dual-purpose-design))
-- Data fetching is **format-agnostic**: commands fetch all available data; codecs control presentation
+Use `gcx help-tree` and `gcx commands --flat` for the installed surface.
 
-Default formats by command type:
+## Decide when interaction is safe
 
-| Command type | Default | Rationale |
-|-------------|---------|-----------|
-| `list`, `get` | a narrow table codec (`text` or `table`) | Human-scannable |
-| `config view` | `yaml` | Config is YAML-native |
-| `push`, `delete` | structured operation summary | Operations, not data |
-| `resources pull` | `json` (pinned file format) | Files are the output; deprecated SLO pulls retain fixed YAML |
-| Agent mode | `agents` | Compact JSON with temp-file spill |
+- **Validate before acting and require explicit intent for destructive operations.** Agent detection alone never authorizes a write; silent approval in agent mode risks unintended data loss.
+- **Give unattended callers an explicit path for every interaction.** Use safe defaults for optional prompts and flags or arguments for required input; waiting on stdin hangs unattended runs.
+- **Distinguish omitted input, refusal, and cancellation.** Collapsing them into one error prevents callers from choosing between supplying a flag, aborting, or retrying.
+- **Make push-like operations repeatable and disclose preview limits.** Document what a preview checks and what it skips, and report what succeeded before a partial failure so callers know what already changed before retrying.
 
-There is no repo-wide format set — read a command's own `-o` line, and see
-[output.md § 1.3](docs/design/output.md) for the rule new commands follow.
+Use the [safety guide](docs/design/safety.md) to choose confirmation, selector guards, preview behavior, and retry advice.
 
-The `--json field1,field2` flag selects specific fields. `--json ?` discovers available field paths.
+## Choose the result and its protocol
 
-See [docs/design/output.md](docs/design/output.md) for codec implementation, status messages, and mutation summaries.
+Filters select resources and projections select fields. Writes report their effects: a dedicated update can return a single-mutation result, while a generic push reports outcomes across the batch.
 
-## Verbosity and Diagnostic Output
+- **Keep data acquisition independent of output format.** Switching `-o` must preserve the operation and its data; if another format would run a different backend call, make it a separate command.
+- **Match dedicated and generic reads for adapter-backed kinds.** Dedicated and generic reads of the same resource must agree on identity and serialize the same fields in JSON and YAML, or callers cannot combine the two workflows.
+- **Expose Explore links on datasource query commands.** Every query-class datasource leaf supports `--share-link` and `--open` so callers can jump from a terminal result to Grafana Explore.
+- **Declare the agent output protocol for every public runnable command.** Including runnable parents:
+  - `finite` emits exactly one JSON value with agent defaults (never empty stdout, never a second document).
+  - `stream` emits typed, versioned JSONL once opened and ends with a terminal event.
+  - `artifact` emits a receipt listing produced files and counts.
+  - `interactive`, `server`, `shell`, `prose`, and `raw` keep their declared protocols.
+  - New gcx-owned envelopes carry `type` and `schema_version`; previously shipped shapes stay intact.
+- **Use the shared output system.** Honor explicit formats and field selection, keep structured output free of terminal decoration, disclose incomplete lists instead of truncating silently, and pin file formats independently of rendering mode.
 
-gcx is quiet by default — stdout carries only the requested data, stderr carries
-nothing unless something goes wrong. Use `-v` flags to increase diagnostic output.
+The [output guide](docs/design/output.md) owns framing, selection, and rendering.
 
-### Log level ladder
+## Report the outcome
 
-The root `--verbose` / `-v` flag maps to `slog` levels. Each additional `-v`
-lowers the threshold by one level (4 points in slog's scale):
+- **Keep stdout for the declared result and stderr for diagnostics.** Writing progress lines, warnings, or fallback notices to stdout corrupts redirected JSON and piped output.
+- **Match the exit code to the operation's outcome.** Callers must be able to distinguish an empty result from failure, and partial success from a completed batch. Count successes and skips, identify individual failures, and stop after emitting a complete outcome document without appending another.
+- **Make every error actionable.** Name the rejected input or failed operation, the reason, and a concrete recovery step. Use verbosity flags for diagnostic detail and reserve sensitive HTTP payload dumps for explicit opt-in debugging.
 
-| Flags | slog threshold | What you see |
-|-------|---------------|--------------|
-| (none) | Error | Only hard errors — the command failed |
-| `-v` | Warn | HTTP 5xx responses, transport failures, deprecation warnings |
-| `-vv` | Info | Notable events — config loading, discovery, auth |
-| `-vvv` | Debug | Every HTTP request/response (method, URL, status) |
+See [errors and outcomes](docs/design/errors.md).
 
-Maximum is `-vvv`; additional flags beyond three have no effect.
+## Rules for review
 
-### HTTP request logging
+Every bulleted rule above applies to new work. A waiver requires maintainer approval in the PR. Preserve released compatibility when correcting an implementation. Use the existing [design and architecture debt tracker](https://github.com/grafana/gcx/issues/1694) or an applicable test allowlist to track exceptions.
 
-With `-vvv`, every outbound HTTP call logs at Debug:
+| When reviewing a command, ask… | Binding rules to check |
+| --- | --- |
+| Can a caller find it, name the subject, and keep using a released invocation? | Closed root verbs; parent-scoped placement; behavioral verbs + positional subjects; v1.x compatibility or pre-release experimental tag; attached help + agent metadata ([Placement](#place-and-name-an-operation) · [Discovery](#make-the-operation-discoverable)) |
+| What input authorizes the effect at a terminal and with stdin closed? | Pre-work validation; explicit destructive authorization (never via agent mode); unattended input path; distinct omitted/refused/cancelled outcomes; repeatable pushes with disclosed previews ([Safety](#decide-when-interaction-is-safe)) |
+| Can each caller consume the result in its chosen format and recognize truncation or completion? | Format-agnostic fetching; dedicated/generic parity; Explore links on queries; declared agent output class + single JSON/terminal event/receipt; shared output system + truncation disclosure ([Output protocol](#choose-the-result-and-its-protocol)) |
+| Do stdout, stderr, and the exit code agree, including after partial success? | Clean stdout; matching exit codes; partial-failure counts without duplicate error documents; actionable diagnostics ([Outcome](#report-the-outcome)) |
 
-```
-DEBUG http request method=GET url=https://...
-DEBUG http response method=GET url=https://... status=200
-```
-
-5xx responses and transport errors (connection refused, timeout, TLS) surface
-at Warn — visible with just `-v`:
-
-```
-WARN http response method=GET url=https://... status=502
-WARN http error   method=GET url=https://... error="connection refused"
-```
-
-### `--insecure-log-http-payload`
-
-Dumps the full request and response bodies (via `httputil.DumpRequestOut` /
-`httputil.DumpResponse`) at Debug level. Requires `-vvv` to be visible.
-
-```
-gcx --insecure-log-http-payload -vvv slo list
-```
-
-Each dump carries a label, so you can find it in the log: `http request dump`
-and `http response dump`. A wire dump holds no word that identifies it, so
-searching for "body" finds nothing.
-
-The dump is the innermost transport layer, so it shows every header that an
-outer layer adds, including the bearer token that the OAuth transport adds. The
-dump renders an HTTP/1.1 request line, so the framing is not exact on an HTTP/2
-connection. The dump also covers the OAuth token refresh exchange, because
-`auth.RefreshTransport` sends the refresh request through the same inner layer.
-When a refresh fails, gcx never sends your original request, so only the refresh
-exchange appears. The `WARN http error` line carries the reason.
-
-**Warning:** The dump includes all headers, including `Authorization`. Treat
-the output as sensitive — do not paste it into public issues or logs.
-
-This flag applies to all HTTP tiers — both the provider tier
-(`httputils.NewDefaultClient`) and the K8s resource tier (transport chain built
-by `NewNamespacedRESTConfig` via `WrapTransport`).
-
-## Exit Codes
-
-| Code | Meaning | When |
-|------|---------|------|
-| 0 | Success | Command completed without errors |
-| 1 | General error | Unexpected error, business logic failure |
-| 2 | Usage error | Invalid selectors, unknown commands, bad flags or positional arguments, missing required flags |
-| 3 | Auth failure | 401/403, missing or invalid credentials |
-| 4 | Partial failure | Some resources succeeded, others failed |
-| 5 | Cancelled | The invocation stopped early: Ctrl+C, `context.Canceled`, explicit confirmation cancellation, or server-reported cancellation; see [legacy confirmation exceptions](docs/design/exit-codes.md#24-declined-confirmations) |
-| 6 | Version incompatible | Grafana < 12 detected |
-
-See [docs/design/exit-codes.md](docs/design/exit-codes.md) for implementation with `DetailedError` and converters.
-
-## Safety Patterns
-
-- **Idempotent by default**: `push` is create-or-update. Safe to run repeatedly.
-- **Dry-run available**: `resources push` and `resources delete` accept `--dry-run`; provider commands document their own support.
-- **Prompt before destructive operations**: cloud provider delete commands prompt for confirmation unless `--force` or enabled `GCX_AUTO_APPROVE` bypasses it; agent mode rejects a destructive operation without either bypass. `resources delete` uses its existing selector guard instead of a prompt: type-only selectors require `--force` (`--yes` also enables it).
-- **No prompt for reversible ops**: push, pull, config changes do not prompt.
-
-See [docs/design/safety.md](docs/design/safety.md) for implementation patterns and flag precedence.
-
-## Taste Rules
-
-Code taste rules (options pattern, error messages, test style, commit format) live in [ARCHITECTURE.md § Taste Rules](ARCHITECTURE.md#taste-rules). Authoritative source: [CONSTITUTION.md § Taste Rules](CONSTITUTION.md#taste-rules).
-
-## Implementation Guides
-
-Prescriptive implementation rules live in [docs/design/](docs/design/), split by domain:
-
-| Document | Domain |
-|----------|--------|
-| [output.md](docs/design/output.md) | Output codecs, status messages, JSON field selection, mutation summaries |
-| [exit-codes.md](docs/design/exit-codes.md) | Exit code taxonomy and implementation |
-| [safety.md](docs/design/safety.md) | Confirmation prompts, `--yes`, dry-run, idempotency |
-| [errors.md](docs/design/errors.md) | DetailedError structure, converters, in-band JSON errors |
-| [pipe-awareness.md](docs/design/pipe-awareness.md) | TTY detection, `--no-color`, pipe behavior |
-| [agent-mode.md](docs/design/agent-mode.md) | Agent mode detection, behavior changes, opt-out |
-| [provider-checklist.md](docs/design/provider-checklist.md) | Provider UX compliance (architecture patterns in [patterns.md](docs/architecture/patterns.md)) |
-| [help-text.md](docs/design/help-text.md) | Command descriptions, examples format |
-| [naming.md](docs/design/naming.md) | Resource kinds, file naming, config keys, flags |
-| [command-naming.md](docs/design/command-naming.md) | Canonical command verbs and placement |
-| [experimental-commands.md](docs/design/experimental-commands.md) | Marking experimental commands in help text and agent metadata |
-| [environment-variables.md](docs/design/environment-variables.md) | Canonical environment variable reference |
+Design guides: [command naming](docs/design/command-naming.md) · [safety](docs/design/safety.md) · [output](docs/design/output.md) · [errors](docs/design/errors.md).

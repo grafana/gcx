@@ -299,25 +299,67 @@ func (opts *Options) Encode(dst io.Writer, value any) error {
 		return err
 	}
 
-	// Nudge agents toward jq once, even with field selection. Pinned file-output
-	// commands reject --json/--jq, so recommending those flags would be wrong.
+	// Suppress low-value hints for small or already-selected results.
+	// Pinned file-output commands reject --json and --jq, so they get no hint.
 	isJSONLike := IsJSONFormat(string(codec.Format()))
-	if !opts.jsonFieldsHintShown && agent.IsAgentMode() && isJSONLike && !opts.JSONDiscovery && opts.jqQuery == nil && !opts.defaultFormatPinned {
+	offerHint := !opts.jsonFieldsHintShown && agent.IsAgentMode() &&
+		!opts.JSONDiscovery && len(opts.JSONFields) == 0 && opts.jqQuery == nil && !opts.defaultFormatPinned
+
+	if !isJSONLike {
+		return codec.Encode(dst, value)
+	}
+	if !offerHint {
+		return opts.encodeJSONLike(dst, codec, value)
+	}
+
+	// A spill receipt carries the hint in its "hint" field. Other output gets
+	// the hint on stderr after the payload, and only when the payload is large.
+	agents, isAgents := codec.(*agentsCodec)
+	if isAgents {
+		agents.receiptHint = fieldsHintSummary
+	}
+	counter := &countingWriter{w: dst}
+	if err := codec.Encode(counter, value); err != nil {
+		return err
+	}
+	if isAgents && agents.spilled {
+		opts.jsonFieldsHintShown = true
+		return nil
+	}
+	if counter.n >= fieldsHintMinBytes {
 		opts.jsonFieldsHintShown = true
 		w := opts.ErrWriter
 		if w == nil {
 			w = os.Stderr
 		}
-		emitHint(w,
-			"use --json list / --json field1,field2 for field selection, or --jq '<expr>' for transformation (group_by, filter, count) — no external parsing needed",
-			"",
-		)
+		emitHint(w, fieldsHintSummary, "")
 	}
+	return nil
+}
 
-	// Apply JSON transformations before encoding or spilling.
-	if !isJSONLike {
-		return codec.Encode(dst, value)
-	}
+// fieldsHintSummary is the text of the agent-mode field-selection hint.
+const fieldsHintSummary = "use --json list / --json field1,field2 for field selection, or --jq '<expr>' for transformation (group_by, filter, count) — no external parsing needed"
+
+// fieldsHintMinBytes is the encoded payload size at which gcx shows the
+// field-selection hint. A smaller payload costs few tokens, so the hint
+// gives no value there.
+const fieldsHintMinBytes = 8 * 1024
+
+// countingWriter counts the bytes that pass through to w.
+type countingWriter struct {
+	w io.Writer
+	n int
+}
+
+func (c *countingWriter) Write(p []byte) (int, error) {
+	n, err := c.w.Write(p)
+	c.n += n
+	return n, err
+}
+
+// encodeJSONLike applies --jq, --json list, and --json field selection before
+// it encodes value with a JSON-like codec.
+func (opts *Options) encodeJSONLike(dst io.Writer, codec format.Codec, value any) error {
 	if opts.jqQuery != nil {
 		jq := NewJQCodec(opts.jqQuery)
 		if agents, ok := codec.(*agentsCodec); ok {
@@ -594,31 +636,31 @@ func reflectSliceFieldByKey(t reflect.Type, key string) []string {
 }
 
 // We have to return an interface here.
-func (opts *Options) codecFor(format string) format.Codec { //nolint:ireturn
-	if opts.customCodecs != nil && opts.customCodecs[format] != nil {
-		return opts.customCodecs[format]
+func (opts *Options) codecFor(name string) format.Codec { //nolint:ireturn
+	if opts.customCodecs != nil && opts.customCodecs[name] != nil {
+		return opts.customCodecs[name]
 	}
 
-	return opts.builtinCodecs()[format]
+	if build := builtinCodecs[name]; build != nil {
+		return build(opts)
+	}
+	return nil
 }
 
-func (opts *Options) builtinCodecs() map[string]format.Codec {
-	errWriter := opts.ErrWriter
-	if errWriter == nil {
-		errWriter = os.Stderr
-	}
-	return map[string]format.Codec{
-		"yaml":   format.NewYAMLCodec(),
-		"json":   format.NewJSONCodec(),
-		"agents": newAgentsCodec(errWriter),
-	}
+// builtinCodecs maps each format codecFor builds without a custom codec to
+// its constructor, so allowedCodecs can list the names without constructing a
+// codec for every command.
+var builtinCodecs = map[string]func(*Options) format.Codec{ //nolint:gochecknoglobals // Read-only table of constructors.
+	"yaml":               func(*Options) format.Codec { return format.NewYAMLCodec() },
+	"json":               func(*Options) format.Codec { return format.NewJSONCodec() },
+	string(agentsFormat): func(opts *Options) format.Codec { return newAgentsCodec(opts.ErrWriter) },
 }
 
 func (opts *Options) allowedCodecs() []string {
 	// Merge builtins and custom codecs into a set so that custom codecs
 	// that shadow a builtin name (e.g. a custom "json" codec) are not listed twice.
 	all := make(map[string]struct{})
-	for name := range opts.builtinCodecs() {
+	for name := range builtinCodecs {
 		all[name] = struct{}{}
 	}
 	for name := range opts.customCodecs {

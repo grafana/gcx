@@ -1,281 +1,206 @@
-# Error Design
+# Errors and outcomes
 
-> Describes the DetailedError structure, how to write good suggestions, how to add error converters, and in-band JSON error reporting for agent mode.
+Choose the operation's outcome before rendering its diagnostic. A person, a pipe and an identified agent must receive an agreeing process status and an explanation appropriate to the selected protocol. [Output](output.md) owns protocol selection and framing; [safety](safety.md) owns confirmation, previews and permission to proceed.
 
----
+## Map the outcome to an exit code
 
-## 4. Error Design
+Use the shared taxonomy for new commands and converters. A nonzero status describes the outcome, not its presentation: selecting JSON does not change a usage error into a general error.
 
-### 4.1 DetailedError Structure
+| Code | Constant | Meaning |
+| --- | --- | --- |
+| 0 | `ExitSuccess` | The command completed without errors. |
+| 1 | `ExitGeneralError` | General, API, network, configuration or business-logic failure. |
+| 2 | `ExitUsageError` | Invalid selectors, unknown commands, bad or conflicting flags or positional arguments, or missing required inputs. |
+| 3 | `ExitAuthFailure` | Missing or rejected credentials, or insufficient permission. |
+| 4 | `ExitPartialFailure` | Some resources or mutation stages succeeded and others failed; also lint reports containing violations. |
+| 5 | `ExitCancelled` | The invocation stopped early through interruption, context cancellation, confirmation cancellation or server-reported cancellation. |
+| 6 | `ExitVersionIncompatible` | An unsupported Grafana version was detected (older than Grafana 12). |
 
-All errors rendered to users pass through `DetailedError`:
+The executable reference is `gcx help exit-codes`, generated from the ordered `ExitCodes()` reference beside the [constants](../../internal/gcxerrors/exitcodes.go). Set `DetailedError.ExitCode` in the [converter](../../cmd/gcx/fail/convert.go) when the outcome differs from the default, exit 1. Commands returning an already-emitted result carry its status through `gcxerrors.EmittedError`.
 
-```go
-type DetailedError struct {
-    Summary     string      // Required — one-liner describing what went wrong
-    Details     string      // Optional — additional context
-    Parent      error       // Optional — underlying error
-    Suggestions []string    // Optional — actionable fixes
-    DocsLink    string      // Optional — link to documentation
-    ExitCode    *int        // Optional — override exit code (default: 1)
-}
+Cobra flag parsing and positional validation use `UsageError`, the summary `Invalid command usage`, the expected command usage and a suggestion to run that command with `--help`. Unknown commands and missing required flags also exit 2. Keep `SilenceUsage: true` so Cobra does not print a second usage message. A malformed resource selector is usage error 2; a valid selector for a resource type or API version the server does not serve is `Endpoint not available`, exit 1.
+
+Classify the cause rather than copying an HTTP status into a generic error. Missing credentials and insufficient permission need different recovery, even though both exit 3. A service outage during credential discovery remains an API or network failure. A missing non-credential setting remains a configuration failure. Preserve the narrower released mappings covered by the [converter](../../cmd/gcx/fail/convert.go) and its [HTTP status](../../cmd/gcx/fail/httpstatus_test.go), [discovery](../../cmd/gcx/fail/sm_discovery_test.go) and [integration tests](../../cmd/gcx/fail/error_integration_test.go).
+
+A new declined confirmation exits 5. The confirmation helper returns `(false, nil)` and the caller assigns that status. Preserve released success-on-decline behavior until a deliberate compatibility change updates both output and status tests; do not copy it into new commands. Closed stdin is a confirmation error, separate from a negative answer. See [cancellation and retry](safety.md#cancel-or-retry-safely).
+
+## Route the error for this protocol
+
+With agent defaults, a finite command reports its outcome in one JSON value on stdout. Human diagnostics go to stderr. A pipe by itself changes neither rule. Explicit field selection, jq, and file-producing operations have the routing and framing described below.
+
+| Invocation | stdout on failure | stderr on failure | Status |
+| --- | --- | --- | --- |
+| `gcx --agent=false --invalid-flag` | Empty | Human diagnostic and `--help` suggestion | 2 |
+| `gcx --agent --invalid-flag` | One `gcx.error` JSON document | No duplicate error | 2 |
+
+A human diagnostic separates the summary, details and recovery:
+
+```text
+Error: Invalid command usage
+
+unknown flag: --invalid-flag
+
+Suggestions:
+  gcx --help
 ```
 
-Rendering format (stderr, colored):
-```
-Error: File not found
-│
-│ could not read './dashboards/foo.yaml'
-│
-├─ Suggestions:
-│
-│ • Check for typos in the command's arguments
-│
-└─
-```
-
-Reference: `internal/gcxerrors/detailed.go`
-
-### 4.2 Writing Good Suggestions
-
-Every `DetailedError` **should** include at least one actionable suggestion.
-Suggestions must be commands the user can run — not vague advice:
-
-```go
-// Good:
-Suggestions: []string{
-    "Review your configuration: gcx config view",
-    "Set your token: gcx config set stacks.<name>.grafana.token <value>",
-}
-
-// Bad:
-Suggestions: []string{
-    "Check your configuration",
-    "Make sure things are set up correctly",
-}
-```
-
-### 4.3 Error Converter Extension
-
-Add new error types by implementing a converter function and appending to
-`errorConverters` in `cmd/gcx/fail/convert.go`:
-
-```go
-func convertMyErrors(err error) (*gcxerrors.DetailedError, bool) {
-    var myErr *mypackage.SpecificError
-    if !errors.As(err, &myErr) {
-        return nil, false
-    }
-    return &gcxerrors.DetailedError{
-        Summary:     gcxerrors.SummaryAPIError, // a constant from the summary vocabulary below
-        Details:     "My service request failed: " + myErr.Message,
-        Suggestions: []string{"gcx ..."},
-    }, true
-}
-```
-
-Converters are tried in order — first match wins. Place more specific
-converters before more general ones.
-
-#### HTML response details
-
-The converter chain applies one shared rendering helper to each converted error.
-It detects HTML with `http.DetectContentType` and the response Content-Type when
-available, then replaces body details with a generic explanation that includes
-the HTTP status and caller context. The domain converter still decides the
-summary, exit code, and remediation: an HTML 403 is authorization failure, and
-an HTML 502 is an API error. Raw HTML is not rendered, and non-HTML messages
-are not truncated by this helper. Typed transport errors keep their original
-`Error()` text. Raw `gcx api` is exempt and retains the complete body. Query
-errors embedded in HTTP 200 also keep their existing handling.
-
-#### Shared transport status errors
-
-The last typed converter matches concrete `gcxerrors.HTTPStatusError` values
-with `errors.As`, after domain-specific converters. HTTP 401 means
-`Authentication failed` (exit 3); 403 means `Authorization failed` (exit 3);
-404 means `Resource not found`; 409 means `Resource conflict`; other statuses
-mean `API error` (exit 1). Parsed server messages and trace IDs appear once in
-details, with caller context. Transport `Message` text and the method set stay
-unchanged. `gcx api` retains its complete raw body.
-
-Assistant plugin HTTP 403 errors use Assistant-specific permission suggestions
-and the roles-and-permissions documentation (exit 3). Calling clients supply a
-known required action: investigation read operations name
-`grafana-assistant-app.investigations:read`. A valid `details.requiredPermission`
-or top-level `requiredPermission` in the response body takes precedence over the
-caller-supplied action. Operations without a known action get general
-permission guidance. Route refusals use the Assistant converter's
-plugin-route-denied branch before operation-specific guidance. The shared
-`PluginRouteDeniedError` conversion requires a known action and role, which the
-Assistant client does not have for refused routes. A 403 alone does not identify
-`plugins.app:access` as missing. The runnable diagnostic is `gcx api /api/access-control/user/actions`; suggestions do not
-direct users to `gcx setup status`, which does not check Assistant access.
-
-Synthetic Monitoring token discovery is classified by cause: missing Cloud
-credentials or stack configuration is authentication failure, register/install
-permission denial is authorization failure, and service/network outages remain
-API/network errors. Details identify the token discovery failure.
-
-#### Fleet Management HTTP errors
-
-The `convertFleetHTTPErrors` converter handles typed `fleet.HTTPError` values
-from instrumentation and Fleet provider clients before the shared transport
-converter and generic fallback.
-
-- HTTP 401 → `Authentication failed`, exit 3, with credential recovery suggestions.
-- HTTP 403 → `Authorization failed`, exit 3, with role/action checks. Known
-  required route actions are named in details. Fleet auth failures omit raw
-  response bodies and RPC paths; permission hints use
-  `gcx api /api/access-control/user/actions` rather than referring back to setup
-  status.
-- HTTP 404 → `Resource not found` only when the response is Connect JSON with
-  `"code":"not_found"`; every other 404 means `Endpoint not available`, including
-  missing plugins, proxy routes, and unknown RPC paths.
-- HTTP 409 → `Resource conflict`; other statuses → `API error`, exit 1.
-
-Pipeline and collector getters retain the typed HTTP error for both kinds of
-404, including the requested resource ID in caller context. Name lookup follows
-any identifier lookup HTTP 404, regardless of its body; other get failures are
-returned directly. This permits name resolution across differing server response
-shapes without masking transport, cancellation or authorization failures.
-A missing plain pipeline name returns `fleet.PipelineNotFoundError` and renders
-`Resource not found` with exit 1. It does not wrap `adapter.ErrNotFound`, so a
-name lookup failure cannot trigger adapter create-or-skip behavior.
-For ID-based lookups with no name match, the original typed resource failure is retained.
-
-#### Error details and duplicate causes
-
-Fleet errors and GCOM errors render caller operation, parsed server
-message, error code when available, and HTTP status/trace ID once in details.
-Raw response text is the fallback when no server message parses, except for
-Fleet HTTP 401/403 errors, which omit raw-body fallback and the `[path]` suffix.
-They omit `Parent` because it would repeat those details. Filesystem errors
-likewise render the full wrapped syscall error once in details, preserving
-operation, path, and cause.
-
-GCOM create/update 409 with code `InvalidArgument` remains `Invalid stack request`
-(exit 2); other 409s remain `Resource conflict`, including delete protection with
-its specific remediation.
-
-### 4.4 In-Band Error Reporting
-
-When agent mode (or `--json`) is active and a command fails, a JSON error
-object is written to **stdout** and the human-formatted stderr rendering is
-suppressed — machine consumers get exactly one error document, on one
-stream. The stderr fallback appears only if the stdout write itself fails.
-(Historical note: the original NC-003 design made in-band JSON additive to
-the stderr output; the implementation intentionally converged on
-either/or in `reportError`, `cmd/gcx/main.go`.)
-
-An explicit human-format `-o` (`text`, `wide`, `yaml`, …) overrides agent mode
-for errors as it does for results: the failure is rendered on **stderr** as it
-is with `--agent=false`, and stdout carries no error document. Agent mode
-without `-o`, `-o json`, `-o agents`, `--json` and `--jq` keep the in-band
-document. So do artifact commands where `-o` does not select the stdout
-format: it selects the file format (`resources pull`, `resources edit`,
-`-o pprof`) or is not a format at all (`dev lint new -o <dir>`), and stdout
-stays JSON there. Failures before the command runs (an unknown flag, invalid
-arguments) keep the in-band document too, because the explicit format is
-recorded only once flag parsing has succeeded.
-
-The envelope carries collision-resistant discriminators:
-`{"type": "gcx.error", "schema_version": "1", "error": {...}}`. The fused
-partial-failure envelope uses `"type": "gcx.partial_result"` with `items`
-alongside `error`.
-
-**Error-only response** (command fails completely):
+The same failure uses this machine envelope (optional diagnostic fields are omitted here):
 
 ```json
-{"type": "gcx.error", "schema_version": "1", "error": {"summary": "Resource not found", "exitCode": 1}}
+{"type":"gcx.error","schema_version":"1","error":{"summary":"Invalid command usage","exitCode":2}}
 ```
 
-**Partial failure** (batch operation, some resources succeeded):
+| Error field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `summary` | string | yes | The `DetailedError` summary. |
+| `exitCode` | integer | yes | Agrees with the process status. |
+| `details` | string | no | Context, including the parent error when no explicit details exist. |
+| `suggestions` | string array | no | Actionable recovery steps. |
+| `docsLink` | string | no | Relevant documentation. |
+
+The point of failure determines which flags the process reporter can use:
+
+- **Before persistent pre-run** (flag parse or arg validation): routing follows the active mode. For example, `gcx --agent providers list -o yaml extra` writes a JSON usage error on stdout, while `gcx --agent=false resources edit -o json` with a missing argument writes to stderr. Both exit 2.
+- **After persistent pre-run**: an explicit `--json` requests an in-band error in either mode; in agent mode, an explicit human stdout format such as `-o yaml` routes errors to stderr. Artifact format/path flags do not change error routing. In human mode, `-o json`, `-o agents`, or `--jq` alone still routes process-level failures to stderr.
+- **Explicit `--jq`**: bare `--jq` or `-o json --jq` can write values before evaluation fails, then report the error (stdout in agent mode, stderr in human mode). Consumers must check process status even after reading values. See [jq framing and buffering](output.md#transform-the-result-with-jq).
+- **Single-document guarantee**: serialize a finite document before writing stdout; if writing stdout fails, fall back to stderr. A command that already emitted its complete result (including errors) returns `gcxerrors.EmittedError` so the reporter never appends a second document.
+
+Before a stream opens or file production begins, a command fails through ordinary error routing. Once a stream opens, report its outcome in the terminal event; once an artifact command reports produced files, include partial failures in its receipt. See [output protocols](output.md#declare-the-output-protocol), the [routing predicate](../../internal/output/errors.go), the [error serializers](../../internal/gcxerrors/json.go), and the [process reporter](../../cmd/gcx/main.go).
+
+## Represent partial results and mutation summaries
+
+Partial success must preserve both what completed and what failed. Resource operations return `PartialFailureError` when failures remain under the default `--on-error=fail` policy. Mixed resource outcomes exit 4. A single mutation can also be partial: if a write succeeds before a later stage fails, preserve its saved identity and stage outcomes rather than suggesting that no write occurred.
+
+When a finite operation returns items and an error, use the fused envelope:
 
 ```json
 {
   "type": "gcx.partial_result",
   "schema_version": "1",
-  "items": [...],
-  "error": {"summary": "3 resources failed", "exitCode": 4, "details": "...", "suggestions": ["..."]}
+  "items": [{"name": "saved-resource"}],
+  "error": {
+    "summary": "Partial failure",
+    "exitCode": 4,
+    "details": "One resource was saved; another failed.",
+    "suggestions": ["Review retry options: gcx resources push --help"]
+  }
 }
 ```
 
-**JSON schema** (`error` object):
+### Choose a mutation result
 
-| Field | Type | Required | Notes |
-|-------|------|----------|-------|
-| `summary` | string | yes | One-liner from `DetailedError.Summary` |
-| `exitCode` | int | yes | Matches the process exit code |
-| `details` | string | no | Omitted when empty |
-| `suggestions` | []string | no | Omitted when empty |
-| `docsLink` | string | no | Omitted when empty |
+New finite mutations encode structured results through `output.Options`. Use the constructors in [mutation.go](../../internal/output/mutation.go) so `type` and `schema_version` are populated.
 
-**Guarantees:**
-- On success, no `error` key appears in stdout JSON (NC-004).
-- When neither agent mode nor `--json` is active, no error JSON is written
-  to stdout (an active `--json` routes the error document to stdout even on
-  a TTY — machine consumers asked for machine output).
-- The JSON is always valid — partial writes cannot corrupt it (NC-004).
-- A command that already emitted its complete result document (including
-  fused error content) returns `gcxerrors.EmittedError`; the reporter then
-  writes nothing further, so stdout never carries two documents.
+| Constructor | Purpose |
+| --- | --- |
+| `NewSingleMutation(action, target)` | One target, with optional `changed`, `dry_run` and `error`. |
+| `NewBatchMutation(action)` | Counts for the batch and an always-present `failures` array. |
+| `NewArtifactReceipt(action, format)` | Files produced, format, counts and failures; see [artifact completion](output.md#finish-a-stream-or-artifact). |
 
-**Implementation:** `internal/gcxerrors/json.go` (`DetailedError.WriteJSON`),
-invoked from `reportError` in `cmd/gcx/main.go` when `agent.IsAgentMode()` is
-true or `--json` is active.
+Batch counts cover every matched target exactly once. Count successes and skips; omit zero `skipped`. Batch results and artifact receipts always include `failures` (`[]` when empty). Each failure contains `target` and `error`. Optional `source` identifies the input file and is omitted when empty; `target.name` remains the API address. File-based resource push and delete populate failure source paths. Artifact receipts omit the source when no input path exists.
 
-See [agent-mode.md](agent-mode.md) for the full agent mode specification.
-See [exit-codes.md](exit-codes.md) for exit code values referenced in `exitCode` fields.
+`gcx.mutation_batch` and `gcx.artifact_receipt` may include `skipped_reasons`, a top-level map from reason to count, omitted when there are no skips. `summary.skipped` remains the total. Human summaries show the same reason counts that structured output exposes. Reasons include `read-only`, `not server-verified` and `not listable`. Optional fields are additive within schema version `1`; consumers must tolerate them.
 
----
+Human codecs render the command's summary on stdout, with progress and advisory diagnostics on stderr. Agent results include enough failure detail to explain the outcome without stderr. A command that has emitted its complete failure result returns `gcxerrors.EmittedError` to prevent a second document and preserve its nonzero status. The shared family does not add success arrays for `-v` or `-o wide`.
 
-## Summary vocabulary
+These shapes do not replace released result contracts incidentally. Use the shared family for new operations; preserve existing provider envelopes through an explicit compatibility decision. The [agent conformance tests](../../cmd/gcx/root/agentconformance_test.go) check declared result protocols.
 
-Error summaries in `cmd/gcx/fail/` MUST be drawn from the following vocabulary.
-Adding a new summary requires a PR amending this list. Service, datasource,
-query language, operation, version, counts, and identifiers go in `Details`,
-not in the summary.
+### Retain applied identities when requested
+
+`resources push --include-successes` adds `successes` to JSON, YAML and agents results for real writes. Without it, retain success counts only. Each receipt comes from the existing API write response and contains `action` (`created` or `updated`), `requested` (input kind and name), and `target` (`kind`, `name`, `uid` and `namespace` when available). Optional `source` identifies the input file, as it does for failures. References contain no resource body.
+
+Dry-run and skipped operations produce no applied identity references. Neither do API responses without a resource name. When requested but none are available, `successes` is an empty array. If an abort follows a successful write, retain completed references and report partial failure. Entries follow completion order rather than input order. Large agents results use the spill receipt and file described in [output](output.md).
+
+### Mutation example
+
+A batch reports completed work, a failed input and a skip in the same document:
+
+```json
+{
+  "type": "gcx.mutation_batch",
+  "schema_version": "1",
+  "action": "pushed",
+  "summary": {"succeeded": 2, "failed": 1, "skipped": 1},
+  "skipped_reasons": {"read-only": 1},
+  "failures": [{
+    "target": {"kind": "dashboard", "name": "revenue-overview"},
+    "error": "409 conflict: resource modified server-side",
+    "source": "./manifests/dashboard.yaml"
+  }]
+}
+```
+
+## Write an actionable diagnostic
+
+Use [DetailedError](../../internal/gcxerrors/detailed.go) for errors reaching the common renderer:
+
+```go
+type DetailedError struct {
+    Summary     string
+    Details     string
+    Parent      error
+    Suggestions []string
+    DocsLink    string
+    ExitCode    *int
+}
+```
+
+The required summary says what failed in one line. Details carry the service, datasource, query language, operation, version, counts and identifiers. Every `DetailedError` should include at least one actionable suggestion. Suggestions must give commands the caller can run, rather than “check your configuration”; for example, `Review your configuration: gcx config view`. A `DocsLink` also adds an agent suggestion to read that page with `gcx docs get`; use trusted documentation constants, never a caller-supplied URL interpolated into a shell suggestion.
+
+Register typed converters in `errorConverters` in [convert.go](../../cmd/gcx/fail/convert.go), matching with `errors.As`. First match wins: put specific converters before general ones. Preserve the original typed error for non-CLI callers. Include caller context, parsed server message, error code, status and trace ID when available, but render each cause once rather than repeating it in `Details` and `Parent`. Filesystem details retain the wrapped syscall's operation, path and cause. [Deduplication tests](../../cmd/gcx/fail/dedup_test.go) exercise these rules.
+
+Distinguish a missing resource instance from a route or capability the deployment does not serve. A failed permission check does not prove a resource or plugin is absent. Give recovery for the credential or permission that actually failed; do not suggest replacing the caller's token when the rejected credential belongs to a datasource. Name a required permission only when the response or operation contract establishes it. Product-specific mappings belong with their [converter tests](../../cmd/gcx/fail/convert_notfound_test.go), not a second inventory in this guide.
+
+Keep response bodies readable without changing the underlying error classification. The shared HTML helper replaces an HTML body with status and caller context; it does not truncate non-HTML messages. Typed transport errors retain their `Error()` text, raw byte protocols retain their body, and query errors embedded in successful HTTP responses retain their query-specific handling. See the [HTML tests](../../cmd/gcx/fail/html_test.go) for these boundaries.
+
+### Summary vocabulary
+
+Error summaries in `cmd/gcx/fail/` MUST use the following vocabulary. Adding a summary requires a PR amending this table. Use `gcxerrors.Summary*` constants; counts and operation-specific details belong in `Details`.
 
 | Summary | When to use |
 |---|---|
 | `Invalid command usage` | Wrong flags, conflicting flags, missing required args or flags |
-| `Invalid configuration` | Bad or unparseable config file, unresolvable context, missing non-credential settings (e.g. SM URL, Cloud stack slug) |
-| `Authentication failed` | gcx has no credential, or the server rejected it: HTTP 401, expired or missing token, missing Cloud credentials or an SM token whose auto-discovery cannot start. Suggestions point at `gcx login` or setting a token |
+| `Invalid configuration` | The configuration cannot be parsed or resolved, or a required setting is missing. |
+| `Authentication failed` | Credentials are missing, expired or rejected. Identify the credential that failed and how to replace it. |
 | `Keychain locked` | The OS keychain answers, but it is locked or the current session cannot unlock it, so gcx cannot store or use the credential |
 | `Keychain unavailable` | The OS keychain cannot be reached, so gcx cannot store or use the credential without an explicit plaintext-storage opt-out |
 | `OS credential store access is restricted` | The credential store is available, but the current execution session cannot write to it |
-| `Authorization failed` | The credential was accepted but lacks permission: HTTP 403, access-policy scope errors (Adaptive Logs `invalid scope` regardless of 401/403), and a provider's permission denial tunneled through a non-403 datasource response (BigQuery returns googleapi `accessDenied` inside an HTTP 400). Suggestions point at roles, access-policy scopes, or `gcx setup status`, not `gcx login`; for a tunneled denial they point at the datasource's own credential, not the Grafana one |
+| `Authorization failed` | The credential lacks the required permission. Point to the relevant role or scope, including when a datasource reports a downstream denial. |
 | `Resource not found` | 404 or client-side not-found detection |
-| `Resource conflict` | Optimistic lock / RMW conflict, or an API-reported conflict whose exact cause is not machine-discriminable (e.g. GCOM stack 409s, including delete protection) |
-| `Invalid stack request` | GCOM rejected stack create/update arguments (409 with code `InvalidArgument`) |
-| `Invalid query` | The datasource rejected a query or query request (HTTP 400), including query-language parse errors, but not a 400 whose body reports a permission denial — that is `Authorization failed` |
+| `Resource conflict` | An optimistic lock failed or the API reported a conflict whose cause cannot be identified more precisely. |
+| `Invalid stack request` | The stack service identified invalid arguments in a create or update request. |
+| `Invalid query` | The datasource rejected the query or its parameters. Classify a downstream permission denial as authorization failure. |
+| `Query blocked` | A cost guard stopped the query before execution. Explain the estimate or missing information and how to narrow the query. |
 | `Unsupported Grafana version` | The Grafana server is older than gcx supports (exit code 6) |
 | `Partial failure` | Some batch operations failed, or a mutation saved a write before a later stage failed (exit code 4); preserve counts or saved identity in details |
 | `Network error` | Connection refused, DNS failure, server unreachable, timeouts |
-| `API error` | Non-404/403 HTTP error from backend |
-| `Endpoint not available` | The requested API route, resource type, or API version is absent on this deployment (e.g. an experimental or Cloud-only endpoint, or no Kubernetes-style `/apis`), as opposed to a missing resource instance |
+| `API error` | The backend rejected the request and no more specific converter applies. |
+| `Endpoint not available` | The deployment does not serve the requested route, resource type or API version. |
 | `Operation cancelled` | The user cancelled (exit code 5): Ctrl-C or another context cancellation, or Cancel on a browser login's consent page |
 | `File not found` | A local file or directory does not exist |
 | `Invalid path` | A local path is not valid for the operation |
 | `File access denied` | The OS denied access to a local file or directory |
 | `Unexpected error` | Catch-all — no typed converter matched |
 
-Converters in `cmd/gcx/fail/` MUST set `Summary` to one of the
-`gcxerrors.Summary*` constants (`internal/gcxerrors/summaries.go`), one per row
-of this table. When no typed converter matches, `fallbackDetailedError` always
-sets `Unexpected error` and puts the full error message in `Details`; it never
-derives a summary from the message text.
+Converters in `cmd/gcx/fail/` MUST set `Summary` to a `gcxerrors.Summary*` constant from [summaries.go](../../internal/gcxerrors/summaries.go), one per table row. The fallback always uses `Unexpected error` and puts the full message in `Details`; it never derives a summary from text.
 
-Tests in `cmd/gcx/fail/` enforce this:
+Tests in `cmd/gcx/fail/` parse non-test sources to require constants or package-level helpers whose every return is a constant; string literals, formatting and concatenation fail with the file and line. Drift tests keep the constants, `gcxerrors.Summaries()` and this table identical in both directions, and converter tests check their output vocabulary. An existing `DetailedError` passes through unchanged; summaries constructed outside `cmd/gcx/fail/` are outside this policy's enforcement.
 
-- A static check parses the package's non-test sources. Every `Summary:` field
-  and `.Summary =` assignment must be a `gcxerrors.Summary*` constant, or a call
-  to a package-level helper whose every `return` is one. String literals,
-  `fmt.Sprintf`, and concatenation fail with the file and line.
-- A drift check keeps the constants, `gcxerrors.Summaries()`, and this table
-  identical, in both directions.
-- Converter tests check that every summary they produce is in the vocabulary.
-  A chain that already carries a `DetailedError` passes through unchanged and
-  is not checked; summaries built outside `cmd/gcx/fail/` are not covered by
-  this policy.
+## Distinguish hints, verbosity and sensitive debugging
+
+A successful command can write advisory hints to stderr at any verbosity. Determine the outcome from the process status and the command's result protocol. The output guide owns [hint emission and framing](output.md#keep-diagnostics-out-of-the-result).
+
+The root `--verbose` / `-v` flag controls `slog` output on stderr:
+
+| Flags | Threshold | Diagnostic detail |
+| --- | --- | --- |
+| None | Error | Hard errors. |
+| `-v` | Warn | HTTP 5xx responses, transport failures and deprecation warnings. |
+| `-vv` | Info | Configuration loading, discovery and authentication events. |
+| `-vvv` | Debug | Every HTTP request and response: method, URL and status. |
+
+Each `-v` lowers the threshold by four slog points, to a maximum of three flags; additional flags have no effect. HTTP 5xx and transport errors are visible at `-v`. Ordinary HTTP request and response summaries need `-vvv`.
+
+`--insecure-log-http-payload -vvv` additionally dumps complete request and response headers and bodies, including OAuth refresh exchanges and headers added by outer transports. The labels are `http request dump` and `http response dump`. This applies to provider and Kubernetes resource transports. Use it only when request summaries are insufficient; transport-specific framing and refresh behavior belong with the implementation.
+
+Payload dumps contain credentials, including `Authorization` headers. Treat them as sensitive and do not paste them into public issues or logs.

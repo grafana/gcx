@@ -41,7 +41,15 @@ var commandAnnotations = map[string]annotation{
 
 	"gcx api": {Cost: "large", Hint: "Run gcx help-tree --depth 1 to discover dedicated commands. Prefer gcx slo, gcx metrics query, gcx logs query, gcx alert, etc. Reserve gcx api for endpoints without a dedicated command. Example: GET /api/health -o json"},
 
+	"gcx annotations list":      {Cost: "medium", Hint: "--since 24h --tags deploy --limit 20 -o json"},
+	"gcx annotations get":       {Cost: "small", Hint: "<id> -o json"},
+	"gcx annotations create":    {Cost: "small", Hint: "-f annotation.json"},
+	"gcx annotations update":    {Cost: "small", Hint: "<id> -f patch.json"},
+	"gcx annotations delete":    {Cost: "small", Hint: "<id> or --dashboard-uid <uid> --panel-id <n>"},
+	"gcx annotations list-tags": {Cost: "small", Hint: "-o json"},
+
 	// assistant
+	"gcx assistant usage get":                      {Cost: "large (many users need attention)", Hint: "Monthly Assistant limits. JSON groups metrics into yourUsage and, for admins, orgUsage. orgUsage.usersNeedingAttention includes only users at or above 80% of their cap. Use --jq \".orgUsage.usersNeedingAttention\" for the attention array. --top limits text rows only."},
 	"gcx assistant investigations cancel":          {Cost: "small"},
 	"gcx assistant investigations create":          {Cost: "small", Hint: "Starts a multi-agent Grafana Assistant investigation (billing: " + docs.AssistantPricing + "). Use when the user requests a Grafana Assistant investigation or continues an authorized Assistant workflow; handle an ordinary request to investigate or root-cause with direct signal queries. v1 stacks require --title and v2 stacks require --instruction; pass both to cover either. Example: --title=\"Checkout latency\" --instruction=\"Checkout latency spike after deploy\""},
 	"gcx assistant investigations get":             {Cost: "medium", Hint: "<id> -o json"},
@@ -50,20 +58,43 @@ var commandAnnotations = map[string]annotation{
 	"gcx assistant investigations list-evidence":   {Cost: "medium", Hint: "<investigation-id> -o json; canonical panel citation index for the report (panelId -> tool + query)"},
 	"gcx assistant investigations list-messages":   {Cost: "large", Hint: "<id> [--role=user|assistant|tool] [--include-hidden] -o json; full v2 chat thread with tool calls and results"},
 	"gcx assistant investigations list-tool-calls": {Cost: "medium", Hint: "<id> [--name=<tool>] -o json; tool calls with results"},
-	"gcx assistant investigations mode":            {Cost: "small"},
-	"gcx assistant investigations pause":           {Cost: "small"},
-	"gcx assistant investigations resume":          {Cost: "small", Hint: "Restarts a paused v2 Grafana Assistant investigation (billing: " + docs.AssistantPricing + "). Use when the user asks to resume it. Example: <id>"},
+	"gcx assistant investigations mode":            {Cost: "small", Hint: "Deprecated: newer investigations reject it with HTTP 410 Gone. Example: <id> low|medium|high"},
+	"gcx assistant investigations pause":           {Cost: "small", Hint: "Deprecated: newer investigations reject it with HTTP 410 Gone; to stop an investigation use gcx assistant investigations cancel <id>"},
+	"gcx assistant investigations resume":          {Cost: "small", Hint: "Deprecated: newer investigations reject it with HTTP 410 Gone. Restarts a paused v2 Grafana Assistant investigation (billing: " + docs.AssistantPricing + "). Use when the user asks to resume it. Example: <id>"},
 	"gcx assistant investigations share":           {Cost: "small", Hint: "<id> --team=<name> (repeatable)"},
 	"gcx assistant conversation list":              {Cost: "small", Hint: "Discover conversation IDs. --source assistant,slack,cli (default), --limit, --offset, -o json"},
 	"gcx assistant conversation get":               {Cost: "large", Hint: "Pull a conversation transcript by ID or shared URL. AI SDK results cover the main thread; shared snapshots are read-only here. Example: <id-or-url> -o json"},
 	"gcx assistant watchers list":                  {Cost: "large", Hint: "Enumerates all visible Watchers. Prefer gcx assistant watchers get WATCHER for one configuration or status WATCHER for runtime observations; use --json spec.title or --jq to select fields."},
 	"gcx assistant watchers get":                   {Cost: "medium", Hint: "Read one configuration-only manifest by resource name or server ID. Use status for runtime observations."},
 	"gcx assistant watchers status":                {Cost: "large", Hint: "Read one Watcher runtime view including calibrated checks. Use get for reusable configuration and --json lifecycle,calibration or --jq to select observations."},
+	"gcx pages catalog list":                       {Cost: "small", Hint: "Published pages you can open. --section mine for your own; --search <text>; --limit 0 for all; -o json"},
+	"gcx pages catalog get":                        {Cost: "medium", Hint: "<page-id-or-url> [--source] [--speaker-notes] -o json; details and named queries (bindings). To change a page, pull it instead"},
+	"gcx pages drafts create":                      {Cost: "small", Hint: "Start a page as a local React project instead of an HTML artifact: --title \"Checkout health\" --dir ./checkout-health. Then read packages/pages-sdk/README.md in it, write pages.bindings.json and src/App.tsx, push, snapshot"},
+	"gcx pages drafts pull":                        {Cost: "small", Hint: "<page-id-or-url> --dir <new-dir> writes a published page's source (read-only; the first push builds a draft); without PAGE refreshes --dir from Grafana"},
+	"gcx pages drafts push":                        {Cost: "small", Hint: "--dir <project>; builds on the stack. A failed build returns the compiler errors; fix and push again"},
+	"gcx pages drafts snapshot":                    {Cost: "small", Hint: "--dir <project> [--theme light] [--click <selector>]; writes an image of the latest build. Read the image after each meaningful push"},
+	"gcx pages drafts publish":                     {Cost: "small", Hint: "Shares the page; only when the user asked. New page: --dir <project> --folder <uid> or --unlisted --link-sharing. Pulled or published before: --dir <project>"},
+	"gcx pages drafts speaker-notes get":           {Cost: "small", Hint: "--dir <project> -o json; the draft's presenter notes by slide ID, shared with its published page"},
+	"gcx pages drafts speaker-notes update":        {Cost: "small", Hint: "--dir <project> --file notes.json ({slideId: text}); slides left out keep their notes, \"\" clears one, --prune clears the rest. Shows in the published page at once; push and pull don't carry notes"},
 	"gcx assistant mcp-servers create":             {Cost: "small"},
 	"gcx assistant mcp-servers delete":             {Cost: "small"},
 	"gcx assistant mcp-servers get":                {Cost: "small"},
 	"gcx assistant mcp-servers list":               {Cost: "small"},
 	"gcx assistant mcp-servers update":             {Cost: "small"},
+
+	// assistant change-review
+	"gcx assistant change-review checks list":               {Cost: "small", Hint: "Every built-in and custom check with enabled/blocking/paths; use get CHECK for full instructions"},
+	"gcx assistant change-review checks get":                {Cost: "small", Hint: "CHECK -o yaml; output round-trips into update -f"},
+	"gcx assistant change-review checks create":             {Cost: "small", Hint: "--name <name> --instructions <text> [--path <glob>] [--blocking]; ID is derived from the name"},
+	"gcx assistant change-review checks update":             {Cost: "small", Hint: "CHECK [--enabled=false] [--blocking] [--instructions <text>] [--path <glob>] [-f check.yaml]; only set fields change"},
+	"gcx assistant change-review checks delete":             {Cost: "small", Hint: "CHECK --force; custom checks only (turn built-ins off with update --enabled=false)"},
+	"gcx assistant change-review checks list-pull-requests": {Cost: "medium", Hint: "CHECK [--since 7d] [--repository owner/name] -o json; one row per pull request with findings from the check. Narrow with --since or --repository"},
+	"gcx assistant change-review stats":                     {Cost: "small", Hint: "[--since 30d] [--repository owner/name] -o json; per-check counts only, never finding text"},
+
+	// assistant github-account
+	"gcx assistant github-account link":   {Cost: "small", Hint: "Opens a browser for the user to approve on GitHub and waits up to 10m; needs gcx login OAuth, not a service account token. No-op when already linked"},
+	"gcx assistant github-account status": {Cost: "small", Hint: "-o json; linked=false also covers a revoked GitHub authorization"},
+	"gcx assistant github-account unlink": {Cost: "small", Hint: "--force; also clears a revoked link so a different account can be linked"},
 
 	// login
 	"gcx login":       {Cost: "small", Hint: "Browser OAuth (recommended for Grafana Cloud): gcx login <ctx> --server <url> --oauth — opens a browser for the user to approve; works in agent mode. Non-interactive token: gcx login <ctx> --yes --server <url> --token <grafana-sa-token> [--cloud-token <cap-token>]. Service-account tokens (--token) are created inside the Grafana instance — see " + docs.ServiceAccounts + ". Cloud access-policy tokens (--cloud-token) are created at grafana.com — see " + docs.AccessPolicies + ". Append .md to any grafana.com/docs URL to fetch markdown. Do not guess token URLs."},
@@ -136,7 +167,7 @@ var commandAnnotations = map[string]annotation{
 	"gcx setup status": {Cost: "small"},
 
 	// -----------------------------------------------------------------------
-	// Instrumentation provider (action-verb tree — RFC 019)
+	// Instrumentation provider (action-verb tree — docs/rfcs/2026-05-08-instrumentation-cli-redesign.md)
 	// -----------------------------------------------------------------------
 
 	// clusters verb group
@@ -182,7 +213,7 @@ var commandAnnotations = map[string]annotation{
 	"gcx dashboards create":           {Cost: "small", Hint: "-f <manifest.yaml>"},
 	"gcx dashboards update":           {Cost: "small", Hint: "<name> -f <manifest.yaml>"},
 	"gcx dashboards delete":           {Cost: "small"},
-	"gcx dashboards search":           {Cost: "medium", Hint: "<query> -o json"},
+	"gcx dashboards search":           {Cost: "medium", Hint: "Prefer 'gcx resources search' for topics. Use this command for text search when global search is unavailable, or to filter with --tag or --folder."},
 	"gcx dashboards list-versions":    {Cost: "small", Hint: "<name> -o json"},
 	"gcx dashboards versions restore": {Cost: "small"},
 
@@ -228,6 +259,14 @@ var commandAnnotations = map[string]annotation{
 	"gcx alert template-groups create":           {Cost: "small", Hint: "-f manifest.yaml creates only; the server derives the API name."},
 	"gcx alert template-groups update":           {Cost: "small", Hint: "<current-title> -f manifest.yaml selects the current title; retain the fetched resourceVersion."},
 	"gcx alert template-groups delete":           {Cost: "small", Hint: "<title> --force"},
+	"gcx scim settings get":                      {Cost: "small"},
+	"gcx scim settings update":                   {Cost: "small"},
+	"gcx scim users list":                        {Cost: "large", Hint: "Use --filter to select matching users. All matching pages are fetched."},
+	"gcx scim users get":                         {Cost: "small"},
+	"gcx scim users create":                      {Cost: "small"},
+	"gcx scim users update":                      {Cost: "small"},
+	"gcx scim users deactivate":                  {Cost: "small", Hint: "<id> --force --token-file <path>"},
+	"gcx scim endpoint get":                      {Cost: "small"},
 	"gcx alert routing-trees list":               {Cost: "small"},
 	"gcx alert routing-trees get":                {Cost: "small", Hint: "<name> -o yaml"},
 	"gcx alert routing-trees create":             {Cost: "small", Hint: "-f tree.yaml"},
@@ -239,6 +278,10 @@ var commandAnnotations = map[string]annotation{
 	"gcx alert templates delete":                 {Cost: "small"},
 	"gcx alert notification-history list":        {Cost: "large", Hint: "--since 1h --status firing --outcome error --receiver <cp> -o json"},
 	"gcx alert notification-history list-alerts": {Cost: "medium", Hint: "--uuid <uuid> --since 1h -o json"},
+	"gcx alert alertmanager-imports upsert":      {Cost: "small", Hint: "[<identifier>] -f alertmanager.yaml [--template <file>]...; run with --dry-run first to see renames; --promote needs --force"},
+	"gcx alert alertmanager-imports get":         {Cost: "medium", Hint: "[<identifier>] -o json; secrets are masked and global is dropped, so do not re-import the output"},
+	"gcx alert alertmanager-imports promote":     {Cost: "small", Hint: "<identifier> --force; merges the staged configuration permanently"},
+	"gcx alert alertmanager-imports delete":      {Cost: "small", Hint: "<identifier> --force"},
 
 	// -----------------------------------------------------------------------
 	// App Observability provider
@@ -318,14 +361,14 @@ var commandAnnotations = map[string]annotation{
 	"gcx k6 projects list-allowed-load-zones":   {Cost: "small"},
 	"gcx k6 projects update":                    {Cost: "small"},
 	"gcx k6 projects update-allowed-load-zones": {Cost: "small"},
-	"gcx k6 runs list":                          {Cost: "small"},
+	"gcx k6 runs list":                          {Cost: "medium", Hint: "--id <load-test-id> --json id,options.thresholds to inspect configured thresholds without the complete run configuration"},
 	"gcx k6 schedules create":                   {Cost: "small", Hint: "-f <manifest.yaml>"},
 	"gcx k6 schedules get":                      {Cost: "small"},
 	"gcx k6 schedules list":                     {Cost: "small"},
 	"gcx k6 schedules update":                   {Cost: "small"},
 	"gcx k6 test-run emit":                      {Cost: "small", Hint: "[test-name] --project-id <id> [--apply]. --apply starts a run that consumes billable VU hours (" + docs.PerformanceTestingInvoice + ")."},
-	"gcx k6 test-run runs list":                 {Cost: "small"},
-	"gcx k6 test-run status":                    {Cost: "small"},
+	"gcx k6 test-run runs list":                 {Cost: "medium", Hint: "--id <load-test-id> --json id,options.thresholds to inspect configured thresholds without the complete run configuration"},
+	"gcx k6 test-run status":                    {Cost: "medium", Hint: "--id <load-test-id> --json id,options.thresholds to inspect configured thresholds without the complete run configuration"},
 
 	// -----------------------------------------------------------------------
 	// Knowledge Graph provider
@@ -368,17 +411,17 @@ var commandAnnotations = map[string]annotation{
 	"gcx kg thresholds upsert":    {Cost: "small", Hint: "--record R --expr E [--label k=v ...] | create or update ONE threshold; gcx sends the full {record, expr, labels} triple and the backend matches on record+labels (plus expr unless it is a plain number), so a changed numeric expr updates in place while a changed label creates a new threshold"},
 	"gcx kg thresholds delete":    {Cost: "small", Hint: "--record R --expr E [--label k=v ...] | delete ONE threshold; copy record, expr and labels from thresholds list; needs --force in agent mode; a declined prompt exits 5"},
 	"gcx kg thresholds update":    {Cost: "small", Hint: "-f thresholds.yaml | DESTRUCTIVE: replaces the WHOLE threshold config, removing anything absent from the file; accepts the kind: Thresholds document from get -o yaml; strict decoding rejects unknown keys, extra YAML documents and unquoted numeric strings; needs --force in agent mode; a declined prompt exits 5"},
-	"gcx kg suppressions upsert":  {Cost: "small", Hint: "-f suppressions.yaml (or pipe YAML via stdin) | upsert (create or update) one or more alert suppressions; never deletes remote entries absent from the file; add --dry-run to validate against the backend and preview the remote->local diff without uploading"},
+	"gcx kg suppressions upsert":  {Cost: "small", Hint: "-f suppressions.yaml (or pipe YAML via stdin; accepts piped suppressions list output, exact field names required) | upsert (create or update) one or more alert suppressions; never deletes remote entries absent from the file; add --dry-run to validate against the backend and preview the remote->local diff without uploading"},
 	"gcx kg suppressions delete":  {Cost: "small"},
 	"gcx kg suppressions list":    {Cost: "small"},
 	"gcx kg notifications list":   {Cost: "small", Hint: "[--category request|resource|health|slo] | list alert notification configs (AlertConfig); distinct from suppressions (disabled-alert configs)"},
 	"gcx kg notifications get":    {Cost: "small", Hint: "<name> | get one alert notification config by name (list-then-filter; no by-name GET on the backend)"},
 	"gcx kg notifications upsert": {Cost: "small", Hint: "-f notifications.yaml (or pipe YAML from notifications get/list) | accepts an alertConfigs wrapper, one config, or a config list; exact field names required; never deletes absent remote entries"},
 	"gcx kg notifications delete": {Cost: "small"},
-	"gcx kg entities upsert":      {Cost: "small", Hint: "--domain <d> --type <Type> --name <n> [--scope k=v] [--property k=v] [--ttl 1h] | upsert a custom (API-origin) entity; experimental (KG write API, gated server-side)"},
-	"gcx kg entities delete":      {Cost: "small", Hint: "<Type--Name> --domain <d> [--scope k=v] [--force] | delete a custom entity; --scope must match the value used at upsert; experimental (KG write API, gated server-side)"},
-	"gcx kg relationships upsert": {Cost: "small", Hint: "--type <REL> --domain <d> --from <domain/Type/name> --to <domain/Type/name> [--from-scope k=v] [--to-scope k=v] [--ttl 1h] | upsert a custom edge; both endpoints must already exist; experimental (KG write API, gated server-side)"},
-	"gcx kg relationships delete": {Cost: "small", Hint: "--type <REL> --from <domain/Type/name> --to <domain/Type/name> [--force] | delete a custom edge; --from/--to must match the values used at upsert; experimental (KG write API, gated server-side)"},
+	"gcx kg entities upsert":      {Cost: "small", Hint: "--domain <d|tenant/<name>> --type <Type> --name <n> [--scope k=v] [--property k=v] [--ttl 1h] | upsert a custom (API-origin) entity; experimental (KG write API, gated server-side)"},
+	"gcx kg entities delete":      {Cost: "small", Hint: "<Type--Name> --domain <d|tenant/<name>> [--scope k=v] [--force] | delete a custom entity; --scope must match the value used at upsert; experimental (KG write API, gated server-side)"},
+	"gcx kg relationships upsert": {Cost: "small", Hint: "--type <REL> --domain <d|tenant/<name>> --from <domain/Type/name> --to <domain/Type/name> [--from-scope k=v] [--to-scope k=v] [--ttl 1h] | upsert a custom edge; both endpoints must already exist; a tenant-domain ref is tenant/<name>/Type/name; experimental (KG write API, gated server-side)"},
+	"gcx kg relationships delete": {Cost: "small", Hint: "--type <REL> --from <domain/Type/name> --to <domain/Type/name> [--force] | delete a custom edge; a tenant-domain ref is tenant/<name>/Type/name; --from/--to must match the values used at upsert; experimental (KG write API, gated server-side)"},
 
 	// -----------------------------------------------------------------------
 	// Logs provider
@@ -405,6 +448,18 @@ var commandAnnotations = map[string]annotation{
 	"gcx logs adaptive segments list":     {Cost: "small"},
 	"gcx logs adaptive segments update":   {Cost: "small"},
 
+	// Logs archive
+	"gcx logs archive destinations create": {Cost: "small"},
+	"gcx logs archive destinations delete": {Cost: "small"},
+	"gcx logs archive destinations get":    {Cost: "small"},
+	"gcx logs archive destinations list":   {Cost: "small", Hint: "Docs: " + docs.AdaptiveLogsArchive},
+	"gcx logs archive principal get":       {Cost: "small"},
+	"gcx logs archive streams create":      {Cost: "small"},
+	"gcx logs archive streams delete":      {Cost: "small"},
+	"gcx logs archive streams get":         {Cost: "small"},
+	"gcx logs archive streams list":        {Cost: "small"},
+	"gcx logs archive streams update":      {Cost: "small"},
+
 	// -----------------------------------------------------------------------
 	// Metrics provider
 	// -----------------------------------------------------------------------
@@ -413,6 +468,8 @@ var commandAnnotations = map[string]annotation{
 	"gcx metrics query":    {Cost: "large", Hint: "'up' --since 1h -o json | Docs: " + docs.PromQL},
 
 	// Metrics adaptive
+	"gcx metrics adaptive metrics get":           {Cost: "small", Hint: "<metric> -o json"},
+	"gcx metrics adaptive metrics list":          {Cost: "small", Hint: "Docs: " + docs.AdaptiveMetrics},
 	"gcx metrics adaptive recommendations apply": {Cost: "small"},
 	"gcx metrics adaptive recommendations diff":  {Cost: "medium", Hint: "<metric> -o json"},
 	"gcx metrics adaptive recommendations list":  {Cost: "small", Hint: "Docs: " + docs.AdaptiveMetrics},
@@ -503,6 +560,11 @@ var commandAnnotations = map[string]annotation{
 	"gcx irm oncall integrations start-maintenance":      {Cost: "small", Hint: "<id> [--mode maintenance|debug] [--duration 3600|10800|21600|43200|86400]"},
 	"gcx irm oncall integrations stop-maintenance":       {Cost: "small"},
 	"gcx irm oncall organizations get":                   {Cost: "small"},
+	"gcx irm oncall personal-notification-rules create":  {Cost: "small", Hint: "-f rule.yaml"},
+	"gcx irm oncall personal-notification-rules delete":  {Cost: "small"},
+	"gcx irm oncall personal-notification-rules get":     {Cost: "small"},
+	"gcx irm oncall personal-notification-rules list":    {Cost: "medium", Hint: "Use --json spec.user,spec.important or --jq to select rules after the full fetch"},
+	"gcx irm oncall personal-notification-rules update":  {Cost: "small", Hint: "<id> -f rule.yaml"},
 	"gcx irm oncall resolution-notes create":             {Cost: "small", Hint: "-f note.yaml"},
 	"gcx irm oncall resolution-notes delete":             {Cost: "small"},
 	"gcx irm oncall resolution-notes get":                {Cost: "small"},
@@ -533,7 +595,9 @@ var commandAnnotations = map[string]annotation{
 	"gcx irm oncall shifts update":                       {Cost: "small", Hint: "<id> -f shift.yaml"},
 	"gcx irm oncall slack-channels list":                 {Cost: "small"},
 	"gcx irm oncall teams get":                           {Cost: "small"},
+	"gcx irm oncall teams get-team-hours":                {Cost: "small"},
 	"gcx irm oncall teams list":                          {Cost: "small"},
+	"gcx irm oncall teams update-team-hours":             {Cost: "small", Hint: "<id> -f hours.yaml"},
 	"gcx irm oncall user-groups list":                    {Cost: "small"},
 	"gcx irm oncall users current":                       {Cost: "small"},
 	"gcx irm oncall users get":                           {Cost: "small"},
@@ -589,25 +653,34 @@ var commandAnnotations = map[string]annotation{
 	"gcx agento11y judge list-models":    {Cost: "small"},
 	"gcx agento11y judge list-providers": {Cost: "small"},
 
-	"gcx agento11y rules create":      {Cost: "small"},
-	"gcx agento11y rules delete":      {Cost: "small"},
-	"gcx agento11y rules get":         {Cost: "small"},
-	"gcx agento11y rules list":        {Cost: "small"},
-	"gcx agento11y rules list-scores": {Cost: "medium", Hint: "<rule-id> --passed=false --limit 100 -o json"},
-	"gcx agento11y rules update":      {Cost: "small"},
+	"gcx agento11y rules create":         {Cost: "small"},
+	"gcx agento11y rules delete":         {Cost: "small"},
+	"gcx agento11y rules get":            {Cost: "small"},
+	"gcx agento11y rules list":           {Cost: "small"},
+	"gcx agento11y rules list-scores":    {Cost: "medium", Hint: "<rule-id> --passed=false --limit 100 -o json"},
+	"gcx agento11y rules update":         {Cost: "small"},
+	"gcx agento11y rules actions create": {Cost: "small"},
+	"gcx agento11y rules actions delete": {Cost: "small"},
+	"gcx agento11y rules actions get":    {Cost: "small"},
+	"gcx agento11y rules actions list":   {Cost: "small"},
+	"gcx agento11y rules actions update": {Cost: "small"},
 
 	"gcx agento11y templates get":           {Cost: "small"},
 	"gcx agento11y templates list":          {Cost: "small"},
 	"gcx agento11y templates list-versions": {Cost: "small"},
 
-	"gcx agento11y model-rates list":   {Cost: "small"},
-	"gcx agento11y model-rates create": {Cost: "small", Hint: "--provider openai --model gpt-5.5 --price-input 2.00 --price-output 8.00"},
-	"gcx agento11y model-rates delete": {Cost: "small", Hint: "--provider openai --model gpt-5.5 --effective-from <ts>"},
+	"gcx agento11y model-rates list":    {Cost: "small"},
+	"gcx agento11y model-rates create":  {Cost: "small", Hint: "--provider openai --model gpt-5.5 --price-input 2.00 --price-output 8.00"},
+	"gcx agento11y model-rates delete":  {Cost: "small", Hint: "--provider openai --model gpt-5.5 --effective-from <ts>"},
+	"gcx agento11y model-cards get":     {Cost: "small", Hint: "openai/gpt-4o-mini -o json"},
+	"gcx agento11y model-cards list":    {Cost: "small", Hint: "--provider openai --min-context-length 100000 -o json"},
+	"gcx agento11y model-rates resolve": {Cost: "small", Hint: "--provider openai --model gpt-5.5 -o json"},
 
 	"gcx agento11y saved-conversations list":        {Cost: "small"},
 	"gcx agento11y saved-conversations get":         {Cost: "medium", Hint: "<saved-id> -o json"},
 	"gcx agento11y saved-conversations save":        {Cost: "small"},
 	"gcx agento11y saved-conversations delete":      {Cost: "small"},
+	"gcx agento11y saved-conversations create":      {Cost: "small", Hint: "-f fixture.json -o json"},
 	"gcx agento11y saved-conversations collections": {Cost: "small"},
 
 	"gcx agento11y collections list":                {Cost: "small"},
@@ -619,13 +692,24 @@ var commandAnnotations = map[string]annotation{
 	"gcx agento11y collections add-conversations":   {Cost: "small"},
 	"gcx agento11y collections remove-conversation": {Cost: "small"},
 
-	"gcx agento11y experiments list":        {Cost: "small"},
-	"gcx agento11y experiments get":         {Cost: "small"},
-	"gcx agento11y experiments create":      {Cost: "small"},
-	"gcx agento11y experiments update":      {Cost: "small"},
-	"gcx agento11y experiments cancel":      {Cost: "small"},
-	"gcx agento11y experiments list-scores": {Cost: "medium", Hint: "<run-id> --limit 50 -o json"},
-	"gcx agento11y experiments get-report":  {Cost: "medium", Hint: "<run-id> -o json"},
+	"gcx agento11y human-evaluators list": {Cost: "small", Hint: "-o json"},
+
+	"gcx agento11y review-queues list":        {Cost: "small"},
+	"gcx agento11y review-queues get":         {Cost: "medium", Hint: "<collection-id> [--conversation <conversation-id>] -o json"},
+	"gcx agento11y review-queues update":      {Cost: "small", Hint: "<collection-id> --rubric <human-evaluator-id> -o json"},
+	"gcx agento11y review-queues create":      {Cost: "small", Hint: "-f review-queue.yaml -o json"},
+	"gcx agento11y review-queues list-scores": {Cost: "medium", Hint: "<collection-id> --limit 100 -o json"},
+
+	"gcx agento11y reviews create": {Cost: "small", Hint: "-f review.yaml -o json"},
+
+	"gcx agento11y experiments list":               {Cost: "small"},
+	"gcx agento11y experiments get":                {Cost: "small"},
+	"gcx agento11y experiments create":             {Cost: "small"},
+	"gcx agento11y experiments update":             {Cost: "small"},
+	"gcx agento11y experiments cancel":             {Cost: "small"},
+	"gcx agento11y experiments list-scores":        {Cost: "medium", Hint: "<run-id> --limit 50 -o json"},
+	"gcx agento11y experiments get-report":         {Cost: "medium", Hint: "<run-id> -o json"},
+	"gcx agento11y experiments list-filter-values": {Cost: "small", Hint: "--source external -o json"},
 	"gcx agento11y experiments list-trials": {
 		Cost: "small",
 		Hint: "<run-id> -o json",
@@ -715,49 +799,47 @@ var commandAnnotations = map[string]annotation{
 // registry entries only fill in missing keys. Call this after the full command
 // tree is assembled.
 func ApplyAnnotations(root *cobra.Command) {
-	WalkCommands(root, func(cmd *cobra.Command) {
-		a, ok := commandAnnotations[cmd.CommandPath()]
-		if !ok {
-			return
-		}
+	applyAnnotations(root, root.CommandPath(), false)
+}
+
+// applyAnnotations annotates cmd, whose CommandPath is path, and its subtree.
+// It builds each child's path from its parent's rather than calling
+// CommandPath, which walks back to the root for every command. cloudOnly says
+// whether the parent is cloud-only, which makes its whole subtree cloud-only.
+func applyAnnotations(cmd *cobra.Command, path string, cloudOnly bool) {
+	set := func(key, value string) {
 		if cmd.Annotations == nil {
 			cmd.Annotations = make(map[string]string)
 		}
-		if _, exists := cmd.Annotations[AnnotationTokenCost]; !exists && a.Cost != "" {
-			cmd.Annotations[AnnotationTokenCost] = a.Cost
+		if _, exists := cmd.Annotations[key]; !exists {
+			cmd.Annotations[key] = value
 		}
-		if _, exists := cmd.Annotations[AnnotationLLMHint]; !exists && a.Hint != "" {
-			cmd.Annotations[AnnotationLLMHint] = a.Hint
+	}
+
+	if a, ok := commandAnnotations[path]; ok {
+		if a.Cost != "" {
+			set(AnnotationTokenCost, a.Cost)
 		}
-	})
+		if a.Hint != "" {
+			set(AnnotationLLMHint, a.Hint)
+		}
+	}
 
 	// Set the related-skill annotation on each mapped area node.
-	WalkCommands(root, func(cmd *cobra.Command) {
-		skills, ok := commandSkills[cmd.CommandPath()]
-		if !ok || len(skills) == 0 {
-			return
-		}
-		if cmd.Annotations == nil {
-			cmd.Annotations = make(map[string]string)
-		}
-		if _, exists := cmd.Annotations[AnnotationSkill]; !exists {
-			cmd.Annotations[AnnotationSkill] = strings.Join(skills, ",")
-		}
-	})
+	if skills := commandSkills[path]; len(skills) > 0 {
+		set(AnnotationSkill, strings.Join(skills, ","))
+	}
 
 	// Mark Grafana Cloud-only commands. Derived from the command path so the
 	// whole subtree of each cloud-only product group is covered at once.
-	WalkCommands(root, func(cmd *cobra.Command) {
-		if !IsCloudOnlyPath(cmd.CommandPath()) {
-			return
-		}
-		if cmd.Annotations == nil {
-			cmd.Annotations = make(map[string]string)
-		}
-		if _, exists := cmd.Annotations[AnnotationAvailability]; !exists {
-			cmd.Annotations[AnnotationAvailability] = AvailabilityCloudOnly
-		}
-	})
+	cloudOnly = cloudOnly || IsCloudOnlyPath(path)
+	if cloudOnly {
+		set(AnnotationAvailability, AvailabilityCloudOnly)
+	}
+
+	for _, sub := range cmd.Commands() {
+		applyAnnotations(sub, path+" "+sub.Name(), cloudOnly)
+	}
 }
 
 // WalkCommands recursively calls fn on cmd and all its subcommands.

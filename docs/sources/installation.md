@@ -7,6 +7,7 @@ labels:
     - cloud
     - enterprise
     - oss
+description: Install `gcx` with the quick installer, Homebrew, Windows, a prebuilt binary, or a container.
 weight: 2
 ---
 
@@ -241,13 +242,23 @@ If you use macOS, a manually downloaded binary might be blocked by Gatekeeper. F
 To install `gcx` with Go, you need:
 
 - [`git`](https://git-scm.com/).
-- [`go`](https://go.dev/) 1.24 or later.
+- A [Go toolchain](https://go.dev/doc/install) that meets the minimum in the version's `go.mod` file. For unreleased builds, check [`go.mod` on `main`](https://github.com/grafana/gcx/blob/main/go.mod).
 
 To install, run:
 
 ```shell
 go install github.com/grafana/gcx/cmd/gcx@latest
 ```
+
+### Build from `main`
+
+To try changes before the next release, build and install from the [`main` branch](https://github.com/grafana/gcx/tree/main):
+
+```shell
+go install github.com/grafana/gcx/cmd/gcx@main
+```
+
+Builds from `main` are unreleased. Use them at your own risk because commands and flags can change and the build can break. To return to the [latest stable release](https://github.com/grafana/gcx/releases/latest) with Go, rerun the install command with `@latest`.
 
 ## Shell completion
 
@@ -299,7 +310,7 @@ short-lived certificate issued against its GitHub Actions OIDC token, so a
 signature proves an artifact came out of `.github/workflows/release.yaml` in
 `grafana/gcx` on a `v*` tag.
 
-Verification needs [`cosign`](https://docs.sigstore.dev/cosign/installation/)
+Verification needs [`cosign`](https://docs.sigstore.dev/cosign/signing/overview/)
 v3 or later.
 
 Two values appear in every command below:

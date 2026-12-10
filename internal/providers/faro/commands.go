@@ -1,6 +1,7 @@
 package faro
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/grafana/gcx/internal/config"
 	"github.com/grafana/gcx/internal/format"
+	"github.com/grafana/gcx/internal/gcxerrors"
 	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/grafana/gcx/internal/resources/adapter"
 	"github.com/spf13/cobra"
@@ -255,7 +257,10 @@ label.
 
 Create and update send spec.settings. Set geolocationLevel to continent,
 country, subdivision, city, or network. Set geolocationCountryDenylist to ISO
-country codes, such as [DE], to skip enrichment for those sessions.`,
+country codes, such as [DE], to skip enrichment for those sessions.
+
+The file may be a single manifest or the one-element list that
+"gcx frontend apps get -o yaml" prints.`,
 		Example: `  # Create an app from a YAML file.
   gcx frontend apps create -f app.yaml
 
@@ -345,7 +350,10 @@ The API cannot rename an app, so spec.name must match the stored name exactly. O
 spec.corsOrigins or spec.extraLogLabels to keep the stored list; an empty list
 or map clears it. Omit spec.runtime to keep the stored runtime; an empty
 runtime is invalid. The API ignores changes to spec.appType. Omitted settings
-keep their stored values; an empty geolocationCountryDenylist clears it.`,
+keep their stored values; an empty geolocationCountryDenylist clears it.
+
+The file may be a single manifest or the one-element list that
+"gcx frontend apps get -o yaml" prints.`,
 		Example: `  # Update an app using its slug-id.
   gcx frontend apps update my-web-app-42 -f app.yaml`,
 		Args: cobra.ExactArgs(1),
@@ -467,7 +475,8 @@ another app's slug-id or ID is an error. There is no confirmation prompt.`,
 
 // readAppFromFile reads a FaroApp spec from a file path or stdin.
 // It decodes a Kubernetes-style manifest and JSON-round-trips the spec
-// into a FaroApp, so new fields are handled automatically.
+// into a FaroApp, so new fields are handled automatically. Unknown spec
+// fields are an error.
 func readAppFromFile(file string, stdin io.Reader) (*FaroApp, error) {
 	var reader io.Reader
 	if file == "-" {
@@ -482,10 +491,24 @@ func readAppFromFile(file string, stdin io.Reader) (*FaroApp, error) {
 	}
 
 	yamlCodec := format.NewYAMLCodec()
-	var obj unstructured.Unstructured
-	if err := yamlCodec.Decode(reader, &obj); err != nil {
+	var raw any
+	if err := yamlCodec.Decode(reader, &raw); err != nil {
 		return nil, fmt.Errorf("failed to parse input: %w", err)
 	}
+
+	// `get -o yaml|json` emits a one-element list; accept that shape so the
+	// output can be edited and passed back to create/update.
+	if items, isList := raw.([]any); isList {
+		if len(items) != 1 {
+			return nil, fmt.Errorf("manifest list must hold exactly one app, got %d", len(items))
+		}
+		raw = items[0]
+	}
+	manifest, ok := raw.(map[string]any)
+	if !ok {
+		return nil, errors.New("manifest must be an object or a list with one object")
+	}
+	obj := unstructured.Unstructured{Object: manifest}
 
 	specRaw, ok := obj.Object["spec"]
 	if !ok {
@@ -497,9 +520,24 @@ func readAppFromFile(file string, stdin io.Reader) (*FaroApp, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to encode spec: %w", err)
 	}
+	// Reject unknown fields: a misspelled key such as allowedOrigins (for
+	// corsOrigins) would otherwise be dropped and the command would report
+	// success without storing anything.
 	var app FaroApp
-	if err := json.Unmarshal(specJSON, &app); err != nil {
-		return nil, fmt.Errorf("failed to parse spec: %w", err)
+	dec := json.NewDecoder(bytes.NewReader(specJSON))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&app); err != nil {
+		exitCode := gcxerrors.ExitUsageError
+		return nil, &gcxerrors.DetailedError{
+			Summary: "Invalid Frontend Observability app manifest",
+			Details: "spec could not be parsed into an app. Unknown fields are rejected; only the first problem is reported.",
+			Parent:  err,
+			Suggestions: []string{
+				"List the valid spec fields by exporting an existing app: gcx frontend apps get <app> -o yaml",
+				"Check field names for typos, for example corsOrigins rather than allowedOrigins",
+			},
+			ExitCode: &exitCode,
+		}
 	}
 
 	// Extract ID from metadata.name slug.

@@ -41,7 +41,11 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	guide, err := os.ReadFile("docs/design/environment-variables.md")
+	guide, err := os.ReadFile("scripts/cli-reference/environment.md")
+	if os.IsNotExist(err) {
+		// Standalone refreshes run the current renderer inside an earlier release checkout.
+		guide, err = os.ReadFile("docs/design/environment-variables.md")
+	}
 	if err != nil {
 		log.Fatal(err)
 	}

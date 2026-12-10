@@ -4,6 +4,7 @@ import (
 	dsloki "github.com/grafana/gcx/internal/datasources/loki"
 	"github.com/grafana/gcx/internal/providers"
 	adaptivelogs "github.com/grafana/gcx/internal/providers/logs/adaptive"
+	logsarchive "github.com/grafana/gcx/internal/providers/logs/archive"
 	"github.com/grafana/gcx/internal/resources/adapter"
 	"github.com/grafana/gcx/internal/signals"
 	"github.com/spf13/cobra"
@@ -37,6 +38,12 @@ func (p *Provider) descriptor() signals.Descriptor {
 
   # Log volume over time, colored by level
   gcx logs query -d abc123 '{job="varlogs"}' -o graph
+
+  # Logs for a trace (candidate queries are discovered automatically)
+  gcx logs query -d abc123 --trace-id 0000000000000000237857c3f3e35e37
+
+  # Logs for a trace, narrowed to a service and a span
+  gcx logs query -d abc123 --trace-id 0000000000000000237857c3f3e35e37 --trace-service app --span-id 46be9af5ba3e6a15 --since 6h
 
   # Raw line bodies only
   gcx logs query -d abc123 '{job="varlogs"}' -o raw
@@ -103,10 +110,14 @@ func (p *Provider) descriptor() signals.Descriptor {
   # Detect patterns over a specific window
   gcx logs query-patterns -d UID '{job="varlogs"}' --since 3h
 
+  # Only error and warning patterns
+  gcx logs query-patterns -d UID '{job="varlogs"}' --level error,warn
+
   # Output as JSON
   gcx logs query-patterns -d UID '{job="varlogs"}' -o json`,
 			},
 		},
+		ExtraCommands: []signals.CommandBuilder{logsarchive.Commands},
 		Adaptive: &signals.AdaptiveSpec{
 			Build: adaptivelogs.Commands,
 			Use:   "adaptive",

@@ -220,10 +220,8 @@ Prometheus datasource, the values here come only from the app.`,
 			}
 
 			if len(filtered) == 0 {
-				if opts.IO.OutputFormat == "graph" {
-					cmdio.Info(cmd.OutOrStdout(), "No checks found.")
-					return nil
-				}
+				// The hint is diagnostic: stdout carries only the empty result.
+				cmdio.EmitHint(cmd.ErrOrStderr(), "no checks found", "")
 				return opts.IO.Encode(cmd.OutOrStdout(), []CheckStatusResult{})
 			}
 
@@ -881,7 +879,7 @@ func ParseCheckTimelineTime(s string, now time.Time) (time.Time, error) {
 	return time.Time{}, fmt.Errorf("unable to parse time: %q", s)
 }
 
-// ParseWindow parses a duration string like "6h", "24h", "7d", "30m".
+// ParseWindow parses a positive duration string like "6h", "24h", "7d", "30m".
 func ParseWindow(s string) (time.Duration, error) {
 	if s == "" {
 		return 0, errors.New("window must not be empty")
@@ -889,6 +887,9 @@ func ParseWindow(s string) (time.Duration, error) {
 
 	// Try standard Go duration first (handles "6h", "30m", "1h30m", etc.).
 	if d, err := time.ParseDuration(s); err == nil {
+		if d <= 0 {
+			return 0, fmt.Errorf("invalid window %q: must be greater than zero", s)
+		}
 		return d, nil
 	}
 
@@ -898,6 +899,12 @@ func ParseWindow(s string) (time.Duration, error) {
 		n, err := strconv.Atoi(numStr)
 		if err != nil {
 			return 0, fmt.Errorf("invalid window %q: %w", s, err)
+		}
+		if n <= 0 {
+			return 0, fmt.Errorf("invalid window %q: must be greater than zero", s)
+		}
+		if int64(n) > int64(math.MaxInt64/(24*time.Hour)) {
+			return 0, fmt.Errorf("invalid window %q: too large", s)
 		}
 		return time.Duration(n) * 24 * time.Hour, nil
 	}
@@ -989,11 +996,6 @@ func StatusTable() cmdio.Table[CheckStatusResult] {
 			{Header: "PROBES_TOTAL", Visible: cmdio.WideOnly, Content: func(r CheckStatusResult) string { return strconv.Itoa(r.ProbesTotal) }},
 			{Header: "PROBES", Visible: cmdio.WideOnly, Content: func(r CheckStatusResult) string { return strings.Join(r.ProbeNames, ", ") }},
 			{Header: "STATUS", Content: func(r CheckStatusResult) string { return r.Status }},
-		},
-		// Keep prose in the table codec so JSON, YAML and agents still encode [].
-		Empty: func(w io.Writer) error {
-			cmdio.Info(w, "No checks found.")
-			return nil
 		},
 	}
 }
@@ -1092,7 +1094,7 @@ func (c *StatusGraphCodec) Encode(w io.Writer, v any) error {
 	}
 
 	if len(results) == 0 {
-		fmt.Fprintln(w, "No checks found.")
+		// The command reports the empty result on stderr.
 		return nil
 	}
 

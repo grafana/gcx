@@ -119,7 +119,7 @@ func TestErrorToDetailedError_ContextNotFoundListsAvailable(t *testing.T) {
 	require.NotNil(t, got)
 	assert.Equal(t, "Invalid configuration", got.Summary)
 	require.NotEmpty(t, got.Suggestions)
-	// The first suggestion is a runnable command (docs/design/errors.md 4.2).
+	// The first suggestion is a runnable command (docs/design/errors.md#write-an-actionable-diagnostic).
 	assert.Equal(t,
 		"Use one of the configured contexts (auth, default, dev), for example: gcx config use-context auth",
 		got.Suggestions[0])
@@ -451,28 +451,37 @@ func TestErrorToDetailedError_GenericServiceAPIAuthFailure(t *testing.T) {
 }
 
 func TestErrorToDetailedError_AdaptiveLogsScopeSuggestion(t *testing.T) {
-	for _, status := range []int{401, 403} {
-		t.Run(strconv.Itoa(status), func(t *testing.T) {
-			got := toDetailedError(t, fmt.Errorf("adaptive-logs: list exemptions: %w", fakeServiceAPIError{
-				statusCode: status,
-				service:    "Adaptive Logs",
-				message:    "authentication error: invalid scope requested",
-			}))
+	services := []struct {
+		name    string
+		context string
+	}{
+		{"Adaptive Logs", "adaptive-logs: list exemptions"},
+		{"Logs Archive", "failed to list archive destinations"},
+	}
+	for _, svc := range services {
+		for _, status := range []int{401, 403} {
+			t.Run(svc.name+" "+strconv.Itoa(status), func(t *testing.T) {
+				got := toDetailedError(t, fmt.Errorf("%s: %w", svc.context, fakeServiceAPIError{
+					statusCode: status,
+					service:    svc.name,
+					message:    "authentication error: invalid scope requested",
+				}))
 
-			require.NotNil(t, got)
-			assert.Equal(t, "Authorization failed", got.Summary, "a scope error is a permission problem regardless of status")
-			assert.Contains(t, got.Details, fmt.Sprintf("Adaptive Logs API request failed (HTTP %d)", status))
-			assert.Contains(t, got.Details, "adaptive-logs: list exemptions")
-			assert.Contains(t, got.Details, "invalid scope requested")
-			require.NotNil(t, got.ExitCode)
-			assert.Equal(t, gcxerrors.ExitAuthFailure, *got.ExitCode)
-			require.Len(t, got.Suggestions, 1)
-			assert.Contains(t, got.Suggestions[0], "adaptive-logs:admin")
+				require.NotNil(t, got)
+				assert.Equal(t, "Authorization failed", got.Summary, "a scope error is a permission problem regardless of status")
+				assert.Contains(t, got.Details, fmt.Sprintf("%s API request failed (HTTP %d)", svc.name, status))
+				assert.Contains(t, got.Details, svc.context)
+				assert.Contains(t, got.Details, "invalid scope requested")
+				require.NotNil(t, got.ExitCode)
+				assert.Equal(t, gcxerrors.ExitAuthFailure, *got.ExitCode)
+				require.Len(t, got.Suggestions, 1)
+				assert.Contains(t, got.Suggestions[0], "adaptive-logs:admin")
 
-			var rendered bytes.Buffer
-			require.NoError(t, got.WriteJSON(&rendered, *got.ExitCode))
-			assert.Contains(t, rendered.String(), "invalid scope requested", "agents keep the server message")
-		})
+				var rendered bytes.Buffer
+				require.NoError(t, got.WriteJSON(&rendered, *got.ExitCode))
+				assert.Contains(t, rendered.String(), "invalid scope requested", "agents keep the server message")
+			})
+		}
 	}
 }
 
@@ -749,12 +758,15 @@ func TestErrorToDetailedError_AdaptiveMetricsScopeError(t *testing.T) {
 	}{
 		{"list rules", errors.New(`adaptive-metrics: list rules: status 401: authentication error: invalid scope requested`), "adaptive-metrics-rules:read"},
 		{"get rule", errors.New(`adaptive-metrics: get rule: status 401: authentication error: invalid scope requested`), "adaptive-metrics-rules:read"},
-		{"list recommended rules", errors.New(`adaptive-metrics: list recommended rules: status 401: authentication error: invalid scope requested`), "adaptive-metrics-rules:read"},
+		{"list metrics", errors.New(`adaptive-metrics: list metrics: request failed with status 401: invalid scope requested`), "adaptive-metrics-rules:read"},
+		{"get metric", errors.New(`adaptive-metrics: get metric: request failed with status 401: invalid scope requested`), "adaptive-metrics-rules:read"},
+		{"get recommendation", errors.New(`adaptive-metrics: get recommendation: request failed with status 401: invalid scope requested`), "adaptive-metrics-rules:read"},
+		{"summarize recommendations", errors.New(`adaptive-metrics: summarize recommendations: request failed with status 401: invalid scope requested`), "adaptive-metrics-rules:read"},
 		{"create rule", errors.New(`adaptive-metrics: create rule: status 401: authentication error: invalid scope requested`), "adaptive-metrics-rules:write"},
 		{"update rule", errors.New(`adaptive-metrics: update rule: status 401: authentication error: invalid scope requested`), "adaptive-metrics-rules:write"},
-		{"sync rules", errors.New(`adaptive-metrics: sync rules: status 401: authentication error: invalid scope requested`), "adaptive-metrics-rules:write"},
-		{"validate rules", errors.New(`adaptive-metrics: validate rules: status 401: authentication error: invalid scope requested`), "adaptive-metrics-rules:write"},
-		{"delete rule", errors.New(`adaptive-metrics: delete rule: status 401: authentication error: invalid scope requested`), "adaptive-metrics-rules:delete"},
+		{"apply recommendations", errors.New(`adaptive-metrics: apply recommendations: request failed with status 401: invalid scope requested`), "adaptive-metrics-rules:write"},
+		{"delete rule", errors.New(`adaptive-metrics: delete rule: status 401: authentication error: invalid scope requested`), "adaptive-metrics-rules:write"},
+		{"delete preflight", errors.New(`delete rule foo: adaptive-metrics: get rule: request failed with status 401: invalid scope requested`), "adaptive-metrics-rules:read"},
 		{"list recommendations", errors.New(`adaptive-metrics: list recommendations: status 401: authentication error: invalid scope requested`), "adaptive-metrics-recommendations:read"},
 		{"list segments", errors.New(`adaptive-metrics: list segments: status 401: authentication error: invalid scope requested`), "adaptive-metrics-segments:read"},
 		{"create segment", errors.New(`adaptive-metrics: create segment: status 401: authentication error: invalid scope requested`), "adaptive-metrics-segments:write"},
@@ -1571,7 +1583,10 @@ func TestErrorToDetailedError_ValueTypedPreservesExitCode(t *testing.T) {
 		},
 		{
 			name: "pointer-typed DetailedError wrapped via fmt.Errorf preserves ExitCode",
-			err:  fmt.Errorf("context: %w", &gcxerrors.DetailedError{ExitCode: &two, Summary: "test"}),
+			// DetailedError implements error on the value receiver, so vet's printf
+			// check flags a bare *DetailedError %w operand; this case deliberately
+			// exercises the pointer form, so pass it through the error interface.
+			err: fmt.Errorf("context: %w", error(&gcxerrors.DetailedError{ExitCode: &two, Summary: "test"})),
 		},
 	}
 

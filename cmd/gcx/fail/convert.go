@@ -27,6 +27,7 @@ import (
 	"github.com/grafana/gcx/internal/login"
 	cmdoutput "github.com/grafana/gcx/internal/output"
 	"github.com/grafana/gcx/internal/providers"
+	"github.com/grafana/gcx/internal/providers/agento11y/agento11yhttp"
 	"github.com/grafana/gcx/internal/providers/instrumentation"
 	"github.com/grafana/gcx/internal/providers/instrumentation/rmw"
 	"github.com/grafana/gcx/internal/queryerror"
@@ -49,19 +50,16 @@ func ErrorToDetailedError(err error) *gcxerrors.DetailedError {
 	// A signup that failed after the browser step renders its own failure and
 	// then the recovery. Checked before DetailedError extraction, which would
 	// otherwise return the inner error without the recovery.
-	var signupErr *login.SignupIncompleteError
-	if errors.As(err, &signupErr) {
+	if signupErr, ok := errors.AsType[*login.SignupIncompleteError](err); ok {
 		return signupIncompleteDetailedError(signupErr)
 	}
 
 	// Match value-typed DetailedError returns (e.g. `return gcxerrors.DetailedError{...}`).
-	var val gcxerrors.DetailedError
-	if errors.As(err, &val) {
+	if val, ok := errors.AsType[gcxerrors.DetailedError](err); ok {
 		return &val
 	}
 	// Match pointer-typed DetailedError returns (e.g. `return &gcxerrors.DetailedError{...}`).
-	var ptr *gcxerrors.DetailedError
-	if errors.As(err, &ptr) {
+	if ptr, ok := errors.AsType[*gcxerrors.DetailedError](err); ok {
 		return ptr
 	}
 
@@ -83,6 +81,7 @@ func ErrorToDetailedError(err error) *gcxerrors.DetailedError {
 		convertCloudOrgsErrors,                      // Organisation discovery auth failures
 		convertAuthErrors,                           // Auth-related (expired tokens)
 		convertPluginRouteDenied,                    // Plugin proxy refused a route: name the missing action
+		convertAgento11yPluginUnavailable,           // Explicit missing Agent Observability plugin
 		convertUnavailableEndpoint,                  // Experimental/Cloud-only endpoint route absent
 		convertQueryErrors,                          // Datasource query errors
 		convertDatasourceErrors,                     // Grafana datasource REST API errors
@@ -215,7 +214,7 @@ func convertConfigErrors(err error) (*gcxerrors.DetailedError, bool) {
 		var ctxErr *config.ContextNotFoundError
 		if errors.As(err, &ctxErr) && len(ctxErr.Available) > 0 {
 			// Keep the suggestion a command the user can run (see
-			// docs/design/errors.md 4.2), and cap the inline list so a large
+			// docs/design/errors.md#write-an-actionable-diagnostic), and cap the inline list so a large
 			// config does not emit one very long line on every failure.
 			const maxListed = 5
 			listed := ctxErr.Available
@@ -425,6 +424,21 @@ func convertAPIErrors(err error) (*gcxerrors.DetailedError, bool) {
 		detailedErr.Summary = gcxerrors.SummaryResourceConflict
 	}
 	return detailedErr, true
+}
+
+func convertAgento11yPluginUnavailable(err error) (*gcxerrors.DetailedError, bool) {
+	if _, ok := errors.AsType[*agento11yhttp.PluginUnavailableError](err); !ok {
+		return nil, false
+	}
+	return &gcxerrors.DetailedError{
+		Parent:  err,
+		Summary: gcxerrors.SummaryEndpointNotAvailable,
+		Details: err.Error(),
+		Suggestions: []string{
+			"Confirm the selected instance with gcx config current-context",
+			"Check that Agent Observability is installed and enabled: gcx api /api/plugins/grafana-agento11y-app/settings",
+		},
+	}, true
 }
 
 // convertUnavailableEndpoint renders a route-absent response from an endpoint
@@ -834,7 +848,7 @@ func convertServiceAPIErrors(err error) (*gcxerrors.DetailedError, bool) {
 	// traces/metrics) because the logs client returns a typed APIError that this converter
 	// catches before convertCloudConfigErrors runs.
 	_, htmlScopeResponse := htmlResponseDetails(apiErr.APIUserMessage(), "", apiErr.HTTPStatusCode())
-	if !htmlScopeResponse && apiErr.APIServiceName() == "Adaptive Logs" &&
+	if !htmlScopeResponse && isAdaptiveLogsScopedService(apiErr.APIServiceName()) &&
 		strings.Contains(apiErr.APIUserMessage(), "invalid scope") &&
 		(apiErr.HTTPStatusCode() == http.StatusUnauthorized || apiErr.HTTPStatusCode() == http.StatusForbidden) {
 		return &gcxerrors.DetailedError{
@@ -858,6 +872,10 @@ func convertServiceAPIErrors(err error) (*gcxerrors.DetailedError, bool) {
 	}
 
 	return detailedErr, true
+}
+
+func isAdaptiveLogsScopedService(service string) bool {
+	return service == "Adaptive Logs" || service == "Logs Archive"
 }
 
 func serviceAPIErrorSummary(apiErr serviceAPIError) string {
@@ -994,8 +1012,7 @@ func joinErrorDetails(parts ...string) string {
 }
 
 func convertResourcesErrors(err error) (*gcxerrors.DetailedError, bool) {
-	var unsupported *resources.UnsupportedResourceError
-	if errors.As(err, &unsupported) {
+	if _, ok := errors.AsType[*resources.UnsupportedResourceError](err); ok {
 		return &gcxerrors.DetailedError{
 			Parent:  err,
 			Summary: gcxerrors.SummaryEndpointNotAvailable,
@@ -1090,8 +1107,7 @@ func isEmittedError(err error) bool {
 }
 
 func convertLoginValidationErrors(err error) (*gcxerrors.DetailedError, bool) {
-	var basicErr *login.BasicAuthCheckError
-	if errors.As(err, &basicErr) {
+	if basicErr, ok := errors.AsType[*login.BasicAuthCheckError](err); ok {
 		detail := &gcxerrors.DetailedError{
 			Parent:      err,
 			Summary:     gcxerrors.SummaryAPIError,
@@ -1120,18 +1136,15 @@ func convertLoginValidationErrors(err error) (*gcxerrors.DetailedError, bool) {
 		return detail, true
 	}
 
-	var gcomErr *login.GCOMStackError
-	if errors.As(err, &gcomErr) {
+	if gcomErr, ok := errors.AsType[*login.GCOMStackError](err); ok {
 		return convertGCOMStackError(gcomErr), true
 	}
 
-	var healthErr *login.HealthCheckError
-	if errors.As(err, &healthErr) {
+	if healthErr, ok := errors.AsType[*login.HealthCheckError](err); ok {
 		return convertHealthCheckError(healthErr), true
 	}
 
-	var k8sErr *login.K8sDiscoveryError
-	if errors.As(err, &k8sErr) {
+	if k8sErr, ok := errors.AsType[*login.K8sDiscoveryError](err); ok {
 		return &gcxerrors.DetailedError{
 			Parent:  err,
 			Summary: gcxerrors.SummaryEndpointNotAvailable,
@@ -1146,8 +1159,7 @@ func convertLoginValidationErrors(err error) (*gcxerrors.DetailedError, bool) {
 
 	// Delegate VersionCheckError to convertVersionErrors so ExitCode and copy
 	// stay consistent with VersionIncompatibleError raised from other call sites.
-	var versionErr *login.VersionCheckError
-	if errors.As(err, &versionErr) {
+	if versionErr, ok := errors.AsType[*login.VersionCheckError](err); ok {
 		if d, ok := convertVersionErrors(versionErr.Cause); ok {
 			d.Parent = err
 			return d, true
@@ -1553,49 +1565,30 @@ func adaptiveScopeSuggestionFromSignalPrefix(msg string) string {
 }
 
 func adaptiveMetricsScopeFromError(msg string) string {
-	type resource struct {
-		keyword   string
-		base      string
-		reads     []string
-		writes    []string
-		deleteKey string
+	_, detail, _ := strings.Cut(msg, "adaptive-metrics: ")
+	op, _, _ := strings.Cut(detail, ":")
+	switch op {
+	case "list rules", "get rule", "list metrics", "get metric", "get recommendation", "summarize recommendations":
+		return "adaptive-metrics-rules:read"
+	case "create rule", "update rule", "delete rule", "apply recommendations":
+		return "adaptive-metrics-rules:write"
+	case "list recommendations":
+		return "adaptive-metrics-recommendations:read"
+	case "list segments":
+		return "adaptive-metrics-segments:read"
+	case "create segment", "update segment":
+		return "adaptive-metrics-segments:write"
+	case "delete segment":
+		return "adaptive-metrics-segments:delete"
+	case "list exemptions", "list segmented exemptions", "get exemption":
+		return "adaptive-metrics-exemptions:read"
+	case "create exemption", "update exemption":
+		return "adaptive-metrics-exemptions:write"
+	case "delete exemption":
+		return "adaptive-metrics-exemptions:delete"
+	default:
+		return ""
 	}
-	// Operation matches are checked in priority order: delete > write > read.
-	resources := []resource{
-		{"rule", "adaptive-metrics-rules",
-			[]string{"list rules", "get rule", "list recommended rules"},
-			[]string{"create rule", "update rule", "sync rules", "validate rules"},
-			"delete rule"},
-		{"recommendation", "adaptive-metrics-recommendations",
-			[]string{"list recommendations"}, nil, ""},
-		{"segment", "adaptive-metrics-segments",
-			[]string{"list segments"},
-			[]string{"create segment", "update segment"},
-			"delete segment"},
-		{"exemption", "adaptive-metrics-exemptions",
-			[]string{"list exemptions", "list segmented exemptions", "get exemption"},
-			[]string{"create exemption", "update exemption"},
-			"delete exemption"},
-	}
-	for _, r := range resources {
-		if !strings.Contains(msg, r.keyword) {
-			continue
-		}
-		if r.deleteKey != "" && strings.Contains(msg, r.deleteKey) {
-			return r.base + ":delete"
-		}
-		for _, v := range r.writes {
-			if strings.Contains(msg, v) {
-				return r.base + ":write"
-			}
-		}
-		for _, v := range r.reads {
-			if strings.Contains(msg, v) {
-				return r.base + ":read"
-			}
-		}
-	}
-	return ""
 }
 
 // convertUnknownFieldSelectionErrors converts UnknownFieldSelectionError (from

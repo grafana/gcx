@@ -12,6 +12,7 @@ import (
 	"github.com/grafana/gcx/internal/linter/builtins"
 	"github.com/grafana/gcx/internal/resources"
 	"github.com/grafana/gcx/internal/resources/local"
+	"github.com/grafana/gcx/internal/shared"
 	"github.com/open-policy-agent/opa/v1/ast"
 	"github.com/open-policy-agent/opa/v1/bundle"
 	"github.com/open-policy-agent/opa/v1/rego"
@@ -160,7 +161,7 @@ func New(opts ...Option) (*Linter, error) {
 			Decoders:    format.Codecs(),
 			StopOnError: true,
 		},
-		maxConcurrency: 1,
+		maxConcurrency: shared.DefaultMaxConcurrency,
 		ruleBundles: []*bundle.Bundle{
 			&BuiltinBundle,
 		},
@@ -199,17 +200,22 @@ func (linter *Linter) Rules(ctx context.Context) ([]Rule, error) {
 	mods := preparedQuery.Modules()
 	rules := make([]Rule, 0, len(mods))
 
-	updateFromAnnotations := func(r *Rule, annotations []*ast.Annotations) {
+	updateFromAnnotations := func(r *Rule, annotations []*ast.Annotations) error {
 		if len(annotations) == 0 {
-			return
+			return nil
 		}
 
 		annotation := annotations[0]
 		r.Description = annotation.Description
 
-		if severity, ok := annotation.Custom["severity"]; ok {
-			//nolint:forcetypeassert
-			r.Severity = severity.(string)
+		if raw, present := annotation.Custom["severity"]; present {
+			severity, ok := raw.(string)
+			if !ok || (severity != "warning" && severity != "error") {
+				return fmt.Errorf("rule %s/%s/%s: custom.severity must be \"warning\" or \"error\", got %v",
+					r.Resource, r.Category, r.Name, raw)
+			}
+
+			r.Severity = severity
 		}
 
 		for _, related := range annotation.RelatedResources {
@@ -218,6 +224,8 @@ func (linter *Linter) Rules(ctx context.Context) ([]Rule, error) {
 				Description: related.Description,
 			})
 		}
+
+		return nil
 	}
 
 	// Builtin rules
@@ -243,7 +251,9 @@ func (linter *Linter) Rules(ctx context.Context) ([]Rule, error) {
 			Severity: "error",
 		}
 
-		updateFromAnnotations(&rule, module.Annotations)
+		if err := updateFromAnnotations(&rule, module.Annotations); err != nil {
+			return nil, err
+		}
 
 		rules = append(rules, rule)
 	}
@@ -271,7 +281,9 @@ func (linter *Linter) Rules(ctx context.Context) ([]Rule, error) {
 			Severity: "error",
 		}
 
-		updateFromAnnotations(&rule, module.Annotations)
+		if err := updateFromAnnotations(&rule, module.Annotations); err != nil {
+			return nil, err
+		}
 
 		rules = append(rules, rule)
 	}

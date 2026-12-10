@@ -1551,8 +1551,7 @@ func TestRun_ValidationFailure_YesFlagBypassesPrompt(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error, got nil")
 	}
-	var needClar *login.ErrNeedClarification
-	if errors.As(err, &needClar) {
+	if needClar, ok := errors.AsType[*login.ErrNeedClarification](err); ok {
 		t.Errorf("--yes should not trigger ErrNeedClarification; got %v", needClar)
 	}
 }
@@ -1841,16 +1840,22 @@ func TestRun_CloudTokenHintGuidance(t *testing.T) {
 }
 
 // TestRun_PersistsDiscoveredStackID verifies that the cloud stack ID discovered
-// while building the REST config (via /bootdata) is written to the saved
+// while building the REST config (via whoami) is written to the saved
 // context, so later commands skip the discovery round-trip.
 func TestRun_PersistsDiscoveredStackID(t *testing.T) {
 	usePlaintextCredentialStorage(t)
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/bootdata" {
+		switch r.URL.Path {
+		case "/apis/iam.grafana.app/v0alpha1/whoami":
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"settings": map[string]any{"namespace": "stacks-777"},
+				"identity":  map[string]any{"type": "user", "name": "u1"},
+				"namespace": "stacks-777",
 			})
+			return
+		case "/bootdata":
+			t.Errorf("whoami succeeded; /bootdata must not be called")
+			http.NotFound(w, r)
 			return
 		}
 		w.WriteHeader(http.StatusOK)
@@ -2034,4 +2039,42 @@ func TestRun_ManualOAuthWithoutReaderFails(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "reader")
 	assert.False(t, called, "the auth flow must not start without a reader")
+}
+
+func TestLooksLikeToken(t *testing.T) {
+	tests := []struct {
+		server string
+		want   bool
+	}{
+		{"glsa_FAKE_example", true},
+		{"glc_FAKE+example/=", true},
+		{"https://glsa_FAKE_example", true},
+		{"  http://GLSA_FAKE_example  ", true},
+		{"eyJrIjoiFAKEexample", true},
+		{"https://eyJrIjoiFAKE/example=", true},
+		{`"glsa_FAKE_example"`, true},
+		{`'glsa_FAKE_example'`, true},
+		{`https://"glsa_FAKE_example"`, true},
+		{"Bearer glsa_FAKE_example", true},
+		{"bearer  glc_FAKE_example", true},
+		{"https://Bearer glsa_FAKE_example", true},
+		{`"Bearer glsa_FAKE_example"`, true},
+		{"Bearer\tglsa_FAKE_example", true},
+		{"Authorization: Bearer glsa_FAKE_example", true},
+		{"authorization:bearer glsa_FAKE_example", true},
+		{"Token glsa_FAKE_example", true},
+		{"https://bearer.example.com", false},
+		{"https://token.example.com", false},
+		{"tokenglsa_example.com", false},
+		{"https://my-stack.grafana.net", false},
+		{"https://my_host.internal", false},
+		{"localhost:3000", false},
+		{"https://example.com/glsa_path", false},
+		{"", false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.server, func(t *testing.T) {
+			assert.Equal(t, tc.want, login.LooksLikeToken(tc.server))
+		})
+	}
 }

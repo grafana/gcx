@@ -13,12 +13,15 @@
 /internal/cloud/ @grafana/grafana-gcx @grafana/appcore
 
 # Providers
+/internal/providers/ml/ @grafana/grafana-gcx @grafana/machine-learning
+/internal/providers/annotations/ @grafana/grafana-gcx @grafana/grafana-backend-services-squad
 /internal/providers/slo/ @grafana/grafana-gcx @grafana/slo-squad
 /internal/providers/synth/ @grafana/grafana-gcx @grafana/synthetic-monitoring-dev
 /internal/query/synth/ @grafana/grafana-gcx @grafana/synthetic-monitoring-dev
 /internal/providers/irm/ @grafana/grafana-gcx @grafana/grafana-irm-backend
 /internal/providers/k6/ @grafana/grafana-gcx @grafana/k6-backend
 /internal/providers/faro/ @grafana/grafana-gcx @grafana/frontend-o11y @grafana/mobile-o11y
+/internal/providers/errortracking/ @grafana/grafana-gcx @grafana/error-tracking
 /internal/providers/fleet/ @grafana/grafana-gcx @grafana/fleet-management-backend @grafana/fleet-management-frontend
 /internal/fleet/ @grafana/grafana-gcx @grafana/fleet-management-backend @grafana/fleet-management-frontend
 /internal/providers/instrumentation/ @grafana/grafana-gcx @grafana/fleet-management-backend
@@ -26,11 +29,15 @@
 /internal/query/kg/ @grafana/grafana-gcx @grafana/asserts-team @grafana/app-o11y-visualizations
 /internal/providers/appo11y/ @grafana/grafana-gcx @grafana/app-o11y-visualizations
 /internal/providers/assistant/ @grafana/grafana-gcx @grafana/grafana-assistant-loop
+/internal/providers/pages/ @grafana/grafana-gcx @grafana/grafana-assistant-loop
 /internal/providers/agento11y/ @grafana/grafana-gcx @grafana/grafana-assistant-loop
 /internal/providers/dbo11y/ @grafana/grafana-gcx @grafana/db-o11y-squad
 /internal/providers/alert/ @grafana/grafana-gcx @grafana/alerting-squad
+/internal/providers/scim/ @grafana/grafana-gcx @grafana/identity-squad
+/docs/sources/resources/manage-scim.md @grafana/grafana-gcx @grafana/docs-ai @grafana/identity-squad
 /internal/providers/stacks/ @grafana/grafana-gcx @grafana/appcore
 /internal/providers/logs/ @grafana/grafana-gcx @grafana/loki-team
+/internal/providers/logs/archive/ @grafana/grafana-gcx @grafana/adaptive-telemetry
 /internal/providers/metrics/ @grafana/grafana-gcx @grafana/cortex-team
 /internal/providers/profiles/ @grafana/grafana-gcx @grafana/pyroscope-team
 /internal/providers/traces/ @grafana/grafana-gcx @grafana/tempo
@@ -85,7 +92,17 @@
 # non-standard command operations
 /cmd/gcx/root/testdata/non_canonical_command_operations.json @grafana/grafana-gcx
 
-/docs/sources/guides/manage-assistant-watchers* @grafana/grafana-gcx @grafana/grafana-assistant-loop
-/docs/reference/assistant-mcp-servers.md @grafana/grafana-gcx @grafana/grafana-assistant-loop
+/docs/sources/resources/adaptive-metrics-rules.md @grafana/grafana-gcx @grafana/docs-ai @grafana/adaptive-telemetry
+/docs/sources/resources/manage-assistant-watchers* @grafana/grafana-gcx @grafana/docs-ai @grafana/grafana-assistant-loop
+/docs/sources/resources/manage-change-review-checks* @grafana/grafana-gcx @grafana/docs-ai @grafana/grafana-assistant-loop
+/docs/sources/resources/link-github-account* @grafana/grafana-gcx @grafana/docs-ai @grafana/grafana-assistant-loop
+/docs/sources/resources/build-grafana-pages* @grafana/grafana-gcx @grafana/docs-ai @grafana/grafana-assistant-loop
+/claude-plugin/skills/grafana-pages/ @grafana/grafana-gcx @grafana/grafana-assistant-loop
+/claude-plugin/skills/error-tracking/ @grafana/grafana-gcx @grafana/error-tracking
+/docs/sources/resources/manage-assistant-mcp-servers.md @grafana/grafana-gcx @grafana/docs-ai @grafana/grafana-assistant-loop
+/docs/sources/resources/manage-oncall-notification-rules.md @grafana/grafana-gcx @grafana/docs-ai @grafana/grafana-irm-backend
+/docs/sources/resources/migrate-kg-cypher-queries.md @grafana/grafana-gcx @grafana/docs-ai @grafana/asserts-team
 
-/docs/rfcs/027-provider-owned-resource-hooks.md @grafana/grafana-gcx @grafana/grafana-assistant-loop
+/docs/rfcs/2026-10-15-provider-owned-resource-hooks.md @grafana/grafana-gcx @grafana/grafana-assistant-loop
+
+/docs/sources/resources/manage-machine-learning.md @grafana/grafana-gcx @grafana/docs-ai @grafana/machine-learning

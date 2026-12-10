@@ -1,12 +1,12 @@
 package datasources
 
 import (
-	"errors"
 	"fmt"
 
 	cmdconfig "github.com/grafana/gcx/cmd/gcx/config"
 	"github.com/grafana/gcx/internal/agent"
 	dsclient "github.com/grafana/gcx/internal/datasources"
+	"github.com/grafana/gcx/internal/gcxerrors"
 	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -29,7 +29,7 @@ func (opts *updateOpts) setup(flags *pflag.FlagSet) {
 
 func (opts *updateOpts) Validate() error {
 	if opts.File == "" {
-		return errors.New("--filename/-f is required")
+		return &gcxerrors.UsageError{Message: "--filename/-f is required"}
 	}
 	return opts.IO.Validate()
 }
