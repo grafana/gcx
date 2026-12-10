@@ -1003,6 +1003,57 @@ func TestBoundKeychainGrafanaDestinationOverrideClearsStoredCredential(t *testin
 	})
 }
 
+// Gateway headers are a credential for the destination the stack was loaded
+// with. A runtime server/proxy/TLS override must not keep sending the old
+// stack's headers to the new authority, so enforceRuntimeCredentialBindings
+// clears them whenever the runtime Grafana destination changes.
+func TestBoundKeychainRuntimeGrafanaDestinationOverrideClearsHeaders(t *testing.T) {
+	store := newBoundTestStore()
+	useBoundTestStore(t, store)
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	cfg := boundStackTestConfig("https://original.invalid", "stored-token")
+	cfg.Stacks["default"].Grafana.Headers = map[string]string{"X-Gateway-Token": "secret"}
+	require.NoError(t, Write(context.Background(), ExplicitConfigFile(path), cfg))
+
+	t.Run("no override keeps headers", func(t *testing.T) {
+		loaded, err := Load(context.Background(), ExplicitConfigFile(path))
+		require.NoError(t, err)
+		assert.Equal(t, map[string]string{"X-Gateway-Token": "secret"}, loaded.Contexts["default"].Grafana.Headers)
+	})
+
+	t.Run("server override clears headers", func(t *testing.T) {
+		t.Setenv("GRAFANA_SERVER", "https://override.invalid")
+		loaded, err := Load(context.Background(), ExplicitConfigFile(path), func(cfg *Config) error {
+			return ParseEnvIntoContext(cfg.Contexts[cfg.CurrentContext])
+		})
+		require.NoError(t, err)
+		assert.Equal(t, "https://override.invalid", loaded.Contexts["default"].Grafana.Server)
+		assert.Empty(t, loaded.Contexts["default"].Grafana.Headers,
+			"headers must not follow the stack to an overridden server")
+	})
+
+	t.Run("proxy endpoint override clears headers", func(t *testing.T) {
+		t.Setenv("GRAFANA_PROXY_ENDPOINT", "https://proxy-other.invalid")
+		loaded, err := Load(context.Background(), ExplicitConfigFile(path), func(cfg *Config) error {
+			return ParseEnvIntoContext(cfg.Contexts[cfg.CurrentContext])
+		})
+		require.NoError(t, err)
+		assert.Equal(t, "https://proxy-other.invalid", loaded.Contexts["default"].Grafana.ProxyEndpoint)
+		assert.Empty(t, loaded.Contexts["default"].Grafana.Headers,
+			"headers must not follow the stack to an overridden proxy endpoint")
+	})
+
+	t.Run("TLS override clears headers", func(t *testing.T) {
+		t.Setenv("GRAFANA_TLS_CERT_FILE", "/runtime/other.pem")
+		loaded, err := Load(context.Background(), ExplicitConfigFile(path), func(cfg *Config) error {
+			return ParseEnvIntoContext(cfg.Contexts[cfg.CurrentContext])
+		})
+		require.NoError(t, err)
+		assert.Empty(t, loaded.Contexts["default"].Grafana.Headers,
+			"headers must not follow the stack to a different TLS destination")
+	})
+}
+
 func TestBoundKeychainCloudDestinationOverrideClearsCAPAndOAuth(t *testing.T) {
 	store := newBoundTestStore()
 	useBoundTestStore(t, store)

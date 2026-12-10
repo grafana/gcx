@@ -281,6 +281,21 @@ func (cfg *Config) capturePlaintextCredentialOrigins() {
 			}
 		}
 	}
+	// Snapshot the loaded destination of every stack whose Grafana config
+	// carries gateway headers (a plaintext map, not a keychain field). A
+	// runtime server/proxy/TLS override must clear those headers rather than
+	// let them follow the old stack's authority.
+	for name, stack := range cfg.Stacks {
+		if stack == nil || stack.Grafana == nil || len(stack.Grafana.Headers) == 0 {
+			continue
+		}
+		if cfg.grafanaHeaderDestinations == nil {
+			cfg.grafanaHeaderDestinations = map[string]string{}
+		}
+		owner := stackOwner(name, stack)
+		cfg.grafanaHeaderDestinations[owner.source+"\x00"+owner.key] =
+			stackSecretDestination(stack, credentials.FieldGrafanaToken)
+	}
 }
 
 func stackSecretDestination(stack *StackConfig, field credentials.Field) string {
@@ -1108,6 +1123,16 @@ func enforceRuntimeCredentialBindings(cfg *Config) error {
 					owner.clearReject(field)
 				}
 			}
+			// Gateway headers are a credential for the destination the stack
+			// was loaded with too. A runtime server/proxy/TLS override must not
+			// keep sending the old stack's headers to the new authority: clear
+			// them.
+			if snapshot, ok := cfg.grafanaHeaderDestinations[owner.source+"\x00"+owner.key]; ok {
+				if ctx.Grafana != nil && len(ctx.Grafana.Headers) > 0 &&
+					stackSecretDestination(&StackConfig{Grafana: ctx.Grafana}, credentials.FieldGrafanaToken) != snapshot {
+					ctx.Grafana.Headers = nil
+				}
+			}
 		}
 	}
 	return nil
@@ -1746,6 +1771,7 @@ func mergeKeychainRuntime(result *Config, base, over Config) {
 	result.keychainStates = keychainState{}
 	result.secretMutations = secretMutationSet{}
 	result.credentialOrigins = credentialOriginSet{}
+	result.grafanaHeaderDestinations = map[string]string{}
 	for _, source := range []Config{base, over} {
 		for key, state := range source.keychainStates {
 			if active[key.source+"\x00"+key.owner] {
@@ -1760,6 +1786,11 @@ func mergeKeychainRuntime(result *Config, base, over Config) {
 		for key, origin := range source.credentialOrigins {
 			if active[key.source+"\x00"+key.owner] {
 				result.credentialOrigins[key] = origin
+			}
+		}
+		for key, destination := range source.grafanaHeaderDestinations {
+			if active[key] {
+				result.grafanaHeaderDestinations[key] = destination
 			}
 		}
 	}

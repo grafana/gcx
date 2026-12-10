@@ -125,6 +125,14 @@ type Config struct {
 	// so post-load environment/flag overrides cannot redirect them.
 	credentialOrigins credentialOriginSet `json:"-" yaml:"-"`
 
+	// grafanaHeaderDestinations snapshots the loaded server/proxy/TLS
+	// destination of every stack entry whose Grafana config carries gateway
+	// headers, keyed by owner source+"\x00"+owner key (the same shape
+	// credentialOrigins uses). Headers are a credential for one authority, so
+	// when a runtime override changes that destination, enforceRuntimeCredentialBindings
+	// clears the headers instead of letting them follow to the new host.
+	grafanaHeaderDestinations map[string]string `json:"-" yaml:"-"`
+
 	// migrationDeferred prevents a transiently unavailable trusted legacy
 	// sentinel from being stranded in v1, whose ordinary loader intentionally
 	// never resolves unbound references. The legacy source stays untouched and
