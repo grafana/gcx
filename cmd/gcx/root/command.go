@@ -104,7 +104,7 @@ func shouldNotifySkills(cmd *cobra.Command) bool {
 	if agent.IsAgentMode() || IsJSONFlagActive() || terminal.IsPiped() {
 		return false
 	}
-	if cmd == nil {
+	if cmd == nil || offlineBuildStep(cmd) {
 		return false
 	}
 	if isNonInteractiveCommand(cmd) {

@@ -159,7 +159,8 @@ To learn more about roles and permissions for Database Observability, refer to [
 
 ### Error Tracking
 
-`gcx error-tracking` commands call the Error Tracking API on your stack through your Grafana sign-in or token, except `sourcemaps upsert`, which uploads the source maps using a Grafana Cloud token. Other commands, including `errors list --reviewed`, also accept a service account token.
+`gcx error-tracking sourcemaps prepare` writes Debug IDs to local browser bundles and source maps. It needs no project or credentials.
+Other `gcx error-tracking` commands call the Error Tracking API on your stack through your Grafana sign-in or token, except `sourcemaps upsert`, which uploads the source maps using a Grafana Cloud token. Other commands, including `errors list --reviewed`, also accept a service account token.
 
 | Access or commands | Required role or permission |
 | --- | --- |
