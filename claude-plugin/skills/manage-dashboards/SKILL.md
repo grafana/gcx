@@ -126,6 +126,10 @@ org's draft mode, which only Grafana Cloud and Enterprise stacks have.
 - To publish a draft, run `gcx dashboards get <dashboard-name> -o yaml`,
   delete the `grafana.app/lifecycle` label, and apply the file with
   `gcx dashboards update <dashboard-name> -f <dashboard.yaml>`.
+- `--draft` adds the label only to what it sends, not to the local file.
+  Updating or pushing a manifest without the label publishes the draft, so
+  edit a draft from `gcx dashboards get <dashboard-name> -o yaml`, or keep
+  the label in the file until the user means to publish.
 - `gcx resources push` does not add the draft label.
 
 ## Snapshots

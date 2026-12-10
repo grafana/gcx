@@ -58,7 +58,7 @@ type mutationDeps struct {
 
 // errNoSettingAccess reports a client that cannot read the draft mode
 // setting.
-var errNoSettingAccess = errors.New("this client cannot read the draft mode setting")
+var errNoSettingAccess = coredashboards.SettingUnavailable(errors.New("this client cannot read the draft mode setting"))
 
 // readDraftMode reads the org's draft mode through client. A client that
 // cannot read the setting reports it unavailable.
@@ -191,6 +191,9 @@ func (o *listOpts) listOptions(draftMode func() (coredashboards.DraftMode, error
 	case coredashboards.DraftModeOff:
 		return listOpts, "--include-drafts had no effect: draft mode is off on this stack, so no dashboards are hidden"
 	default:
+		if err == nil {
+			err = coredashboards.ErrSettingUnavailable
+		}
 		return listOpts, fmt.Sprintf("--include-drafts had no effect: the draft mode setting could not be read (%v); Grafana hides drafts only when draft mode is on", err)
 	}
 }
@@ -486,7 +489,10 @@ delete the grafana.app/lifecycle label, and apply it with
 }
 
 // requireDraftMode turns a draft mode read into the error create --draft
-// returns when it cannot make a draft, before anything is created.
+// returns when it cannot make a draft, before anything is created. A read
+// that failed for another reason (auth, network, timeout, 5xx) is wrapped
+// and returned as is, so the CLI reports it with its own summary, exit code
+// and recovery.
 func requireDraftMode(mode coredashboards.DraftMode, readErr error) error {
 	switch mode {
 	case coredashboards.DraftModeOn:
@@ -497,14 +503,20 @@ func requireDraftMode(mode coredashboards.DraftMode, readErr error) error {
 			Details:     "--draft needs the org's dashboard draft mode to be on. Nothing was created.",
 			Suggestions: []string{"Create the dashboard without --draft", "Ask an org admin to turn on draft mode"},
 		}
-	default:
-		return gcxerrors.DetailedError{
-			Summary: "Draft mode is unavailable",
-			Details: "--draft needs the org's dashboard draft mode, but its setting could not be read. " +
-				"The stack may not support drafts (they need Grafana Cloud or Enterprise), or you may lack permission to read the setting. Nothing was created.",
-			Parent:      readErr,
-			Suggestions: []string{"Check draft mode with: " + draftModeCheck, "Create the dashboard without --draft"},
-		}
+	}
+	if readErr == nil {
+		readErr = coredashboards.ErrSettingUnavailable
+	}
+	if !errors.Is(readErr, coredashboards.ErrSettingUnavailable) {
+		return fmt.Errorf("checking dashboard draft mode (nothing was created): %w", readErr)
+	}
+	// The reason is the Parent only: Details must not repeat it.
+	return gcxerrors.DetailedError{
+		Summary: "Draft mode is unavailable",
+		Details: "--draft needs the org's dashboard draft mode, but its setting could not be read. " +
+			"The stack may not support drafts (they need Grafana Cloud or Enterprise), or draft dashboards may be turned off for the org. Nothing was created.",
+		Parent:      readErr,
+		Suggestions: []string{"Check draft mode with: " + draftModeCheck, "Create the dashboard without --draft"},
 	}
 }
 

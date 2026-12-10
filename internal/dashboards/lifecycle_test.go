@@ -53,16 +53,21 @@ func TestReadDraftMode(t *testing.T) {
 		getter  *fakeSettingGetter
 		want    dashboards.DraftMode
 		wantErr bool
+		// wantMissing: the error wraps ErrSettingUnavailable (no usable
+		// setting) rather than being a failed request.
+		wantMissing bool
 	}{
-		{"on", &fakeSettingGetter{obj: lifecycleSetting(map[string]any{"draftMode": true})}, dashboards.DraftModeOn, false},
-		{"off", &fakeSettingGetter{obj: lifecycleSetting(map[string]any{"draftMode": false})}, dashboards.DraftModeOff, false},
-		{"empty spec", &fakeSettingGetter{obj: lifecycleSetting(map[string]any{})}, dashboards.DraftModeOff, false},
-		{"no spec", &fakeSettingGetter{obj: lifecycleSetting(nil)}, dashboards.DraftModeOff, false},
-		{"wrong type", &fakeSettingGetter{obj: lifecycleSetting(map[string]any{"draftMode": "true"})}, dashboards.DraftModeUnavailable, true},
-		{"not found", &fakeSettingGetter{err: dynamic.ParseStatusError(apierrors.NewNotFound(gr, "default"))}, dashboards.DraftModeUnavailable, true},
-		{"forbidden", &fakeSettingGetter{err: dynamic.ParseStatusError(apierrors.NewForbidden(gr, "default", errors.New("draft dashboards are not enabled")))}, dashboards.DraftModeUnavailable, true},
-		{"other error", &fakeSettingGetter{err: errors.New("connection refused")}, dashboards.DraftModeUnavailable, true},
-		{"timeout", &fakeSettingGetter{err: context.DeadlineExceeded}, dashboards.DraftModeUnavailable, true},
+		{"on", &fakeSettingGetter{obj: lifecycleSetting(map[string]any{"draftMode": true})}, dashboards.DraftModeOn, false, false},
+		{"off", &fakeSettingGetter{obj: lifecycleSetting(map[string]any{"draftMode": false})}, dashboards.DraftModeOff, false, false},
+		{"empty spec", &fakeSettingGetter{obj: lifecycleSetting(map[string]any{})}, dashboards.DraftModeOff, false, false},
+		{"no spec", &fakeSettingGetter{obj: lifecycleSetting(nil)}, dashboards.DraftModeOff, false, false},
+		{"wrong type", &fakeSettingGetter{obj: lifecycleSetting(map[string]any{"draftMode": "true"})}, dashboards.DraftModeUnavailable, true, true},
+		{"not found", &fakeSettingGetter{err: dynamic.ParseStatusError(apierrors.NewNotFound(gr, "default"))}, dashboards.DraftModeUnavailable, true, true},
+		{"forbidden", &fakeSettingGetter{err: dynamic.ParseStatusError(apierrors.NewForbidden(gr, "default", errors.New("draft dashboards are not enabled")))}, dashboards.DraftModeUnavailable, true, true},
+		{"unauthorized", &fakeSettingGetter{err: dynamic.ParseStatusError(apierrors.NewUnauthorized("token expired"))}, dashboards.DraftModeUnavailable, true, false},
+		{"server error", &fakeSettingGetter{err: dynamic.ParseStatusError(apierrors.NewInternalError(errors.New("boom")))}, dashboards.DraftModeUnavailable, true, false},
+		{"other error", &fakeSettingGetter{err: errors.New("connection refused")}, dashboards.DraftModeUnavailable, true, false},
+		{"timeout", &fakeSettingGetter{err: context.DeadlineExceeded}, dashboards.DraftModeUnavailable, true, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -72,6 +77,11 @@ func TestReadDraftMode(t *testing.T) {
 				require.Error(t, err)
 			} else {
 				require.NoError(t, err)
+			}
+			assert.Equal(t, tt.wantMissing, errors.Is(err, dashboards.ErrSettingUnavailable), "error %v wraps ErrSettingUnavailable", err)
+			if tt.getter.err != nil {
+				require.ErrorIs(t, err, tt.getter.err, "the original error must stay in the chain")
+				assert.Equal(t, tt.getter.err.Error(), err.Error(), "the message must stay the original's, without a prefix")
 			}
 			assert.Equal(t, schema.GroupVersion{Group: "dashboardlifecycle.grafana.app", Version: "v0alpha1"}, tt.getter.gotDesc.GroupVersion)
 			assert.Equal(t, "lifecyclesettings", tt.getter.gotDesc.Plural)
@@ -111,8 +121,11 @@ func TestReadDraftMode_HTTP(t *testing.T) {
 			client, err := dynamic.NewDefaultNamespacedClient(config.NamespacedRESTConfig{Config: rest.Config{Host: srv.URL}, Namespace: "stacks-12345"})
 			require.NoError(t, err)
 
-			got, _ := dashboards.ReadDraftMode(context.Background(), client)
+			got, err := dashboards.ReadDraftMode(context.Background(), client)
 			assert.Equal(t, tt.want, got)
+			if tt.want == dashboards.DraftModeUnavailable {
+				require.ErrorIs(t, err, dashboards.ErrSettingUnavailable, "a 403 or 404 from the API means no usable setting")
+			}
 			assert.Equal(t, http.MethodGet, gotMethod)
 			assert.Equal(t, wantPath, gotPath)
 		})

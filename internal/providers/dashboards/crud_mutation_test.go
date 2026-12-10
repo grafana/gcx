@@ -13,6 +13,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -25,7 +26,9 @@ import (
 	"github.com/grafana/gcx/internal/gcxerrors"
 	"github.com/grafana/gcx/internal/providers/dashboards"
 	"github.com/grafana/gcx/internal/resources"
+	"github.com/grafana/gcx/internal/resources/dynamic"
 	"github.com/spf13/cobra"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/yaml"
@@ -527,7 +530,7 @@ func TestCreateCommand_DraftNeedsDraftMode(t *testing.T) {
 			return dashboards.NewTestCreateCommandWithDraftMode(fc, mutationTestDesc(), draftModeIs(coredashboards.DraftModeOff, nil, &read))
 		}, "Draft mode is off"},
 		{"setting forbidden", func(fc *fakeMutationClient) *cobra.Command {
-			return dashboards.NewTestCreateCommandWithDraftMode(fc, mutationTestDesc(), draftModeIs(coredashboards.DraftModeUnavailable, errors.New("forbidden"), &read))
+			return dashboards.NewTestCreateCommandWithDraftMode(fc, mutationTestDesc(), draftModeIs(coredashboards.DraftModeUnavailable, fmt.Errorf("%w: forbidden", coredashboards.ErrSettingUnavailable), &read))
 		}, "Draft mode is unavailable"},
 		{"client cannot read the setting", func(fc *fakeMutationClient) *cobra.Command { return buildCommand("create", fc) }, "Draft mode is unavailable"},
 	}
@@ -550,6 +553,90 @@ func TestCreateCommand_DraftNeedsDraftMode(t *testing.T) {
 			}
 			if fc.createCalled {
 				t.Error("create must not be called when draft mode is not on")
+			}
+		})
+	}
+}
+
+// A setting read that failed for another reason (expired login, network,
+// 5xx) is not reported as unavailable draft mode: it is wrapped so the CLI
+// gives it its own summary, exit code and recovery.
+func TestCreateCommand_DraftModeReadFails(t *testing.T) {
+	unauthorized := dynamic.ParseStatusError(apierrors.NewUnauthorized("token expired"))
+	tests := []struct {
+		name       string
+		readErr    error
+		wantStatus int32
+	}{
+		{"unauthorized", unauthorized, 401},
+		{"network", errors.New("dial tcp: connection refused"), 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			agent.SetFlag(false)
+			t.Cleanup(agent.ResetForTesting)
+
+			read := false
+			fc := &fakeMutationClient{}
+			cmd := dashboards.NewTestCreateCommandWithDraftMode(fc, mutationTestDesc(), draftModeIs(coredashboards.DraftModeUnavailable, tt.readErr, &read))
+			_, _, err := runMutationCmd(t, cmd, []string{"-f", writeTestManifest(t), "--draft"}, "")
+			if err == nil {
+				t.Fatal("Execute() = nil, want the read error")
+			}
+			if _, ok := errors.AsType[gcxerrors.DetailedError](err); ok {
+				t.Errorf("error = %v, must not be a DetailedError so the CLI can classify it", err)
+			}
+			if !errors.Is(err, tt.readErr) {
+				t.Errorf("error = %v, want it to wrap %v", err, tt.readErr)
+			}
+			if !strings.Contains(err.Error(), "nothing was created") {
+				t.Errorf("error = %v, want it to say nothing was created", err)
+			}
+			if fc.createCalled {
+				t.Error("create must not be called when the draft mode read fails")
+			}
+			if tt.wantStatus != 0 {
+				var status apierrors.APIStatus
+				if !errors.As(err, &status) || status.Status().Code != tt.wantStatus {
+					t.Errorf("error = %v, the %d must stay visible to the CLI's API status handling", err, tt.wantStatus)
+				}
+			}
+		})
+	}
+}
+
+// The unavailable error names its reason once, as the parent, and an
+// unavailable read with no error still gets the unavailable guidance.
+func TestCreateCommand_DraftUnavailableReason(t *testing.T) {
+	reason := errors.New("404 page not found")
+	tests := []struct {
+		name       string
+		readErr    error
+		wantParent string
+	}{
+		{"with a reason", coredashboards.SettingUnavailable(reason), "404 page not found"},
+		{"no reason", nil, coredashboards.ErrSettingUnavailable.Error()},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			agent.SetFlag(false)
+			t.Cleanup(agent.ResetForTesting)
+
+			read := false
+			cmd := dashboards.NewTestCreateCommandWithDraftMode(&fakeMutationClient{}, mutationTestDesc(), draftModeIs(coredashboards.DraftModeUnavailable, tt.readErr, &read))
+			_, _, err := runMutationCmd(t, cmd, []string{"-f", writeTestManifest(t), "--draft"}, "")
+			detailed, ok := errors.AsType[gcxerrors.DetailedError](err)
+			if !ok {
+				t.Fatalf("Execute() = %v, want a DetailedError", err)
+			}
+			if detailed.Parent == nil || detailed.Parent.Error() != tt.wantParent {
+				t.Errorf("Parent = %v, want %q", detailed.Parent, tt.wantParent)
+			}
+			if strings.Contains(detailed.Details, tt.wantParent) {
+				t.Errorf("Details = %q must not repeat the reason", detailed.Details)
+			}
+			if strings.Contains(err.Error(), "%!") {
+				t.Errorf("error = %q has a formatting artifact", err.Error())
 			}
 		})
 	}
