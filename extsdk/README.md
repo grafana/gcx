@@ -46,15 +46,14 @@ There are some other methods for understanding the context from which the extens
 
 - `GCX.AgentMode()` reports whether gcx runs in agent mode (JSON output by default).
 - `GCX.Interactive()` reports whether gcx's stdin and stdout are both terminals. The extension's own stdout and stderr are always pipes, so a prompt or terminal UI must open the terminal itself, for example `/dev/tty`.
-- `GCX.ContextName()` retuns the current gcx context at the time the extension is invoked.
-- `GCX.Server()` returns the corrent gcx context's Grafana URL, for example to link to Grafana.
+- `GCX.ContextName()` returns the current gcx context at the time the extension is invoked.
+- `GCX.Server()` returns the current gcx context's Grafana URL, for example to link to Grafana.
 
 Some more notes about extensions:
 
-- Commands use the same context, configuration file and agent mode as `gcx` when it calls the extension. The extension doesn't need to handle credentials. You can override these when calling gcx commands from your extension by using `Request.Args` .
+- Commands use the same context, configuration file and agent mode as `gcx` when it calls the extension. The extension doesn't need to handle credentials. You can override these when calling gcx commands from your extension by using `Request.Args`.
 - Return an `*extsdk.ExitError` to exit with a specific code from 1 to 255. Any other code, or any other error, exits 1. A returned error is printed to stderr as `Error: <message>`.
 - The error from `GCX.Execute` is only non-nil when the command couldn't run. Error responses from gcx commands are captured in `Result`.
-
 
 #### Other languages
 
