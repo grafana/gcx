@@ -1,6 +1,7 @@
 package root
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -83,29 +84,24 @@ func TestResolvedOutputFormat_AllowlistsFormatsAndDropsPaths(t *testing.T) {
 	}
 }
 
-// The --json path is a separate branch of resolvedOutputFormat and is where it
-// is currently wrong for the commands this PR instruments: gcx registers --json
-// as a string flag (fields to select, or "list" to discover), so boolFlagSet
-// never fires for it. A command rendering JSON via --json is recorded with
-// whatever --output says, which for the resources commands is the "text"
-// default.
-//
-// Pinned rather than fixed here: output_format is pre-existing and changing what
-// it reports is a wire-contract change, not part of adding batch volume. It
-// matters because correlating batch volume against output_format is one of the
-// first questions the new fields invite, and the answer is currently skewed.
-//
-// Tracked in #1178. This test asserts the wrong answer on purpose, so invert it
-// as part of that fix rather than reading it as the intended contract.
-func TestResolvedOutputFormat_JSONFlagIsNotReflected(t *testing.T) {
+// gcx registers --json as a string flag (fields to select, or "list" to
+// discover). A command rendering JSON via --json must report "json" even when
+// --output holds its "text" default.
+func TestResolvedOutputFormat_JSONFlagIsReflected(t *testing.T) {
 	_, get, _ := telemetryTestTree()
 	get.Flags().String("output", "text", "")
 	get.Flags().String("json", "", "")
 	require.NoError(t, get.Flags().Set("json", "name,uid"))
 
-	assert.Equal(t, "text", resolvedOutputFormat(get),
-		"pinning current behaviour, which is wrong and should be fixed separately: "+
-			"--json renders JSON but output_format reports --output's value")
+	assert.Equal(t, "json", resolvedOutputFormat(get))
+}
+
+func TestResolvedOutputFormat_JSONFlagUnsetFallsBackToOutput(t *testing.T) {
+	_, get, _ := telemetryTestTree()
+	get.Flags().String("output", "text", "")
+	get.Flags().String("json", "", "")
+
+	assert.Equal(t, "text", resolvedOutputFormat(get))
 }
 
 func TestTelemetrySuppressed(t *testing.T) {
@@ -150,29 +146,39 @@ func TestFallbackTelemetryInfo(t *testing.T) {
 
 	// --help on a resolved command: recorded as help with the resolved path.
 	require.NoError(t, get.Flags().Set("help", "true"))
-	info := FallbackTelemetryInfo(rootCmd, []string{"resources", "get", "--help"}, 0)
+	info := FallbackTelemetryInfo(rootCmd, []string{"resources", "get", "--help"}, nil, 0)
 	assert.False(t, info.Suppress)
 	assert.True(t, info.Help)
 	assert.Equal(t, "resources get", info.Command)
 
-	// `gcx resources bogus` fails with exit code 2, but Find still resolves
-	// it to the "resources" group - the same thing bare `gcx resources` (a
-	// help view) resolves to. The exit code is the only difference between
-	// them, so the failure must be suppressed rather than counted as help.
-	info = FallbackTelemetryInfo(rootCmd, []string{"resources", "bogus"}, 2)
-	assert.True(t, info.Suppress)
+	// `gcx resources gte` fails with exit code 2: an unknown-command parse
+	// failure under the resources group.
+	info = FallbackTelemetryInfo(rootCmd, []string{"resources", "gte"}, errors.New(`unknown command "gte" for "gcx resources"`), 2)
+	assert.False(t, info.Suppress)
+	require.NotNil(t, info.ParseError)
+	assert.Equal(t, parseErrorUnknownCommand, info.ParseError.Kind)
+	assert.Equal(t, "resources", info.ParseError.Parent)
+	assert.Equal(t, "gte", info.ParseError.Token)
+
+	// A wrapped flag failure classifies from the error itself, not the args.
+	info = FallbackTelemetryInfo(rootCmd, []string{"resources", "get", "--frmat"}, &flagParseError{cmd: get, err: pflagError(t, "--frmat")}, 2)
+	assert.False(t, info.Suppress)
+	require.NotNil(t, info.ParseError)
+	assert.Equal(t, parseErrorUnknownFlag, info.ParseError.Kind)
+	assert.Equal(t, "frmat", info.ParseError.Flags)
 
 	// Non-runnable command group: cobra prints help before the hooks run.
-	info = FallbackTelemetryInfo(rootCmd, []string{"resources"}, 0)
+	info = FallbackTelemetryInfo(rootCmd, []string{"resources"}, nil, 0)
 	assert.False(t, info.Suppress)
 	assert.True(t, info.Help)
 	assert.Equal(t, "resources", info.Command)
 
-	// Unknown commands are parse failures, suppressed until parse capture.
-	info = FallbackTelemetryInfo(rootCmd, []string{"resourcse", "get"}, 0)
+	// Unknown command with a zero exit means cobra answered the invocation
+	// itself; there is no parse failure to record.
+	info = FallbackTelemetryInfo(rootCmd, []string{"resourcse", "get"}, nil, 0)
 	assert.True(t, info.Suppress)
 
 	// Suppressed commands stay suppressed on the fallback path too.
-	info = FallbackTelemetryInfo(rootCmd, []string{"completion", "zsh", "--help"}, 0)
+	info = FallbackTelemetryInfo(rootCmd, []string{"completion", "zsh", "--help"}, nil, 0)
 	assert.True(t, info.Suppress)
 }

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/grafana/gcx/internal/gcxerrors"
 	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/grafana/gcx/internal/providers"
 	"github.com/grafana/gcx/internal/providers/agento11y/agento11yhttp"
@@ -61,8 +62,16 @@ func newListCommand(loader *providers.ConfigLoader) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "list",
 		Short: "List conversations.",
+		Example: `  # List recent conversations.
+  gcx agento11y conversations list
+
+  # Fetch every conversation.
+  gcx agento11y conversations list --limit 0`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := opts.IO.Validate(); err != nil {
+				return err
+			}
+			if err := agento11yhttp.ValidateLimit(cmd, opts.Limit); err != nil {
 				return err
 			}
 			client, err := newClient(cmd, loader)
@@ -245,9 +254,9 @@ func (o *annotationsListOpts) setup(flags *pflag.FlagSet) {
 	flags.StringVar(&o.Cursor, "cursor", "", "Pagination cursor from a previous response")
 }
 
-func (o *annotationsListOpts) Validate() error {
+func (o *annotationsListOpts) Validate(cmd *cobra.Command) error {
 	if o.Limit <= 0 {
-		return errors.New("--limit must be greater than 0")
+		return gcxerrors.NewCommandUsageError(cmd, fmt.Sprintf("invalid --limit %d: must be greater than 0", o.Limit), nil)
 	}
 	return o.IO.Validate()
 }
@@ -257,9 +266,14 @@ func newListAnnotationsCommand(loader *providers.ConfigLoader) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "list-annotations <conversation-id>",
 		Short: "List annotations for a conversation.",
-		Args:  cobra.ExactArgs(1),
+		Example: `  # List the first page of annotations.
+  gcx agento11y conversations list-annotations conv-123
+
+  # Request 100 annotations, continuing from a previous response.
+  gcx agento11y conversations list-annotations conv-123 --limit 100 --cursor <cursor>`,
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := opts.Validate(); err != nil {
+			if err := opts.Validate(cmd); err != nil {
 				return err
 			}
 			client, err := newClient(cmd, loader)

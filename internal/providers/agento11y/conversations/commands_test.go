@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/grafana/gcx/internal/gcxerrors"
 	"github.com/grafana/gcx/internal/providers/agento11y/conversations"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -54,4 +55,29 @@ func TestAnnotateCommand_RejectsInvalidMetadataJSON(t *testing.T) {
 	err := cmd.Execute()
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "invalid --metadata-json")
+}
+
+func TestListCommands_RejectInvalidLimitBeforeAPICall(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+	}{
+		{"list negative", []string{"list", "--limit", "-1"}},
+		{"list-annotations zero", []string{"list-annotations", "conv-1", "--limit", "0"}},
+		{"list-annotations negative", []string{"list-annotations", "conv-1", "--limit", "-3"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// A nil loader would fail if the command got as far as building a client.
+			cmd := conversations.Commands(nil)
+			cmd.SetArgs(tt.args)
+			cmd.SilenceUsage = true
+			cmd.SilenceErrors = true
+			err := cmd.Execute()
+			require.Error(t, err)
+			var usageErr *gcxerrors.UsageError
+			require.ErrorAs(t, err, &usageErr)
+			assert.Contains(t, err.Error(), "--limit")
+		})
+	}
 }

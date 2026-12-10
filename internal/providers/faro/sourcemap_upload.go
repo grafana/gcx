@@ -87,7 +87,9 @@ func UploadSourcemap(ctx context.Context, faroAPIURL string, stackID int, token 
 	req.Header.Set("Content-Type", contentType)
 	req.Header.Set("Authorization", fmt.Sprintf("Bearer %d:%s", stackID, token))
 
-	httpClient := httputils.NewClient(httputils.ClientOpts{Timeout: 5 * time.Minute})
+	// No payload dump: --insecure-log-http-payload would dump the Cloud token
+	// in Authorization and the whole uploaded sourcemap.
+	httpClient := httputils.NewClient(ctx, httputils.ClientOpts{Timeout: 5 * time.Minute, OmitPayloadDump: true})
 	resp, err := httpClient.Do(req)
 	if err != nil {
 		return fmt.Errorf("faro: upload sourcemap: %w", err)

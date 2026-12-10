@@ -251,7 +251,7 @@ func runList(loader *providers.ConfigLoader, opts *listOpts) func(*cobra.Command
 				if err != nil {
 					return fmt.Errorf("failed to build %s query: %w", metric, err)
 				}
-				resp, err := client.Query(egCtx, datasourceUID, prometheus.QueryRequest{Query: expr})
+				resp, err := queryRetrying(egCtx, client, datasourceUID, prometheus.QueryRequest{Query: expr})
 				if err != nil {
 					return fmt.Errorf("%s query failed: %w", metric, err)
 				}
@@ -264,7 +264,7 @@ func runList(loader *providers.ConfigLoader, opts *listOpts) func(*cobra.Command
 					if err != nil {
 						return fmt.Errorf("failed to build %s baseline query: %w", metric, err)
 					}
-					resp, err := client.Query(egCtx, datasourceUID, prometheus.QueryRequest{Query: expr})
+					resp, err := queryRetrying(egCtx, client, datasourceUID, prometheus.QueryRequest{Query: expr})
 					if err != nil {
 						return fmt.Errorf("%s baseline query failed: %w", metric, err)
 					}
@@ -279,7 +279,7 @@ func runList(loader *providers.ConfigLoader, opts *listOpts) func(*cobra.Command
 				if err != nil {
 					return fmt.Errorf("failed to build service-graph query: %w", err)
 				}
-				resp, err := client.Query(egCtx, datasourceUID, prometheus.QueryRequest{Query: expr})
+				resp, err := queryRetrying(egCtx, client, datasourceUID, prometheus.QueryRequest{Query: expr})
 				if err != nil {
 					return fmt.Errorf("service-graph query failed: %w", err)
 				}

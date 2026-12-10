@@ -5,12 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/grafana/gcx/internal/format"
+	"github.com/grafana/gcx/internal/gcxerrors"
 	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/grafana/gcx/internal/providers"
 	"github.com/grafana/gcx/internal/resources/adapter"
@@ -630,6 +632,96 @@ func newOrganizationsCmd(loader OnCallConfigLoader) *cobra.Command {
 	return cmd
 }
 
+const resolutionNoteListDefaultLimit = 50
+
+type resolutionNoteListOpts struct {
+	listOpts
+
+	AlertGroup    string
+	alertGroupSet bool
+	Limit         int
+}
+
+func (o *resolutionNoteListOpts) setup(flags *pflag.FlagSet) {
+	o.listOpts.setup(flags, "resolution-notes")
+	flags.StringVar(&o.AlertGroup, "alert-group", "", "Filter by alert group ID (must not be blank when set)")
+	o.IO.BindListLimit(flags, &o.Limit, "resolution notes", resolutionNoteListDefaultLimit)
+}
+
+func (o *resolutionNoteListOpts) Validate() error {
+	o.AlertGroup = strings.TrimSpace(o.AlertGroup)
+	if o.alertGroupSet && o.AlertGroup == "" {
+		return &gcxerrors.UsageError{
+			Message:     "--alert-group must not be blank: provide an alert group ID or omit the flag to list across alert groups",
+			Suggestions: []string{"Find alert group IDs: gcx irm oncall alert-groups list"},
+		}
+	}
+	return nil
+}
+
+func newResolutionNoteListSubcommand(loader OnCallConfigLoader) *cobra.Command {
+	opts := &resolutionNoteListOpts{}
+	cmd := &cobra.Command{
+		Use:   "list",
+		Short: "List resolution notes.",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			opts.alertGroupSet = cmd.Flags().Changed("alert-group")
+			if err := opts.Validate(); err != nil {
+				return err
+			}
+			if err := opts.IO.Validate(); err != nil {
+				return err
+			}
+
+			ctx := cmd.Context()
+			fetchLimit := opts.Limit
+			if opts.Limit > 0 {
+				// Over-fetch by one so TruncatePagedList can detect whether more notes exist.
+				fetchLimit = opts.Limit + 1
+			}
+			crud, namespace, err := newTypedCRUD(
+				ctx,
+				loader,
+				func(ctx context.Context, c OnCallAPI) ([]ResolutionNote, error) {
+					return c.ListResolutionNotes(ctx, opts.AlertGroup, WithLimit(fetchLimit))
+				},
+				func(ctx context.Context, c OnCallAPI, name string) (*ResolutionNote, error) {
+					return c.GetResolutionNote(ctx, name)
+				},
+			)
+			if err != nil {
+				return err
+			}
+
+			typedObjs, err := crud.List(ctx, 0)
+			if err != nil {
+				return err
+			}
+
+			specs := make([]ResolutionNote, len(typedObjs))
+			for i, obj := range typedObjs {
+				specs[i] = obj.Spec
+			}
+			specs, meta := cmdio.TruncatePagedList(specs, opts.Limit)
+			meta = cmdio.AttachListMeta(meta, os.Args)
+
+			objs, err := itemsToUnstructured(specs, "ResolutionNote", "id", namespace)
+			if err != nil {
+				return err
+			}
+
+			if err := opts.IO.Encode(cmd.OutOrStdout(), objs); err != nil {
+				return err
+			}
+			cmdio.EmitListTruncationHint(cmd.ErrOrStderr(), meta)
+			return nil
+		},
+	}
+	opts.setup(cmd.Flags())
+	return cmd
+}
+
 func newResolutionNotesCmd(loader OnCallConfigLoader) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "resolution-notes",
@@ -637,13 +729,7 @@ func newResolutionNotesCmd(loader OnCallConfigLoader) *cobra.Command {
 		Aliases: []string{"resolution-note", "rn"},
 	}
 	cmd.AddCommand(
-		newListSubcommand(loader, "resolution-notes", "ResolutionNote", "List resolution notes.", "id",
-			func(ctx context.Context, c OnCallAPI) ([]ResolutionNote, error) {
-				return c.ListResolutionNotes(ctx, "")
-			},
-			func(ctx context.Context, c OnCallAPI, name string) (*ResolutionNote, error) {
-				return c.GetResolutionNote(ctx, name)
-			}),
+		newResolutionNoteListSubcommand(loader),
 		newGetSubcommand(loader, "Get a resolution note by ID.",
 			func(ctx context.Context, c OnCallAPI, name string) (*ResolutionNote, error) {
 				return c.GetResolutionNote(ctx, name)
