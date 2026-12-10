@@ -132,11 +132,15 @@ For an OAuth context, `base_url` is `<proxy-endpoint>/api/cli/v1/proxy`. For a t
 
 The command refreshes an OAuth token that expires within 5 minutes before it prints the token. This is the threshold that the transport uses for every gcx request. If gcx has no expiry for an OAuth token, the transport does not refresh it, and the command prints it with `expires_at` `null`. A caller that runs for longer than the remaining lifetime runs the command again. A caller that gets a 401 response runs the command once more. If the command gives the same token, the login is not valid, and the user must run `gcx login` again. Unresolved question 3 asks whether the command needs a way out of these cases.
 
-The default format is `json` in human mode and in agent mode. The reader of this output is a program, so the table default of other finite views does not apply. The command pins this default with `PinDefaultFormat`, as `gcx resources pull` does, and rejects `-o agents`. The `agents` codec writes a payload larger than `GCX_AGENT_SPILL_BYTES` to a file in `$TMPDIR`, and stdout gets a reference to that file. The command itself must never write the token to a file, and stdout must always hold the object. The command uses the shared output system, so `-o`, `--json` and `--jq` work as in other finite commands.
+The only output format is `json`, in human mode and in agent mode. The reader of this output is a program, so the table default of other finite views does not apply. The command pins the default with `PinDefaultFormat`, as `gcx resources pull` does. It also hides every other format with `HideFormat` and rejects it, as `gcx resources pull` does for `agents`, so `--help` lists only `json`. `--json` and `--jq` work as in other finite commands.
+
+This rule has two reasons. First, the `agents` codec writes a payload larger than `GCX_AGENT_SPILL_BYTES` to a file in `$TMPDIR`, and stdout gets a reference to that file. The command must never write the token to a file, and stdout must always hold the object. Second, `PinDefaultFormat` marks `-o` as a file or buffer format, not as the stdout format. In agent mode, an error then goes to stdout for every `-o` value, so `-o yaml` gets a JSON error on stdout. But [errors](../design/errors.md) sends an error after an explicit human format to stderr.
 
 The object is the domain response, with no `type` or `schema_version` envelope, as [output](../design/output.md) gives for JSON results. The command declares the `finite` output class and `agent.token_cost: small`.
 
 The `auth` group and `auth token` both carry the three experimental signals of the [naming guide](../design/command-naming.md). These are the `[experimental]` short description, the preamble in the long description, and `agent.stability: experimental`.
+
+The command stays experimental for two reasons. An OAuth token works only through the CLI proxy, and the CLI proxy is not meant for callers other than gcx. Also, the output for an OAuth context will change when Grafana has native OAuth.
 
 ### Errors
 
@@ -148,7 +152,7 @@ The command uses the summary vocabulary in [errors](../design/errors.md) and add
 | A context with no authentication | `Authentication failed` | 3 |
 | An OAuth access token that needs renewal, with no refresh token or an expired one | `Authentication failed` | 3 |
 | `CONTEXT_NAME` and `--context` together | `Invalid command usage` | 2 |
-| `-o agents` | `Invalid command usage` | 2 |
+| `-o` with a format other than `json` | `Invalid command usage` | 2 |
 
 A basic or mTLS context has no bearer credential, and this command requires one. That is a missing required setting, so the summary is `Invalid configuration`. The refresh errors use the existing converter, which suggests `gcx login`. Other refresh failures also use the existing converters, for example `Network error` or `Keychain locked`.
 
@@ -173,7 +177,7 @@ The command prints a raw secret on purpose, like `gcx config view --raw`. It wri
 ## Drawbacks
 
 - The command prints a secret to stdout. Terminal scrollback, CI logs and the transcript of an agent harness can capture it.
-- An OAuth token is for the CLI proxy. gcx sends it only to the proxy base URL, so a caller must use `base_url` and not the server URL of the context.
+- An OAuth token works only through the CLI proxy, and the CLI proxy is not meant for callers other than gcx. This command gives such callers a token for it. A caller must use `base_url`, not the server URL of the context.
 - A process that runs as the user can already call the API with `gcx api`. This command also lets that process take the token itself, including a token that gcx keeps in the OS keychain.
 - The output has no TLS settings. A caller of a context with a custom CA, or with TLS verification turned off, must configure TLS itself.
 
@@ -204,6 +208,7 @@ This design takes its name from `gh` and its JSON object with an expiry from `az
 - `gcx auth revoke`, <https://github.com/grafana/gcx/issues/942>, in the same area.
 - Credential plugins, <https://github.com/grafana/gcx/issues/913>.
 - The MCP flow of <https://github.com/grafana/gcx/issues/1482>, built on the same expiry-aware accessor.
+- Native OAuth in Grafana. The command can then print the native access token. This changes the output for an OAuth context, which the experimental status allows.
 
 ## Terminology
 
