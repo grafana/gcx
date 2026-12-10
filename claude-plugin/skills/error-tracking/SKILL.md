@@ -127,12 +127,12 @@ This is for apps that send errors with a Sentry SDK. A Frontend Observability (F
 
 Frames resolve only when the maps are uploaded under the exact `release` the SDK sends with each event. An upload under any other release succeeds and changes nothing, and nothing reports it, so check the build before the upload.
 
-1. Find the `release` option in each `Sentry.init` and where its value comes from: an environment variable, the package version or the git SHA. If it reads a variable nothing sets, use the package's `name@version`, such as `checkout-web@1.4.0`, and tell the person they can pick another, such as the git SHA.
+1. Find the `release` option in each `Sentry.init` and where its value comes from: an environment variable, the package version or the git SHA. If it reads a variable nothing sets, use `<name>@<version>` from `package.json` and tell the person they can pick another, such as the git SHA.
 2. Build the app the way it ships, with the bundler's source maps on, and look for that exact value in the built bundles:
 
    ```bash
-   RELEASE=checkout-web@1.4.0 npm run build
-   grep -rlF "checkout-web@1.4.0" dist/ --include='*.js' --include='*.mjs' --include='*.cjs'
+   RELEASE=<release> npm run build
+   grep -rlF "<release>" dist/ --include='*.js' --include='*.mjs' --include='*.cjs'
    ```
 
    No file means the SDK sends no release, or another one. Browsers have no `process.env`, and Vite and esbuild don't fill it in: `release: process.env.RELEASE` builds to `{}.RELEASE`, and the events carry no release.
@@ -140,9 +140,9 @@ Frames resolve only when the maps are uploaded under the exact `release` the SDK
 4. Stop and show the release and the files you will send, even when the person asked for the upload. Upload only after a yes, then check:
 
    ```bash
-   gcx et sourcemaps upsert --project checkout-web --release checkout-web@1.4.0 -f dist/
-   gcx et sourcemaps list --project checkout-web --release checkout-web@1.4.0 --limit 0
-   gcx et sourcemaps status --project checkout-web --release checkout-web@1.4.0
+   gcx et sourcemaps upsert --project <project> --release <release> -f dist/
+   gcx et sourcemaps list --project <project> --release <release> --limit 0
+   gcx et sourcemaps status --project <project> --release <release>
    ```
 
 5. Tell the person that every deploy must build and upload with the same release value.
