@@ -86,13 +86,8 @@ func run(cmd *cobra.Command, opts *extOpts, name string, args []string) error {
 		return err
 	}
 	ext, err := store.Get(name)
-	if errors.Is(err, extensions.ErrNotInstalled) {
-		usage := gcxerrors.NewCommandUsageError(cmd, fmt.Sprintf("unknown extension %q", name), err)
-		usage.Suggestions = append(usage.Suggestions, "Run 'gcx ext list' to see installed extensions")
-		return usage
-	}
 	if err != nil {
-		return err
+		return extensionError(cmd, err)
 	}
 	gcx, err := os.Executable()
 	if err != nil {
@@ -177,7 +172,7 @@ func installCommand() *cobra.Command {
 			}
 			ext, err := store.Install(cmd.Context(), args[0])
 			if err != nil {
-				return err
+				return extensionError(cmd, err)
 			}
 			return out.Encode(cmd.OutOrStdout(), ext)
 		},
@@ -240,7 +235,7 @@ func uninstallCommand() *cobra.Command {
 			}
 			ext, err := store.Uninstall(args[0])
 			if err != nil {
-				return err
+				return extensionError(cmd, err)
 			}
 			return out.Encode(cmd.OutOrStdout(), ext)
 		},
@@ -272,7 +267,7 @@ func updateCommand() *cobra.Command {
 			}
 			results, err := store.Update(cmd.Context(), args)
 			if err != nil {
-				return err
+				return extensionError(cmd, err)
 			}
 			if err := out.Encode(cmd.OutOrStdout(), results); err != nil {
 				return err
@@ -299,6 +294,22 @@ func updateCommand() *cobra.Command {
 		return t.Render(w)
 	}))
 	return cmd
+}
+
+// extensionError reports a bad extension name, source or manifest as such,
+// rather than as an unexpected error.
+func extensionError(cmd *cobra.Command, err error) error {
+	switch {
+	case errors.Is(err, extensions.ErrNotInstalled):
+		usage := gcxerrors.NewCommandUsageError(cmd, "", err)
+		usage.Suggestions = append(usage.Suggestions, "Run 'gcx ext list' to see installed extensions")
+		return usage
+	case errors.Is(err, extensions.ErrInvalidSource):
+		return gcxerrors.NewCommandUsageError(cmd, "", err)
+	case errors.Is(err, extensions.ErrInvalidManifest):
+		return &gcxerrors.DetailedError{Summary: "Invalid extension manifest", Parent: err}
+	}
+	return err
 }
 
 func bindIO(cmd *cobra.Command, opts *cmdio.Options, text format.Codec) {

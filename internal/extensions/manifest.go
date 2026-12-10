@@ -19,6 +19,9 @@ import (
 // source directory or git repository.
 const ManifestFile = "gcx-extension.yaml"
 
+// ErrInvalidManifest is returned for a manifest that is missing or invalid.
+var ErrInvalidManifest = errors.New("invalid " + ManifestFile)
+
 // reservedNames are the ext subcommands, plus verbs gcx may add later, so an
 // extension can't shadow them.
 //
@@ -56,7 +59,7 @@ type Platform struct {
 func loadManifest(dir, gcxVersion string) (*Manifest, error) {
 	data, err := os.ReadFile(filepath.Join(dir, ManifestFile))
 	if err != nil {
-		return nil, fmt.Errorf("read extension manifest: %w", err)
+		return nil, fmt.Errorf("%w: %w", ErrInvalidManifest, err)
 	}
 	// Check minGCXVersion before decoding strictly, so an older gcx reports the
 	// version an extension needs rather than a field it doesn't know yet.
@@ -70,10 +73,10 @@ func loadManifest(dir, gcxVersion string) (*Manifest, error) {
 	}
 	var m Manifest
 	if err := yaml.UnmarshalWithOptions(data, &m, yaml.Strict()); err != nil {
-		return nil, fmt.Errorf("parse %s: %w", ManifestFile, err)
+		return nil, fmt.Errorf("%w: %w", ErrInvalidManifest, err)
 	}
 	if err := m.validate(); err != nil {
-		return nil, fmt.Errorf("invalid %s: %w", ManifestFile, err)
+		return nil, fmt.Errorf("%w: %w", ErrInvalidManifest, err)
 	}
 	return &m, nil
 }
