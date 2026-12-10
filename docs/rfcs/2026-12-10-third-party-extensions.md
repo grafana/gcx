@@ -24,7 +24,7 @@ An extension mechanism for gcx would allow internal and external authors to add 
 ## Alternatives considered
 
 - **A plain subprocess that calls the `gcx` binary itself**, with the context passed in environment variables. It's simpler, but every extension would need to find gcx, pass the context and agent mode on every call, and parse output by hand. By using go-plugin instead, we also allow ourselves the option to add a wider set of typed commands per resource type in the future.
-- **A typed API per gcx command**, such as `ListDashboards`. Every new gcx command would need SDK and protocol changes. We might add these later, incrementally
+- **A typed API per gcx command**, such as `ListDashboards`. Every new gcx command would need SDK and protocol changes. We might add these later, incrementally.
 
 ## Consequences
 
