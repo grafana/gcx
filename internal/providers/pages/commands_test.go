@@ -107,8 +107,9 @@ func TestSnapshotAndListFlagValidation(t *testing.T) {
 	require.ErrorContains(t, (&listOpts{Section: "all", Limit: 30}).Validate(), "--section")
 	require.ErrorContains(t, (&listOpts{Limit: -1}).Validate(), "--limit")
 	require.NoError(t, bound(&listOpts{}, func(o *listOpts) { o.Section = "mine" }).Validate())
-	require.ErrorContains(t, (&listVersionsOpts{Limit: -1}).Validate(), "--limit")
-	require.NoError(t, bound(&listVersionsOpts{}, func(o *listVersionsOpts) { o.Limit = 0 }).Validate())
+	require.ErrorContains(t, (&listVersionsOpts{Page: "pub-1", Limit: -1}).Validate(), "--limit")
+	require.ErrorContains(t, (&listVersionsOpts{Page: " "}).Validate(), "PAGE must be")
+	require.NoError(t, bound(&listVersionsOpts{}, func(o *listVersionsOpts) { o.Page, o.Limit = "pub-1", 0 }).Validate())
 
 	require.ErrorContains(t, (&createOpts{Title: "  "}).Validate(), "--title is required")
 }
@@ -145,6 +146,9 @@ func TestInvalidFlagsAreUsageErrors(t *testing.T) {
 	for _, args := range [][]string{
 		{"drafts", "snapshot", "--width", "100"},
 		{"catalog", "list", "--limit", "-1"},
+		{"catalog", "list-versions", "page-1", "--limit", "-1"},
+		{"catalog", "list-versions", ""},
+		{"catalog", "list-versions", "  "},
 		{"drafts", "create", "--title", ""},
 		{"drafts", "publish", "--folder", "ops", "--unlisted"},
 		{"drafts", "pull", "page-1", "--force"},
@@ -474,10 +478,10 @@ func TestListVersionsFollowsTheCursorUpToTheLimit(t *testing.T) {
 		wantBefores []int
 		truncated   bool
 	}{
-		"one batch covers the limit":  {limit: 20, wantItems: 20, wantBefores: []int{0}, truncated: true},
-		"the limit spans two batches": {limit: 60, wantItems: 60, wantBefores: []int{0, 51}, truncated: true},
-		"zero reads every version":    {limit: 0, wantItems: 70, wantBefores: []int{0, 51}},
-		"a limit above the history":   {limit: 100, wantItems: 70, wantBefores: []int{0, 51}},
+		"one batch covers the limit":   {limit: 20, wantItems: 20, wantBefores: []int{0}, truncated: true},
+		"the limit spans two batches":  {limit: 60, wantItems: 60, wantBefores: []int{0, 51}, truncated: true},
+		"zero reads the whole history": {limit: 0, wantItems: 70, wantBefores: []int{0, 51}},
+		"a limit above the history":    {limit: 100, wantItems: 70, wantBefores: []int{0, 51}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			history := &fakeHistory{batches: map[int]clientpages.HistoryBatch{
@@ -490,6 +494,40 @@ func TestListVersionsFollowsTheCursorUpToTheLimit(t *testing.T) {
 			assert.Equal(t, 100, result.Items[0].Version, "newest first")
 			assert.Equal(t, tt.wantBefores, history.befores)
 			assert.Equal(t, tt.truncated, result.ListMeta != nil && result.ListMeta.Truncated)
+		})
+	}
+}
+
+func TestListVersionsStopsAtTheCap(t *testing.T) {
+	batches := map[int]clientpages.HistoryBatch{}
+	for top := 1200; top > 0; top -= 50 {
+		batches[top+1] = clientpages.HistoryBatch{Versions: versions(top, top-49), NextBefore: top - 49}
+	}
+	batches[0] = batches[1201]
+	result, err := listVersions(context.Background(), &fakeHistory{batches: batches}, "pub-1", 0, []string{"gcx", "pages", "catalog", "list-versions", "pub-1", "--limit", "0"})
+	require.NoError(t, err)
+	assert.Len(t, result.Items, maxListed)
+	require.NotNil(t, result.ListMeta)
+	assert.Equal(t, maxListed, result.ListMeta.Cap, "--limit 0 hit the cap")
+	assert.Empty(t, result.ListMeta.Continue, "no larger --limit can read more")
+
+	result, err = listVersions(context.Background(), &fakeHistory{batches: batches}, "pub-1", 20, []string{"gcx", "pages", "catalog", "list-versions", "pub-1"})
+	require.NoError(t, err)
+	require.NotNil(t, result.ListMeta)
+	assert.Zero(t, result.ListMeta.Cap)
+	assert.Contains(t, result.ListMeta.Continue, "--limit", "the user's limit was the bound, so a larger one reads more")
+}
+
+func TestListVersionsRefusesACursorThatDoesNotAdvance(t *testing.T) {
+	for name, batches := range map[string]map[int]clientpages.HistoryBatch{
+		"the same cursor again": {0: {Versions: versions(100, 51), NextBefore: 51}, 51: {Versions: versions(50, 41), NextBefore: 51}},
+		"an empty batch":        {0: {Versions: []clientpages.Version{}, NextBefore: 51}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			history := &fakeHistory{batches: batches}
+			_, err := listVersions(context.Background(), history, "pub-1", 0, nil)
+			require.ErrorContains(t, err, "did not advance")
+			assert.LessOrEqual(t, len(history.befores), 2, "no loop")
 		})
 	}
 }

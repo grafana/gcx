@@ -344,6 +344,9 @@ func (c *Client) PageID(ctx context.Context, ref string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if entry.ID == "" {
+		return "", fmt.Errorf("no published page %q", ref)
+	}
 	return entry.ID, nil
 }
 

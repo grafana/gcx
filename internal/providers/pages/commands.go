@@ -368,6 +368,7 @@ func renderContent(w io.Writer, value any) error {
 type listVersionsOpts struct {
 	IO    cmdio.Options
 	Limit int
+	Page  string
 }
 
 func (o *listVersionsOpts) setup(flags *pflag.FlagSet) {
@@ -376,6 +377,9 @@ func (o *listVersionsOpts) setup(flags *pflag.FlagSet) {
 }
 
 func (o *listVersionsOpts) Validate() error {
+	if strings.TrimSpace(o.Page) == "" {
+		return errors.New("PAGE must be a published page's ID or link; try gcx pages catalog list-versions checkout-health-0a1b2c3d4e5f")
+	}
 	if o.Limit < 0 {
 		return errors.New("--limit must not be negative")
 	}
@@ -405,6 +409,7 @@ publishing makes one.`,
 		Example: `  gcx pages catalog list-versions checkout-health-0a1b2c3d4e5f
   gcx pages catalog list-versions checkout-health-0a1b2c3d4e5f --limit 0 -o json`,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			opts.Page = args[0]
 			if err := opts.Validate(); err != nil {
 				return usageError(cmd, err)
 			}
@@ -412,7 +417,7 @@ publishing makes one.`,
 			if err != nil {
 				return err
 			}
-			id, err := client.PageID(cmd.Context(), args[0])
+			id, err := client.PageID(cmd.Context(), opts.Page)
 			if err != nil {
 				return err
 			}
@@ -456,6 +461,10 @@ func listVersions(ctx context.Context, client historyReader, id string, limit in
 		more = batch.NextBefore > 0
 		if !more || len(result.Items) >= limit {
 			break
+		}
+		// The cursor is the version to read before, so it only goes down.
+		if len(batch.Versions) == 0 || (before > 0 && batch.NextBefore >= before) {
+			return versionsResult{}, fmt.Errorf("the server's history of page %s did not advance past version %d; try again later", id, batch.NextBefore)
 		}
 		before = batch.NextBefore
 	}

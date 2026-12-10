@@ -1053,4 +1053,8 @@ func TestPageIDResolvesAReferenceOnlyWhenItIsNotAnID(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "pub-1", id)
 	assert.Equal(t, []string{"GET /page-catalog/pub-1"}, f.requests)
+
+	f.catalog.ID = ""
+	_, err = client.PageID(context.Background(), "pub-1")
+	require.ErrorContains(t, err, `no published page "pub-1"`, "an entry without an ID is no page to read")
 }
