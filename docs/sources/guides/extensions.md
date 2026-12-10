@@ -36,7 +36,7 @@ You can install an extension from any git repository. `gcx` installs the latest 
 gcx ext install https://github.com/example/gcx-hello.git
 ```
 
-You will be asked to confirm the install. Using `--force` or `GCX_AUTO_APPROVE` the confirmation.
+You will be asked to confirm the install. Use `--force` or set `GCX_AUTO_APPROVE` to skip the confirmation.
 
 `gcx ext` requires git for installing extensions. git URLs starting with `https://`, `ssh://` and `user@host:path` are accepted. For a private repository, use a git credential helper or an SSH URL, because `gcx` rejects URLs with credentials in them - like `https://user:token@...`.
 
