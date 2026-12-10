@@ -40,6 +40,7 @@
   "gcx assistant watchers versions restore",
   "gcx assistant watchers unarchive",
   "gcx cloud login",
+  "gcx dashboards install",
   "gcx dashboards snapshot",
   "gcx dashboards versions restore",
   "gcx datasources athena describe-table",
