@@ -40,7 +40,8 @@ Observability, use gcx frontend). Start with projects list, then errors list
 --project <id> and errors inspect <error>; projects use remembers a project so
 --project can be left out. Projects and heatmaps come as resources with their
 fields under spec (--json spec.id,spec.name), and every other list has flat
-items (--json id,message).`,
+items (--json id,message). Give feedback on Error Tracking here:
+https://docs.google.com/forms/d/e/1FAIpQLScodF60g5nLw_LtHETU1oOaCSBgvi_gMxz_ikhRThQviR7wmw/viewform`,
 		Example: `  # The projects and their IDs.
   gcx error-tracking projects list
 
