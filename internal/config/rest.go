@@ -414,33 +414,6 @@ func parseRFC3339OrZero(s string) time.Time {
 	return t
 }
 
-// headersTransport adds configured headers to requests bound for the Grafana
-// server. It is host-scoped so a gateway credential never leaks to unrelated
-// hosts that share this rest.Config (e.g. Cloud product endpoints built with
-// rest.HTTPClientFor). It clones the request before mutating headers because
-// RoundTrip may run concurrently and the caller may reuse the request after
-// this transport returns.
-type headersTransport struct {
-	Base    http.RoundTripper
-	Headers map[string]string
-	Hosts   []string // lowercase hostnames allowed to receive the headers
-}
-
-func (t *headersTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	if len(t.Headers) == 0 || !t.hostsContains(strings.ToLower(req.URL.Host)) {
-		return t.Base.RoundTrip(req)
-	}
-	r := req.Clone(req.Context())
-	for name, value := range t.Headers {
-		r.Header.Set(name, value)
-	}
-	return t.Base.RoundTrip(r)
-}
-
-func (t *headersTransport) hostsContains(host string) bool {
-	return slices.Contains(t.Hosts, host)
-}
-
 // HeaderHosts returns the lowercase authority (host[:port]) of the Grafana
 // server — the only host the configured headers may be sent to. The headers
 // are a credential for that server's gateway, so the OAuth proxy endpoint is
@@ -581,7 +554,7 @@ func NewNamespacedRESTConfig(ctx context.Context, cfg Context) (NamespacedRESTCo
 		// unrelated hosts reachable through this same rest.Config. len == 0
 		// keeps the known chain shape intact for header-less configs.
 		if len(selectedGrafana.Headers) > 0 {
-			rt = &headersTransport{
+			rt = &httputils.HeadersTransport{
 				Base:    rt,
 				Headers: selectedGrafana.Headers,
 				Hosts:   HeaderHosts(selectedGrafana),
