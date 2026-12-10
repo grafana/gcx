@@ -51,7 +51,7 @@ func (g *GCX) ExperimentalDo(ctx context.Context, req ExperimentalHTTPRequest) (
 			pbReq.Headers = append(pbReq.Headers, &extensionpb.Header{Name: name, Value: value})
 		}
 	}
-	stream, err := g.host.ExperimentalHTTP(reqCtx, pbReq)
+	stream, err := g.host.HTTP(reqCtx, pbReq)
 	if err != nil {
 		cancel()
 		return nil, httpError(ctx, err)

@@ -20,11 +20,11 @@ service Host {
   // the stream before Run returns, so gcx has written all of it when Run
   // completes.
   rpc Output(stream OutputChunk) returns (OutputResponse);
-  // ExperimentalHTTP sends one request to the Grafana stack of the context
-  // the extension runs in, with gcx's credentials. It streams the response's
-  // status and headers, then its body as it arrives. An error status is not
-  // an RPC error. Experimental: it may change or be removed in any release.
-  rpc ExperimentalHTTP(HTTPRequest) returns (stream HTTPEvent);
+  // HTTP sends one request to the Grafana stack of the context the extension
+  // runs in, with gcx's credentials. It streams the response's status and
+  // headers, then its body as it arrives. An error status is not an RPC
+  // error. The SDK exposes it as experimental.
+  rpc HTTP(HTTPRequest) returns (stream HTTPEvent);
 }
 
 message RunRequest {

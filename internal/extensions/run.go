@@ -291,7 +291,7 @@ func (h *hostServer) stack(ctx context.Context) (*http.Client, string, error) {
 // accepts.
 var httpMethods = []string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete} //nolint:gochecknoglobals // fixed vocabulary
 
-func (h *hostServer) ExperimentalHTTP(req *extensionpb.HTTPRequest, stream extensionpb.Host_ExperimentalHTTPServer) error {
+func (h *hostServer) HTTP(req *extensionpb.HTTPRequest, stream extensionpb.Host_HTTPServer) error {
 	path := req.GetPath()
 	// An absolute URL would send the stack's credentials to another host.
 	if u, err := url.Parse(path); err != nil || u.IsAbs() || u.Host != "" || strings.HasPrefix(path, "//") {

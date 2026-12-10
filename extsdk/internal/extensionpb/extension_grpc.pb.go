@@ -127,9 +127,9 @@ var Extension_ServiceDesc = grpc.ServiceDesc{
 }
 
 const (
-	Host_Execute_FullMethodName          = "/gcx.extension.v1.Host/Execute"
-	Host_Output_FullMethodName           = "/gcx.extension.v1.Host/Output"
-	Host_ExperimentalHTTP_FullMethodName = "/gcx.extension.v1.Host/ExperimentalHTTP"
+	Host_Execute_FullMethodName = "/gcx.extension.v1.Host/Execute"
+	Host_Output_FullMethodName  = "/gcx.extension.v1.Host/Output"
+	Host_HTTP_FullMethodName    = "/gcx.extension.v1.Host/HTTP"
 )
 
 // HostClient is the client API for Host service.
@@ -146,11 +146,11 @@ type HostClient interface {
 	// the stream before Run returns, so gcx has written all of it when Run
 	// completes.
 	Output(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[OutputChunk, OutputResponse], error)
-	// ExperimentalHTTP sends one request to the Grafana stack of the context
-	// the extension runs in, with gcx's credentials. It streams the response's
-	// status and headers, then its body as it arrives. An error status is not
-	// an RPC error. Experimental: it may change or be removed in any release.
-	ExperimentalHTTP(ctx context.Context, in *HTTPRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[HTTPEvent], error)
+	// HTTP sends one request to the Grafana stack of the context the extension
+	// runs in, with gcx's credentials. It streams the response's status and
+	// headers, then its body as it arrives. An error status is not an RPC
+	// error. The SDK exposes it as experimental.
+	HTTP(ctx context.Context, in *HTTPRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[HTTPEvent], error)
 }
 
 type hostClient struct {
@@ -193,9 +193,9 @@ func (c *hostClient) Output(ctx context.Context, opts ...grpc.CallOption) (grpc.
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type Host_OutputClient = grpc.ClientStreamingClient[OutputChunk, OutputResponse]
 
-func (c *hostClient) ExperimentalHTTP(ctx context.Context, in *HTTPRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[HTTPEvent], error) {
+func (c *hostClient) HTTP(ctx context.Context, in *HTTPRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[HTTPEvent], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &Host_ServiceDesc.Streams[2], Host_ExperimentalHTTP_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &Host_ServiceDesc.Streams[2], Host_HTTP_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -210,7 +210,7 @@ func (c *hostClient) ExperimentalHTTP(ctx context.Context, in *HTTPRequest, opts
 }
 
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
-type Host_ExperimentalHTTPClient = grpc.ServerStreamingClient[HTTPEvent]
+type Host_HTTPClient = grpc.ServerStreamingClient[HTTPEvent]
 
 // HostServer is the server API for Host service.
 // All implementations must embed UnimplementedHostServer
@@ -226,11 +226,11 @@ type HostServer interface {
 	// the stream before Run returns, so gcx has written all of it when Run
 	// completes.
 	Output(grpc.ClientStreamingServer[OutputChunk, OutputResponse]) error
-	// ExperimentalHTTP sends one request to the Grafana stack of the context
-	// the extension runs in, with gcx's credentials. It streams the response's
-	// status and headers, then its body as it arrives. An error status is not
-	// an RPC error. Experimental: it may change or be removed in any release.
-	ExperimentalHTTP(*HTTPRequest, grpc.ServerStreamingServer[HTTPEvent]) error
+	// HTTP sends one request to the Grafana stack of the context the extension
+	// runs in, with gcx's credentials. It streams the response's status and
+	// headers, then its body as it arrives. An error status is not an RPC
+	// error. The SDK exposes it as experimental.
+	HTTP(*HTTPRequest, grpc.ServerStreamingServer[HTTPEvent]) error
 	mustEmbedUnimplementedHostServer()
 }
 
@@ -247,8 +247,8 @@ func (UnimplementedHostServer) Execute(*ExecuteRequest, grpc.ServerStreamingServ
 func (UnimplementedHostServer) Output(grpc.ClientStreamingServer[OutputChunk, OutputResponse]) error {
 	return status.Error(codes.Unimplemented, "method Output not implemented")
 }
-func (UnimplementedHostServer) ExperimentalHTTP(*HTTPRequest, grpc.ServerStreamingServer[HTTPEvent]) error {
-	return status.Error(codes.Unimplemented, "method ExperimentalHTTP not implemented")
+func (UnimplementedHostServer) HTTP(*HTTPRequest, grpc.ServerStreamingServer[HTTPEvent]) error {
+	return status.Error(codes.Unimplemented, "method HTTP not implemented")
 }
 func (UnimplementedHostServer) mustEmbedUnimplementedHostServer() {}
 func (UnimplementedHostServer) testEmbeddedByValue()              {}
@@ -289,16 +289,16 @@ func _Host_Output_Handler(srv interface{}, stream grpc.ServerStream) error {
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type Host_OutputServer = grpc.ClientStreamingServer[OutputChunk, OutputResponse]
 
-func _Host_ExperimentalHTTP_Handler(srv interface{}, stream grpc.ServerStream) error {
+func _Host_HTTP_Handler(srv interface{}, stream grpc.ServerStream) error {
 	m := new(HTTPRequest)
 	if err := stream.RecvMsg(m); err != nil {
 		return err
 	}
-	return srv.(HostServer).ExperimentalHTTP(m, &grpc.GenericServerStream[HTTPRequest, HTTPEvent]{ServerStream: stream})
+	return srv.(HostServer).HTTP(m, &grpc.GenericServerStream[HTTPRequest, HTTPEvent]{ServerStream: stream})
 }
 
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
-type Host_ExperimentalHTTPServer = grpc.ServerStreamingServer[HTTPEvent]
+type Host_HTTPServer = grpc.ServerStreamingServer[HTTPEvent]
 
 // Host_ServiceDesc is the grpc.ServiceDesc for Host service.
 // It's only intended for direct use with grpc.RegisterService,
@@ -319,8 +319,8 @@ var Host_ServiceDesc = grpc.ServiceDesc{
 			ClientStreams: true,
 		},
 		{
-			StreamName:    "ExperimentalHTTP",
-			Handler:       _Host_ExperimentalHTTP_Handler,
+			StreamName:    "HTTP",
+			Handler:       _Host_HTTP_Handler,
 			ServerStreams: true,
 		},
 	},

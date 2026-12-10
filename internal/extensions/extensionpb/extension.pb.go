@@ -733,11 +733,11 @@ const file_extension_proto_rawDesc = "" +
 	"\x06status\x18\x01 \x01(\x05R\x06status\x122\n" +
 	"\aheaders\x18\x02 \x03(\v2\x18.gcx.extension.v1.HeaderR\aheaders2O\n" +
 	"\tExtension\x12B\n" +
-	"\x03Run\x12\x1c.gcx.extension.v1.RunRequest\x1a\x1d.gcx.extension.v1.RunResponse2\xf4\x01\n" +
+	"\x03Run\x12\x1c.gcx.extension.v1.RunRequest\x1a\x1d.gcx.extension.v1.RunResponse2\xe8\x01\n" +
 	"\x04Host\x12M\n" +
 	"\aExecute\x12 .gcx.extension.v1.ExecuteRequest\x1a\x1e.gcx.extension.v1.ExecuteEvent0\x01\x12K\n" +
-	"\x06Output\x12\x1d.gcx.extension.v1.OutputChunk\x1a .gcx.extension.v1.OutputResponse(\x01\x12P\n" +
-	"\x10ExperimentalHTTP\x12\x1d.gcx.extension.v1.HTTPRequest\x1a\x1b.gcx.extension.v1.HTTPEvent0\x01B4Z2github.com/grafana/gcx/extsdk/internal/extensionpbb\x06proto3"
+	"\x06Output\x12\x1d.gcx.extension.v1.OutputChunk\x1a .gcx.extension.v1.OutputResponse(\x01\x12D\n" +
+	"\x04HTTP\x12\x1d.gcx.extension.v1.HTTPRequest\x1a\x1b.gcx.extension.v1.HTTPEvent0\x01B4Z2github.com/grafana/gcx/extsdk/internal/extensionpbb\x06proto3"
 
 var (
 	file_extension_proto_rawDescOnce sync.Once
@@ -775,11 +775,11 @@ var file_extension_proto_depIdxs = []int32{
 	1,  // 5: gcx.extension.v1.Extension.Run:input_type -> gcx.extension.v1.RunRequest
 	3,  // 6: gcx.extension.v1.Host.Execute:input_type -> gcx.extension.v1.ExecuteRequest
 	5,  // 7: gcx.extension.v1.Host.Output:input_type -> gcx.extension.v1.OutputChunk
-	7,  // 8: gcx.extension.v1.Host.ExperimentalHTTP:input_type -> gcx.extension.v1.HTTPRequest
+	7,  // 8: gcx.extension.v1.Host.HTTP:input_type -> gcx.extension.v1.HTTPRequest
 	2,  // 9: gcx.extension.v1.Extension.Run:output_type -> gcx.extension.v1.RunResponse
 	4,  // 10: gcx.extension.v1.Host.Execute:output_type -> gcx.extension.v1.ExecuteEvent
 	6,  // 11: gcx.extension.v1.Host.Output:output_type -> gcx.extension.v1.OutputResponse
-	9,  // 12: gcx.extension.v1.Host.ExperimentalHTTP:output_type -> gcx.extension.v1.HTTPEvent
+	9,  // 12: gcx.extension.v1.Host.HTTP:output_type -> gcx.extension.v1.HTTPEvent
 	9,  // [9:13] is the sub-list for method output_type
 	5,  // [5:9] is the sub-list for method input_type
 	5,  // [5:5] is the sub-list for extension type_name

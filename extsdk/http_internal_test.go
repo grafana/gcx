@@ -11,13 +11,12 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-// oldHost is a gcx from before stack requests: its ExperimentalHTTP call is
-// unknown.
+// oldHost is a gcx from before stack requests: its HTTP call is unknown.
 type oldHost struct {
 	extensionpb.HostClient
 }
 
-func (oldHost) ExperimentalHTTP(context.Context, *extensionpb.HTTPRequest, ...grpc.CallOption) (grpc.ServerStreamingClient[extensionpb.HTTPEvent], error) {
+func (oldHost) HTTP(context.Context, *extensionpb.HTTPRequest, ...grpc.CallOption) (grpc.ServerStreamingClient[extensionpb.HTTPEvent], error) {
 	return failedStream{}, nil
 }
 
@@ -28,7 +27,7 @@ type failedStream struct {
 }
 
 func (failedStream) Recv() (*extensionpb.HTTPEvent, error) {
-	return nil, status.Error(codes.Unimplemented, "unknown method ExperimentalHTTP for service gcx.extension.v1.Host")
+	return nil, status.Error(codes.Unimplemented, "unknown method HTTP for service gcx.extension.v1.Host")
 }
 
 func TestExperimentalDoOnAnOlderGCX(t *testing.T) {
