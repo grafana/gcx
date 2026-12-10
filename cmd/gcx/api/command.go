@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/textproto"
 	"net/url"
 	"os"
 	"strings"
@@ -209,7 +210,12 @@ func doRequest(ctx context.Context, cfg config.NamespacedRESTConfig, method, pat
 	// request: Go's default redirect policy strips only Authorization/Cookie-
 	// style headers when the host changes, so custom headers on the request
 	// would follow a redirect to any host. Each hop re-enters RoundTrip, where
-	// the host check keeps them on the configured stack host.
+	// the host check keeps them on the configured stack host. The REST client
+	// chain's configured gateway headers run below this transport and do not
+	// clobber a header already set here. Keys are canonicalized so
+	// case-differing duplicate flags (e.g. -H 'content-type: ...' -H
+	// 'Content-Type: ...') collapse into one map entry: the last flag wins
+	// deterministically instead of iterating the map in random order.
 	if len(headers) > 0 {
 		scoped := make(map[string]string, len(headers))
 		for _, h := range headers {
@@ -217,7 +223,7 @@ func doRequest(ctx context.Context, cfg config.NamespacedRESTConfig, method, pat
 			if len(parts) != 2 {
 				return nil, fmt.Errorf("invalid header format %q: expected key:value (e.g. Content-Type:application/json)", h)
 			}
-			scoped[strings.TrimSpace(parts[0])] = strings.TrimSpace(parts[1])
+			scoped[textproto.CanonicalMIMEHeaderKey(strings.TrimSpace(parts[0]))] = strings.TrimSpace(parts[1])
 		}
 		var hosts []string
 		if parsed, err := url.Parse(cfg.Host); err == nil && parsed.Host != "" {

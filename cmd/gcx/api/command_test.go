@@ -50,6 +50,26 @@ func TestDoRequestScopesCustomHeadersToStackHost(t *testing.T) {
 	assert.Empty(t, otherGot, "redirect target must not receive the header")
 }
 
+// Case-differing duplicate -H flags must collapse into one canonical header
+// key with the last flag winning deterministically, instead of racing in
+// random map iteration order.
+func TestDoRequestCanonicalizesCustomHeaderKeys(t *testing.T) {
+	var got string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header.Get("Content-Type")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	cfg := config.NamespacedRESTConfig{Config: rest.Config{Host: server.URL}}
+	resp, err := doRequest(t.Context(), cfg, http.MethodGet, "/api/health", nil,
+		[]string{"content-type: first", "CONTENT-TYPE: second"})
+	require.NoError(t, err)
+	resp.Body.Close()
+
+	assert.Equal(t, "second", got, "the last -H flag must win regardless of key case")
+}
+
 func TestResolveBody_EmptyData(t *testing.T) {
 	cmd := &cobra.Command{}
 	body, err := resolveBody(cmd, "")
