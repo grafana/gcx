@@ -2,6 +2,7 @@ package extsdk_test
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/grafana/gcx/extsdk"
@@ -36,5 +37,24 @@ func TestResultErr(t *testing.T) {
 				t.Fatalf("got code %d message %q, want %d %q", exit.Code, exit.Message, tt.result.ExitCode, tt.want)
 			}
 		})
+	}
+}
+
+func TestResultDecodeJSON(t *testing.T) {
+	var out struct{ Version string }
+	if err := (&extsdk.Result{Stdout: []byte(`{"version":"1.2.3"}`)}).DecodeJSON(&out); err != nil || out.Version != "1.2.3" {
+		t.Fatalf("got %+v, %v", out, err)
+	}
+
+	// A failed command's error document must not decode as a result.
+	out.Version = ""
+	failed := &extsdk.Result{ExitCode: 4, Stdout: []byte(`{"error":{"summary":"boom"}}`)}
+	var exit *extsdk.ExitError
+	if err := failed.DecodeJSON(&out); !errors.As(err, &exit) || exit.Message != "boom" {
+		t.Fatalf("want *ExitError boom, got %v", err)
+	}
+
+	if err := (&extsdk.Result{Stdout: []byte("not json")}).DecodeJSON(&out); err == nil || !strings.Contains(err.Error(), "decode gcx JSON output") {
+		t.Fatalf("want decode error, got %v", err)
 	}
 }

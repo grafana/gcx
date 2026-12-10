@@ -59,7 +59,7 @@ func Serve(run RunFunc) {
 // Request is one gcx command.
 type Request struct {
 	// Args are gcx arguments without the binary name, e.g.
-	// {"dashboards", "list"}.
+	// {"dashboards", "list", "-o", "json"}.
 	Args []string
 	// Stdin is passed to the command's standard input, for example a request
 	// body for `gcx api PATH -d @-`. Unlike Args, it isn't limited in size by
@@ -100,6 +100,20 @@ func (r *Result) Err() error {
 		msg = fmt.Sprintf("gcx exited with status %d", r.ExitCode)
 	}
 	return &ExitError{Code: r.ExitCode, Message: msg}
+}
+
+// DecodeJSON returns [Result.Err] when the command exited non-zero, else
+// decodes its stdout into out.
+//
+// Run Execute with -o json when using DecodeJSON.
+func (r *Result) DecodeJSON(out any) error {
+	if err := r.Err(); err != nil {
+		return err
+	}
+	if err := json.Unmarshal(r.Stdout, out); err != nil {
+		return fmt.Errorf("decode gcx JSON output: %w", err)
+	}
+	return nil
 }
 
 // ExitError is a non-zero exit status. Return one from a [RunFunc] to exit
@@ -207,22 +221,6 @@ func rpcError(ctx context.Context, err error) error {
 		return ctxErr
 	}
 	return err
-}
-
-// DecodeJSON runs a gcx command with --output json and decodes its stdout
-// into out. It fails if the command exits non-zero.
-func (g *GCX) DecodeJSON(ctx context.Context, out any, args ...string) error {
-	res, err := g.Execute(ctx, Request{Args: append(append([]string(nil), args...), "--output", "json")})
-	if err != nil {
-		return err
-	}
-	if err := res.Err(); err != nil {
-		return err
-	}
-	if err := json.Unmarshal(res.Stdout, out); err != nil {
-		return fmt.Errorf("decode gcx JSON output: %w", err)
-	}
-	return nil
 }
 
 func handshake() plugin.HandshakeConfig {

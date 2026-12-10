@@ -35,8 +35,12 @@ func main() {
 			}
 			return &extsdk.ExitError{Code: code}
 		case "gcx":
+			res, err := gcx.Execute(ctx, extsdk.Request{Args: append(args[1:], "--output", "json")})
+			if err != nil {
+				return err
+			}
 			var out any
-			if err := gcx.DecodeJSON(ctx, &out, args[1:]...); err != nil {
+			if err := res.DecodeJSON(&out); err != nil {
 				return err
 			}
 			return json.NewEncoder(os.Stdout).Encode(out)
