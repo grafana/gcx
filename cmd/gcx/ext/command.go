@@ -68,16 +68,24 @@ func Command() *cobra.Command {
 	return cmd
 }
 
-func newStore() *extensions.Store {
+func newStore() (*extensions.Store, error) {
+	dir, err := extensions.DefaultDir()
+	if err != nil {
+		return nil, err
+	}
 	return &extensions.Store{
-		Dir:        extensions.DefaultDir(),
+		Dir:        dir,
 		GCXVersion: version.Get(),
 		HTTPClient: httputils.NewClient(httputils.ClientOpts{Timeout: 10 * time.Minute}),
-	}
+	}, nil
 }
 
 func run(cmd *cobra.Command, opts *extOpts, name string, args []string) error {
-	ext, err := newStore().Get(name)
+	store, err := newStore()
+	if err != nil {
+		return err
+	}
+	ext, err := store.Get(name)
 	if errors.Is(err, extensions.ErrNotInstalled) {
 		usage := gcxerrors.NewCommandUsageError(cmd, fmt.Sprintf("unknown extension %q", name), err)
 		usage.Suggestions = append(usage.Suggestions, "Run 'gcx ext list' to see installed extensions")
@@ -163,7 +171,11 @@ func installCommand() *cobra.Command {
 				code := gcxerrors.ExitCancelled
 				return &gcxerrors.DetailedError{Summary: "install cancelled", ExitCode: &code}
 			}
-			ext, err := newStore().Install(cmd.Context(), args[0])
+			store, err := newStore()
+			if err != nil {
+				return err
+			}
+			ext, err := store.Install(cmd.Context(), args[0])
 			if err != nil {
 				return err
 			}
@@ -189,7 +201,11 @@ func listCommand() *cobra.Command {
 			if err := out.Validate(); err != nil {
 				return err
 			}
-			exts, err := newStore().List()
+			store, err := newStore()
+			if err != nil {
+				return err
+			}
+			exts, err := store.List()
 			if err != nil {
 				return err
 			}
@@ -218,7 +234,11 @@ func uninstallCommand() *cobra.Command {
 			if err := out.Validate(); err != nil {
 				return err
 			}
-			ext, err := newStore().Uninstall(args[0])
+			store, err := newStore()
+			if err != nil {
+				return err
+			}
+			ext, err := store.Uninstall(args[0])
 			if err != nil {
 				return err
 			}
@@ -246,7 +266,11 @@ func updateCommand() *cobra.Command {
 			if err := out.Validate(); err != nil {
 				return err
 			}
-			results, err := newStore().Update(cmd.Context(), args)
+			store, err := newStore()
+			if err != nil {
+				return err
+			}
+			results, err := store.Update(cmd.Context(), args)
 			if err != nil {
 				return err
 			}

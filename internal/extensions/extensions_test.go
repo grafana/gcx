@@ -255,6 +255,21 @@ func TestInstallRejectsUnencryptedSources(t *testing.T) {
 	}
 }
 
+func TestDefaultDir(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", "/data")
+	dir, err := extensions.DefaultDir()
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join("/data", "gcx", "extensions"), dir)
+
+	// Without a data home, a relative directory would make gcx run whatever
+	// extension the working directory holds.
+	t.Setenv("XDG_DATA_HOME", "")
+	t.Setenv("HOME", "")
+	t.Setenv("USERPROFILE", "")
+	_, err = extensions.DefaultDir()
+	require.ErrorContains(t, err, "cannot determine the data directory")
+}
+
 func TestInstallRejectsCredentialsInSource(t *testing.T) {
 	for _, source := range []string{
 		"https://alice:s3cr3t@git.example.com/team/ext.git",

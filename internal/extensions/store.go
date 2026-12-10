@@ -53,8 +53,14 @@ type Store struct {
 }
 
 // DefaultDir is where gcx installs extensions.
-func DefaultDir() string {
-	return filepath.Join(xdg.DataHome(), "gcx", "extensions")
+func DefaultDir() (string, error) {
+	// A relative directory would make gcx run whatever extension the working
+	// directory holds.
+	dataHome := xdg.DataHome()
+	if dataHome == "" {
+		return "", errors.New("cannot determine the data directory for extensions; set XDG_DATA_HOME or HOME")
+	}
+	return filepath.Join(dataHome, "gcx", "extensions"), nil
 }
 
 // List returns the installed extensions sorted by name.
