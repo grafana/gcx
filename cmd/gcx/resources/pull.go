@@ -189,7 +189,7 @@ func pullCmd(configOpts *cmdconfig.Options) *cobra.Command {
 				return err
 			}
 
-			res, err := FetchResources(ctx, opts.fetchRequest(cfg, cmd.ErrOrStderr()), args)
+			res, err := fetchResources(ctx, opts.fetchRequest(cfg, cmd.ErrOrStderr()), args, rejectClusterScoped("pull"))
 			if err != nil {
 				return err
 			}
@@ -328,12 +328,14 @@ func pullCmd(configOpts *cmdconfig.Options) *cobra.Command {
 }
 
 // fetchRequest builds the fetch for a pull. Only a pull needs datasources in
-// full; get, delete and edit keep the cheap listing.
+// full; get, delete and edit keep the cheap listing. Cluster-scoped kinds are
+// not part of a stack backup, so a pull without a selector skips them.
 func (opts *pullOpts) fetchRequest(cfg config.NamespacedRESTConfig, warn io.Writer) FetchRequest {
 	return FetchRequest{
-		ExcludeReadOnly: opts.SkipReadOnly,
-		Config:          cfg,
-		Warn:            warn,
+		ExcludeReadOnly:      opts.SkipReadOnly,
+		ExcludeClusterScoped: true,
+		Config:               cfg,
+		Warn:                 warn,
 		// Strip server fields from the resources.
 		// This includes fields like `resourceVersion`, `uid`, etc.
 		Processors: []remote.Processor{
