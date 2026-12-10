@@ -13,6 +13,7 @@ import (
 
 	"github.com/grafana/gcx/cmd/gcx/login"
 	"github.com/grafana/gcx/internal/config"
+	"github.com/grafana/gcx/internal/gcxerrors"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -23,30 +24,61 @@ func TestParseHeaderFlags(t *testing.T) {
 		flags   []string
 		want    map[string]string
 		wantErr string
+		// noEcho lists raw flag substrings that must never appear in the error:
+		// --header values are gateway credentials and must not leak to logs.
+		noEcho []string
 	}{
-		{"no flags", nil, nil, ""},
-		{"single", []string{"X-Auth-Token=abc"}, map[string]string{"X-Auth-Token": "abc"}, ""},
-		{"multiple", []string{"X-A=1", "X-B=2"}, map[string]string{"X-A": "1", "X-B": "2"}, ""},
-		{"value with equals", []string{"X-A=a=b"}, map[string]string{"X-A": "a=b"}, ""},
-		{"missing separator", []string{"X-Auth-Token"}, nil, "Name=Value"},
-		{"empty name", []string{"=value"}, nil, "must not be empty"},
-		{"authorization", []string{"Authorization=Bearer x"}, nil, "must not be set"},
-		{"crlf value", []string{"X-A=value\r\nInjected"}, nil, "control characters"},
-		{"colon and space in name", []string{"X-Auth-Token: a=b"}, nil, "not a valid HTTP header name"},
-		{"space in name", []string{"X Auth=value"}, nil, "not a valid HTTP header name"},
-		{"NUL in value", []string{"X-A=value\x00Injected"}, nil, "control characters"},
+		{"no flags", nil, nil, "", nil},
+		{"single", []string{"X-Auth-Token=abc"}, map[string]string{"X-Auth-Token": "abc"}, "", nil},
+		{"multiple", []string{"X-A=1", "X-B=2"}, map[string]string{"X-A": "1", "X-B": "2"}, "", nil},
+		{"value with equals", []string{"X-A=a=b"}, map[string]string{"X-A": "a=b"}, "", nil},
+		{"missing separator", []string{"X-Gateway-Token"}, nil, "Name=Value", []string{"X-Gateway-Token"}},
+		{"empty name", []string{"=value"}, nil, "must not be empty", []string{"value"}},
+		{"authorization", []string{"Authorization=Bearer x"}, nil, "must not be set", []string{"Bearer x"}},
+		{"crlf value", []string{"X-A=value\r\nInjected"}, nil, "control characters", []string{"value\r\nInjected"}},
+		{"colon and space in name", []string{"X-Gateway-Token: a=b"}, nil, "not a valid HTTP header name", []string{"X-Gateway-Token: a=b", "a=b", "X-Gateway-Token"}},
+		{"space in name", []string{"X Auth=value"}, nil, "not a valid HTTP header name", []string{"value"}},
+		{"NUL in value", []string{"X-A=value\x00Injected"}, nil, "control characters", []string{"value\x00Injected"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got, err := login.ParseHeaderFlags(tt.flags)
 			if tt.wantErr != "" {
 				require.ErrorContains(t, err, tt.wantErr)
+				for _, secret := range tt.noEcho {
+					assert.NotContains(t, err.Error(), secret,
+						"error must not echo the raw --header flag value or an invalid header name")
+				}
 				return
 			}
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, got)
 		})
 	}
+}
+
+// A malformed --header is a usage error (exit 2 per docs/design/errors.md) and
+// must be rejected in Validate — before any config is loaded or any request is
+// made — and must not echo the raw flag value, which is a gateway credential.
+func TestLoginInvalidHeaderFlagIsUsageErrorAndDoesNotEchoSecret(t *testing.T) {
+	isolatedLoginEnv(t)
+	cmd := login.Command()
+	cmd.SilenceErrors = true
+	cmd.SilenceUsage = true
+	var output bytes.Buffer
+	cmd.SetOut(&output)
+	cmd.SetErr(&output)
+	cmd.SetArgs([]string{"local", "--header", "X-Auth-Token: supersecret-value"})
+	err := cmd.ExecuteContext(t.Context())
+	require.Error(t, err)
+
+	var detailed gcxerrors.DetailedError
+	require.ErrorAs(t, err, &detailed)
+	require.NotNil(t, detailed.ExitCode, "invalid --header flag must set an explicit usage exit code")
+	assert.Equal(t, gcxerrors.ExitUsageError, *detailed.ExitCode, "a malformed --header flag must exit 2")
+	assert.NotContains(t, detailed.Details, "supersecret-value")
+	assert.NotContains(t, detailed.Details, "X-Auth-Token")
+	assert.NotContains(t, output.String(), "supersecret-value")
 }
 
 // loginHeaderServer records which request paths carried the expected gateway

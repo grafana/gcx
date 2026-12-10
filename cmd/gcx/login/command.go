@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"sort"
 	"strings"
@@ -59,6 +60,11 @@ type loginOpts struct {
 	OAuthManual         bool
 	OrgID               int
 	Headers             []string
+
+	// parsedHeaders holds the --header flags parsed and validated by Validate,
+	// so runLogin reuses the same map instead of re-parsing (or sending a
+	// malformed header) on the way in.
+	parsedHeaders map[string]string
 
 	// signup marks the `gcx signup` command, which shares this pipeline. It
 	// is set by SignupCommand, never by a flag.
@@ -200,6 +206,15 @@ func (opts *loginOpts) Validate(args []string) error {
 	if opts.OAuthManual {
 		opts.OAuth = true
 	}
+
+	// Header flags are validated before any config is loaded or any request is
+	// made: a malformed --header is a usage error (exit 2), and a raw flag
+	// value or invalid header name must never reach an error message.
+	parsedHeaders, err := ParseHeaderFlags(opts.Headers)
+	if err != nil {
+		return err
+	}
+	opts.parsedHeaders = parsedHeaders
 	return nil
 }
 
@@ -283,7 +298,7 @@ func runLogin(cmd *cobra.Command, flags *loginOpts, args []string) error {
 	}
 	if targetIsDeterministic && preflightTarget.Type == "local" &&
 		(flags.OAuth || flags.BasicAuth || credentialProvided(flags.Token, "GRAFANA_TOKEN") ||
-			credentialProvided(flags.CloudToken, "GRAFANA_CLOUD_TOKEN")) {
+			credentialProvided(flags.CloudToken, "GRAFANA_CLOUD_TOKEN") || len(flags.Headers) > 0) {
 		return autoLocalFreshCredentialError(preflightTarget)
 	}
 	if flags.signup {
@@ -345,7 +360,7 @@ func runLogin(cmd *cobra.Command, flags *loginOpts, args []string) error {
 		target := mutationTarget
 		autoLocalTarget = &target
 		if flags.OAuth || flags.BasicAuth || credentialProvided(flags.Token, "GRAFANA_TOKEN") ||
-			credentialProvided(flags.CloudToken, "GRAFANA_CLOUD_TOKEN") {
+			credentialProvided(flags.CloudToken, "GRAFANA_CLOUD_TOKEN") || len(flags.Headers) > 0 {
 			return autoLocalFreshCredentialError(target)
 		}
 	}
@@ -502,12 +517,9 @@ func runLogin(cmd *cobra.Command, flags *loginOpts, args []string) error {
 	// already saved with it (mirroring how storedTLS is carried above). Saved
 	// headers are a credential for one gateway, so they are never carried to a
 	// different server — the same rule the stored-token destination guard
-	// enforces. Flag parsing rejects malformed and Authorization headers before
-	// any network use.
-	loginHeaders, err := ParseHeaderFlags(flags.Headers)
-	if err != nil {
-		return err
-	}
+	// enforces. Flags were parsed and validated in Validate before config
+	// loading, so no malformed header reaches this point.
+	loginHeaders := flags.parsedHeaders
 	if len(loginHeaders) == 0 {
 		if storedHeaders := storedGrafanaHeaders(persistedSourceCtx); len(storedHeaders) > 0 {
 			if grafanaHeadersServerMatches(flags.Server, persistedSourceCtx) {
@@ -683,6 +695,18 @@ func autoLocalFreshCredentialError(target config.ConfigSource) error {
 func enforceAutoLocalCredentialPolicy(opts *login.Options, sourceCtx *config.Context, target config.ConfigSource) error {
 	if opts.UseOAuth || opts.UseBasicAuth || opts.UseCloudInstanceSelector || opts.CloudSignup {
 		return autoLocalFreshCredentialError(target)
+	}
+	// Gateway headers are credentials too, and they are sent to the
+	// repo-controlled server during target detection before any authentication
+	// runs. Only headers already bound to the unchanged config may be reused.
+	if len(opts.Headers) > 0 {
+		var stored map[string]string
+		if sourceCtx != nil && sourceCtx.Grafana != nil {
+			stored = sourceCtx.Grafana.Headers
+		}
+		if !maps.Equal(opts.Headers, stored) {
+			return autoLocalFreshCredentialError(target)
+		}
 	}
 	if opts.GrafanaToken != "" {
 		if sourceCtx == nil || sourceCtx.Grafana == nil || sourceCtx.Grafana.APIToken == "" ||
@@ -1150,7 +1174,8 @@ func storedGrafanaProxyEndpoint(sourceCtx *config.Context) string {
 // ParseHeaderFlags parses the repeatable --header Name=Value flags into a map
 // and validates them with the same rules config headers follow, so login never
 // sends a malformed, injection-capable, or authentication-shadowing header on
-// the wire.
+// the wire. Error messages never echo the raw flag value or an offending
+// header name: headers are gateway credentials and must not surface in logs.
 func ParseHeaderFlags(raw []string) (map[string]string, error) {
 	if len(raw) == 0 {
 		return nil, nil //nolint:nilnil // no --header flags means no custom headers, not an error.
@@ -1159,24 +1184,23 @@ func ParseHeaderFlags(raw []string) (map[string]string, error) {
 	for _, spec := range raw {
 		name, value, ok := strings.Cut(spec, "=")
 		if !ok {
-			return nil, invalidHeaderFlagError(spec, "header must be in Name=Value format")
+			return nil, invalidHeaderFlagError("header must be in Name=Value format")
 		}
 		headers[name] = value
 	}
 	if err := config.ValidateHeaders(headers, ""); err != nil {
-		return nil, invalidHeaderFlagError("", err.Error())
+		return nil, invalidHeaderFlagError(err.Error())
 	}
 	return headers, nil
 }
 
-func invalidHeaderFlagError(spec, message string) error {
-	details := message
-	if spec != "" {
-		details = fmt.Sprintf("%s: %q", message, spec)
-	}
+func invalidHeaderFlagError(message string) error {
+	exitCode := gcxerrors.ExitUsageError
 	return gcxerrors.DetailedError{
 		Summary: "invalid --header flag",
-		Details: details,
+		Details: message,
+		// A bad --header flag is a usage error: exit 2 per docs/design/errors.md.
+		ExitCode: &exitCode,
 		Suggestions: []string{
 			"Headers use the Name=Value format, e.g. --header 'X-Auth-Token=abc123'",
 			"Repeat the flag to send more than one header",
