@@ -13,6 +13,8 @@
 
 With `gcx` you don't guess, but check the actual data. You can query production, investigate alerts, let the Assistant root-cause issues, or ship fixes with Observability built in, without ever leaving your editor.
 
+For a task you cannot map to a command, try experimental `gcx commands search "create an uptime check"`. Search runs offline and prints suggestions. Read `--help` for the selected command before execution.
+
 ## What is `gcx`?
 
 `gcx` is a CLI for Grafana Cloud, Enterprise, and OSS alike. It gives you and your AI coding agent structured access to your Grafana deployment's dashboards, alerts, SLOs, metrics, logs, traces, and more. Core features (resources, alerting, signal queries) work on Grafana 12 or higher, while Grafana Cloud adds product-specific commands on top. Refer to the [compatibility matrix](#compatibility-and-availability) for details on supported features.

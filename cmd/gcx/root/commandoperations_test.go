@@ -149,7 +149,6 @@ var bareTopLevelCommands = map[string]bool{
 //nolint:gochecknoglobals // constant-like lookup table for test validation
 var grandfatheredBareTopLevelCommands = map[string]bool{
 	"api":       true,
-	"commands":  true,
 	"help-tree": true,
 }
 
