@@ -116,14 +116,16 @@ var knownOutputFormats = map[string]bool{
 }
 
 func resolvedOutputFormat(cmd *cobra.Command) string {
+	// --json (a string flag selecting fields, or "list" to discover) forces JSON
+	// rendering regardless of --output's default, so it wins when set.
+	if f := cmd.Flags().Lookup("json"); f != nil && f.Changed {
+		return "json"
+	}
 	if f := cmd.Flags().Lookup("output"); f != nil {
 		if v := strings.ToLower(f.Value.String()); knownOutputFormats[v] {
 			return v
 		}
 		return ""
-	}
-	if boolFlagSet(cmd, "json") {
-		return "json"
 	}
 	return ""
 }
