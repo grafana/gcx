@@ -150,6 +150,9 @@ func installCommand() *cobra.Command {
 			if err := out.Validate(); err != nil {
 				return err
 			}
+			if err := extensions.ValidateSource(args[0]); err != nil {
+				return extensionError(cmd, err)
+			}
 			cmdio.EmitWarn(cmd.ErrOrStderr(), disclosure)
 			// An extension runs as the user, and an agent could be talked into
 			// installing one, so the install must be confirmed.

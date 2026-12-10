@@ -85,6 +85,16 @@ func TestInstallConfirmation(t *testing.T) {
 	})
 }
 
+func TestInstallRejectsSourceBeforePrompt(t *testing.T) {
+	setup(t, false)
+	out, err := execute("y\n", "install", "https://alice:s3cr3t@git.example.com/team/ext.git")
+	var usage *gcxerrors.UsageError
+	require.ErrorAs(t, err, &usage)
+	assert.NotContains(t, out, "[y/N]")
+	assert.NotContains(t, out, "s3cr3t")
+	assert.NotContains(t, err.Error(), "s3cr3t")
+}
+
 func TestExtensionErrors(t *testing.T) {
 	src := setup(t, false)
 	require.NoError(t, os.Remove(filepath.Join(src, "gcx-extension.yaml")))

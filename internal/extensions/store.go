@@ -122,20 +122,37 @@ func (s *Store) Uninstall(name string) (*Extension, error) {
 // Install installs an extension from a local directory or a git repository.
 // A repository is installed at its latest release tag.
 func (s *Store) Install(ctx context.Context, source string) (*Extension, error) {
-	if info, err := os.Stat(source); err == nil && info.IsDir() {
+	if err := ValidateSource(source); err != nil {
+		return nil, err
+	}
+	if isDir(source) {
 		return s.installLocal(source)
-	}
-	if !isGitURL(source) {
-		return nil, fmt.Errorf("%w: %s is neither a local directory nor a git URL", ErrInvalidSource, source)
-	}
-	if clean, ok := withoutCredentials(source); ok {
-		return nil, fmt.Errorf("%w: %s must not contain credentials, which gcx would store and print; use a git credential helper or an SSH URL", ErrInvalidSource, clean)
 	}
 	tag, err := latestTag(ctx, source)
 	if err != nil {
 		return nil, err
 	}
 	return s.installGit(ctx, source, tag, "")
+}
+
+// ValidateSource checks that source is a local directory or a git URL without
+// credentials, so a bad source fails before anything is fetched or confirmed.
+func ValidateSource(source string) error {
+	if isDir(source) {
+		return nil
+	}
+	if !isGitURL(source) {
+		return fmt.Errorf("%w: %s is neither a local directory nor a git URL", ErrInvalidSource, source)
+	}
+	if clean, ok := withoutCredentials(source); ok {
+		return fmt.Errorf("%w: %s must not contain credentials, which gcx would store and print; use a git credential helper or an SSH URL", ErrInvalidSource, clean)
+	}
+	return nil
+}
+
+func isDir(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
 }
 
 // UpdateResult reports what Update did to one extension.
