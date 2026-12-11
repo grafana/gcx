@@ -244,6 +244,7 @@ func (c *Client) ListSourcemaps(ctx context.Context, appID string, limit int) ([
 
 	var allBundles []SourcemapBundle
 	nextPage := ""
+	seen := map[string]struct{}{}
 
 	for {
 		path := fmt.Sprintf(sourcemapsPathFmt, url.PathEscape(appID))
@@ -275,6 +276,14 @@ func (c *Client) ListSourcemaps(ctx context.Context, appID string, limit int) ([
 		if !autoPaginate || !page.Page.HasNext {
 			break
 		}
+		// A page that claims more results without a usable cursor, or hands
+		// back any cursor we already followed (including a longer A->B->A
+		// cycle), would otherwise re-request pages forever while allBundles
+		// grows without bound.
+		if _, dup := seen[page.Page.Next]; dup || page.Page.Next == "" || page.Page.Next == nextPage {
+			return nil, fmt.Errorf("faro: list sourcemaps for app %s: server reported another page but returned no new page token", appID)
+		}
+		seen[page.Page.Next] = struct{}{}
 		nextPage = page.Page.Next
 	}
 
@@ -284,7 +293,13 @@ func (c *Client) ListSourcemaps(ctx context.Context, appID string, limit int) ([
 
 // DeleteSourcemaps deletes sourcemap bundles for a Faro app.
 func (c *Client) DeleteSourcemaps(ctx context.Context, appID string, bundleIDs []string) error {
-	path := fmt.Sprintf(sourcemapsBatchPathFmt, url.PathEscape(appID), strings.Join(bundleIDs, ","))
+	// Escape each ID on its own: the comma between IDs is the batch separator
+	// and must stay literal, while a comma inside an ID is escaped.
+	escaped := make([]string, len(bundleIDs))
+	for i, id := range bundleIDs {
+		escaped[i] = url.PathEscape(id)
+	}
+	path := fmt.Sprintf(sourcemapsBatchPathFmt, url.PathEscape(appID), strings.Join(escaped, ","))
 
 	log := logging.FromContext(ctx)
 	log.Info("Deleting sourcemap bundles", "app_id", appID, "bundle_count", len(bundleIDs))
