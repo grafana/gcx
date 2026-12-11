@@ -290,6 +290,9 @@ var commandAnnotations = map[string]annotation{
 	"gcx alert alertmanager-imports get":         {Cost: "medium", Hint: "[<identifier>] -o json; secrets are masked and global is dropped, so do not re-import the output"},
 	"gcx alert alertmanager-imports promote":     {Cost: "small", Hint: "<identifier> --force; merges the staged configuration permanently"},
 	"gcx alert alertmanager-imports delete":      {Cost: "small", Hint: "<identifier> --force"},
+	"gcx alert alertmanager-sync get":            {Cost: "small"},
+	"gcx alert alertmanager-sync update":         {Cost: "small", Hint: "--datasource <uid>; sync runs asynchronously; check its status with gcx alert alertmanager-sync get"},
+	"gcx alert alertmanager-sync delete":         {Cost: "small", Hint: "--force clears the setting but keeps the staged configuration; sync stops asynchronously; check its status with gcx alert alertmanager-sync get"},
 
 	// -----------------------------------------------------------------------
 	// App Observability provider

@@ -42,11 +42,13 @@ var ignoredResourceGroups = []string{
 // delete without confirmation for named selectors: `gcx resources delete
 // routingtrees/user-defined` resets the default tree without a prompt, while
 // `gcx alert routing-trees delete` confirms first. This is deliberate and
-// matches every other resource in `gcx resources`.
+// matches every other resource in `gcx resources`. Grafana denies generic
+// create and delete for notification configs. Qualify configs by group to
+// select only notification configs or only rule configs.
 //
 //nolint:gochecknoglobals
 var partiallyExposedGroups = map[string][]string{
-	"notifications.alerting.grafana.app": {"routingtrees", "timeintervals", "templategroups"},
+	"notifications.alerting.grafana.app": {"routingtrees", "timeintervals", "templategroups", "configs"},
 }
 
 // Client is a client that can be used to discover resources.

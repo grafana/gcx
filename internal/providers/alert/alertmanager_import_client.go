@@ -47,6 +47,7 @@ const alertmanagerImportToggle = "alertingImportAlertmanagerAPI"
 // Server messages that identify specific 409 responses.
 const (
 	externalSyncConfiguredMessage = "external alertmanager sync is configured"
+	externalSyncManagedMessage    = "is managed by external alertmanager sync and cannot be modified while sync is active"
 	multipleImportsMessage        = "multiple extra configurations are not supported"
 	// otherImportMarker precedes the identifier of the staged import in the
 	// multiple-imports message.
@@ -282,11 +283,15 @@ func alertmanagerImportError(err error) error {
 			Summary: gcxerrors.SummaryResourceConflict,
 			Details: "External Alertmanager sync is configured for this organization. " +
 				"Disable the sync before you import an Alertmanager configuration manually.",
-			Parent: err,
-			Suggestions: []string{
-				"Disable the sync in Grafana: Alerting > Settings > Import > Disable sync",
-				"If the operator manages the sync, ask your Grafana administrator to disable it (in Grafana Cloud, contact Support)",
-			},
+			Parent:      err,
+			Suggestions: externalSyncSuggestions(),
+		}
+	case statusErr.Status == http.StatusConflict && strings.Contains(message, externalSyncManagedMessage):
+		return &gcxerrors.DetailedError{
+			Summary:     gcxerrors.SummaryResourceConflict,
+			Details:     statusErr.ServerMessage,
+			Parent:      err,
+			Suggestions: externalSyncSuggestions(),
 		}
 	case statusErr.Status == http.StatusConflict && strings.Contains(message, multipleImportsMessage):
 		return &gcxerrors.DetailedError{
@@ -297,6 +302,14 @@ func alertmanagerImportError(err error) error {
 		}
 	}
 	return err
+}
+
+func externalSyncSuggestions() []string {
+	return []string{
+		"Check the auto-sync setting: " + alertmanagerSyncGet,
+		"Clear the auto-sync setting: gcx alert alertmanager-sync delete",
+		"If the operator manages sync, ask your Grafana administrator to disable it (in Grafana Cloud, contact Support)",
+	}
 }
 
 // multipleImportsSuggestions names the commands that resolve a conflict with
