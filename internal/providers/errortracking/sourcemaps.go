@@ -480,7 +480,8 @@ bundles it did not find. A bundle without a map is not sent. A bundle that is
 over the 256 MiB limit is left out with a warning while its map still goes
 up, and so are two bundles of the same name from other directories, since
 gcx cannot tell which one the map needs. sourcemaps status shows whether the
-names are ready.
+names are ready. gcx warns when none of the uploaded bundles contains the
+release, since an event carries the release only if the app's code sets it.
 
 The upload uses a Cloud token with the sourcemaps:write scope
 (cloud.<name>.token or GRAFANA_CLOUD_TOKEN), plus
@@ -583,6 +584,12 @@ apply-sourcemap. ` + noDryRun,
 						"Add the bundle to the files passed with -f to see the method names from your source code. To see which map, run: " + status
 				}
 				cmdio.EmitWarn(cmd.ErrOrStderr(), printable(warning))
+			}
+			sent := slices.ContainsFunc(opts.maps, func(m mapFile) bool { return m.bundle != nil })
+			if sent && !slices.ContainsFunc(opts.maps, func(m mapFile) bool { return bytes.Contains(m.bundle, []byte(opts.Release)) }) {
+				cmdio.EmitWarn(cmd.ErrOrStderr(), printable(fmt.Sprintf("None of the uploaded bundles contains release %s. "+
+					"An event carries the release only if the app's code sets it, so frames from this build stay minified "+
+					"unless the build writes the release into the bundle. Ignore this if the app sets its release at runtime.", opts.Release)))
 			}
 			return nil
 		},
@@ -1003,11 +1010,16 @@ type sourcemapsStatusOpts struct {
 	IO      cmdio.Options
 	Project projectRef
 	Release string
+	Wait    time.Duration
 }
+
+// statusPoll is how often status --wait asks again.
+const statusPoll = 5 * time.Second
 
 func (o *sourcemapsStatusOpts) setup(flags *pflag.FlagSet) {
 	o.Project.setup(flags)
 	flags.StringVar(&o.Release, "release", "", "Release whose maps to check, as the SDK sends it (required)")
+	flags.DurationVar(&o.Wait, "wait", 0, "Wait up to this long, such as 10m, until no map is waiting; fails if one still is")
 	_ = cobra.MarkFlagRequired(flags, "release")
 	bindListTable(&o.IO, flags, cmdio.Table[nameStatus]{Columns: []cmdio.Column[nameStatus]{
 		{Header: "FILE", Content: func(n nameStatus) string { return n.File }},
@@ -1023,6 +1035,9 @@ func (o *sourcemapsStatusOpts) Validate(cmd *cobra.Command) error {
 	if err := validRelease(cmd, &o.Release); err != nil {
 		return err
 	}
+	if o.Wait < 0 {
+		return usage(cmd, fmt.Sprintf("invalid --wait %s: must be >= 0", o.Wait))
+	}
 	return validIO(cmd, &o.IO)
 }
 
@@ -1037,12 +1052,16 @@ waiting (the bundle is queued), ready, failed (with the reason, such as a
 bundle that does not parse) or none (no names, usually because no bundle went
 up with the map). A ready map can also carry the reason a newer bundle failed;
 the names from the earlier bundle stay. It uses the context's Grafana sign-in
-or token, as sourcemaps list does, not the Cloud token upsert needs.`,
+or token, as sourcemaps list does, not the Cloud token upsert needs.
+
+Names are built after the upload, usually within a minute. --wait asks again
+until no map is waiting, then shows the maps; it fails if one still is when
+the time is up.`,
 		Example: `  # The method names of a release's maps.
   gcx error-tracking sourcemaps status --project 314 --release v1.2.3
 
-  # Right after an upload in CI.
-  gcx et sourcemaps status --project checkout-api --release "$RELEASE"
+  # Right after an upload in CI: wait for the names before the deploy.
+  gcx et sourcemaps status --project checkout-api --release "$RELEASE" --wait 10m
 
   # As an agent: the maps whose names failed, and why.
   gcx error-tracking sourcemaps status --project 314 --release v1.2.3 -o json --jq '.items[] | select(.names == "failed")'`,
@@ -1065,21 +1084,40 @@ or token, as sourcemaps list does, not the Cloud token upsert needs.`,
 				}
 				c.knowProject(p.ID, p.Name)
 			}
-			var out struct {
-				Files []nameStatus `json:"files"`
-			}
-			err = c.do(ctx, http.MethodGet, routePath("projects", id, "sourcemaps", "status"), url.Values{"release": {opts.Release}}, nil, &out)
-			if d, ok := errors.AsType[*gcxerrors.DetailedError](err); ok && d.Summary == gcxerrors.SummaryResourceNotFound {
-				return &gcxerrors.DetailedError{
-					Summary:     gcxerrors.SummaryResourceNotFound,
-					Details:     fmt.Sprintf("Error Tracking has no source maps for release %s in %s", printable(opts.Release), c.projectShown()),
-					Suggestions: []string{"See the project's maps and their releases: " + et("sourcemaps", "list", "--project", strconv.FormatInt(id, 10))},
+			deadline := time.Now().Add(opts.Wait)
+			for {
+				var out struct {
+					Files []nameStatus `json:"files"`
+				}
+				err = c.do(ctx, http.MethodGet, routePath("projects", id, "sourcemaps", "status"), url.Values{"release": {opts.Release}}, nil, &out)
+				if d, ok := errors.AsType[*gcxerrors.DetailedError](err); ok && d.Summary == gcxerrors.SummaryResourceNotFound {
+					return &gcxerrors.DetailedError{
+						Summary:     gcxerrors.SummaryResourceNotFound,
+						Details:     fmt.Sprintf("Error Tracking has no source maps for release %s in %s", printable(opts.Release), c.projectShown()),
+						Suggestions: []string{"See the project's maps and their releases: " + et("sourcemaps", "list", "--project", strconv.FormatInt(id, 10))},
+					}
+				}
+				if err != nil {
+					return err
+				}
+				waiting := slices.ContainsFunc(out.Files, func(n nameStatus) bool { return n.Names == "waiting" })
+				if !waiting || opts.Wait == 0 {
+					return encodeList(cmd, c, &opts.IO, out.Files, nil)
+				}
+				left := time.Until(deadline)
+				if left <= 0 {
+					return &gcxerrors.DetailedError{
+						Summary:     "Source map names were not ready in time",
+						Details:     fmt.Sprintf("Source maps of release %s in %s are still waiting for their names after %s", printable(opts.Release), c.projectShown(), opts.Wait),
+						Suggestions: []string{"See which maps are waiting: " + et("sourcemaps", "status", "--project", strconv.FormatInt(id, 10), "--release", opts.Release)},
+					}
+				}
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-time.After(min(statusPoll, left)):
 				}
 			}
-			if err != nil {
-				return err
-			}
-			return encodeList(cmd, c, &opts.IO, out.Files, nil)
 		},
 		Annotations: map[string]string{agent.AnnotationTokenCost: "medium", agent.AnnotationLLMHint: "--project 314 --release v1.2.3 -o json"},
 	}
