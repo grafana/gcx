@@ -175,6 +175,19 @@ func convertCobraUnknownCommandErrors(err error) (*gcxerrors.DetailedError, bool
 }
 
 func convertConfigErrors(err error) (*gcxerrors.DetailedError, bool) {
+	if tokenServerErr, ok := errors.AsType[config.TokenAsServerError](err); ok {
+		return &gcxerrors.DetailedError{
+			Summary:  gcxerrors.SummaryInvalidConfiguration,
+			Details:  tokenServerErr.Error(),
+			ExitCode: new(gcxerrors.ExitUsageError),
+			Suggestions: []string{
+				"Set a Grafana URL (for example https://my-stack.grafana.net) instead of a token",
+				"Store tokens in token fields or GRAFANA_TOKEN, not server fields or GRAFANA_SERVER",
+				"If the token was shared or saved anywhere, revoke it and create a new one",
+			},
+		}, true
+	}
+
 	validationErr := config.ValidationError{}
 	if errors.As(err, &validationErr) {
 		message := fmt.Sprintf("Invalid configuration found in '%s':\n%s", validationErr.File, validationErr.Message)
