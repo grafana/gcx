@@ -64,10 +64,11 @@ func newCatalogCommand(loader *providers.ConfigLoader) *cobra.Command {
 		Long:  "Find and read the pages published to the page catalog: their details, versions and named queries. To change a page, pull it with gcx pages drafts pull.",
 		Example: `  gcx pages catalog list --section mine
   gcx pages catalog get checkout-health-0a1b2c3d4e5f --source -o json
-  gcx pages catalog list-versions checkout-health-0a1b2c3d4e5f`,
+  gcx pages catalog list-versions checkout-health-0a1b2c3d4e5f
+  gcx pages catalog sharing get q3-review-0a1b2c3d4e5f`,
 	}
 	agent.MarkExperimental(cmd)
-	cmd.AddCommand(newListCommand(loader), newGetCommand(loader), newListVersionsCommand(loader))
+	cmd.AddCommand(newListCommand(loader), newGetCommand(loader), newListVersionsCommand(loader), newSharingCommand(loader))
 	return cmd
 }
 
@@ -1002,7 +1003,7 @@ func (o *publishOpts) publication(link *clientpages.Link) (clientpages.Metadata,
 	meta := clientpages.Metadata{Title: o.Title, Description: o.Description, Category: o.Category, Tags: o.Tags}
 	if link.Publication != nil {
 		if o.Folder != "" || o.Unlisted || o.LinkSharing {
-			return meta, nil, errors.New("this page is already published; change its folder or sharing in Grafana, then publish without --folder, --unlisted or --link-sharing")
+			return meta, nil, errors.New("this page is already published and keeps its folder and sharing; publish without --folder, --unlisted or --link-sharing. Change an unlisted page's sharing with gcx pages catalog sharing update, or its folder in Grafana")
 		}
 		return meta, nil, nil
 	}
