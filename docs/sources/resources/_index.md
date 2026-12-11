@@ -72,6 +72,8 @@ The following table lists the main Grafana areas and Grafana Cloud products you 
 | **SLOs** | SLO definitions and reports | [`gcx slo`](../cli-reference/#gcx-slo), [`gcx resources`](../cli-reference/#gcx-resources) | [Use gcx to manage SLO resources](https://grafana.com/docs/grafana-cloud/observe-and-act/alert-and-measure-reliability/slo/set-up/gcx/) |
 | **Synthetic Monitoring** | Checks, probes, and saved queries | [`gcx synthetic-monitoring`](../cli-reference/#gcx-synthetic-monitoring), [`gcx resources`](../cli-reference/#gcx-resources) | |
 
+Use the experimental `gcx alert quality list` command to see which rules are missing labels or annotations required by your alert quality policy. For example, `gcx alert quality list --missing annotation:runbook_url --all` lists every matching rule. The command requires a Grafana instance that supports alert quality filters and pagination.
+
 ## Query telemetry
 
 Use the signal commands to query your data sources directly from the command line:
