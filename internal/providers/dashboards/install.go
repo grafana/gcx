@@ -31,7 +31,6 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/rest"
 )
 
@@ -88,6 +87,9 @@ type installOpts struct {
 	// IncludeManaged lets install replace a dashboard that another tool
 	// manages, as for 'gcx resources push'.
 	IncludeManaged bool
+	// uidSet is whether --uid was passed, so an empty one is an error rather
+	// than the dashboard's own UID.
+	uidSet bool
 }
 
 func (o *installOpts) setup(flags *pflag.FlagSet) {
@@ -96,7 +98,7 @@ func (o *installOpts) setup(flags *pflag.FlagSet) {
 	o.IO.BindFlags(flags)
 
 	flags.IntVar(&o.GrafanaCom, "grafana-com", 0, "ID of the grafana.com dashboard to install, as its catalog page's \"Copy ID to clipboard\" copies it")
-	flags.StringVarP(&o.Filename, "filename", "f", "", "Dashboard JSON or YAML file, or Dashboard manifest, to install ('-' reads stdin)")
+	flags.StringVarP(&o.Filename, "filename", "f", "", "Dashboard JSON or YAML file to install ('-' reads stdin)")
 	flags.IntVar(&o.Revision, "revision", 0, "With --grafana-com, the revision to install (default: the latest)")
 	flags.StringVar(&o.Datasource, "datasource", "", "UID of the datasource for the dashboard's datasource inputs, or the default of its datasource variables, when they're all of one type")
 	flags.StringArrayVar(&o.Inputs, "input", nil, "Value of a dashboard input, as NAME=VALUE (repeatable), such as DS_PROMETHEUS=<datasource UID>")
@@ -120,9 +122,17 @@ func (o *installOpts) Validate() error {
 	case o.Revision != 0 && o.GrafanaCom == 0:
 		return errors.New("--revision only applies with --grafana-com: a file is installed as it is")
 	}
+	if o.uidSet && strings.TrimSpace(o.UID) == "" {
+		return errors.New("--uid is empty: pass the UID to install the dashboard as, or leave out --uid to use its own")
+	}
 	for _, in := range o.Inputs {
-		if name, _, ok := strings.Cut(in, "="); !ok || name == "" {
+		name, value, ok := strings.Cut(in, "=")
+		if !ok || name == "" {
 			return fmt.Errorf("--input %q must be NAME=VALUE", in)
+		}
+		// As on Grafana's Import page, every input needs a value.
+		if value == "" {
+			return fmt.Errorf("--input %q has no value after the =", in)
 		}
 	}
 	version, err := native.ParseAPIVersion(dashboardGroup, o.APIVersion)
@@ -217,9 +227,12 @@ func (c *installTextCodec) Encode(w io.Writer, value any) error {
 		if r.PreviousRevision != nil && *r.PreviousRevision > 0 {
 			was = fmt.Sprintf(" (was %d)", *r.PreviousRevision)
 		}
-		if r.Revision > 0 {
+		switch {
+		case r.Revision > 0 && r.PreviousRevision != nil && *r.PreviousRevision == r.Revision:
+			cmdio.Success(w, "dashboard %q installed again from %s, revision %d", r.Target.Name, r.Source, r.Revision)
+		case r.Revision > 0:
 			cmdio.Success(w, "dashboard %q updated from %s to revision %d%s", r.Target.Name, r.Source, r.Revision, was)
-		} else {
+		default:
 			cmdio.Success(w, "dashboard %q updated from %s, no revision", r.Target.Name, r.Source)
 		}
 	default:
@@ -279,6 +292,7 @@ Terraform or Git Sync, manages needs --include-managed. There is no --dry-run.`,
   gcx dashboards install --grafana-com 19665 --datasource <prometheus-uid> --force -o json`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			opts.uidSet = cmd.Flags().Changed("uid")
 			if err := opts.Validate(); err != nil {
 				return gcxerrors.NewCommandUsageError(cmd, "", err)
 			}
@@ -355,10 +369,8 @@ type preparedDashboard struct {
 	UID   string
 	Title string
 	Spec  map[string]any
-	// Folder is the folder to install into: --folder, or a manifest's.
+	// Folder is the folder to install into, from --folder.
 	Folder string
-	// Labels are a manifest's labels.
-	Labels map[string]string
 	// Revision is the dashboard's revision, 0 when it has none.
 	Revision int
 	// CatalogID is the dashboard's grafana.com ID, 0 when it's not from
@@ -382,29 +394,21 @@ func (l libraryPanelRef) String() string {
 
 // prepareInstall turns the source's dashboard into the one to install.
 func prepareInstall(data []byte, source installSource, opts *installOpts) (*preparedDashboard, error) {
-	doc, err := decodeDashboard(data, source)
+	decoded, err := decodeDashboard(data, source)
 	if err != nil {
 		return nil, err
 	}
-	dash, usedDatasource, err := fillInputs(doc.spec, source, opts)
+	dash, usedDatasource, err := fillInputs(decoded, source, opts)
 	if err != nil {
 		return nil, err
 	}
-	p := &preparedDashboard{Folder: opts.Folder, Labels: doc.labels, LibraryPanels: libraryPanels(dash)}
-	if p.Folder == "" {
-		p.Folder = doc.folder
-	}
+	p := &preparedDashboard{Folder: opts.Folder, LibraryPanels: libraryPanels(dash)}
 	for _, key := range []string{"__inputs", "__requires", "__elements", "id"} {
 		delete(dash, key)
 	}
 
-	// A manifest's name is its identity, as for 'dashboards create'.
-	switch {
-	case opts.UID != "":
-		p.UID = opts.UID
-	case doc.name != "":
-		p.UID = doc.name
-	default:
+	p.UID = opts.UID
+	if p.UID == "" {
 		p.UID, _ = dash["uid"].(string)
 	}
 	if p.UID == "" && source.Kind == "grafana.com" {
@@ -450,77 +454,37 @@ func prepareInstall(data []byte, source installSource, opts *installOpts) (*prep
 	return p, nil
 }
 
-// dashboardDocument is a decoded dashboard, from dashboard JSON or YAML, or a
-// Dashboard manifest.
-type dashboardDocument struct {
-	spec map[string]any
-	// name, folder and labels come from a manifest's metadata.
-	name   string
-	folder string
-	labels map[string]string
-}
-
-// decodeDashboard reads a classic dashboard, in JSON or YAML, or a classic
-// Dashboard manifest.
-func decodeDashboard(data []byte, source installSource) (dashboardDocument, error) {
+// decodeDashboard reads a classic dashboard, in JSON or YAML. It refuses
+// Kubernetes manifests, which 'gcx dashboards create' and 'gcx resources
+// push' take.
+func decodeDashboard(data []byte, source installSource) (map[string]any, error) {
 	var raw map[string]any
 	trimmed := bytes.TrimSpace(data)
 	if len(trimmed) == 0 {
-		return dashboardDocument{}, fmt.Errorf("%s is empty", source)
+		return nil, fmt.Errorf("%s is empty", source)
 	}
 	if trimmed[0] == '{' {
 		dec := json.NewDecoder(bytes.NewReader(trimmed))
 		dec.UseNumber()
 		if err := dec.Decode(&raw); err != nil {
-			return dashboardDocument{}, fmt.Errorf("%s isn't valid dashboard JSON: %w", source, err)
+			return nil, fmt.Errorf("%s isn't valid dashboard JSON: %w", source, err)
 		}
 	} else if err := format.NewYAMLCodec().Decode(bytes.NewReader(data), &raw); err != nil {
-		return dashboardDocument{}, fmt.Errorf("%s is neither dashboard JSON nor YAML: %w", source, err)
+		return nil, fmt.Errorf("%s is neither dashboard JSON nor YAML: %w", source, err)
 	}
 	if raw == nil {
-		return dashboardDocument{}, fmt.Errorf("%s is empty", source)
+		return nil, fmt.Errorf("%s is empty", source)
 	}
-	if _, ok := raw["kind"]; !ok {
-		if err := checkClassicDashboard(raw, source); err != nil {
-			return dashboardDocument{}, err
-		}
-		return dashboardDocument{spec: raw}, nil
+	if kind, ok := raw["kind"]; ok {
+		return nil, installError(gcxerrors.ExitUsageError, "Manifests not supported",
+			fmt.Sprintf("%s is a %v manifest, and install takes a plain dashboard in JSON or YAML.", source, kind),
+			"Create the dashboard from the manifest: gcx dashboards create -f "+source.Path,
+			"Install the dashboard in its spec field instead: save the spec as a file and pass it to -f")
 	}
-
-	if raw["kind"] != "Dashboard" {
-		return dashboardDocument{}, fmt.Errorf("%s is a %v manifest, not a Dashboard", source, raw["kind"])
+	if err := checkClassicDashboard(raw, source); err != nil {
+		return nil, err
 	}
-	apiVersion, _ := raw["apiVersion"].(string)
-	gv, err := schema.ParseGroupVersion(apiVersion)
-	if err != nil || gv.Group != dashboardGroup {
-		return dashboardDocument{}, fmt.Errorf("%s isn't a %s manifest: its apiVersion is %q", source, dashboardGroup, apiVersion)
-	}
-	if !isClassicVersion(gv.Version) {
-		return dashboardDocument{}, installError(gcxerrors.ExitUsageError, "v2 dashboards not supported",
-			fmt.Sprintf("%s is a %s dashboard, and install writes the classic dashboard model.", source, apiVersion),
-			"Create it with: gcx dashboards create -f "+source.Path)
-	}
-	spec, ok := raw["spec"].(map[string]any)
-	if !ok {
-		return dashboardDocument{}, fmt.Errorf("%s is a Dashboard manifest without a spec", source)
-	}
-	if err := checkClassicDashboard(spec, source); err != nil {
-		return dashboardDocument{}, err
-	}
-	doc := dashboardDocument{spec: spec}
-	meta, _ := raw["metadata"].(map[string]any)
-	doc.name, _ = meta["name"].(string)
-	annotations, _ := meta["annotations"].(map[string]any)
-	doc.folder, _ = annotations[grafanameta.AnnoKeyFolder].(string)
-	if labels, ok := meta["labels"].(map[string]any); ok {
-		doc.labels = map[string]string{}
-		for k, v := range labels {
-			if s, ok := v.(string); ok && k != grafanameta.LabelKeyDeprecatedInternalID {
-				doc.labels[k] = s
-			}
-		}
-	}
-	return doc, nil
+	return raw, nil
 }
 
 // checkClassicDashboard checks that d is a classic dashboard: it has panels,
@@ -650,7 +614,7 @@ func fillInputs(dash map[string]any, source installSource, opts *installOpts) (m
 		case in.Type == "datasource" && opts.Datasource != "":
 			values["${"+in.Name+"}"] = opts.Datasource
 			usedDatasource = true
-		case in.Type == "constant":
+		case in.Type == "constant" && in.value() != "":
 			values["${"+in.Name+"}"] = in.value()
 		default:
 			missing = append(missing, in)
@@ -926,7 +890,7 @@ func install(
 	result.PreviousRevision = &previous
 	// The same revision in another folder is a move.
 	moved := p.Folder != "" && p.Folder != existing.GetAnnotations()[grafanameta.AnnoKeyFolder]
-	if action == installUnchanged && !moved {
+	if action == installUnchanged && !moved && !run.force {
 		changed := false
 		result.Action, result.Changed = installUnchanged, &changed
 		setInstallTarget(&result, existing)
@@ -987,7 +951,6 @@ func buildInstallManifest(p *preparedDashboard, desc resources.Descriptor, exist
 		}
 		delete(labels, grafanameta.LabelKeyDeprecatedInternalID)
 	}
-	maps.Copy(labels, p.Labels)
 	if p.Folder != "" {
 		annotations[grafanameta.AnnoKeyFolder] = p.Folder
 	}

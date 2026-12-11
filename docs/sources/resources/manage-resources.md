@@ -293,7 +293,7 @@ When you install a dashboard again, `gcx dashboards install` compares the revisi
 | --- | --- |
 | None with that UID | Created |
 | An older revision of the same dashboard | Updated in place, in its folder |
-| The same revision | Nothing changes |
+| The same revision | Nothing changes, unless you pass `--force`, which installs it again, for example with another data source. A different `--folder` moves it. |
 | A newer revision, a dashboard from another source, or no revision | Asks before replacing it; `--force` replaces it without asking |
 | Managed by another tool, such as Terraform, Git Sync, or file provisioning | Refused, unless you pass `--include-managed`; that tool may reject or revert the change |
 

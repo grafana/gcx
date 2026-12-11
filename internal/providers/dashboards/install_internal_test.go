@@ -117,6 +117,14 @@ func TestInstallOptsValidate(t *testing.T) {
 			err: "must be NAME=VALUE",
 		},
 		{
+			name: "input with an empty value", set: func(o *installOpts) { o.GrafanaCom, o.Inputs = 19665, []string{"DS_PROMETHEUS="} },
+			err: `--input "DS_PROMETHEUS=" has no value after the =`,
+		},
+		{
+			name: "empty --uid", set: func(o *installOpts) { o.GrafanaCom, o.UID, o.uidSet = 19665, " ", true },
+			err: "--uid is empty",
+		},
+		{
 			name: "bare group as API version", set: func(o *installOpts) { o.GrafanaCom, o.APIVersion = 19665, "dashboard.grafana.app" },
 			err: "is not a version",
 		},
@@ -167,38 +175,21 @@ func TestDecodeDashboard(t *testing.T) {
 		require.ErrorContains(t, prepareErr(t, `{"name": "package"}`, fileSource(), nil), "has neither panels nor rows")
 	})
 
-	t.Run("reads a classic manifest's name, folder and labels", func(t *testing.T) {
+	t.Run("refuses manifests", func(t *testing.T) {
 		t.Parallel()
-		manifest := `{"apiVersion": "dashboard.grafana.app/v0alpha1", "kind": "Dashboard",
-		  "metadata": {"name": "from-manifest", "annotations": {"grafana.app/folder": "load-tests", "grafana.app/updatedBy": "user:1"},
-		    "labels": {"team": "perf", "grafana.app/deprecatedInternalID": "42"}},
-		  "spec": {"uid": "orig", "title": "y", "panels": [], "revision": 2}}`
-		p := prepare(t, manifest, fileSource(), nil)
-		assert.Equal(t, "from-manifest", p.UID, "a manifest's name is its identity, as for create")
-		assert.Equal(t, "from-manifest", p.Spec["uid"])
-		assert.Equal(t, "load-tests", p.Folder)
-		assert.Equal(t, map[string]string{"team": "perf"}, p.Labels)
-		assert.Equal(t, 2, p.Revision)
-
-		p = prepare(t, manifest, fileSource(), func(o *installOpts) { o.UID, o.Folder = "my-copy", "other" })
-		assert.Equal(t, "my-copy", p.UID, "--uid wins")
-		assert.Equal(t, "other", p.Folder, "--folder wins")
-	})
-
-	t.Run("refuses v2 manifests", func(t *testing.T) {
-		t.Parallel()
-		err := prepareErr(t, `{"apiVersion": "dashboard.grafana.app/v2beta1", "kind": "Dashboard",
-		  "metadata": {"name": "v2"}, "spec": {"title": "v2", "elements": {}, "layout": {}}}`, fileSource(), nil)
-		require.ErrorContains(t, err, "is a dashboard.grafana.app/v2beta1 dashboard")
-		requireUsageError(t, err)
-	})
-
-	t.Run("refuses other manifests", func(t *testing.T) {
-		t.Parallel()
-		require.ErrorContains(t, prepareErr(t, `{"apiVersion": "folder.grafana.app/v1", "kind": "Folder", "metadata": {"name": "f"}}`,
-			fileSource(), nil), "is a Folder manifest, not a Dashboard")
-		require.ErrorContains(t, prepareErr(t, `{"apiVersion": "example.com/v1", "kind": "Dashboard", "metadata": {"name": "d"}, "spec": {"panels": []}}`,
-			fileSource(), nil), "isn't a dashboard.grafana.app manifest")
+		for name, manifest := range map[string]string{
+			"classic": `{"apiVersion": "dashboard.grafana.app/v1beta1", "kind": "Dashboard",
+			  "metadata": {"name": "from-manifest"}, "spec": {"uid": "orig", "title": "y", "panels": []}}`,
+			"v2": `{"apiVersion": "dashboard.grafana.app/v2beta1", "kind": "Dashboard",
+			  "metadata": {"name": "v2"}, "spec": {"title": "v2", "elements": {}, "layout": {}}}`,
+			"YAML":    "apiVersion: dashboard.grafana.app/v1beta1\nkind: Dashboard\nmetadata:\n  name: m\nspec:\n  title: Y\n  panels: []\n",
+			"another": `{"apiVersion": "folder.grafana.app/v1", "kind": "Folder", "metadata": {"name": "f"}}`,
+		} {
+			err := prepareErr(t, manifest, fileSource(), nil)
+			require.ErrorContains(t, err, "manifest, and install takes a plain dashboard in JSON or YAML", name)
+			require.ErrorContains(t, err, "gcx dashboards create -f dash.json", name)
+			requireUsageError(t, err)
+		}
 	})
 
 	t.Run("reads YAML", func(t *testing.T) {
@@ -206,10 +197,6 @@ func TestDecodeDashboard(t *testing.T) {
 		p := prepare(t, "uid: from-yaml\ntitle: YAML\nrevision: 4\npanels:\n  - type: stat\n", fileSource(), nil)
 		assert.Equal(t, "from-yaml", p.UID)
 		assert.Equal(t, 4, p.Revision)
-
-		p = prepare(t, "apiVersion: dashboard.grafana.app/v1beta1\nkind: Dashboard\nmetadata:\n  name: yaml-manifest\nspec:\n  title: Y\n  panels: []\n",
-			fileSource(), nil)
-		assert.Equal(t, "yaml-manifest", p.UID)
 	})
 
 	t.Run("refuses empty and invalid files", func(t *testing.T) {
@@ -340,6 +327,13 @@ func TestFillInputs(t *testing.T) {
 			"no datasource input or datasource variable", "--datasource never replaces expressions")
 	})
 
+	t.Run("needs --input for a constant without a value", func(t *testing.T) {
+		t.Parallel()
+		dash := `{"uid": "c", "__inputs": [{"name": "VAR_PREFIX", "type": "constant", "value": ""}], "panels": [{"title": "${VAR_PREFIX}"}]}`
+		require.ErrorContains(t, prepareErr(t, dash, fileSource(), nil), "needs a value for VAR_PREFIX (a constant input)")
+		assert.Contains(t, specText(t, prepare(t, dash, fileSource(), func(o *installOpts) { o.Inputs = []string{"VAR_PREFIX=prod"} })), `"title":"prod"`)
+	})
+
 	t.Run("fills constants, unless an input overrides them", func(t *testing.T) {
 		t.Parallel()
 		dash := `{"uid": "c", "__inputs": [{"name": "VAR_JOB", "type": "constant", "value": "node"}], "panels": [{"title": "${VAR_JOB}"}]}`
@@ -384,6 +378,16 @@ func TestFillInputs(t *testing.T) {
 		  "title": "` + strings.Repeat("${BIG}", 40) + `", "panels": []}`
 		require.ErrorContains(t, prepareErr(t, dash, fileSource(), nil), "makes it bigger than 32 MiB")
 	})
+}
+
+func specTextOf(t *testing.T, obj *unstructured.Unstructured) string {
+	t.Helper()
+	spec, found, err := unstructured.NestedMap(obj.Object, "spec")
+	require.NoError(t, err)
+	require.True(t, found)
+	data, err := json.Marshal(spec)
+	require.NoError(t, err)
+	return string(data)
 }
 
 func installed(revision, catalogID int, annotations, labels map[string]string) *unstructured.Unstructured {
@@ -696,6 +700,26 @@ func TestInstallCommandUpdates(t *testing.T) {
 		assert.Equal(t, "updated", result["action"])
 		assert.Equal(t, true, result["changed"])
 		assert.EqualValues(t, 2, result["previous_revision"])
+	})
+
+	t.Run("installs the same revision again with --force", func(t *testing.T) {
+		srv, _ := fakeGrafanaCom(t)
+		fc := &fakeInstallClient{existing: installed(3, 19665, nil, nil)}
+		_, out, err := runInstall(t, &installDeps{binding: testBinding(fc, ""), grafanaComURL: srv.URL},
+			"--grafana-com", "19665", "--datasource", "another-prom", "--force")
+		require.NoError(t, err)
+		require.NotNil(t, fc.updated, "--force installs it again, as the unchanged message says")
+		assert.Contains(t, specTextOf(t, fc.updated), `"uid":"another-prom"`)
+		assert.Contains(t, out, `dashboard "k6-prom" installed again from grafana.com dashboard 19665, revision 3`)
+	})
+
+	t.Run("refuses an empty --uid instead of installing over the original", func(t *testing.T) {
+		srv, _ := fakeGrafanaCom(t)
+		fc := &fakeInstallClient{existing: installed(2, 19665, nil, nil)}
+		_, _, err := runInstall(t, &installDeps{binding: testBinding(fc, ""), grafanaComURL: srv.URL},
+			"--grafana-com", "19665", "--datasource", "prom-uid", "--uid", "")
+		require.ErrorContains(t, err, "--uid is empty")
+		assert.Nil(t, fc.updated)
 	})
 
 	t.Run("leaves the same revision alone", func(t *testing.T) {
