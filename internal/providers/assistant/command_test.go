@@ -52,6 +52,12 @@ contexts:
 		t.Fatal(err)
 	}
 
+	// Mirror the real root command, which enables hook traversal so its
+	// PersistentPreRun runs before the group's own hook.
+	prevTraverse := cobra.EnableTraverseRunHooks
+	cobra.EnableTraverseRunHooks = true
+	t.Cleanup(func() { cobra.EnableTraverseRunHooks = prevTraverse })
+
 	newRoot := func() *cobra.Command {
 		contextName := ""
 		root := &cobra.Command{

@@ -72,6 +72,11 @@ func TestResourcesCommand_ConfigFileRoutesLazyAdapterDeleteAndWriteback(t *testi
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_DIRS", t.TempDir())
+	// The real root command enables hook traversal, so the root
+	// PersistentPreRun runs before the resources group's own hook.
+	prevTraverse := cobra.EnableTraverseRunHooks
+	cobra.EnableTraverseRunHooks = true
+	t.Cleanup(func() { cobra.EnableTraverseRunHooks = prevTraverse })
 
 	writeConfig := func(path, account string) {
 		t.Helper()
