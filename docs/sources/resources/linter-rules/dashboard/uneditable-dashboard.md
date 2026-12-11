@@ -16,7 +16,7 @@ weight: 100
 
 Checks that a dashboard can't be edited in the Grafana UI. When you manage dashboards as code, the code is the source of truth, so changes made in the UI drift from it.
 
-The rule reports a warning when the dashboard's `spec.editable` field isn't `false`, including when the field is missing. To fix it, set `editable` to `false` in the dashboard spec:
+The rule reports a warning when the dashboard's `spec.editable` field is set to a value other than `false`. To fix it, set `editable` to `false` in the dashboard spec:
 
 ```json
 {
