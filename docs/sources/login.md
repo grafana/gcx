@@ -441,7 +441,12 @@ Scope the access policy to what you manage. `stacks:read` is the required baseli
 
 `gcx fleet` and `gcx instrumentation` need no scope here. Fleet Management reaches its API through the `grafana-collector-app` plugin proxy on your stack, so your Grafana login alone is enough. Refer to the [Fleet via collector-app proxy RFC](https://github.com/grafana/gcx/tree/main/docs/rfcs).
 
-The Cloud Access Policy token is for Grafana Cloud product APIs: stack management through the Grafana Cloud API (abbreviated to GCOM), Synthetic Monitoring, and k6. IRM, SLO, and signal queries (`gcx metrics`, `gcx logs`, `gcx traces`, `gcx profiles`) authenticate with your Grafana token (OAuth or service account), not this token. For the Grafana roles and plugin permissions each product needs, refer to [Roles and permissions](../permissions/). When in doubt, start narrow and widen the policy as commands report missing-scope errors. You can re-scope the token without rerunning `gcx login`.
+The Cloud Access Policy token is for Grafana Cloud product APIs, including stack
+management, Synthetic Monitoring, and k6. IRM, SLO, and signal queries use your
+Grafana token. Refer to [Roles and permissions](../permissions/) for the
+Grafana roles and plugin permissions each product needs. Start with narrow
+Cloud policy scopes. Add scopes when a command reports that one is missing.
+You can change the token scopes without running `gcx login` again.
 
 The interactive `gcx login` prompt links to this guidance when it offers Cloud
 authentication choices.
@@ -723,6 +728,11 @@ The full error is `cloud stack is not configured: set the stack's slug (gcx conf
 
 - *Means:* one credential-bearing Cloud entry has no explicit endpoint pair and is referenced by contexts in different Cloud environments. `gcx` doesn't guess which API destination may receive it.
 - *Fix:* Run the exact raw `gcx config edit ...` command from the error, split the Cloud entry into one entry per environment, and update each `contexts.<name>.cloud` binding. Ordinary config loading remains blocked until the ambiguity is removed.
+
+### `Invalid command usage` for a Grafana Cloud portal URL
+
+- *Means:* The provided value for `--server` is for the Grafana Cloud portal (`grafana.com`) rather than a stack.
+- *Fix:* Pass the stack URL, in the form `https://<stack>.grafana.net`. Find it on your stack list at grafana.com, or in the browser address bar while you view the stack.
 
 ### `Configuration changed during authentication`
 
