@@ -248,6 +248,7 @@
  "gcx dashboards create": "finite",
  "gcx dashboards delete": "finite",
  "gcx dashboards get": "finite",
+ "gcx dashboards install": "finite",
  "gcx dashboards list": "finite",
  "gcx dashboards list-versions": "finite",
  "gcx dashboards search": "finite",

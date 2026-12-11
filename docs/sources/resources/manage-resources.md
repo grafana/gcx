@@ -261,6 +261,50 @@ Only `gcx resources get` reads cluster-scoped types:
 
 Whether `gcx` can see a type depends on the app manifest of the app that serves it.
 
+## Install a dashboard from grafana.com or a file
+
+Use `gcx dashboards install` to install a dashboard from the [grafana.com dashboard catalog](https://grafana.com/grafana/dashboards/) with `--grafana-com`, or from a JSON or YAML file with `-f`. Like the **Import** page in Grafana, it fills in the dashboard's inputs, such as the data source it needs. You need the Editor role or higher.
+
+To install a dashboard from grafana.com:
+
+1. On the dashboard's catalog page, click **Copy ID to clipboard**.
+1. Find the data source the dashboard needs:
+   ```shell
+   gcx datasources list
+   ```
+1. Install the latest revision of the dashboard:
+   ```shell
+   gcx dashboards install --grafana-com 19665 --datasource YOUR_DATASOURCE_UID
+   ```
+   If the dashboard reads data sources of different types, such as Prometheus and Loki, pass one `--input NAME=UID` for each instead of `--datasource`.
+1. To update the dashboard later, run the same command again.
+
+To install a dashboard file, for example one kept in version control, use `-f`. `gcx` uses the file's `revision` field as its version:
+
+```shell
+gcx dashboards install -f ./dashboards/k6-runs.json --folder YOUR_FOLDER_UID
+```
+
+### Install a dashboard again
+
+When you install a dashboard again, `gcx dashboards install` compares the revision you install with the installed one:
+
+| Installed dashboard | Result |
+| --- | --- |
+| None with that UID | Created |
+| An older revision of the same dashboard | Updated in place, in its folder |
+| The same revision | Nothing changes, unless you pass `--force`, which installs it again, for example with another data source. A different `--folder` moves it. |
+| A newer revision, a dashboard from another source, or no revision | Asks before replacing it; `--force` replaces it without asking |
+| Managed by another tool, such as Terraform, Git Sync, or file provisioning | Refused, unless you pass `--include-managed`; that tool may reject or revert the change |
+
+Saving a dashboard in Grafana removes its revision. If you edit an installed dashboard and then install it again, `gcx` asks before it replaces your changes. To keep your changes, install a copy with `--uid NEW_UID`.
+
+Scripts and agents can't answer the prompt, so pass `--force`, or set `GCX_AUTO_APPROVE=true` in CI.
+
+Grafana keeps earlier versions in the dashboard's history, by default the last 20. To list them, run `gcx dashboards list-versions DASHBOARD_UID`.
+
+`gcx dashboards install` doesn't create library panels. If a dashboard uses library panels that the stack doesn't have, `gcx` refuses to install it. Use the **Import** page in Grafana instead.
+
 ## Incident descriptions
 
 Incident descriptions remain visible in `gcx resources get` and

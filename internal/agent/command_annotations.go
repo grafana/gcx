@@ -221,6 +221,7 @@ var commandAnnotations = map[string]annotation{
 	"gcx dashboards create":           {Cost: "small", Hint: "-f <manifest.yaml>. Add --draft only when 'gcx resources get lifecyclesettings.dashboardlifecycle.grafana.app/default --jq .spec.draftMode' prints true; --draft fails when draft mode is off or unavailable."},
 	"gcx dashboards update":           {Cost: "small", Hint: "<name> -f <manifest.yaml>"},
 	"gcx dashboards delete":           {Cost: "small"},
+	"gcx dashboards install":          {Cost: "small", Hint: "--grafana-com <id> --datasource <uid> -o json"},
 	"gcx dashboards search":           {Cost: "medium", Hint: "Prefer 'gcx resources search' for topics. Use this command for text search when global search is unavailable, or to filter with --tag or --folder."},
 	"gcx dashboards list-versions":    {Cost: "small", Hint: "<name> -o json"},
 	"gcx dashboards versions restore": {Cost: "small"},
