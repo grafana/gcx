@@ -71,6 +71,15 @@ The SDK, its integrations and the app's code stay as they are.
 
 ### Source maps
 
+For browser builds with a `.js` or `.mjs` bundle and a separate sibling `<bundle>.map`, you can stamp both with a matching Debug ID.
+Before deployment, run `gcx et sourcemaps prepare dist/ --dry-run` to check the pairs, then `gcx et sourcemaps prepare dist/` to write them.
+Use clean build outputs without third-party stamps. Prepare after minification and before calculating integrity attributes, signatures or compressed copies.
+If your bundler uses content-hashed filenames, its final naming step must preserve both prepared files and their references. If it cannot, use the existing upload without preparation; changing bytes after hashing leaves stale names or integrity values.
+Deploy the prepared JavaScript and upload its prepared map. The SDK can report the ID after the bundle's footer runs; an exception that stops initial execution before the footer does not get an ID from it.
+If the bundle shadows all three browser globals (`globalThis`, `self` and `window`), leave preparation out.
+The conservative directive check can also reject bundled strings such as embedded CSS that contains its own `sourceMappingURL` comment. Upload these builds without preparation rather than removing code or guessing a map.
+For inline, indexed, React Native or split-directory maps, leave preparation out. Upload remains a separate step and never changes the local files.
+
 Replace the Sentry bundler plugin or `sentry-cli sourcemaps upload` step with:
 
 ```bash

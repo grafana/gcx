@@ -140,10 +140,19 @@ func isShellPlumbingCommand(name string) bool {
 	return false
 }
 
-// telemetrySuppressed reports whether the invocation must emit nothing: shell
-// plumbing, version, and the telemetry command itself. The ancestor chain is
+// offlineBuildStep identifies pre-deploy preparation whose contract excludes
+// all network requests, including global usage export and update checks.
+func offlineBuildStep(cmd *cobra.Command) bool {
+	return trimCommandRoot(cmd) == "error-tracking sourcemaps prepare"
+}
+
+// telemetrySuppressed reports whether the invocation must emit nothing: offline
+// build steps, shell plumbing, version, and telemetry itself. The ancestor chain is
 // checked, so subcommands like `completion zsh` are suppressed too.
 func telemetrySuppressed(cmd *cobra.Command) bool {
+	if offlineBuildStep(cmd) {
+		return true
+	}
 	for c := cmd; c.HasParent(); c = c.Parent() {
 		if isShellPlumbingCommand(c.Name()) || c.Name() == "version" || c.Name() == "telemetry" {
 			return true
