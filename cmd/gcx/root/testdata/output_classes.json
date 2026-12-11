@@ -214,6 +214,7 @@
  "gcx assistant github-account unlink": "finite",
  "gcx pages catalog get": "finite",
  "gcx pages catalog list": "finite",
+ "gcx pages catalog list-versions": "finite",
  "gcx pages drafts create": "finite",
  "gcx pages drafts publish": "finite",
  "gcx pages drafts pull": "finite",
