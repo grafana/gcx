@@ -71,7 +71,12 @@ type Entry struct {
 	FolderUID   string   `json:"folderUid"`
 	Unlisted    bool     `json:"unlisted,omitempty"`
 	LinkSharing bool     `json:"linkSharing,omitempty"`
-	SharedWith  []Share  `json:"sharedWith,omitempty"`
+	// SharedWith is who an unlisted page is shared with. The catalog sends
+	// it only to the page's author.
+	SharedWith []Share `json:"sharedWith,omitempty"`
+	// SharedRole is the caller's role on a page shared with them, which the
+	// catalog sends instead of SharedWith to anyone but the author.
+	SharedRole string `json:"sharedRole,omitempty"`
 	// LinkExpiresAt is when the shared link stops working; absent when it
 	// never expires.
 	LinkExpiresAt *time.Time `json:"linkExpiresAt,omitempty"`

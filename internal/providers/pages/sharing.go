@@ -48,12 +48,15 @@ type sharingResult struct {
 	PageID string `json:"pageId"`
 	Title  string `json:"title"`
 	// Audience is folder or unlisted.
-	Audience      string              `json:"audience"`
-	FolderUID     string              `json:"folderUid,omitempty"`
-	LinkSharing   bool                `json:"linkSharing"`
-	LinkExpiresAt *time.Time          `json:"linkExpiresAt,omitempty"`
-	SharedWith    []clientpages.Share `json:"sharedWith"`
-	URL           string              `json:"url"`
+	Audience      string     `json:"audience"`
+	FolderUID     string     `json:"folderUid,omitempty"`
+	LinkSharing   bool       `json:"linkSharing"`
+	LinkExpiresAt *time.Time `json:"linkExpiresAt,omitempty"`
+	// SharedWith is left out for anyone but the page's author, who alone
+	// can see it; SharedRole is then the caller's own role.
+	SharedWith []clientpages.Share `json:"sharedWith,omitzero"`
+	SharedRole string              `json:"sharedRole,omitempty"`
+	URL        string              `json:"url"`
 }
 
 func newSharingResult(e *clientpages.Entry) sharingResult {
@@ -62,10 +65,19 @@ func newSharingResult(e *clientpages.Entry) sharingResult {
 		r.Audience, r.FolderUID = "unlisted", ""
 		r.LinkSharing, r.LinkExpiresAt = e.LinkSharing, e.LinkExpiresAt
 	}
+	if e.SharedRole != "" {
+		r.SharedWith, r.SharedRole = nil, e.SharedRole
+		return r
+	}
 	if r.SharedWith == nil {
 		r.SharedWith = []clientpages.Share{}
 	}
 	return r
+}
+
+// authorOnly is the refusal for anyone but the page's author.
+func (r sharingResult) authorOnly() error {
+	return fmt.Errorf("only the author of %s can see or change who it's shared with; it's shared with you as %s", r.Title, r.SharedRole)
 }
 
 func writeSharing(w io.Writer, r sharingResult) {
@@ -81,6 +93,10 @@ func writeSharing(w io.Writer, r sharingResult) {
 		fmt.Fprintf(w, "Link sharing: on, until %s\n", r.LinkExpiresAt.UTC().Format(time.RFC3339))
 	default:
 		fmt.Fprintln(w, "Link sharing: on, no expiry")
+	}
+	if r.SharedRole != "" {
+		fmt.Fprintf(w, "Shared with: only the page's author can see who; it's shared with you as %s\n", r.SharedRole)
+		return
 	}
 	if len(r.SharedWith) == 0 {
 		fmt.Fprintln(w, "Shared with: no one")
@@ -114,7 +130,7 @@ func newSharingGetCommand(loader *providers.ConfigLoader) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "get PAGE",
 		Short: "Show who can open a published Grafana Page.",
-		Long:  "Show a published page's audience by ID: its folder, or for an unlisted page, whether its link opens it and until when, and the people it is shared with and their roles.",
+		Long:  "Show a published page's audience by ID: its folder, or for an unlisted page, whether its link opens it and until when, and the people it is shared with and their roles. Only the page's author sees who it's shared with; someone it's shared with sees their own role.",
 		Args:  cobra.ExactArgs(1),
 		Example: `  gcx pages catalog sharing get q3-review-0a1b2c3d4e5f
   gcx pages catalog sharing get q3-review-0a1b2c3d4e5f -o json`,
@@ -338,6 +354,9 @@ func (o *sharingUpdateOpts) plan(ctx context.Context, current *clientpages.Entry
 	if before.Audience != "unlisted" {
 		return change, fmt.Errorf("%s is in folder %s; change who can open it with the folder's permissions in Grafana", current.Title, current.FolderUID)
 	}
+	if before.SharedRole != "" {
+		return change, before.authorOnly()
+	}
 	shares := slices.Clone(before.SharedWith)
 	for _, login := range o.RemoveUsers {
 		if containsFold(change.Removed, login) {
@@ -395,7 +414,10 @@ func (o *sharingUpdateOpts) plan(ctx context.Context, current *clientpages.Entry
 // changed reports whether the update changes the page's sharing.
 func (c sharingChange) changed() bool {
 	b, a := c.Before, c.After
-	return len(c.Added) > 0 || len(c.Removed) > 0 || len(c.RoleChanged) > 0 || b.LinkSharing != a.LinkSharing || !sameTime(b.LinkExpiresAt, a.LinkExpiresAt)
+	// An expired link reads as off with its old expiry, which the update
+	// drops; that alone changes nothing while the link stays off.
+	return len(c.Added) > 0 || len(c.Removed) > 0 || len(c.RoleChanged) > 0 || b.LinkSharing != a.LinkSharing ||
+		(a.LinkSharing && !sameTime(b.LinkExpiresAt, a.LinkExpiresAt))
 }
 
 func sameTime(a, b *time.Time) bool {

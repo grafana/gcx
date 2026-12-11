@@ -277,6 +277,7 @@ Every Pages command needs `plugins.app:access` scoped to `plugins:id:grafana-ass
 | Access or commands | Required role or permission |
 | --- | --- |
 | Read or pull published pages (`gcx pages catalog list`, `get`, `list-versions`, `sharing get`, and `gcx pages drafts pull PAGE`) | `assistant.ext.grafana.app/pages:get` |
+| Change a published page's sharing (`gcx pages catalog sharing update`) | `assistant.ext.grafana.app/pages:get` and `assistant.ext.grafana.app/pages:update`, as the page's author. `--add-user` also uses Grafana's user lookup (`/api/org/users/lookup`), which needs `org.users:read` or another permission Grafana accepts for it, such as one to manage team or folder permissions |
 | Create, push, snapshot, and publish drafts, or refresh an existing draft (`gcx pages drafts`) | `assistant.ext.grafana.app/pages:get`, `assistant.ext.grafana.app/pages:create`, `assistant.ext.grafana.app/pages:update`, and `grafana-assistant-app.chats:access` (refreshing an existing draft needs only `pages:get` and `chats:access`) |
 
 `gcx pages drafts snapshot` renders the page in Grafana, which also uses `grafana-assistant-app.settings.pages:read` (included in the built-in Assistant roles). Add this permission to custom roles so pages can load their network access policy.

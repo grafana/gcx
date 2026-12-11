@@ -135,7 +135,9 @@ An unlisted page opens for you, the people you share it with, and, with link sha
 gcx pages catalog sharing get PAGE
 ```
 
-To change that, name what changes; people and settings you leave out stay as they are:
+Only the page's author sees who it's shared with. Someone it's shared with sees their own role instead.
+
+As the author, change the sharing by naming what changes; people and settings you leave out stay as they are:
 
 ```shell
 gcx pages catalog sharing update PAGE --add-user LOGIN --role editor

@@ -5,8 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -312,4 +316,80 @@ func TestOrgUsersSaysWhenTheLookupIsFull(t *testing.T) {
 
 	_, err := orgUsers{http: server.Client(), host: server.URL}.FindUser(context.Background(), "ana")
 	require.ErrorContains(t, err, "matches more than 1000 people")
+}
+
+func TestSharingIsTheAuthorsToSee(t *testing.T) {
+	page := unlistedPage()
+	page.SharedWith, page.SharedRole = nil, clientpages.RoleViewer
+	result := newSharingResult(page)
+
+	data, err := json.Marshal(result)
+	require.NoError(t, err)
+	var decoded map[string]any
+	require.NoError(t, json.Unmarshal(data, &decoded))
+	assert.NotContains(t, decoded, "sharedWith", "the list isn't empty, only hidden from this caller")
+	assert.Equal(t, "viewer", decoded["sharedRole"])
+	var out bytes.Buffer
+	require.NoError(t, renderSharing(&out, result))
+	assert.Contains(t, out.String(), "only the page's author can see who; it's shared with you as viewer")
+	assert.NotContains(t, out.String(), "no one")
+
+	_, err = sharingOpts(func(o *sharingUpdateOpts) { o.RemoveUsers = []string{"ana"} }).plan(context.Background(), page, &fakeUsers{})
+	require.ErrorContains(t, err, "only the author of Q3 review can see or change who it's shared with", "not that the page isn't shared with ana")
+
+	unshared := unlistedPage()
+	unshared.SharedWith = nil
+	data, err = json.Marshal(newSharingResult(unshared))
+	require.NoError(t, err)
+	assert.Contains(t, string(data), `"sharedWith":[]`, "the author sees an empty list as empty")
+}
+
+func TestSharingPlanLeavesAnExpiredLinkAlone(t *testing.T) {
+	page := unlistedPage()
+	page.LinkExpiresAt = at("2026-11-01T00:00:00Z") // expired, so the catalog reports the link off
+	opts := sharingOpts(func(o *sharingUpdateOpts) { o.AddUsers = []string{"ana"} })
+	require.NoError(t, opts.Validate())
+	change, err := opts.plan(context.Background(), page, &fakeUsers{})
+	require.NoError(t, err)
+	assert.False(t, change.changed(), "nothing to send for someone already shared")
+}
+
+func TestSharingUpdateDryRunSendsNothing(t *testing.T) {
+	var requests []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.URL.Path, "/api/plugins/") {
+			http.NotFound(w, r) // loading a context probes the server first
+			return
+		}
+		requests = append(requests, r.Method+" "+r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"page": unlistedPage()}}))
+	}))
+	t.Cleanup(server.Close)
+	cfgFile := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(cfgFile, []byte(`
+version: 1
+stacks:
+  dev:
+    grafana:
+      server: `+server.URL+`
+      token: dev-token
+      org-id: 1
+contexts:
+  dev:
+    stack: dev
+current-context: dev
+`), 0o600))
+
+	cmd := Commands()
+	var out bytes.Buffer
+	cmd.SetArgs([]string{"catalog", "sharing", "update", "pub-1", "--link-sharing", "--dry-run", "-o", "json", "--config", cfgFile})
+	cmd.SetOut(&out)
+	cmd.SetErr(io.Discard)
+	require.NoError(t, cmd.Execute())
+	assert.Equal(t, []string{"GET /api/plugins/grafana-assistant-app/resources/api/v1/page-catalog/pub-1"}, requests, "a dry run reads the page and sends no PUT")
+	var result map[string]any
+	require.NoError(t, json.Unmarshal(out.Bytes(), &result))
+	assert.Equal(t, true, result["dry_run"])
+	assert.Equal(t, false, result["changed"])
 }
