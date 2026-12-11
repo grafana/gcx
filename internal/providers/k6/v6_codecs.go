@@ -195,17 +195,3 @@ func (scheduleSingleTableCodec) Encode(w io.Writer, value any) error {
 func (scheduleSingleTableCodec) Decode(io.Reader, any) error {
 	return errors.New("table format does not support decoding")
 }
-
-// runListTableCodec supports both global and load-test-scoped run results.
-type runListTableCodec struct{}
-
-func (runListTableCodec) Format() format.Format { return "table" }
-func (runListTableCodec) Encode(w io.Writer, value any) error {
-	if _, ok := value.([]TestRun); ok {
-		return (testRunTableCodec{}).Encode(w, value)
-	}
-	return TestRunTable().Codec("table").Encode(w, value)
-}
-func (runListTableCodec) Decode(io.Reader, any) error {
-	return errors.New("table format does not support decoding")
-}

@@ -229,6 +229,7 @@ func (o *cloudOperations) DeactivateSchedule(ctx context.Context, id int) error 
 func (o *cloudOperations) ListAllTestRuns(ctx context.Context, params TestRunListParams) (*TestRunList, error) {
 	const pageLimit = 100
 	all := make([]TestRun, 0)
+	statuses := make([]TestRunStatus, 0)
 	skip := params.Skip
 	total := 0
 	for {
@@ -251,14 +252,26 @@ func (o *cloudOperations) ListAllTestRuns(ctx context.Context, params TestRunLis
 		if params.CreatedBefore != "" {
 			query.Set("created_before", params.CreatedBefore)
 		}
-		var page TestRunList
+		var page struct {
+			Value []json.RawMessage `json:"value"`
+			Count int               `json:"@count"`
+		}
 		if err := o.doV6JSON(ctx, http.MethodGet, testRunsV6Path+"?"+query.Encode(), nil, &page, http.StatusOK); err != nil {
 			return nil, err
 		}
-		for i := range page.Value {
-			normalizeTestRun(&page.Value[i])
+		for _, raw := range page.Value {
+			var run TestRun
+			if err := json.Unmarshal(raw, &run); err != nil {
+				return nil, fmt.Errorf("decode test run: %w", err)
+			}
+			var status TestRunStatus
+			if err := json.Unmarshal(raw, &status); err != nil {
+				return nil, fmt.Errorf("decode test run status: %w", err)
+			}
+			normalizeTestRun(&run)
+			all = append(all, run)
+			statuses = append(statuses, status)
 		}
-		all = append(all, page.Value...)
 		if page.Count > 0 {
 			total = page.Count
 		}
@@ -267,7 +280,7 @@ func (o *cloudOperations) ListAllTestRuns(ctx context.Context, params TestRunLis
 		}
 		skip += len(page.Value)
 	}
-	return &TestRunList{Value: all, Count: total}, nil
+	return &TestRunList{Value: all, Count: total, statusValues: statuses}, nil
 }
 
 func (o *cloudOperations) GetTestRun(ctx context.Context, id int) (*TestRun, error) {

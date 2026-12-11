@@ -70,6 +70,17 @@ The existing `gcx k6 schedules update` command uses an API route that is not in
 the v6 OpenAPI document. This page does not count that route as published v6
 coverage.
 
+## Run lists and partial results
+
+Global and load-test-scoped run lists use the same summary fields, including
+optional legacy result values and run configuration. Use `gcx k6 runs get` for
+the full v6 run response. `--project-id` scopes a load-test name lookup; it does
+not filter the global run list.
+
+A limited log page emits the shared incomplete-results notice after its payload.
+Project-limit pages emit the shared truncation hint when the reported total
+exceeds the returned page. These notices do not change the result shape.
+
 ## v5 metrics API
 
 | Operation | `gcx` coverage |

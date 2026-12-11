@@ -294,12 +294,12 @@ func TestLoggingRoundTripper_ResponseLevel(t *testing.T) {
 		{
 			name:      "success logs at debug",
 			status:    http.StatusOK,
-			wantInLog: []string{"DEBUG http request", "DEBUG http response", "status=200"},
+			wantInLog: []string{"DEBUG http request", "DEBUG http response", "status=200", "duration="},
 		},
 		{
 			name:      "server error logs response at warn",
 			status:    http.StatusBadGateway,
-			wantInLog: []string{"DEBUG http request", "WARN http response", "status=502"},
+			wantInLog: []string{"DEBUG http request", "WARN http response", "status=502", "duration="},
 		},
 	}
 
@@ -345,7 +345,7 @@ func TestLoggingRoundTripper_TransportError(t *testing.T) {
 	if !errors.Is(err, wantErr) {
 		t.Fatalf("expected %v, got %v", wantErr, err)
 	}
-	for _, want := range []string{"DEBUG http request", "WARN http error", "error=\"connection refused\""} {
+	for _, want := range []string{"DEBUG http request", "WARN http error", "error=\"connection refused\"", "duration="} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("log is missing %q\ngot:\n%s", want, out.String())
 		}

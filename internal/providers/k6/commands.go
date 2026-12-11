@@ -15,6 +15,7 @@ import (
 
 	"github.com/grafana/gcx/internal/docs"
 	"github.com/grafana/gcx/internal/format"
+	"github.com/grafana/gcx/internal/gcxerrors"
 	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/grafana/gcx/internal/resources"
 	"github.com/grafana/gcx/internal/resources/adapter"
@@ -910,7 +911,7 @@ type runsListOpts struct {
 }
 
 func (o *runsListOpts) setup(flags *pflag.FlagSet) {
-	o.IO.RegisterCustomCodec("table", runListTableCodec{})
+	cmdio.RegisterTable(&o.IO, TestRunTable())
 	o.IO.DefaultFormat("table")
 	o.IO.BindFlags(flags)
 	flags.IntVar(&o.ProjectID, "project-id", 0, "Project ID (required when looking up by name)")
@@ -927,7 +928,7 @@ func newRunsListCommand(loader CloudConfigLoader) *cobra.Command {
 		Short: "List k6 Cloud test runs.",
 		Long: "List k6 Cloud test runs. With no argument, list runs across the stack. " +
 			"With an ID or name argument, or with --id, list runs for one load test. " +
-			"For load-test lists, table output uses result, then legacy result_status, or - when neither is present. " +
+			"Both list forms use the same result fields. Table output uses result, then legacy result_status, or - when neither is present. " +
 			"JSON omits absent result and result_status keys. " +
 			"Use JSON or YAML to inspect options.thresholds as configuration, not evaluated results. " +
 			"The --created-after and --created-before flags apply only to the global list.",
@@ -957,6 +958,9 @@ func newRunsListCommand(loader CloudConfigLoader) *cobra.Command {
 				}
 			}
 			global := opts.TestID == 0 && len(args) == 0
+			if global && opts.ProjectID != 0 {
+				return gcxerrors.NewCommandUsageError(cmd, "--project-id requires a load test name argument; use gcx k6 runs list <name> --project-id <id>", nil)
+			}
 			if !global && (opts.After != "" || opts.Before != "") {
 				return errors.New("--created-after and --created-before are only valid for the global run list")
 			}
@@ -975,7 +979,7 @@ func newRunsListCommand(loader CloudConfigLoader) *cobra.Command {
 				if err != nil {
 					return err
 				}
-				if err := opts.IO.Encode(cmd.OutOrStdout(), runs.Value); err != nil {
+				if err := opts.IO.Encode(cmd.OutOrStdout(), runs.statusValues); err != nil {
 					return err
 				}
 				if runs.Count > len(runs.Value) {

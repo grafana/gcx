@@ -123,7 +123,11 @@ func newRunsListLogsCommand(loader CloudConfigLoader) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return opts.IO.Encode(cmd.OutOrStdout(), resp)
+			if err := opts.IO.Encode(cmd.OutOrStdout(), resp); err != nil {
+				return err
+			}
+			dsquery.SurfaceLogLimit(cmd.ErrOrStderr(), resp, opts.Limit)
+			return nil
 		},
 	}
 	opts.setup(cmd.Flags())

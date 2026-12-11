@@ -160,6 +160,7 @@ func TestDownloadRunArtifactRedactsSignedURLFromLogsAndError(t *testing.T) {
 	err := downloadRunArtifact(ctx, &http.Client{Transport: transport}, signedURL, filepath.Join(t.TempDir(), "a.png"))
 	require.Error(t, err)
 	assert.Contains(t, logs.String(), "?REDACTED")
+	assert.Contains(t, logs.String(), "duration=")
 	assert.NotContains(t, logs.String(), secret)
 	assert.NotContains(t, err.Error(), secret)
 	assert.Contains(t, err.Error(), "?REDACTED")

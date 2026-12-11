@@ -138,9 +138,10 @@ type TestRun struct {
 }
 
 type TestRunList struct {
-	Value    []TestRun `json:"value"`
-	Count    int       `json:"@count,omitempty"`
-	NextLink string    `json:"@nextLink,omitempty"`
+	statusValues []TestRunStatus
+	Value        []TestRun `json:"value"`
+	Count        int       `json:"@count,omitempty"`
+	NextLink     string    `json:"@nextLink,omitempty"`
 }
 
 type TestRunListParams struct {

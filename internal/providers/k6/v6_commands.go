@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
 	"unicode"
 
 	"github.com/grafana/gcx/internal/format"
+	"github.com/grafana/gcx/internal/gcxerrors"
 	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/grafana/gcx/internal/providers"
 	"github.com/spf13/cobra"
@@ -21,6 +23,18 @@ func loadV6CommandAPI(ctx context.Context, loader CloudConfigLoader) (API, error
 		return nil, err
 	}
 	return client, nil
+}
+
+func confirmV6Destructive(cmd *cobra.Command, force bool, prompt string) error {
+	proceed, err := providers.ConfirmDestructive(cmd.InOrStdin(), cmd.ErrOrStderr(), force, prompt)
+	if err != nil {
+		return err
+	}
+	if !proceed {
+		code := gcxerrors.ExitCancelled
+		return &gcxerrors.DetailedError{Summary: gcxerrors.SummaryOperationCancelled, ExitCode: &code}
+	}
+	return nil
 }
 
 func parsePositiveID(value, subject string) (int, error) {
@@ -147,7 +161,9 @@ func newLabelKeysCreateCommand(loader CloudConfigLoader) *cobra.Command {
 		File string
 	}
 	opts := &options{}
-	cmd := &cobra.Command{Use: "create -f <file>", Short: "Create k6 Cloud label keys.", Args: cobra.NoArgs}
+	cmd := &cobra.Command{Use: "create", Short: "Create k6 Cloud label keys.", Args: cobra.NoArgs}
+	cmd.Long = "Create label keys from a YAML or JSON file with a value array. Each entry has key and an optional description."
+	cmd.Example = "  # keys.yaml: value: [{key: team, description: Owning team}]\n  gcx k6 label-keys create -f keys.yaml"
 	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
 		if err := opts.IO.Validate(); err != nil {
 			return err
@@ -201,7 +217,9 @@ func newLabelKeysUpdateCommand(loader CloudConfigLoader) *cobra.Command {
 		File string
 	}
 	opts := &options{}
-	cmd := &cobra.Command{Use: "update <id> -f <file>", Short: "Update a k6 Cloud label key.", Args: cobra.ExactArgs(1)}
+	cmd := &cobra.Command{Use: "update <id>", Short: "Update a k6 Cloud label key.", Args: cobra.ExactArgs(1)}
+	cmd.Long = "Patch a label key from a YAML or JSON object. Set key or description; use description: null to clear the description."
+	cmd.Example = "  # key.yaml: description: Platform team\n  gcx k6 label-keys update 1 -f key.yaml"
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		if err := opts.IO.Validate(); err != nil {
 			return err
@@ -247,8 +265,7 @@ func newLabelKeysDeleteCommand(loader CloudConfigLoader) *cobra.Command {
 		if err != nil {
 			return err
 		}
-		proceed, err := providers.ConfirmDestructive(cmd.InOrStdin(), cmd.ErrOrStderr(), opts.Force, fmt.Sprintf("Delete label key %d?", id))
-		if err != nil || !proceed {
+		if err := confirmV6Destructive(cmd, opts.Force, fmt.Sprintf("Delete label key %d?", id)); err != nil {
 			return err
 		}
 		api, err := loadV6CommandAPI(cmd.Context(), loader)
@@ -415,7 +432,9 @@ func newOptionsValidateCommand(loader CloudConfigLoader) *cobra.Command {
 		File string
 	}
 	opts := &options{}
-	cmd := &cobra.Command{Use: "validate -f <file>", Short: "Validate k6 Cloud test options and estimate VUh.", Args: cobra.NoArgs}
+	cmd := &cobra.Command{Use: "validate", Short: "Validate k6 Cloud test options and estimate VUh.", Args: cobra.NoArgs}
+	cmd.Long = "Read a YAML or JSON object with an options mapping. Optional fields are project_id, k6_dependencies, k6_version, and is_local_execution."
+	cmd.Example = "  # options.yaml: options: {vus: 10, duration: 30s}\n  gcx k6 options validate -f options.yaml"
 	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
 		if err := opts.IO.Validate(); err != nil {
 			return err
@@ -457,7 +476,7 @@ func newProjectLimitsListCommand(loader CloudConfigLoader) *cobra.Command {
 		Limit      int
 	}
 	opts := &options{}
-	cmd := &cobra.Command{Use: "list", Short: "List k6 Cloud project limits.", Args: cobra.NoArgs}
+	cmd := &cobra.Command{Use: "list", Short: "List k6 Cloud project limits.", Long: "List project limits. Use gcx k6 projects get-limits <project-id> to inspect one project.", Args: cobra.NoArgs}
 	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
 		if err := opts.IO.Validate(); err != nil {
 			return err
@@ -481,7 +500,22 @@ func newProjectLimitsListCommand(loader CloudConfigLoader) *cobra.Command {
 		if err != nil {
 			return err
 		}
-		return opts.IO.Encode(cmd.OutOrStdout(), result)
+		if err := opts.IO.Encode(cmd.OutOrStdout(), result); err != nil {
+			return err
+		}
+		if result.Count > len(result.Value) {
+			total := result.Count
+			meta := &cmdio.ListMeta{Truncated: true, Returned: len(result.Value), Total: &total}
+			// This endpoint rejects --limit 0 and caps pages at 1000. Only
+			// offer an all-results continuation when one valid page can hold it.
+			if total <= 1000 {
+				meta.Continue = cmdio.BuildListLimitCommand(os.Args, total)
+			} else if len(result.Value) >= 1000 {
+				meta.Cap = 1000
+			}
+			cmdio.EmitListTruncationHint(cmd.ErrOrStderr(), meta)
+		}
+		return nil
 	}
 	setupDataOutput(&opts.IO, cmd.Flags(), projectLimitsTableCodec{})
 	cmd.Flags().IntSliceVar(&opts.ProjectIDs, "project-id", nil, "Project IDs to include (maximum 30)")
@@ -491,7 +525,7 @@ func newProjectLimitsListCommand(loader CloudConfigLoader) *cobra.Command {
 
 func newProjectsGetLimitsCommand(loader CloudConfigLoader) *cobra.Command {
 	opts := &cmdio.Options{}
-	cmd := &cobra.Command{Use: "get-limits <project-id>", Short: "Get limits for a k6 Cloud project.", Args: cobra.ExactArgs(1)}
+	cmd := &cobra.Command{Use: "get-limits <project-id>", Short: "Get limits for a k6 Cloud project.", Long: "Get one project limit record. Use gcx k6 project-limits list to inspect several projects.", Args: cobra.ExactArgs(1)}
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		if err := opts.Validate(); err != nil {
 			return err
@@ -536,7 +570,9 @@ func newProjectsUpdateLimitsCommand(loader CloudConfigLoader) *cobra.Command {
 		File string
 	}
 	opts := &options{}
-	cmd := &cobra.Command{Use: "update-limits <project-id> -f <file>", Short: "Update limits for a k6 Cloud project.", Args: cobra.ExactArgs(1)}
+	cmd := &cobra.Command{Use: "update-limits <project-id>", Short: "Update limits for a k6 Cloud project.", Args: cobra.ExactArgs(1)}
+	cmd.Long = "Patch project limits from a YAML or JSON object. Allowed fields are vuh_max_per_month, vu_max_per_test, vu_browser_max_per_test, and duration_max_per_test; null removes a limit."
+	cmd.Example = "  # limits.yaml: vu_max_per_test: 100\n  gcx k6 projects update-limits 1 -f limits.yaml"
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		if err := opts.IO.Validate(); err != nil {
 			return err
@@ -619,7 +655,9 @@ func newProjectsUpdateLabelsCommand(loader CloudConfigLoader) *cobra.Command {
 		Force bool
 	}
 	opts := &options{}
-	cmd := &cobra.Command{Use: "update-labels <project-id> -f <file>", Short: "Replace all labels for a k6 Cloud project.", Args: cobra.ExactArgs(1)}
+	cmd := &cobra.Command{Use: "update-labels <project-id>", Short: "Replace all labels for a k6 Cloud project.", Args: cobra.ExactArgs(1)}
+	cmd.Long = "Replace every project label from a YAML or JSON file with a value array. Each entry needs value and exactly one of key or key_id; value: [] removes all labels."
+	cmd.Example = "  # labels.yaml: value: [{key: team, value: platform}]\n  gcx k6 projects update-labels 1 -f labels.yaml"
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		if err := opts.IO.Validate(); err != nil {
 			return err
@@ -635,8 +673,7 @@ func newProjectsUpdateLabelsCommand(loader CloudConfigLoader) *cobra.Command {
 		if err := validateProjectLabels(req); err != nil {
 			return err
 		}
-		proceed, err := providers.ConfirmDestructive(cmd.InOrStdin(), cmd.ErrOrStderr(), opts.Force, fmt.Sprintf("Replace all labels for project %d?", id))
-		if err != nil || !proceed {
+		if err := confirmV6Destructive(cmd, opts.Force, fmt.Sprintf("Replace all labels for project %d?", id)); err != nil {
 			return err
 		}
 		api, err := loadV6CommandAPI(cmd.Context(), loader)
@@ -680,8 +717,7 @@ func newScheduleActionCommand(loader CloudConfigLoader, use, short, action strin
 			return err
 		}
 		if destructive {
-			proceed, err := providers.ConfirmDestructive(cmd.InOrStdin(), cmd.ErrOrStderr(), opts.Force, fmt.Sprintf("Delete schedule %d?", id))
-			if err != nil || !proceed {
+			if err := confirmV6Destructive(cmd, opts.Force, fmt.Sprintf("Delete schedule %d?", id)); err != nil {
 				return err
 			}
 		}
@@ -784,8 +820,7 @@ func newRunActionCommand(loader CloudConfigLoader, use, short, action string, de
 			return err
 		}
 		if destructive {
-			proceed, err := providers.ConfirmDestructive(cmd.InOrStdin(), cmd.ErrOrStderr(), opts.Force, fmt.Sprintf("%s test run %d?", titleAction(action), id))
-			if err != nil || !proceed {
+			if err := confirmV6Destructive(cmd, opts.Force, fmt.Sprintf("%s test run %d?", titleAction(use), id)); err != nil {
 				return err
 			}
 		}
