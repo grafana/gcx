@@ -1,4 +1,6 @@
 ---
+aliases:
+  - ../guides/organization-users/ # /docs/grafana/<GRAFANA_VERSION>/ai-tools/grafana-cli/gcx/guides/organization-users/
 title: Manage organization users
 description: Read and remove user memberships in the selected Grafana organization.
 labels:

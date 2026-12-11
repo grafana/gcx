@@ -1,4 +1,6 @@
 ---
+aliases:
+  - ../guides/org-service-accounts/ # /docs/grafana/<GRAFANA_VERSION>/ai-tools/grafana-cli/gcx/guides/org-service-accounts/
 title: Manage organization service accounts and RBAC roles
 description: Manage service accounts, tokens, and direct RBAC role assignments in the selected Grafana organization.
 labels:
