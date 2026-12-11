@@ -63,7 +63,12 @@ func newSharingResult(e *clientpages.Entry) sharingResult {
 	r := sharingResult{PageID: e.ID, Title: e.Title, Audience: "folder", FolderUID: e.FolderUID, URL: e.URL, SharedWith: e.SharedWith}
 	if e.Unlisted {
 		r.Audience, r.FolderUID = "unlisted", ""
-		r.LinkSharing, r.LinkExpiresAt = e.LinkSharing, e.LinkExpiresAt
+		r.LinkSharing = e.LinkSharing
+		// An expired link reads as off with its old expiry, which no longer
+		// applies: turning the link back on starts with no expiry.
+		if e.LinkSharing {
+			r.LinkExpiresAt = e.LinkExpiresAt
+		}
 	}
 	if e.SharedRole != "" {
 		r.SharedWith, r.SharedRole = nil, e.SharedRole

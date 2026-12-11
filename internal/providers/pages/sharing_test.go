@@ -352,6 +352,14 @@ func TestSharingPlanLeavesAnExpiredLinkAlone(t *testing.T) {
 	change, err := opts.plan(context.Background(), page, &fakeUsers{})
 	require.NoError(t, err)
 	assert.False(t, change.changed(), "nothing to send for someone already shared")
+
+	opts = sharingOpts(func(o *sharingUpdateOpts) { o.LinkSharingSet, o.LinkSharing = true, true })
+	require.NoError(t, opts.Validate())
+	change, err = opts.plan(context.Background(), page, &fakeUsers{})
+	require.NoError(t, err)
+	assert.True(t, change.send.LinkSharing)
+	assert.Nil(t, change.send.LinkExpiresAt, "turning the link back on doesn't resend the expiry that passed")
+	assert.Nil(t, change.After.LinkExpiresAt)
 }
 
 func TestSharingUpdateDryRunSendsNothing(t *testing.T) {
