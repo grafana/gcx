@@ -101,6 +101,7 @@
 /claude-plugin/skills/error-tracking/ @grafana/grafana-gcx @grafana/error-tracking
 /docs/sources/resources/manage-assistant-mcp-servers.md @grafana/grafana-gcx @grafana/docs-ai @grafana/grafana-assistant-loop
 /docs/sources/resources/manage-oncall-notification-rules.md @grafana/grafana-gcx @grafana/docs-ai @grafana/grafana-irm-backend
+/docs/sources/resources/manage-oncall-ordering.md @grafana/grafana-gcx @grafana/docs-ai @grafana/grafana-irm-backend
 /docs/sources/resources/migrate-kg-cypher-queries.md @grafana/grafana-gcx @grafana/docs-ai @grafana/asserts-team
 
 /docs/rfcs/2026-10-15-provider-owned-resource-hooks.md @grafana/grafana-gcx @grafana/grafana-assistant-loop
