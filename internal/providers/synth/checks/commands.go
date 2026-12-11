@@ -2,6 +2,7 @@ package checks
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -329,6 +330,7 @@ type createOpts struct {
 	ShowStatus      bool
 	ValidateTargets bool
 	DryRun          bool
+	Script          string
 }
 
 func (o *createOpts) setup(flags *pflag.FlagSet) {
@@ -336,6 +338,7 @@ func (o *createOpts) setup(flags *pflag.FlagSet) {
 	flags.BoolVar(&o.ShowStatus, "show-status", false, "Query and display check status after creation")
 	flags.BoolVar(&o.ValidateTargets, "validate-targets", false, "Pre-flight HTTP HEAD request for HTTP check targets (warning only)")
 	flags.BoolVar(&o.DryRun, "dry-run", false, "Validate the check with the Synthetic Monitoring API without creating it")
+	flags.StringVar(&o.Script, "script", "", "JavaScript file to use as the script of a scripted or browser check (replaces settings.<type>.script in the manifest; base64-encoded for you)")
 	// The create result flows through the codec system: the default text
 	// codec reproduces the historical lines byte-for-byte; agent mode and
 	// explicit -o json/yaml get the structured document.
@@ -417,7 +420,10 @@ and logs usage. See ` + docs.SyntheticMonitoringInvoice + `.`,
   gcx synthetic-monitoring checks create -f check.yaml --validate-targets
 
   # Validate with the Synthetic Monitoring API without creating anything.
-  gcx synthetic-monitoring checks create -f check.yaml --dry-run`,
+  gcx synthetic-monitoring checks create -f check.yaml --dry-run
+
+  # Create a scripted or browser check with the script read from a JavaScript file.
+  gcx synthetic-monitoring checks create -f browser-check.yaml --script tests/browser.js`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := opts.Validate(); err != nil {
 				return err
@@ -425,13 +431,15 @@ and logs usage. See ` + docs.SyntheticMonitoringInvoice + `.`,
 
 			ctx := cmd.Context()
 
-			// Fetch probe info for validation and offline probe warning.
-			probeIDMap, probeOnlineMap, err := FetchProbeInfo(ctx, loader)
+			// Read the manifest and apply --script before any API call so a
+			// bad script input fails fast, as a usage error.
+			spec, err := loadCheckSpec(cmd, opts.File, opts.Script)
 			if err != nil {
 				return err
 			}
 
-			spec, err := readCheckSpec(opts.File)
+			// Fetch probe info for validation and offline probe warning.
+			probeIDMap, probeOnlineMap, err := FetchProbeInfo(ctx, loader)
 			if err != nil {
 				return err
 			}
@@ -532,6 +540,7 @@ type updateOpts struct {
 	ShowStatus      bool
 	ValidateTargets bool
 	DryRun          bool
+	Script          string
 }
 
 func (o *updateOpts) setup(flags *pflag.FlagSet) {
@@ -539,6 +548,7 @@ func (o *updateOpts) setup(flags *pflag.FlagSet) {
 	flags.BoolVar(&o.ShowStatus, "show-status", false, "Query and display the previous check status after update")
 	flags.BoolVar(&o.ValidateTargets, "validate-targets", false, "Pre-flight HTTP HEAD request for HTTP check targets (warning only)")
 	flags.BoolVar(&o.DryRun, "dry-run", false, "Validate the check with the Synthetic Monitoring API without updating it")
+	flags.StringVar(&o.Script, "script", "", "JavaScript file to use as the script of a scripted or browser check (replaces settings.<type>.script in the manifest; base64-encoded for you)")
 	// The update result flows through the codec system: the default text
 	// codec reproduces the historical line byte-for-byte; agent mode and
 	// explicit -o json/yaml get the structured document.
@@ -614,7 +624,10 @@ toward your metrics and logs usage. See ` + docs.SyntheticMonitoringInvoice + `.
   gcx synthetic-monitoring checks update web-check-1234 -f check.yaml --show-status
 
   # Validate the update with the Synthetic Monitoring API without applying it.
-  gcx synthetic-monitoring checks update web-check-1234 -f check.yaml --dry-run`,
+  gcx synthetic-monitoring checks update web-check-1234 -f check.yaml --dry-run
+
+  # Replace the script of a scripted or browser check from a JavaScript file.
+  gcx synthetic-monitoring checks update web-check-1234 -f browser-check.yaml --script tests/browser.js`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := opts.Validate(); err != nil {
@@ -628,6 +641,13 @@ toward your metrics and logs usage. See ` + docs.SyntheticMonitoringInvoice + `.
 			checkID, ok := extractIDFromSlug(name)
 			if !ok || checkID == 0 {
 				return fmt.Errorf("could not extract numeric check ID from name %q — use the resource name from 'gcx synthetic-monitoring checks list'", name)
+			}
+
+			// Read the manifest and apply --script before any API call so a
+			// bad script input fails fast, as a usage error.
+			spec, err := loadCheckSpec(cmd, opts.File, opts.Script)
+			if err != nil {
+				return err
 			}
 
 			// A dry-run must not report success for a check that cannot be
@@ -649,11 +669,6 @@ toward your metrics and logs usage. See ` + docs.SyntheticMonitoringInvoice + `.
 
 			// Fetch probe info for validation and offline probe warning.
 			probeIDMap, probeOnlineMap, err := FetchProbeInfo(ctx, loader)
-			if err != nil {
-				return err
-			}
-
-			spec, err := readCheckSpec(opts.File)
 			if err != nil {
 				return err
 			}
@@ -1182,6 +1197,40 @@ func checkDisplayName(c Check) string {
 		name += "-" + strconv.FormatInt(c.ID, 10)
 	}
 	return name
+}
+
+// loadCheckSpec reads the manifest at file and, when scriptPath is set,
+// replaces the check's script with the contents of that JavaScript file
+// (base64-encoded for the API). It makes no API calls, so callers run it
+// before any request. A --script that cannot be applied is a usage error.
+func loadCheckSpec(cmd *cobra.Command, file, scriptPath string) (*CheckSpec, error) {
+	var script []byte
+	if scriptPath != "" {
+		var err error
+		script, err = os.ReadFile(scriptPath)
+		if err != nil {
+			return nil, gcxerrors.NewCommandUsageError(cmd, fmt.Sprintf("--script: reading %s: %v", scriptPath, err), err)
+		}
+		if strings.TrimSpace(string(script)) == "" {
+			return nil, gcxerrors.NewCommandUsageError(cmd, fmt.Sprintf("--script: %s is empty", scriptPath), nil)
+		}
+	}
+
+	spec, err := readCheckSpec(file)
+	if err != nil {
+		return nil, err
+	}
+
+	if scriptPath != "" {
+		checkType := spec.Settings.CheckType()
+		if !scriptCheckTypes[checkType] {
+			return nil, gcxerrors.NewCommandUsageError(cmd,
+				fmt.Sprintf("--script is only supported for scripted and browser checks; %s declares a %q check", file, checkType), nil)
+		}
+		nested, _ := spec.Settings[checkType].(map[string]any)
+		spec.Settings = withScript(spec.Settings, checkType, nested, base64.StdEncoding.EncodeToString(script))
+	}
+	return spec, nil
 }
 
 // readCheckSpec reads and parses a single-document check YAML file into a CheckSpec.
