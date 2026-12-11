@@ -381,7 +381,9 @@ func viewCmd(configOpts *Options) *cobra.Command {
 // output concern is the shared codec flags (-o/--json/--jq). The default
 // format is a custom codec reproducing the command's historical human
 // rendering byte-for-byte; agent mode and explicit -o json/yaml get the
-// structured value through the same Encode call.
+// structured value through the same Encode call. `config check` is the
+// exception: it keeps its prose report in agent mode unless an output flag is
+// passed explicitly.
 type ioOpts struct {
 	IO cmdio.Options
 }
@@ -550,22 +552,39 @@ const (
 	checkStatusSkipped = "skipped"
 )
 
+// Values of checkContextResult.AuthMethodSource and ContextType.
+const (
+	authSourceConfig      = "config"
+	authSourceInferred    = "inferred"
+	authSourceEnvironment = "environment"
+
+	contextTypeCloud  = "cloud"
+	contextTypeOnPrem = "on-prem"
+)
+
 // checkStep is the outcome of one check (configuration, connectivity, version).
+// Message is human-readable detail; data lives in its own field (Name for the
+// current context, Version for the Grafana version).
 type checkStep struct {
 	Status  string `json:"status" yaml:"status"`
+	Name    string `json:"name,omitempty" yaml:"name,omitempty"`
+	Version string `json:"version,omitempty" yaml:"version,omitempty"`
 	Message string `json:"message,omitempty" yaml:"message,omitempty"`
 }
 
 // checkContextResult is the structured outcome of checking one context.
+// AuthMethodSource says where AuthMethod came from (config, inferred or
+// environment); ContextType is "cloud" or "on-prem".
 type checkContextResult struct {
-	Name           string    `json:"name" yaml:"name"`
-	Status         string    `json:"status" yaml:"status"`
-	AuthMethod     string    `json:"auth-method,omitempty" yaml:"auth-method,omitempty"`
-	ContextType    string    `json:"context-type,omitempty" yaml:"context-type,omitempty"`
-	Configuration  checkStep `json:"configuration" yaml:"configuration"`
-	Connectivity   checkStep `json:"connectivity" yaml:"connectivity"`
-	GrafanaVersion checkStep `json:"grafana-version" yaml:"grafana-version"`
-	Suggestions    []string  `json:"suggestions,omitempty" yaml:"suggestions,omitempty"`
+	Name             string    `json:"name" yaml:"name"`
+	Status           string    `json:"status" yaml:"status"`
+	AuthMethod       string    `json:"auth-method,omitempty" yaml:"auth-method,omitempty"`
+	AuthMethodSource string    `json:"auth-method-source,omitempty" yaml:"auth-method-source,omitempty"`
+	ContextType      string    `json:"context-type,omitempty" yaml:"context-type,omitempty"`
+	Configuration    checkStep `json:"configuration" yaml:"configuration"`
+	Connectivity     checkStep `json:"connectivity" yaml:"connectivity"`
+	GrafanaVersion   checkStep `json:"grafana-version" yaml:"grafana-version"`
+	Suggestions      []string  `json:"suggestions,omitempty" yaml:"suggestions,omitempty"`
 }
 
 // checkResult is the single shape passed to every codec for `config check`
@@ -664,7 +683,7 @@ Without --context, checks every configured context. With --context, checks only 
 				recordFailure(nil)
 			default:
 				cmdio.Success(reportWriter, "Current context: %s", cmdio.Green(cfg.CurrentContext))
-				result.CurrentContext = checkStep{Status: checkStatusOK, Message: cfg.CurrentContext}
+				result.CurrentContext = checkStep{Status: checkStatusOK, Name: cfg.CurrentContext}
 			}
 
 			fmt.Fprintln(reportWriter)
@@ -730,7 +749,7 @@ Without --context, checks every configured context. With --context, checks only 
 			exitCode := checkExitCode(failureExitCodes)
 
 			if structured {
-				return encodeCheckResult(&opts.IO, stdout, result, exitCode)
+				return encodeCheckResult(&opts.IO, stdout, result, exitCode, errs)
 			}
 
 			if failedChecks != 0 {
@@ -778,14 +797,17 @@ func checkExitCode(failureExitCodes map[int]struct{}) int {
 
 // encodeCheckResult writes the structured report. It is the complete output,
 // so a failed check only carries the exit status.
-func encodeCheckResult(outOpts *cmdio.Options, w io.Writer, result checkResult, exitCode int) error {
+func encodeCheckResult(outOpts *cmdio.Options, w io.Writer, result checkResult, exitCode int, contextErrs []error) error {
 	if err := outOpts.Encode(w, result); err != nil {
 		return err
 	}
 	if result.Failed == 0 {
 		return nil
 	}
-	return fmt.Errorf("%d configuration check(s) failed: %w", result.Failed, gcxerrors.NewAlreadyReportedError(exitCode))
+	// The complete result is already on stdout, so return an EmittedError. It
+	// keeps the exit code and carries the per-context errors for the reporter.
+	causes := append([]error{fmt.Errorf("%d configuration check(s) failed", result.Failed)}, contextErrs...)
+	return gcxerrors.NewEmittedError(exitCode, errors.Join(causes...))
 }
 
 func checkContext(ctx context.Context, cfg *config.Config, gCtx *config.Context, source config.Source, stdout io.Writer, res *checkContextResult) error {
@@ -850,21 +872,25 @@ func checkContext(ctx context.Context, cfg *config.Config, gCtx *config.Context,
 		cmdio.Warning(stdout, "Grafana version: %s", cmdio.Yellow("skipped")+"\n")
 		return err
 	}
+	res.AuthMethod = authMethod
+	res.AuthMethodSource = authSourceConfig
 	switch {
 	case gCtx.Grafana.AuthMethod == "":
 		authMethod += " (inferred)"
+		res.AuthMethodSource = authSourceInferred
 	case !strings.EqualFold(authMethod, gCtx.Grafana.AuthMethod):
 		authMethod += " (environment override)"
+		res.AuthMethodSource = authSourceEnvironment
 	}
-	res.AuthMethod = authMethod
 	cmdio.Info(stdout, "Auth method: %s", authMethod)
 
 	isCloud := gCtx.IsCloud()
 	contextType := "On-prem"
+	res.ContextType = contextTypeOnPrem
 	if isCloud {
 		contextType = "Grafana Cloud"
+		res.ContextType = contextTypeCloud
 	}
-	res.ContextType = contextType
 	cmdio.Info(stdout, "Context type: %s", contextType)
 
 	restCfg, err := gCtx.ToRESTConfig(ctx)
@@ -901,7 +927,7 @@ func checkContext(ctx context.Context, cfg *config.Config, gCtx *config.Context,
 		// Grafana Cloud (dev/ops) environments don't expose the version
 		// field via /api/health. Report the platform instead of a cryptic
 		// "hidden by server" line.
-		res.GrafanaVersion = checkStep{Status: checkStatusOK, Message: "Grafana Cloud"}
+		res.GrafanaVersion = checkStep{Status: checkStatusOK, Message: "version is not reported by Grafana Cloud"}
 		res.Status = checkStatusOK
 		cmdio.Success(stdout, "Grafana version: %s", cmdio.Green("Grafana Cloud")+"\n")
 	case version == nil && raw == "":
@@ -919,7 +945,7 @@ func checkContext(ctx context.Context, cfg *config.Config, gCtx *config.Context,
 		printSuggestions(err)
 		return err
 	default:
-		res.GrafanaVersion = checkStep{Status: checkStatusOK, Message: version.String()}
+		res.GrafanaVersion = checkStep{Status: checkStatusOK, Version: version.String()}
 		res.Status = checkStatusOK
 		cmdio.Success(stdout, "Grafana version: %s", cmdio.Green(version.String())+"\n")
 	}
