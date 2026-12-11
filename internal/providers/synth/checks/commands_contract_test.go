@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1354,4 +1355,160 @@ func TestChecksTimelineContract(t *testing.T) {
 		assert.Contains(t, stderr, "window adjusted to match")
 		assert.Contains(t, stderr, `"summary":"no time-series data available for check 42"`)
 	})
+}
+
+// writeScriptManifest writes a single-check manifest whose settings block is
+// the given YAML (already indented under "settings:").
+func writeScriptManifest(t *testing.T, dir, settings string) string {
+	t.Helper()
+	content := "apiVersion: syntheticmonitoring.ext.grafana.app/v1alpha1\n" +
+		"kind: Check\n" +
+		"metadata:\n" +
+		"  name: web-check\n" +
+		"spec:\n" +
+		"  job: web-check\n" +
+		"  target: https://example.com\n" +
+		"  frequency: 60000\n" +
+		"  timeout: 10000\n" +
+		"  enabled: true\n" +
+		"  probes:\n" +
+		"    - Oregon\n" +
+		"  settings:\n" + settings
+	path := filepath.Join(dir, "manifest.yaml")
+	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+	return path
+}
+
+func TestChecksScriptFlag(t *testing.T) {
+	const js = "import http from 'k6/http';\nexport default function () { http.get('https://example.com'); }\n"
+
+	sentScript := func(t *testing.T, c checks.Check, checkType string) string {
+		t.Helper()
+		nested, ok := c.Settings[checkType].(map[string]any)
+		require.True(t, ok, "settings sent to the API must keep the %s type: %+v", checkType, c.Settings)
+		s, ok := nested["script"].(string)
+		require.True(t, ok)
+		return s
+	}
+
+	for _, checkType := range []string{"scripted", "browser"} {
+		t.Run("create encodes the file into "+checkType+" settings", func(t *testing.T) {
+			dir := t.TempDir()
+			scriptFile := filepath.Join(dir, "test.js")
+			require.NoError(t, os.WriteFile(scriptFile, []byte(js), 0o600))
+			// The manifest carries no script at all: --script supplies it.
+			manifest := writeScriptManifest(t, dir, "    "+checkType+": {}\n")
+
+			st := &checkAPIState{probesOnline: true}
+			srv := newCheckServer(t, st)
+			_, _, err := runChecks(t, srv.URL, false, "", "create", "-f", manifest, "--script", scriptFile)
+			require.NoError(t, err)
+
+			st.mu.Lock()
+			defer st.mu.Unlock()
+			require.Equal(t, 1, st.writes)
+			decoded, err := base64.StdEncoding.DecodeString(sentScript(t, st.checks[1234], checkType))
+			require.NoError(t, err)
+			assert.Equal(t, js, string(decoded))
+		})
+	}
+
+	t.Run("update replaces the script already in the manifest and keeps other settings", func(t *testing.T) {
+		dir := t.TempDir()
+		scriptFile := filepath.Join(dir, "test.js")
+		require.NoError(t, os.WriteFile(scriptFile, []byte(js), 0o600))
+		manifest := writeScriptManifest(t, dir, "    scripted:\n      script: b2xkIHNjcmlwdA==\n")
+
+		st := &checkAPIState{probesOnline: true}
+		srv := newCheckServer(t, st)
+		_, _, err := runChecks(t, srv.URL, false, "", "update", "web-check-1234", "-f", manifest, "--script", scriptFile)
+		require.NoError(t, err)
+
+		st.mu.Lock()
+		defer st.mu.Unlock()
+		decoded, err := base64.StdEncoding.DecodeString(sentScript(t, st.lastUpdated, "scripted"))
+		require.NoError(t, err)
+		assert.Equal(t, js, string(decoded))
+		assert.Equal(t, "web-check", st.lastUpdated.Job)
+		assert.Equal(t, "https://example.com", st.lastUpdated.Target)
+	})
+
+	rejections := []struct {
+		name    string
+		verb    []string
+		setup   func(t *testing.T, dir string) (manifest, script string)
+		wantMsg string
+	}{
+		{
+			name: "create rejects a check type that takes no script",
+			verb: []string{"create"},
+			setup: func(t *testing.T, dir string) (string, string) {
+				t.Helper()
+				script := filepath.Join(dir, "test.js")
+				require.NoError(t, os.WriteFile(script, []byte(js), 0o600))
+				return writeCheckManifest(t, dir), script
+			},
+			wantMsg: "only supported for scripted and browser",
+		},
+		{
+			name: "update rejects a check type that takes no script",
+			verb: []string{"update", "web-check-1234"},
+			setup: func(t *testing.T, dir string) (string, string) {
+				t.Helper()
+				script := filepath.Join(dir, "test.js")
+				require.NoError(t, os.WriteFile(script, []byte(js), 0o600))
+				return writeCheckManifest(t, dir), script
+			},
+			wantMsg: "only supported for scripted and browser",
+		},
+		{
+			name: "create rejects an unreadable script file",
+			verb: []string{"create"},
+			setup: func(t *testing.T, dir string) (string, string) {
+				t.Helper()
+				return writeScriptManifest(t, dir, "    scripted: {}\n"), filepath.Join(dir, "missing.js")
+			},
+			wantMsg: "missing.js",
+		},
+		{
+			name: "update rejects an unreadable script file",
+			verb: []string{"update", "web-check-1234"},
+			setup: func(t *testing.T, dir string) (string, string) {
+				t.Helper()
+				return writeScriptManifest(t, dir, "    scripted: {}\n"), filepath.Join(dir, "missing.js")
+			},
+			wantMsg: "missing.js",
+		},
+		{
+			name: "create rejects an empty script file",
+			verb: []string{"create"},
+			setup: func(t *testing.T, dir string) (string, string) {
+				t.Helper()
+				script := filepath.Join(dir, "empty.js")
+				require.NoError(t, os.WriteFile(script, []byte(" \n"), 0o600))
+				return writeScriptManifest(t, dir, "    scripted: {}\n"), script
+			},
+			wantMsg: "is empty",
+		},
+	}
+	for _, tc := range rejections {
+		t.Run(tc.name+" before any API call", func(t *testing.T) {
+			var requests atomic.Int64
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				requests.Add(1)
+				w.WriteHeader(http.StatusInternalServerError)
+			}))
+			t.Cleanup(srv.Close)
+
+			manifest, script := tc.setup(t, t.TempDir())
+			args := append(append([]string{}, tc.verb...), "-f", manifest, "--script", script)
+			_, _, err := runChecks(t, srv.URL, false, "", args...)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.wantMsg)
+			// A usage error maps to exit 2 (docs/design/errors.md#map-the-outcome-to-an-exit-code).
+			var usageErr *gcxerrors.UsageError
+			require.ErrorAs(t, err, &usageErr)
+			assert.Zero(t, requests.Load(), "no request may be sent for an invalid --script")
+		})
+	}
 }
