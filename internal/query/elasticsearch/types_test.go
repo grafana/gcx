@@ -80,3 +80,34 @@ func TestParseMapping(t *testing.T) {
 		assert.Equal(t, "keyword", names["host.name.keyword"])
 	})
 }
+
+func TestTruncateSeries(t *testing.T) {
+	series := func(n int) []elasticsearch.MetricSeries {
+		out := make([]elasticsearch.MetricSeries, n)
+		for i := range out {
+			out[i] = elasticsearch.MetricSeries{Name: string(rune('a' + i))}
+		}
+		return out
+	}
+
+	tests := []struct {
+		name       string
+		series     int
+		eff        int
+		wantSeries int
+		wantDrop   bool
+	}{
+		{name: "drops the sentinel group and reports truncation", series: 4, eff: 3, wantSeries: 3, wantDrop: true},
+		{name: "exact fit is not truncated", series: 3, eff: 3, wantSeries: 3, wantDrop: false},
+		{name: "fewer groups than the cap", series: 1, eff: 3, wantSeries: 1, wantDrop: false},
+		{name: "eff 0 is a no-op", series: 5, eff: 0, wantSeries: 5, wantDrop: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			resp := &elasticsearch.MetricsResponse{Series: series(tt.series)}
+			got := elasticsearch.TruncateSeries(resp, tt.eff)
+			assert.Equal(t, tt.wantDrop, got)
+			assert.Len(t, resp.Series, tt.wantSeries)
+		})
+	}
+}
