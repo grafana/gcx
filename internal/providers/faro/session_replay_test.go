@@ -328,11 +328,11 @@ func TestSessionReplayGetValidatesFlagsBeforeIO(t *testing.T) {
 		{args: []string{"sess-1", "--app", "42", "--save", "missing-directory/replay.json"}, wantErr: "replay output directory"},
 		{args: []string{"sess-1", "--app", "my-web-app", "--save", "replay.json"}, wantErr: "expected a numeric ID or slug-id"},
 		{args: []string{"", "--app", "42", "--save", "replay.json"}, wantErr: "non-empty session ID"},
-		{args: []string{"sess-1", "--app", "42", "--save", "replay.json", "-o", "agents"}, wantErr: "cannot be used with session replay get"},
+		{args: []string{"sess-1", "--app", "42", "--save", "replay.json", "-o", "agents"}, wantErr: "cannot be used with sessions get-replay"},
 		{args: []string{"sess-1", "--app", "42", "--save", "replay.json", "-o", "yaml"}, wantErr: "use -o json"},
-		{args: []string{"sess-1", "--app", "42", "--save", "replay.json", "--json", "session_id"}, wantErr: "--json cannot be used with session replay get"},
-		{args: []string{"sess-1", "--app", "42", "--save", "replay.json", "--json", "list"}, wantErr: "--json cannot be used with session replay get"},
-		{args: []string{"sess-1", "--app", "42", "--save", "replay.json", "--jq", "."}, wantErr: "--jq cannot be used with session replay get"},
+		{args: []string{"sess-1", "--app", "42", "--save", "replay.json", "--json", "session_id"}, wantErr: "--json cannot be used with sessions get-replay"},
+		{args: []string{"sess-1", "--app", "42", "--save", "replay.json", "--json", "list"}, wantErr: "--json cannot be used with sessions get-replay"},
+		{args: []string{"sess-1", "--app", "42", "--save", "replay.json", "--jq", "."}, wantErr: "--jq cannot be used with sessions get-replay"},
 	}
 	for _, tt := range tests {
 		cmd := newSessionReplayGetCommand(&fakeConfigLoader{})

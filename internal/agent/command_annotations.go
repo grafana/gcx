@@ -309,8 +309,8 @@ var commandAnnotations = map[string]annotation{
 	"gcx frontend apps delete-sourcemap": {Cost: "small"},
 	"gcx frontend apps list-sourcemaps":  {Cost: "small"},
 	"gcx frontend apps update":           {Cost: "small"},
-	"gcx frontend session get":           {Cost: "large", Hint: "<session-id> --app <app-id> -d <datasource-uid> --since 7d --save /tmp/session-<id>.txt"},
-	"gcx frontend session replay get":    {Cost: "large", Hint: "<session-id> --app <app-id> --save /tmp/replay.json"},
+	"gcx frontend sessions get":          {Cost: "large", Hint: "<session-id> --app <app-id> -d <datasource-uid> --since 7d --save /tmp/session-<id>.txt"},
+	"gcx frontend sessions get-replay":   {Cost: "large", Hint: "<session-id> --app <app-id> --save /tmp/replay.json"},
 
 	// -----------------------------------------------------------------------
 	// Fleet provider

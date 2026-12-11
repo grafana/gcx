@@ -126,18 +126,18 @@ session (so mobile journeys exclude app_memory / app_cpu_usage). It does not
 use the app's stored appType, which older apps may lack or have wrong. Pass
 --app-type to override.`,
 		Example: `  # Pinot on stdout (metadata fields, journey TSV)
-  gcx frontend session get 7TiMbCCvby --app 66 -d grafanacloud-pinot --since 7d
+  gcx frontend sessions get 7TiMbCCvby --app 66 -d grafanacloud-pinot --since 7d
 
   # Pinot dump to a file; app type inferred from telemetry
-  gcx frontend session get 7TiMbCCvby --app 66 -d grafanacloud-pinot --since 7d \
+  gcx frontend sessions get 7TiMbCCvby --app 66 -d grafanacloud-pinot --since 7d \
     --save /tmp/session-7TiMbCCvby.txt
 
   # Loki dump
-  gcx frontend session get 7TiMbCCvby --app 66 -d grafanacloud-logs --since 7d \
+  gcx frontend sessions get 7TiMbCCvby --app 66 -d grafanacloud-logs --since 7d \
     --save /tmp/session-7TiMbCCvby.txt
 
   # Force mobile SQL (app_memory / app_cpu_usage excluded)
-  gcx frontend session get kwwAkkXwas --app 96 --app-type mobile \
+  gcx frontend sessions get kwwAkkXwas --app 96 --app-type mobile \
     -d grafanacloud-pinot --since 7d --save /tmp/session-kwwAkkXwas.txt`,
 		Args: func(cmd *cobra.Command, args []string) error {
 			if err := cobra.ExactArgs(1)(cmd, args); err != nil {

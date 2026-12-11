@@ -182,15 +182,15 @@ To learn more about roles and permissions for Fleet Management, refer to [Role-b
 
 ### Frontend Observability
 
-`gcx frontend` commands use the Frontend Observability plugin (`grafana-kowalski-app`), except `apply-sourcemap`, which uploads directly to the Faro API using a Grafana Cloud credential. `gcx frontend session get` also queries the Loki or Pinot data source that stores your session data. `gcx frontend session replay get` uses the Session Replay plugin (`grafana-sessionreplay-app`). The plural `sessions` remains an alias for `session`.
+`gcx frontend` commands use the Frontend Observability plugin (`grafana-kowalski-app`), except `apply-sourcemap`, which uploads directly to the Faro API using a Grafana Cloud credential. `gcx frontend sessions get` also queries the Loki or Pinot data source that stores your session data. `gcx frontend sessions get-replay` uses the Session Replay plugin (`grafana-sessionreplay-app`).
 
 | Access or commands | Required role or permission |
 | --- | --- |
 | List or inspect apps and source maps (`gcx frontend apps list`, `gcx frontend apps get`, `gcx frontend apps list-sourcemaps`) | `plugins:grafana-kowalski-app:frontend-observability-viewer` (or Viewer basic role) |
 | Create or update apps (`gcx frontend apps create`, `gcx frontend apps update`) | `grafana-kowalski-app.apps:write` (`plugins:grafana-kowalski-app:frontend-observability-editor` or Editor basic role) |
 | Delete apps or source map bundles (`gcx frontend apps delete`, `gcx frontend apps delete-sourcemap`) | `grafana-kowalski-app.apps:delete` (`plugins:grafana-kowalski-app:frontend-observability-admin` or Admin basic role) |
-| Read user sessions (`gcx frontend session get`) | `plugins:grafana-kowalski-app:frontend-observability-viewer` (or Viewer basic role), plus `datasources:read` and `datasources:query` on the Loki or Pinot data source |
-| Export a session replay (`gcx frontend session replay get`) | `grafana-sessionreplay-app.recordings:read` (Recordings Viewer role) |
+| Read user sessions (`gcx frontend sessions get`) | `plugins:grafana-kowalski-app:frontend-observability-viewer` (or Viewer basic role), plus `datasources:read` and `datasources:query` on the Loki or Pinot data source |
+| Export a session replay (`gcx frontend sessions get-replay`) | `grafana-sessionreplay-app.recordings:read` (Recordings Viewer role) |
 | Upload source maps (`gcx frontend apps apply-sourcemap`) | Grafana Cloud credential (plus Grafana sign-in if resolving app names by display name) |
 
 An account with only `grafana-kowalski-app.apps:write` can create and update apps, but can't delete apps or source map bundles.
