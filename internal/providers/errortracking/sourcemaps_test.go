@@ -1448,6 +1448,10 @@ func TestSourcemapsStatus(t *testing.T) {
 			f.reply(route, 200, waitingBody)
 		}, args: status("v1", "--wait", "300ms"), calls: []string{project, route, route}, exit: gcxerrors.ExitGeneralError,
 			err: "Source maps of release v1 in project Checkout API (ID 314) are still waiting for their names after 300ms"},
+		{name: "--wait fails when a map's names failed", setup: func(f *fakeET) {
+			f.reply(route, 200, nameStatusBody)
+		}, args: status("v1", "--wait", "10m"), calls: []string{project, route}, exit: gcxerrors.ExitGeneralError,
+			err: "Source maps of release v1 in project Checkout API (ID 314) have no method names: bad.js.map (the parser crashed)"},
 		{name: "a negative --wait sends nothing", args: status("v1", "--wait", "-1s"), exit: gcxerrors.ExitUsageError, err: "invalid --wait -1s: must be >= 0"},
 	})
 }

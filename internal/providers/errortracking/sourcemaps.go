@@ -1019,7 +1019,7 @@ const statusPoll = 5 * time.Second
 func (o *sourcemapsStatusOpts) setup(flags *pflag.FlagSet) {
 	o.Project.setup(flags)
 	flags.StringVar(&o.Release, "release", "", "Release whose maps to check, as the SDK sends it (required)")
-	flags.DurationVar(&o.Wait, "wait", 0, "Wait up to this long, such as 10m, until no map is waiting; fails if one still is")
+	flags.DurationVar(&o.Wait, "wait", 0, "Wait up to this long, such as 10m, until no map is waiting; fails if one still is or one failed")
 	_ = cobra.MarkFlagRequired(flags, "release")
 	bindListTable(&o.IO, flags, cmdio.Table[nameStatus]{Columns: []cmdio.Column[nameStatus]{
 		{Header: "FILE", Content: func(n nameStatus) string { return n.File }},
@@ -1056,7 +1056,7 @@ or token, as sourcemaps list does, not the Cloud token upsert needs.
 
 Names are built after the upload, usually within a minute. --wait asks again
 until no map is waiting, then shows the maps; it fails if one still is when
-the time is up.`,
+the time is up, or if one failed.`,
 		Example: `  # The method names of a release's maps.
   gcx error-tracking sourcemaps status --project 314 --release v1.2.3
 
@@ -1100,9 +1100,24 @@ the time is up.`,
 				if err != nil {
 					return err
 				}
-				waiting := slices.ContainsFunc(out.Files, func(n nameStatus) bool { return n.Names == "waiting" })
-				if !waiting || opts.Wait == 0 {
+				if opts.Wait == 0 {
 					return encodeList(cmd, c, &opts.IO, out.Files, nil)
+				}
+				if !slices.ContainsFunc(out.Files, func(n nameStatus) bool { return n.Names == "waiting" }) {
+					var failed []string
+					for _, n := range out.Files {
+						if n.Names == "failed" {
+							failed = append(failed, fmt.Sprintf("%s (%s)", n.File, cmp.Or(n.Reason, "no reason given")))
+						}
+					}
+					if len(failed) == 0 {
+						return encodeList(cmd, c, &opts.IO, out.Files, nil)
+					}
+					return &gcxerrors.DetailedError{
+						Summary:     "Source map names failed",
+						Details:     printable(fmt.Sprintf("Source maps of release %s in %s have no method names: %s", opts.Release, c.projectShown(), strings.Join(failed, ", "))),
+						Suggestions: []string{"Fix the bundles, upload them again, and see each map's reason: " + et("sourcemaps", "status", "--project", strconv.FormatInt(id, 10), "--release", opts.Release)},
+					}
 				}
 				left := time.Until(deadline)
 				if left <= 0 {
