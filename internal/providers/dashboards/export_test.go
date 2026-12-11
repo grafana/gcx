@@ -83,6 +83,18 @@ func NewTestUpdateCommand(client DashboardMutationClient, desc resources.Descrip
 	return newUpdateCommandWithDeps(&mutationDeps{client: client, desc: desc})
 }
 
+// NewTestCreateCommandWithLoader exposes the create command with an injected
+// config loader, so it resolves the dashboard version through discovery.
+func NewTestCreateCommandWithLoader(loader GrafanaConfigLoader) *cobra.Command {
+	return newCreateCommand(loader)
+}
+
+// NewTestUpdateCommandWithLoader exposes the update command with an injected
+// config loader, so it resolves the dashboard version through discovery.
+func NewTestUpdateCommandWithLoader(loader GrafanaConfigLoader) *cobra.Command {
+	return newUpdateCommand(loader)
+}
+
 // NewTestCreateCommandWithDraftMode is NewTestCreateCommand with the org's
 // draft mode setting read replaced by draftMode.
 func NewTestCreateCommandWithDraftMode(client DashboardMutationClient, desc resources.Descriptor, draftMode func(context.Context) (coredashboards.DraftMode, error)) *cobra.Command {

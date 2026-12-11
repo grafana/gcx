@@ -78,8 +78,11 @@ func (d *mutationDeps) readDraftMode(ctx context.Context, client DashboardMutati
 const draftModeCheck = "gcx resources get lifecyclesettings.dashboardlifecycle.grafana.app/default --jq .spec.draftMode"
 
 // resolve returns a client and descriptor, either from the pre-built test
-// overrides or by calling descriptor.Resolve + dynamic.NewDefaultNamespacedClient.
-func (d *mutationDeps) resolve(ctx context.Context, apiVersion string) (DashboardMutationClient, resources.Descriptor, error) {
+// overrides or by calling descriptor.ResolveForManifest +
+// dynamic.NewDefaultNamespacedClient. manifestAPIVersion is the apiVersion of
+// the manifest being written ("" when there is none): with no --api-version,
+// the manifest goes to its own version when the server serves it.
+func (d *mutationDeps) resolve(ctx context.Context, apiVersion, manifestAPIVersion string) (DashboardMutationClient, resources.Descriptor, error) {
 	if d.client != nil {
 		return d.client, d.desc, nil
 	}
@@ -89,7 +92,7 @@ func (d *mutationDeps) resolve(ctx context.Context, apiVersion string) (Dashboar
 		return nil, resources.Descriptor{}, err
 	}
 
-	desc, err := descriptor.Resolve(ctx, cfg, apiVersion)
+	desc, err := descriptor.ResolveForManifest(ctx, cfg, apiVersion, manifestAPIVersion)
 	if err != nil {
 		return nil, resources.Descriptor{}, err
 	}
@@ -168,7 +171,7 @@ func (o *listOpts) setup(flags *pflag.FlagSet) {
 	o.IO.DefaultFormat("table")
 	o.IO.BindFlags(flags)
 
-	flags.StringVar(&o.APIVersion, "api-version", "", "API version to use (e.g. dashboard.grafana.app/v1); defaults to server preferred version")
+	flags.StringVar(&o.APIVersion, "api-version", "", "API version to use (e.g. dashboard.grafana.app/v2); defaults to server preferred version")
 	flags.Int64Var(&o.Limit, "limit", defaultDashboardListLimit, "Maximum number of dashboards to return in one page (0 fetches all pages)")
 	flags.StringVar(&o.ContinueToken, "continue", "", "Continue token for the next page (requires --limit > 0; use the token shown by a previous limited response)")
 	flags.BoolVar(&o.IncludeDrafts, "include-drafts", false, "Include draft dashboards, which are hidden by default when the org's draft mode is on")
@@ -305,7 +308,7 @@ func (o *getOpts) setup(flags *pflag.FlagSet) {
 	o.IO.DefaultFormat("table")
 	o.IO.BindFlags(flags)
 
-	flags.StringVar(&o.APIVersion, "api-version", "", "API version to use (e.g. dashboard.grafana.app/v1); defaults to server preferred version")
+	flags.StringVar(&o.APIVersion, "api-version", "", "API version to use (e.g. dashboard.grafana.app/v2); defaults to server preferred version")
 }
 
 func (o *getOpts) Validate() error {
@@ -382,7 +385,7 @@ func (o *createOpts) setup(flags *pflag.FlagSet) {
 	o.IO.BindFlags(flags)
 
 	flags.StringVarP(&o.Filename, "filename", "f", "", "Path to JSON/YAML manifest file ('-' reads from stdin)")
-	flags.StringVar(&o.APIVersion, "api-version", "", "API version to use (e.g. dashboard.grafana.app/v1); defaults to server preferred version")
+	flags.StringVar(&o.APIVersion, "api-version", "", "API version to use (e.g. dashboard.grafana.app/v2); defaults to the manifest's apiVersion when the server serves it, else the server preferred version")
 	flags.BoolVar(&o.Draft, "draft", false, "Create the dashboard as a draft (adds the grafana.app/lifecycle=draft label)")
 }
 
@@ -407,6 +410,12 @@ func newCreateCommandWithDeps(deps *mutationDeps) *cobra.Command {
 		Short: "Create a dashboard from a manifest",
 		Long: `Create a dashboard from a manifest.
 
+The manifest is sent to the dashboard API version in its apiVersion when the
+server serves it, and otherwise to the server's preferred version
+(dashboard.grafana.app/v2 on current Grafana). --api-version overrides both.
+Write new manifests as dashboard.grafana.app/v2: tabs and rows layouts
+(TabsLayout, RowsLayout) need v2.
+
 Pass --draft to create the dashboard as a draft: it gets the
 grafana.app/lifecycle=draft label and stays out of dashboard lists until it
 is published. --draft needs the org's draft mode to be on (Grafana Cloud and
@@ -429,12 +438,6 @@ delete the grafana.app/lifecycle label, and apply it with
 				return gcxerrors.NewCommandUsageError(cmd, "", err)
 			}
 
-			ctx := cmd.Context()
-			client, desc, err := deps.resolve(ctx, opts.APIVersion)
-			if err != nil {
-				return err
-			}
-
 			obj, err := readManifest(opts.Filename)
 			if err != nil {
 				return err
@@ -449,6 +452,13 @@ delete the grafana.app/lifecycle label, and apply it with
 					return gcxerrors.NewCommandUsageError(cmd, "", fmt.Errorf("--draft cannot apply to %s: %w", source, err))
 				}
 			}
+
+			ctx := cmd.Context()
+			client, desc, err := deps.resolve(ctx, opts.APIVersion, obj.GetAPIVersion())
+			if err != nil {
+				return err
+			}
+			warnManifestVersionNotServed(cmd.ErrOrStderr(), opts.APIVersion, obj, desc)
 
 			if opts.Draft {
 				if err := requireDraftMode(deps.readDraftMode(ctx, client)); err != nil {
@@ -539,7 +549,7 @@ func (o *updateOpts) setup(flags *pflag.FlagSet) {
 	o.IO.BindFlags(flags)
 
 	flags.StringVarP(&o.Filename, "filename", "f", "", "Path to JSON/YAML manifest file ('-' reads from stdin)")
-	flags.StringVar(&o.APIVersion, "api-version", "", "API version to use (e.g. dashboard.grafana.app/v1); defaults to server preferred version")
+	flags.StringVar(&o.APIVersion, "api-version", "", "API version to use (e.g. dashboard.grafana.app/v2); defaults to the manifest's apiVersion when the server serves it, else the server preferred version")
 }
 
 func (o *updateOpts) Validate() error {
@@ -567,6 +577,10 @@ The manifest must include metadata.resourceVersion captured by a recent
 the dashboard has been modified by another writer since the manifest was
 fetched, the update fails with a conflict error and the hint to re-fetch.
 
+The manifest is sent to the dashboard API version in its apiVersion when the
+server serves it, and otherwise to the server's preferred version.
+--api-version overrides both.
+
 Recommended workflow:
 
   gcx dashboards get <name> -o yaml > dashboard.yaml
@@ -578,16 +592,17 @@ Recommended workflow:
 				return gcxerrors.NewCommandUsageError(cmd, "", err)
 			}
 
-			ctx := cmd.Context()
-			client, desc, err := deps.resolve(ctx, opts.APIVersion)
-			if err != nil {
-				return err
-			}
-
 			obj, err := readManifest(opts.Filename)
 			if err != nil {
 				return err
 			}
+
+			ctx := cmd.Context()
+			client, desc, err := deps.resolve(ctx, opts.APIVersion, obj.GetAPIVersion())
+			if err != nil {
+				return err
+			}
+			warnManifestVersionNotServed(cmd.ErrOrStderr(), opts.APIVersion, obj, desc)
 
 			// Ensure the name in the manifest matches the CLI argument.
 			obj.SetName(args[0])
@@ -627,7 +642,7 @@ func (o *deleteOpts) setup(flags *pflag.FlagSet) {
 	o.IO.BindFlags(flags)
 
 	flags.BoolVar(&o.Force, "force", false, "Skip confirmation prompt")
-	flags.StringVar(&o.APIVersion, "api-version", "", "API version to use (e.g. dashboard.grafana.app/v1); defaults to server preferred version")
+	flags.StringVar(&o.APIVersion, "api-version", "", "API version to use (e.g. dashboard.grafana.app/v2); defaults to server preferred version")
 }
 
 func (o *deleteOpts) Validate() error {
@@ -668,7 +683,7 @@ func newDeleteCommandWithDeps(deps *mutationDeps) *cobra.Command {
 			}
 
 			ctx := cmd.Context()
-			client, desc, err := deps.resolve(ctx, opts.APIVersion)
+			client, desc, err := deps.resolve(ctx, opts.APIVersion, "")
 			if err != nil {
 				return err
 			}
@@ -703,6 +718,23 @@ func wrapUpdateError(name string, err error) error {
 			"metadata.resourceVersion, re-apply your edits, and update again",
 		err, name,
 	)
+}
+
+// warnManifestVersionNotServed warns when, with no --api-version, the
+// manifest names a dashboard version the server does not serve: the manifest
+// then goes to desc, the server's preferred version, which rejects a manifest
+// of another version.
+func warnManifestVersionNotServed(w io.Writer, apiVersion string, obj *unstructured.Unstructured, desc resources.Descriptor) {
+	if apiVersion != "" {
+		return
+	}
+	gv, ok := descriptor.ManifestGroupVersion(obj.GetAPIVersion())
+	if !ok || gv == desc.GroupVersion {
+		return
+	}
+	cmdio.EmitWarn(w, fmt.Sprintf(
+		"this Grafana does not serve the manifest's apiVersion %s, so it is sent to %s, which may reject it; convert the manifest to %s or pass --api-version",
+		gv, desc.GroupVersion, desc.GroupVersion))
 }
 
 // readManifest reads an unstructured K8s object from the given file path

@@ -113,10 +113,13 @@ func (b *resourceBuilder) build() KnownResource {
 // that are NOT backed by provider adapters. Provider-backed types (SLO, OnCall, Fleet,
 // k6, KG, Incidents, Synth) are already registered via adapter.AllRegistrations().
 //
-// This list was verified against a live Grafana 13.0 stack.
+// This list was verified against a live Grafana 13.0 stack. Version is the
+// catalog's advertised version, not a pin: commands resolve the version the
+// server serves through discovery, and `gcx commands --validate` matches
+// entries by kind and group only.
 var KnownResources = []KnownResource{ //nolint:gochecknoglobals // Static registry, same pattern as providers.registry.
 	// Core Grafana resources
-	resource("Dashboard", "dashboard.grafana.app", "v1beta1", "dashboards", "dashboard", "dash").crud().cost("get", "large").cost("pull", "large").build(),
+	resource("Dashboard", "dashboard.grafana.app", "v2", "dashboards", "dashboard", "dash").crud().cost("get", "large").cost("pull", "large").build(),
 	resource("Folder", "folder.grafana.app", "v1beta1", "folders", "folder").crud().build(),
 	resource("Playlist", "playlist.grafana.app", "v0alpha1", "playlists").readOnly().build(),
 	resource("Preferences", "preferences.grafana.app", "v1alpha1", "preferences").readOnly().build(),
