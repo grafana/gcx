@@ -197,6 +197,11 @@ func TestClient_PromoteImportedAlertmanagerConfig(t *testing.T) {
 }
 
 func TestClient_AlertmanagerImportErrors(t *testing.T) {
+	syncSuggestions := []string{
+		"Check the auto-sync setting: gcx alert alertmanager-sync get",
+		"Clear the auto-sync setting: gcx alert alertmanager-sync delete",
+		"If the operator manages sync, ask your Grafana administrator to disable it (in Grafana Cloud, contact Support)",
+	}
 	tests := []struct {
 		name            string
 		status          int
@@ -220,6 +225,15 @@ func TestClient_AlertmanagerImportErrors(t *testing.T) {
 			wantSummary: gcxerrors.SummaryResourceConflict,
 			wantDetails: "External Alertmanager sync is configured for this organization. " +
 				"Disable the sync before you import an Alertmanager configuration manually.",
+			wantSuggestions: syncSuggestions,
+		},
+		{
+			name:            "staged configuration is managed by active sync",
+			status:          http.StatusConflict,
+			body:            `{"message": "extra configuration with identifier x is managed by external alertmanager sync and cannot be modified while sync is active"}`,
+			wantSummary:     gcxerrors.SummaryResourceConflict,
+			wantDetails:     "extra configuration with identifier x is managed by external alertmanager sync and cannot be modified while sync is active",
+			wantSuggestions: syncSuggestions,
 		},
 		{
 			name:   "another import is staged",

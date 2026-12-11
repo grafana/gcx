@@ -352,7 +352,7 @@ The configuration input from a file or stdin must not exceed 10 MiB.
 --from-datasource reads the stored configuration and templates from a Mimir or
 Cortex Alertmanager datasource. If IDENTIFIER is omitted, gcx derives it from
 the datasource name. --from-datasource cannot be used with -f/--filename or
---template.
+--template. To keep the configuration in sync, use gcx alert alertmanager-sync update.
 
 Use --template to add a template file. Repeat the flag to add more files. Each
 template is named after its file. A template name must occur only one time.
