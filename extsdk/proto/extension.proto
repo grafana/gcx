@@ -20,6 +20,11 @@ service Host {
   // the stream before Run returns, so gcx has written all of it when Run
   // completes.
   rpc Output(stream OutputChunk) returns (OutputResponse);
+  // HTTP sends one request to the Grafana stack of the context the extension
+  // runs in, with gcx's credentials. It streams the response's status and
+  // headers, then its body as it arrives. An error status is not an RPC
+  // error. The SDK exposes it as experimental.
+  rpc HTTP(HTTPRequest) returns (stream HTTPEvent);
 }
 
 message RunRequest {
@@ -67,3 +72,30 @@ message OutputChunk {
 }
 
 message OutputResponse {}
+
+message HTTPRequest {
+  // GET when empty.
+  string method = 1;
+  // Path and query relative to the stack's URL, such as /api/health.
+  string path = 2;
+  repeated Header headers = 3;
+  bytes body = 4;
+}
+
+message Header {
+  string name = 1;
+  string value = 2;
+}
+
+message HTTPEvent {
+  oneof event {
+    // The first event.
+    HTTPResponseHead head = 1;
+    bytes body = 2;
+  }
+}
+
+message HTTPResponseHead {
+  int32 status = 1;
+  repeated Header headers = 2;
+}

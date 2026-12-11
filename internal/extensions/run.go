@@ -2,13 +2,18 @@ package extensions
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -20,6 +25,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"k8s.io/client-go/rest"
 )
 
 // The handshake values must match those in the extsdk module.
@@ -51,6 +57,9 @@ type RunOptions struct {
 	// Stdout and Stderr receive the extension's own output.
 	Stdout io.Writer
 	Stderr io.Writer
+	// GrafanaConfig loads the stack that the extension's HTTP requests go to.
+	// It is called on the first request, and again only if it fails.
+	GrafanaConfig func(context.Context) (config.NamespacedRESTConfig, error)
 }
 
 // Run starts the extension, serves its gcx commands until it returns, and
@@ -180,6 +189,10 @@ type hostServer struct {
 
 	opts           RunOptions
 	stdout, stderr io.Writer
+
+	stackMu sync.Mutex
+	client  *http.Client
+	base    string
 }
 
 func (h *hostServer) Output(stream extensionpb.Host_OutputServer) error {
@@ -249,4 +262,105 @@ func (c *chunkSender) Write(p []byte) (int, error) {
 		return 0, err
 	}
 	return len(p), nil
+}
+
+// stack returns the client and URL for the stack, loading them on first use
+// so that every request in a run shares one client.
+func (h *hostServer) stack(ctx context.Context) (*http.Client, string, error) {
+	h.stackMu.Lock()
+	defer h.stackMu.Unlock()
+	if h.client != nil {
+		return h.client, h.base, nil
+	}
+	if h.opts.GrafanaConfig == nil {
+		return nil, "", errors.New("no Grafana stack is configured")
+	}
+	cfg, err := h.opts.GrafanaConfig(ctx)
+	if err != nil {
+		return nil, "", err
+	}
+	client, err := rest.HTTPClientFor(&cfg.Config)
+	if err != nil {
+		return nil, "", err
+	}
+	h.client, h.base = client, cfg.Host
+	return h.client, h.base, nil
+}
+
+// httpMethods are the methods an extension may send, the ones `gcx api`
+// accepts.
+var httpMethods = []string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete} //nolint:gochecknoglobals // fixed vocabulary
+
+func (h *hostServer) HTTP(req *extensionpb.HTTPRequest, stream extensionpb.Host_HTTPServer) error {
+	path := req.GetPath()
+	// An absolute URL would send the stack's credentials to another host.
+	if u, err := url.Parse(path); err != nil || u.IsAbs() || u.Host != "" || strings.HasPrefix(path, "//") {
+		return status.Errorf(codes.InvalidArgument, "path %q is not relative to the stack", path)
+	}
+	if !strings.HasPrefix(path, "/") {
+		path = "/" + path
+	}
+	method := strings.ToUpper(cmp.Or(req.GetMethod(), http.MethodGet))
+	if !slices.Contains(httpMethods, method) {
+		return status.Errorf(codes.InvalidArgument, "method %q is not one of %s", req.GetMethod(), strings.Join(httpMethods, ", "))
+	}
+	ctx := stream.Context()
+	client, base, err := h.stack(ctx)
+	if err != nil {
+		return status.Errorf(codes.FailedPrecondition, "load the Grafana stack: %v", err)
+	}
+
+	var body io.Reader = http.NoBody
+	if len(req.GetBody()) > 0 {
+		body = bytes.NewReader(req.GetBody())
+	}
+	httpReq, err := http.NewRequestWithContext(ctx, method, base+path, body)
+	if err != nil {
+		return status.Errorf(codes.InvalidArgument, "%v", err)
+	}
+	for _, header := range req.GetHeaders() {
+		httpReq.Header.Add(header.GetName(), header.GetValue())
+	}
+	if len(req.GetBody()) > 0 && httpReq.Header.Get("Content-Type") == "" {
+		httpReq.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := client.Do(httpReq)
+	if err != nil {
+		return requestError(ctx, err)
+	}
+	defer resp.Body.Close()
+
+	head := &extensionpb.HTTPResponseHead{Status: int32(resp.StatusCode)} //nolint:gosec // HTTP status codes fit in int32
+	for name, values := range resp.Header {
+		for _, value := range values {
+			head.Headers = append(head.Headers, &extensionpb.Header{Name: name, Value: value})
+		}
+	}
+	if err := stream.Send(&extensionpb.HTTPEvent{Event: &extensionpb.HTTPEvent_Head{Head: head}}); err != nil {
+		return err
+	}
+	// Send body chunks as they arrive, so a stream such as server-sent events
+	// reaches the extension before it ends.
+	buf := make([]byte, 32<<10)
+	for {
+		n, err := resp.Body.Read(buf)
+		if n > 0 {
+			if err := stream.Send(&extensionpb.HTTPEvent{Event: &extensionpb.HTTPEvent_Body{Body: buf[:n]}}); err != nil {
+				return err
+			}
+		}
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return requestError(ctx, err)
+		}
+	}
+}
+
+func requestError(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return status.FromContextError(ctx.Err()).Err()
+	}
+	return status.Errorf(codes.Unavailable, "%v", err)
 }

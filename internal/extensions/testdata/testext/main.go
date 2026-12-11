@@ -2,12 +2,14 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"strconv"
 	"strings"
@@ -77,6 +79,35 @@ func main() {
 				err = (&extsdk.Result{Stderr: stderr.Bytes(), ExitCode: code}).Err()
 			}
 			return err
+		case "http":
+			// http METHOD PATH BODY: a stack request with a header and a body.
+			resp, err := gcx.ExperimentalDo(ctx, extsdk.HTTPRequest{
+				Method: args[1], Path: args[2], Header: http.Header{"X-Test": {"yes"}}, Body: []byte(args[3]),
+			})
+			if err != nil {
+				return err
+			}
+			defer resp.Body.Close()
+			body, err := io.ReadAll(resp.Body)
+			if err != nil {
+				return err
+			}
+			fmt.Println(resp.StatusCode, string(body))
+			return nil
+		case "http-stream":
+			// The stack never ends this response, so the first line must
+			// arrive while it is still open, and Close must end it.
+			resp, err := gcx.ExperimentalDo(ctx, extsdk.HTTPRequest{Path: args[1]})
+			if err != nil {
+				return err
+			}
+			line, err := bufio.NewReader(resp.Body).ReadString('\n')
+			if err != nil {
+				return err
+			}
+			resp.Body.Close()
+			fmt.Print("streamed ", line)
+			return nil
 		case "wait":
 			<-ctx.Done()
 			return ctx.Err()
