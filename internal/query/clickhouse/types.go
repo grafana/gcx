@@ -36,14 +36,21 @@ var (
 	limitClauseBailRe    = regexp.MustCompile(`(?i)(\bLIMIT\s+\d+\s+BY\b|\bLIMIT\s+\d+\s+OFFSET\b|\bLIMIT\s+\d+\s*,|\bFORMAT\b|\bSETTINGS\b)`)
 )
 
+// limitBail also skips statements that end in a line comment, where an
+// appended "LIMIT n" would land inside the comment and leave the query
+// uncapped. ClickHouse line comments start with "--", "# " or "#!" and run to
+// "\n" only. Any other "#" is a lexer error, so treating it as a comment only
+// skips the cap on a query ClickHouse rejects anyway.
 func limitBail(sql string) bool {
-	return limitStatementBailRe.MatchString(sql) || limitClauseBailRe.MatchString(sql)
+	syntax := querysql.LineCommentSyntax{Hash: true, Quotes: "'\"`", BackslashEscapes: true, NewlineOnly: true}
+	return limitStatementBailRe.MatchString(sql) || limitClauseBailRe.MatchString(sql) || querysql.EndsInLineComment(sql, syntax)
 }
 
 // EnforceLimit ensures the SQL has a LIMIT clause within bounds.
 // If limit is 0, enforcement is disabled (pass-through).
 // If the SQL contains LIMIT BY, FORMAT, SETTINGS, or a metadata statement
-// (EXPLAIN/DESCRIBE/SHOW CREATE/EXISTS/CHECK), it bails out (pass-through).
+// (EXPLAIN/DESCRIBE/SHOW CREATE/EXISTS/CHECK), or ends in a line comment, it
+// bails out (pass-through).
 func EnforceLimit(sql string, limit, maxLimit int) string {
 	out, _ := querysql.EnforceLimit(sql, limit, maxLimit, limitBail)
 	return out

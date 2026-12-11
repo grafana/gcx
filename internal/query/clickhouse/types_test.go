@@ -69,6 +69,13 @@ func TestEnforceLimit(t *testing.T) {
 		{"bail on lowercase describe", "describe table otel_email.otel_logs", 100, "describe table otel_email.otel_logs"},
 		{"limit 0 disables enforcement", "SELECT 1", 0, "SELECT 1"},
 		{"caps LIMIT at max", "SELECT 1 LIMIT 2000", 1000, "SELECT 1 LIMIT 1000"},
+		{"bail on trailing line comment", "SELECT 1 -- c", 100, "SELECT 1 -- c"},
+		{"bail on trailing line comment before LF", "SELECT 1 -- c\n", 100, "SELECT 1 -- c\n"},
+		{"bail on trailing line comment before CRLF", "SELECT 1 -- c\r\n", 100, "SELECT 1 -- c\r\n"},
+		{"bail on trailing hash comment", "SELECT 1 # c\n", 100, "SELECT 1 # c\n"},
+		{"bail when a bare CR stays inside the comment", "SELECT 1 -- c\rFROM t", 100, "SELECT 1 -- c\rFROM t"},
+		{"comment on an earlier line keeps limit", "SELECT 1 -- c\nFROM t", 100, "SELECT 1 -- c\nFROM t LIMIT 100"},
+		{"comment markers in literals keep limit", "SELECT '--x', `# y` FROM t", 100, "SELECT '--x', `# y` FROM t LIMIT 100"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -97,6 +104,7 @@ func TestEnforceLimitSentinel(t *testing.T) {
 		{"mid-statement LIMIT BY", "SELECT * FROM events\nLIMIT 10 BY ts", "SELECT * FROM events\nLIMIT 10 BY ts", false},
 		{"mid-statement LIMIT OFFSET", "SELECT * FROM events\nLIMIT 10 OFFSET 5", "SELECT * FROM events\nLIMIT 10 OFFSET 5", false},
 		{"mid-statement LIMIT comma", "SELECT * FROM events\nLIMIT 5, 10", "SELECT * FROM events\nLIMIT 5, 10", false},
+		{"trailing line comment", "SELECT * FROM events\n-- newest first\n", "SELECT * FROM events\n-- newest first\n", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
