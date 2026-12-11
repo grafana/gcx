@@ -12,7 +12,7 @@ keywords:
   - gcx
   - Grafana
   - organization
-weight: 120
+weight: 210
 ---
 
 # Manage organization users
