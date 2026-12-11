@@ -6,6 +6,7 @@ import (
 	"net/http/httputil"
 	"time"
 
+	"github.com/grafana/gcx/internal/secrets"
 	"github.com/grafana/grafana-app-sdk/logging"
 )
 
@@ -33,13 +34,19 @@ func (rt RequestResponseLoggingRoundTripper) RoundTrip(req *http.Request) (*http
 	}
 
 	logger := logging.FromContext(req.Context())
+	logRequest := secrets.Request(req)
 
 	// DumpRequestOut serializes the outgoing request in HTTP/1.1 form. It adds
 	// transport headers such as Content-Length and Accept-Encoding. The framing
 	// can differ when the transport uses HTTP/2.
-	reqStr, err := httputil.DumpRequestOut(req, true)
+	reqStr, err := httputil.DumpRequestOut(logRequest, true)
+	if logRequest != req {
+		// DumpRequestOut replaces the body it consumes. Carry that replacement
+		// back to the wire request when logging required a URL-safe clone.
+		req.Body = logRequest.Body
+	}
 	if err != nil {
-		logger.Debug("cannot dump http request", "error", err)
+		logger.Debug("cannot dump http request", "error", secrets.Error(req.Context(), req.URL, err))
 	} else {
 		logger.Debug(requestDumpMessage + "\n" + string(reqStr))
 	}
@@ -75,20 +82,21 @@ type LoggingRoundTripper struct {
 
 func (t *LoggingRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 	logger := logging.FromContext(req.Context())
-	logger.Debug("http request", "method", req.Method, "url", req.URL.String())
+	logURL := secrets.URLString(req.Context(), req.URL)
+	logger.Debug("http request", "method", req.Method, "url", logURL)
 
 	start := time.Now()
 	resp, err := t.Base.RoundTrip(req)
 	duration := time.Since(start)
 	if err != nil {
-		logger.Warn("http error", "method", req.Method, "url", req.URL.String(), "duration", duration, "error", err)
+		logger.Warn("http error", "method", req.Method, "url", logURL, "duration", duration, "error", secrets.Error(req.Context(), req.URL, err))
 		return nil, err
 	}
 
 	if resp.StatusCode >= 500 {
-		logger.Warn("http response", "method", req.Method, "url", req.URL.String(), "status", resp.StatusCode, "duration", duration)
+		logger.Warn("http response", "method", req.Method, "url", logURL, "status", resp.StatusCode, "duration", duration)
 	} else {
-		logger.Debug("http response", "method", req.Method, "url", req.URL.String(), "status", resp.StatusCode, "duration", duration)
+		logger.Debug("http response", "method", req.Method, "url", logURL, "status", resp.StatusCode, "duration", duration)
 	}
 	return resp, nil
 }
