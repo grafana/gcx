@@ -14,7 +14,7 @@ weight: 100
 
 # `panel-units`
 
-Checks that the unit set on each panel is in the [list of units](https://github.com/grafana/grafana/blob/main/packages/grafana-data/src/valueFormats/categories.ts) defined in Grafana. Panels without a unit pass.
+Checks that the unit set on each panel is in the [list of units](https://github.com/grafana/grafana/blob/main/packages/grafana-data/src/valueFormats/categories.ts) defined in Grafana. Grafana's custom unit forms (`prefix:`, `suffix:`, `time:`, `si:`, `count:`, `currency:` and `bool:` followed by text, for example `count:req` or `bool:yes/no`) are accepted too. Panels without a unit pass.
 
 ## Best practice
 
