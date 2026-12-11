@@ -43,7 +43,6 @@ func TestCommandBuildsSignalTree(t *testing.T) {
 	require.Equal(t, "metrics", cmd.Use)
 	require.Equal(t, "Query metrics", cmd.Short)
 	require.Equal(t, "Query metrics with PromQL.", cmd.Long)
-	require.NotNil(t, cmd.PersistentPreRun)
 	require.NotNil(t, cmd.PersistentFlags().Lookup("config"))
 
 	query, _, err := cmd.Find([]string{"query"})

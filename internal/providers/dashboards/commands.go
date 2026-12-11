@@ -17,12 +17,6 @@ func commands() []*cobra.Command {
 		Use:   "dashboards",
 		Short: "Manage Grafana dashboards",
 		Long:  "Create, read, update, delete, and search Grafana dashboards via the Kubernetes-compatible Grafana API.",
-		PersistentPreRun: func(cmd *cobra.Command, args []string) {
-			// Forward root PersistentPreRun so global flags (logging, color, etc.) apply.
-			if root := cmd.Root(); root != cmd && root.PersistentPreRun != nil {
-				root.PersistentPreRun(cmd, args)
-			}
-		},
 	}
 
 	// Bind --config and --context on the parent; all subcommands inherit these.

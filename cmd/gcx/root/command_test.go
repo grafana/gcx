@@ -440,11 +440,6 @@ func buildContextFlagFixture(t *testing.T, captured *string) *cobra.Command {
 	parentCmd := &cobra.Command{
 		Use:   "agento11y",
 		Short: "agento11y group",
-		PersistentPreRun: func(cmd *cobra.Command, args []string) {
-			if r := cmd.Root(); r.PersistentPreRun != nil {
-				r.PersistentPreRun(cmd, args)
-			}
-		},
 	}
 	loader.BindFlags(parentCmd.PersistentFlags())
 	parentCmd.AddCommand(rulesCmd)
