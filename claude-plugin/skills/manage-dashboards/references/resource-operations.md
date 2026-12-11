@@ -119,7 +119,7 @@ automatically: folders are pushed level-by-level before dashboards when both are
 | `--max-concurrent` | | `10` | integer | Maximum parallel push operations |
 | `--on-error` | | `fail` | `ignore`, `fail`, `abort` | Error handling policy |
 | `--dry-run` | | `false` | bool | Validate and plan without writing |
-| `--omit-manager-fields` | | `false` | bool | Strip `grafana.app/managed-by` annotation before push |
+| `--omit-manager-fields` | | `false` | bool | Don't mark pushed resources as owned by gcx; manager fields already in the files are left unchanged |
 | `--include-managed` | | `false` | bool | Push resources managed by other tools (overrides protection) |
 
 ### Usage
