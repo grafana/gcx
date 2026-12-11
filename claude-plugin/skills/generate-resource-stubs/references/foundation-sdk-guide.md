@@ -217,7 +217,7 @@ if err != nil {
 }
 
 return resource.NewManifestBuilder().
-    ApiVersion("notifications.alerting.grafana.app/v0alpha1").
+    ApiVersion("rules.alerting.grafana.app/v0alpha1").
     Kind("AlertRule").
     Metadata(resource.NewMetadataBuilder().Name("rule-name")).
     Spec(ruleObj)
