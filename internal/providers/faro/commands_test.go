@@ -206,7 +206,7 @@ func TestSessionCommandsHaveSeparateConcepts(t *testing.T) {
 		}
 	}
 	require.NotNil(t, sessionsCmd)
-	assert.Empty(t, sessionsCmd.Aliases)
+	assert.Equal(t, []string{"session"}, sessionsCmd.Aliases)
 
 	var sessionsGet, replayGet, recordingsList *cobra.Command
 	for _, cmd := range sessionsCmd.Commands() {
@@ -215,13 +215,16 @@ func TestSessionCommandsHaveSeparateConcepts(t *testing.T) {
 			sessionsGet = cmd
 		case "get-replay":
 			replayGet = cmd
-		case "get-replay-recordings":
+		case "list-recordings":
 			recordingsList = cmd
 		}
 	}
 	require.NotNil(t, sessionsGet, "generic session data uses frontend sessions get")
-	require.NotNil(t, recordingsList, "session replay recordings use frontend sessions get-replay-recordings")
+	require.NotNil(t, recordingsList, "session recordings use frontend sessions list-recordings")
 	require.NotNil(t, replayGet, "an individual rrweb recording uses frontend sessions get-replay")
+	legacyGet, _, err := faroCmd.Find([]string{"session", "get"})
+	require.NoError(t, err)
+	assert.Same(t, sessionsGet, legacyGet, "the released singular path remains an alias for generic session data")
 }
 
 func TestProviderInterface(t *testing.T) {

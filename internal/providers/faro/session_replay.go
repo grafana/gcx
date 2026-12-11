@@ -87,15 +87,15 @@ func (o *sessionsGetReplayRecordingsOpts) setup(flags *pflag.FlagSet) {
 	flags.StringVar(&o.App, "app", "", "Frontend Observability app slug-id or numeric id (required)")
 }
 
-func newSessionReplayRecordingsCommand(loader RESTConfigLoader) *cobra.Command {
+func newSessionReplayListRecordingsCommand(loader RESTConfigLoader) *cobra.Command {
 	opts := &sessionsGetReplayRecordingsOpts{}
 	cmd := &cobra.Command{
-		Use:   "get-replay-recordings <session-id>",
+		Use:   "list-recordings <session-id>",
 		Short: "List recordings in a Frontend Observability session.",
 		Long: `List the recording IDs available for a session. A session can contain
 multiple recordings; pass one of these IDs to sessions get-replay to export its
 rrweb event stream.`,
-		Example: `  gcx frontend sessions get-replay-recordings abc-session-123 --app my-web-app-42`,
+		Example: `  gcx frontend sessions list-recordings abc-session-123 --app my-web-app-42`,
 		Args: func(cmd *cobra.Command, args []string) error {
 			if err := cobra.ExactArgs(1)(cmd, args); err != nil {
 				return err
@@ -204,7 +204,7 @@ func newSessionReplayGetCommand(loader RESTConfigLoader) *cobra.Command {
 		Short: "Save one session recording as an rrweb JSON file.",
 		Long: `Save one recording from a session to a JSON file. The recording contains
 its complete rrweb event stream, assembled from its segments in order. Use
-sessions get-replay-recordings to find the recording ID.`,
+sessions list-recordings to find the recording ID.`,
 		Example: `  # Save one recording to a private JSON file.
   gcx frontend sessions get-replay abc-session-123 recording-456 --app my-web-app-42 --save replay.json`,
 

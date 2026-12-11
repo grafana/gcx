@@ -46,7 +46,7 @@ func TestSessionReplayRecordingsListsAllRecordingIDs(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	cmd := newSessionReplayRecordingsCommand(&fakeConfigLoader{grafanaURL: server.URL})
+	cmd := newSessionReplayListRecordingsCommand(&fakeConfigLoader{grafanaURL: server.URL})
 	var stdout bytes.Buffer
 	cmd.SetOut(&stdout)
 	cmd.SetArgs([]string{"sess-1", "--app", "my-app-42", "--output", "json"})
