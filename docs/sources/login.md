@@ -9,7 +9,7 @@ description: Create or re-authenticate a gcx context with gcx login, and trouble
 keywords:
   - gcx
   - Grafana CLI
-weight: 7
+weight: 6
 ---
 
 # Log in to `gcx`

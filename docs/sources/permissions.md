@@ -8,7 +8,7 @@ labels:
     - enterprise
     - oss
 description: Roles and access policy scopes that `gcx` commands need, and how to fix authorization errors.
-weight: 6
+weight: 7
 ---
 
 # Roles and permissions

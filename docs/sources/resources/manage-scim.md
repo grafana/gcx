@@ -8,7 +8,7 @@ description: Read and update SCIM sync settings with gcx scim.
 keywords:
   - gcx
   - Grafana CLI
-weight: 100
+weight: 200
 ---
 
 # SCIM provisioning
