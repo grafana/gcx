@@ -22,7 +22,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestSessionsGetReplayBundlesAllRecordingsAsOneFile(t *testing.T) {
+func TestSessionReplayGetBundlesAllRecordingsAsOneFile(t *testing.T) {
 	testutils.SetAgentMode(t, true)
 	var paths []string
 	var pathsMu sync.Mutex
@@ -57,7 +57,7 @@ func TestSessionsGetReplayBundlesAllRecordingsAsOneFile(t *testing.T) {
 	t.Cleanup(server.Close)
 
 	path := filepath.Join(t.TempDir(), "replay.json")
-	cmd := newSessionsGetReplayCommand(&fakeConfigLoader{grafanaURL: server.URL, deepLinkURL: "https://public.example.net"})
+	cmd := newSessionReplayGetCommand(&fakeConfigLoader{grafanaURL: server.URL, deepLinkURL: "https://public.example.net"})
 	var stdout bytes.Buffer
 	cmd.SetOut(&stdout)
 	cmd.SetArgs([]string{"sess-1", "--app", "my-app-42", "--save", path})
@@ -100,7 +100,7 @@ func TestSessionsGetReplayBundlesAllRecordingsAsOneFile(t *testing.T) {
 	}
 }
 
-func TestSessionsGetReplayWritesEmptyRecording(t *testing.T) {
+func TestSessionReplayGetWritesEmptyRecording(t *testing.T) {
 	testutils.SetAgentMode(t, true)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -115,7 +115,7 @@ func TestSessionsGetReplayWritesEmptyRecording(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	path := filepath.Join(t.TempDir(), "replay.json")
-	cmd := newSessionsGetReplayCommand(&fakeConfigLoader{grafanaURL: server.URL})
+	cmd := newSessionReplayGetCommand(&fakeConfigLoader{grafanaURL: server.URL})
 	var stdout bytes.Buffer
 	cmd.SetOut(&stdout)
 	cmd.SetArgs([]string{"sess-1", "--app", "42", "--save", path})
@@ -141,7 +141,7 @@ func TestSessionsGetReplayWritesEmptyRecording(t *testing.T) {
 	assert.Empty(t, bundle.Recordings[0].Events)
 }
 
-func TestSessionsGetReplayWritesJSONEventsWithC1Characters(t *testing.T) {
+func TestSessionReplayGetWritesJSONEventsWithC1Characters(t *testing.T) {
 	testutils.SetAgentMode(t, true)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -159,7 +159,7 @@ func TestSessionsGetReplayWritesJSONEventsWithC1Characters(t *testing.T) {
 	t.Cleanup(server.Close)
 
 	path := filepath.Join(t.TempDir(), "replay.json")
-	cmd := newSessionsGetReplayCommand(&fakeConfigLoader{grafanaURL: server.URL})
+	cmd := newSessionReplayGetCommand(&fakeConfigLoader{grafanaURL: server.URL})
 	cmd.SetOut(&bytes.Buffer{})
 	cmd.SetArgs([]string{"sess-1", "--app", "42", "--save", path})
 	require.NoError(t, cmd.Execute())
@@ -184,7 +184,7 @@ func TestSessionsGetReplayWritesJSONEventsWithC1Characters(t *testing.T) {
 	assert.JSONEq(t, `{"type":4,"timestamp":1000,"data":{"href":"/?a=1&b=<x>","text":"before\u0085after\u009f"}}`, string(bundle.Recordings[0].Events[0]))
 }
 
-func TestSessionsGetReplayFetchesBoundedSegmentsInManifestOrder(t *testing.T) {
+func TestSessionReplayGetFetchesBoundedSegmentsInManifestOrder(t *testing.T) {
 	const segmentCount = 12
 	var active, maxActive, started atomic.Int32
 	barrier := make(chan struct{})
@@ -229,7 +229,7 @@ func TestSessionsGetReplayFetchesBoundedSegmentsInManifestOrder(t *testing.T) {
 	t.Cleanup(server.Close)
 
 	path := filepath.Join(t.TempDir(), "replay.json")
-	cmd := newSessionsGetReplayCommand(&fakeConfigLoader{grafanaURL: server.URL})
+	cmd := newSessionReplayGetCommand(&fakeConfigLoader{grafanaURL: server.URL})
 	cmd.SetOut(&bytes.Buffer{})
 	cmd.SetArgs([]string{"sess-1", "--app", "42", "--save", path})
 	require.NoError(t, cmd.Execute())
@@ -251,7 +251,7 @@ func TestSessionsGetReplayFetchesBoundedSegmentsInManifestOrder(t *testing.T) {
 	}
 }
 
-func TestSessionsGetReplaySegmentFailurePreservesDestination(t *testing.T) {
+func TestSessionReplayGetSegmentFailurePreservesDestination(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
@@ -269,7 +269,7 @@ func TestSessionsGetReplaySegmentFailurePreservesDestination(t *testing.T) {
 
 	path := filepath.Join(t.TempDir(), "replay.json")
 	require.NoError(t, os.WriteFile(path, []byte("original"), 0o600))
-	cmd := newSessionsGetReplayCommand(&fakeConfigLoader{grafanaURL: server.URL})
+	cmd := newSessionReplayGetCommand(&fakeConfigLoader{grafanaURL: server.URL})
 	cmd.SetOut(&bytes.Buffer{})
 	cmd.SetErr(&bytes.Buffer{})
 	cmd.SetArgs([]string{"sess-1", "--app", "42", "--save", path})
@@ -279,7 +279,7 @@ func TestSessionsGetReplaySegmentFailurePreservesDestination(t *testing.T) {
 	assert.Equal(t, "original", string(contents))
 }
 
-func TestSessionsGetReplayRejectsMismatchedResponseIdentity(t *testing.T) {
+func TestSessionReplayGetRejectsMismatchedResponseIdentity(t *testing.T) {
 	for _, tt := range []struct {
 		name       string
 		manifestID string
@@ -306,7 +306,7 @@ func TestSessionsGetReplayRejectsMismatchedResponseIdentity(t *testing.T) {
 			t.Cleanup(server.Close)
 			path := filepath.Join(t.TempDir(), "replay.json")
 			require.NoError(t, os.WriteFile(path, []byte("original"), 0o600))
-			cmd := newSessionsGetReplayCommand(&fakeConfigLoader{grafanaURL: server.URL})
+			cmd := newSessionReplayGetCommand(&fakeConfigLoader{grafanaURL: server.URL})
 			cmd.SetOut(&bytes.Buffer{})
 			cmd.SetErr(&bytes.Buffer{})
 			cmd.SetArgs([]string{"sess-1", "--app", "42", "--save", path})
@@ -318,7 +318,7 @@ func TestSessionsGetReplayRejectsMismatchedResponseIdentity(t *testing.T) {
 	}
 }
 
-func TestSessionsGetReplayValidatesFlagsBeforeIO(t *testing.T) {
+func TestSessionReplayGetValidatesFlagsBeforeIO(t *testing.T) {
 	tests := []struct {
 		args    []string
 		wantErr string
@@ -328,14 +328,14 @@ func TestSessionsGetReplayValidatesFlagsBeforeIO(t *testing.T) {
 		{args: []string{"sess-1", "--app", "42", "--save", "missing-directory/replay.json"}, wantErr: "replay output directory"},
 		{args: []string{"sess-1", "--app", "my-web-app", "--save", "replay.json"}, wantErr: "expected a numeric ID or slug-id"},
 		{args: []string{"", "--app", "42", "--save", "replay.json"}, wantErr: "non-empty session ID"},
-		{args: []string{"sess-1", "--app", "42", "--save", "replay.json", "-o", "agents"}, wantErr: "cannot be used with get-replay"},
+		{args: []string{"sess-1", "--app", "42", "--save", "replay.json", "-o", "agents"}, wantErr: "cannot be used with session replay get"},
 		{args: []string{"sess-1", "--app", "42", "--save", "replay.json", "-o", "yaml"}, wantErr: "use -o json"},
-		{args: []string{"sess-1", "--app", "42", "--save", "replay.json", "--json", "session_id"}, wantErr: "--json cannot be used with get-replay"},
-		{args: []string{"sess-1", "--app", "42", "--save", "replay.json", "--json", "list"}, wantErr: "--json cannot be used with get-replay"},
-		{args: []string{"sess-1", "--app", "42", "--save", "replay.json", "--jq", "."}, wantErr: "--jq cannot be used with get-replay"},
+		{args: []string{"sess-1", "--app", "42", "--save", "replay.json", "--json", "session_id"}, wantErr: "--json cannot be used with session replay get"},
+		{args: []string{"sess-1", "--app", "42", "--save", "replay.json", "--json", "list"}, wantErr: "--json cannot be used with session replay get"},
+		{args: []string{"sess-1", "--app", "42", "--save", "replay.json", "--jq", "."}, wantErr: "--jq cannot be used with session replay get"},
 	}
 	for _, tt := range tests {
-		cmd := newSessionsGetReplayCommand(&fakeConfigLoader{})
+		cmd := newSessionReplayGetCommand(&fakeConfigLoader{})
 		cmd.SetOut(&bytes.Buffer{})
 		cmd.SetErr(&bytes.Buffer{})
 		cmd.SetArgs(tt.args)
@@ -350,9 +350,9 @@ func TestSessionsGetReplayValidatesFlagsBeforeIO(t *testing.T) {
 	}
 }
 
-func TestSessionsGetReplayRejectsDirectorySaveTarget(t *testing.T) {
+func TestSessionReplayGetRejectsDirectorySaveTarget(t *testing.T) {
 	dir := t.TempDir()
-	cmd := newSessionsGetReplayCommand(&fakeConfigLoader{})
+	cmd := newSessionReplayGetCommand(&fakeConfigLoader{})
 	cmd.SetOut(&bytes.Buffer{})
 	cmd.SetErr(&bytes.Buffer{})
 	cmd.SetArgs([]string{"sess-1", "--app", "42", "--save", dir})

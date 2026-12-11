@@ -122,16 +122,16 @@ func (o *sessionsGetReplayOpts) Validate() error {
 		}
 	}
 	if o.IO.OutputFormat != "json" {
-		return fmt.Errorf("output format %q cannot be used with get-replay: use -o json", o.IO.OutputFormat)
+		return fmt.Errorf("output format %q cannot be used with session replay get: use -o json", o.IO.OutputFormat)
 	}
 	if err := o.IO.Validate(); err != nil {
 		return err
 	}
 	if len(o.IO.JSONFields) > 0 || o.IO.JSONDiscovery {
-		return errors.New("--json cannot be used with get-replay: use -o json")
+		return errors.New("--json cannot be used with session replay get: use -o json")
 	}
 	if o.IO.JQActive() {
-		return errors.New("--jq cannot be used with get-replay: use -o json")
+		return errors.New("--jq cannot be used with session replay get: use -o json")
 	}
 	return nil
 }
@@ -143,16 +143,16 @@ type replayArtifactReceipt struct {
 	ReplayURL  string `json:"replay_url,omitempty"`
 }
 
-func newSessionsGetReplayCommand(loader RESTConfigLoader) *cobra.Command {
+func newSessionReplayGetCommand(loader RESTConfigLoader) *cobra.Command {
 	opts := &sessionsGetReplayOpts{}
 	cmd := &cobra.Command{
-		Use:   "get-replay <session-id>",
+		Use:   "get <session-id>",
 		Short: "Save all replays for a Frontend Observability session.",
 		Long: `Save every recording in a session to one JSON file. Each recording contains
 its complete rrweb event stream, assembled from its segments in order. Recording
 boundaries are preserved because separate recordings can overlap in time.`,
 		Example: `  # Save the replay for a session to a private JSON file.
-  gcx frontend sessions get-replay abc-session-123 --app my-web-app-42 --save replay.json`,
+  gcx frontend session replay get abc-session-123 --app my-web-app-42 --save replay.json`,
 
 		Args: func(cmd *cobra.Command, args []string) error {
 			if len(args) != 1 || strings.TrimSpace(args[0]) == "" {
@@ -195,7 +195,7 @@ boundaries are preserved because separate recordings can overlap in time.`,
 			}
 			replayURL := sessionReplayURL(cfg.GrafanaURL, appID, sessionID)
 			receipt := replayArtifactReceipt{
-				ArtifactReceipt: cmdio.NewArtifactReceipt("get-replay", opts.IO.OutputFormat),
+				ArtifactReceipt: cmdio.NewArtifactReceipt("get", opts.IO.OutputFormat),
 				EventCount:      count,
 				ReplayURL:       replayURL,
 			}

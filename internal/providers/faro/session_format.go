@@ -24,7 +24,7 @@ type sessionDumper interface {
 	dump() string
 }
 
-// sessionDumpCodec is the default "text" codec for sessions get. Encode writes
+// sessionDumpCodec is the default "text" codec for session get. Encode writes
 // the same dump as writeTables; JSON/YAML are rejected in Validate.
 type sessionDumpCodec struct{}
 

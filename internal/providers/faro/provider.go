@@ -64,13 +64,18 @@ func (p *FaroProvider) Commands() []*cobra.Command {
 
 	faroCmd.AddCommand(appsCmd)
 
-	sessionsCmd := &cobra.Command{
-		Use:     "sessions",
+	sessionCmd := &cobra.Command{
+		Use:     "session",
 		Short:   "Inspect Frontend Observability sessions.",
-		Aliases: []string{"session"},
+		Aliases: []string{"sessions"},
 	}
-	sessionsCmd.AddCommand(newSessionsGetCommand(loader), newSessionsGetReplayCommand(loader))
-	faroCmd.AddCommand(sessionsCmd)
+	replayCmd := &cobra.Command{
+		Use:   "replay",
+		Short: "Get a session replay.",
+	}
+	replayCmd.AddCommand(newSessionReplayGetCommand(loader))
+	sessionCmd.AddCommand(newSessionsGetCommand(loader), replayCmd)
+	faroCmd.AddCommand(sessionCmd)
 
 	return []*cobra.Command{faroCmd}
 }
