@@ -650,6 +650,7 @@ func TestPushToAnotherStackCopiesThePage(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, pages.StatusBuilt, result.Status)
 	assert.True(t, result.DraftCreated)
+	assert.True(t, result.Copied, "the draft is the page's copy on another stack")
 	assert.Equal(t, "https://staging.grafana.net/a/grafana-assistant-app/pages/new/"+chatID+"?page="+pageID, result.URL)
 	assert.Equal(t, []string{"page.json", "src/App.css"}, result.Written, "the files that differ from the template")
 	assert.Equal(t, []string{"src/main.tsx"}, result.Deleted, "the template's files the page doesn't have")

@@ -227,6 +227,20 @@ func TestMutationsRenderForPeople(t *testing.T) {
 			result: newPushResult(&clientpages.PushResult{Status: clientpages.StatusSaved, URL: "https://example.grafana.net/draft", Ignored: []string{"pages.speaker-notes.json"}}, "draft-1", "Q4 review"),
 			want:   []string{notesCommand("Q4 review", "Q4 review/pages.speaker-notes.json")},
 		},
+		"first push to another stack": {
+			render: renderPush,
+			result: newPushResult(&clientpages.PushResult{Status: clientpages.StatusBuilt, URL: "https://staging.grafana.net/draft", Written: []string{"src/App.tsx"}, DraftCreated: true, Copied: true}, "draft-1", "Q4 review"),
+			want:   []string{"Copied the page to this stack as a new draft", cmdio.ShellCommand([]string{"gcx", "pages", "drafts", "speaker-notes", "update", "--dir", "Q4 review", "--from-context", "SOURCE_CONTEXT"}) + ",", "Draft: https://staging.grafana.net/draft"},
+		},
+		"first push to another stack with --context": {
+			render: renderPush,
+			result: func() pushResult {
+				r := newPushResult(&clientpages.PushResult{Status: clientpages.StatusBuilt, URL: "https://staging.grafana.net/draft", DraftCreated: true, Copied: true}, "draft-1", "deck")
+				r.context = "staging"
+				return r
+			}(),
+			want: []string{cmdio.ShellCommand([]string{"gcx", "pages", "drafts", "speaker-notes", "update", "--dir", "deck", "--from-context", "SOURCE_CONTEXT", "--context", "staging"})},
+		},
 		"publish": {
 			render: renderPublished,
 			result: newPublishResult(&clientpages.Entry{ID: "pub-1", Title: "Checkout health", Version: 4, URL: "https://example.grafana.net/pub-1"}),
@@ -336,8 +350,8 @@ func TestNotesCommandsNeedADraft(t *testing.T) {
 	link, err := json.Marshal(clientpages.Link{Grafana: "https://example.grafana.net", Title: "Q3", Files: map[string]string{}, Publication: &clientpages.Publication{ID: "pub-1", Version: 1}})
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, clientpages.LinkFile), link, 0o600))
-	_, err = draftLink(dir)
-	require.ErrorContains(t, err, "has no draft yet")
+	_, err = draftLink(clientpages.NewClient(nil, "https://example.grafana.net"), dir)
+	require.ErrorContains(t, err, "has no draft on https://example.grafana.net yet")
 }
 
 func TestNotesUpdateRefusesNullsBeforeAnyRequest(t *testing.T) {
