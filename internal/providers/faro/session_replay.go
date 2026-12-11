@@ -145,7 +145,7 @@ func (o *sessionsGetReplayOpts) setup(flags *pflag.FlagSet) {
 	_ = flags.MarkHidden("json")
 	_ = flags.MarkHidden("jq")
 	flags.StringVar(&o.App, "app", "", "Frontend Observability app slug-id or numeric id (required)")
-	flags.StringVar(&o.Save, "save", "", "Path for the complete session replay JSON file (required)")
+	flags.StringVar(&o.Save, "save", "", "Path for the selected recording's rrweb JSON file (required)")
 }
 
 func (o *sessionsGetReplayOpts) Validate() error {
