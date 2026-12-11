@@ -58,6 +58,32 @@ func TestSessionReplayRecordingsListsAllRecordingIDs(t *testing.T) {
 	assert.Len(t, paths, 2)
 }
 
+func TestSessionReplayRecordingsReportsUsageErrors(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		args    []string
+		wantErr string
+	}{
+		{name: "missing session", args: []string{"--app", "42"}, wantErr: "expected a non-empty session ID"},
+		{name: "empty session", args: []string{" ", "--app", "42"}, wantErr: "expected a non-empty session ID"},
+		{name: "extra argument", args: []string{"sess-1", "rec-1", "--app", "42"}, wantErr: "expected a non-empty session ID"},
+		{name: "missing app", args: []string{"sess-1"}, wantErr: "--app is required"},
+		{name: "invalid app", args: []string{"sess-1", "--app", "my-web-app"}, wantErr: "expected a numeric ID or slug-id"},
+		{name: "invalid output", args: []string{"sess-1", "--app", "42", "-o", "invalid"}, wantErr: "unknown output format"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cmd := newSessionReplayListRecordingsCommand(nil)
+			cmd.SetOut(&bytes.Buffer{})
+			cmd.SetErr(&bytes.Buffer{})
+			cmd.SetArgs(tt.args)
+			err := cmd.Execute()
+			require.ErrorContains(t, err, tt.wantErr)
+			var usageErr *gcxerrors.UsageError
+			require.ErrorAs(t, err, &usageErr)
+		})
+	}
+}
+
 func TestSessionReplayGetWritesEmptyRecording(t *testing.T) {
 	testutils.SetAgentMode(t, true)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

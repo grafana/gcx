@@ -71,12 +71,12 @@ type sessionsGetReplayOpts struct {
 	Save string
 }
 
-type sessionsGetReplayRecordingsOpts struct {
+type sessionsListRecordingsOpts struct {
 	IO  cmdio.Options
 	App string
 }
 
-func (o *sessionsGetReplayRecordingsOpts) setup(flags *pflag.FlagSet) {
+func (o *sessionsListRecordingsOpts) setup(flags *pflag.FlagSet) {
 	cmdio.RegisterTable(&o.IO, cmdio.Table[RecordingListItem]{
 		Columns: []cmdio.Column[RecordingListItem]{
 			{Header: "RECORDING ID", Content: func(recording RecordingListItem) string { return recording.ID }},
@@ -87,8 +87,16 @@ func (o *sessionsGetReplayRecordingsOpts) setup(flags *pflag.FlagSet) {
 	flags.StringVar(&o.App, "app", "", "Frontend Observability app slug-id or numeric id (required)")
 }
 
+func (o *sessionsListRecordingsOpts) Validate() error {
+	o.App = strings.TrimSpace(o.App)
+	if o.App == "" {
+		return errors.New("--app is required")
+	}
+	return o.IO.Validate()
+}
+
 func newSessionReplayListRecordingsCommand(loader RESTConfigLoader) *cobra.Command {
-	opts := &sessionsGetReplayRecordingsOpts{}
+	opts := &sessionsListRecordingsOpts{}
 	cmd := &cobra.Command{
 		Use:   "list-recordings <session-id>",
 		Short: "List recordings in a Frontend Observability session.",
@@ -97,25 +105,18 @@ multiple recordings; pass one of these IDs to sessions get-replay to export its
 rrweb event stream.`,
 		Example: `  gcx frontend sessions list-recordings abc-session-123 --app my-web-app-42`,
 		Args: func(cmd *cobra.Command, args []string) error {
-			if err := cobra.ExactArgs(1)(cmd, args); err != nil {
-				return err
-			}
-			if strings.TrimSpace(args[0]) == "" {
-				return errors.New("session-id is required")
+			if len(args) != 1 || strings.TrimSpace(args[0]) == "" {
+				return gcxerrors.NewCommandUsageError(cmd, "expected a non-empty session ID", nil)
 			}
 			return nil
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
-			opts.App = strings.TrimSpace(opts.App)
-			if opts.App == "" {
-				return errors.New("--app is required")
-			}
-			if err := opts.IO.Validate(); err != nil {
-				return err
+			if err := opts.Validate(); err != nil {
+				return gcxerrors.NewCommandUsageError(cmd, err.Error(), err)
 			}
 			appID, err := parseReplayAppID(opts.App)
 			if err != nil {
-				return err
+				return gcxerrors.NewCommandUsageError(cmd, err.Error(), err)
 			}
 			ctx := cmd.Context()
 			cfg, err := loader.LoadGrafanaConfig(ctx)
