@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/grafana/gcx/internal/assistant/assistanthttp"
 	"github.com/grafana/gcx/internal/gcxerrors"
 )
@@ -62,22 +63,25 @@ var (
 
 // Entry is a published page as the catalog lists it.
 type Entry struct {
-	ID          string    `json:"id"`
-	Title       string    `json:"title"`
-	Description string    `json:"description"`
-	Category    string    `json:"category"`
-	Tags        []string  `json:"tags"`
-	FolderUID   string    `json:"folderUid"`
-	Unlisted    bool      `json:"unlisted,omitempty"`
-	LinkSharing bool      `json:"linkSharing,omitempty"`
-	SharedWith  []Share   `json:"sharedWith,omitempty"`
-	RevisionID  string    `json:"revisionId"`
-	Version     int       `json:"version"`
-	Published   bool      `json:"published"`
-	ChatID      string    `json:"chatId,omitempty"`
-	Views       int       `json:"views"`
-	UpdatedAt   time.Time `json:"updatedAt"`
-	UpdatedBy   string    `json:"updatedBy,omitempty"`
+	ID          string   `json:"id"`
+	Title       string   `json:"title"`
+	Description string   `json:"description"`
+	Category    string   `json:"category"`
+	Tags        []string `json:"tags"`
+	FolderUID   string   `json:"folderUid"`
+	Unlisted    bool     `json:"unlisted,omitempty"`
+	LinkSharing bool     `json:"linkSharing,omitempty"`
+	SharedWith  []Share  `json:"sharedWith,omitempty"`
+	// LinkExpiresAt is when the shared link stops working; absent when it
+	// never expires.
+	LinkExpiresAt *time.Time `json:"linkExpiresAt,omitempty"`
+	RevisionID    string     `json:"revisionId"`
+	Version       int        `json:"version"`
+	Published     bool       `json:"published"`
+	ChatID        string     `json:"chatId,omitempty"`
+	Views         int        `json:"views"`
+	UpdatedAt     time.Time  `json:"updatedAt"`
+	UpdatedBy     string     `json:"updatedBy,omitempty"`
 	// URL is where the page opens in Grafana. gcx fills it in.
 	URL string `json:"url,omitempty"`
 }
@@ -87,6 +91,31 @@ type Share struct {
 	UserID int64  `json:"userId"`
 	Login  string `json:"login"`
 	Role   string `json:"role,omitempty"`
+}
+
+// Version is one publication of a published page, as its history records
+// it: a publish, a republish or a restore.
+type Version struct {
+	Version     int       `json:"version"`
+	RevisionID  string    `json:"revisionId"`
+	PublishedAt time.Time `json:"publishedAt"`
+	PublishedBy string    `json:"publishedBy,omitempty"`
+	Title       string    `json:"title"`
+	// Summary says what changed; the Assistant may still be writing it, which
+	// SummaryPending reports.
+	Summary        string `json:"summary,omitempty"`
+	SummaryPending bool   `json:"summaryPending,omitempty"`
+	// RestoredFrom is the version a restore brought back.
+	RestoredFrom   int      `json:"restoredFrom,omitempty"`
+	ConnectOrigins []string `json:"connectOrigins,omitempty"`
+}
+
+// HistoryBatch is one batch of a page's history, newest first.
+type HistoryBatch struct {
+	Versions []Version
+	// NextBefore continues the history with older versions; 0 when it is
+	// complete.
+	NextBefore int
 }
 
 // Query is one of a published page's named queries (bindings).
@@ -246,6 +275,12 @@ func NewClient(base *assistanthttp.Client, host string) *Client {
 	return &Client{base: base, host: strings.TrimSuffix(host, "/")}
 }
 
+// Host is the Grafana server of this client's stack.
+func (c *Client) Host() string { return c.host }
+
+// SameStack reports whether two clients reach the same stack.
+func (c *Client) SameStack(other *Client) bool { return sameHost(c.host, other.host) }
+
 // PageURL is where a published page opens in Grafana.
 func (c *Client) PageURL(id string) string {
 	return c.host + "/a/grafana-assistant-app/pages/" + url.PathEscape(id)
@@ -302,6 +337,58 @@ func (c *Client) Get(ctx context.Context, ref string) (*Entry, error) {
 	}
 	out.Page.URL = c.PageURL(out.Page.ID)
 	return &out.Page, nil
+}
+
+// PageID resolves a published page's reference, an ID, a title slug with
+// its ID prefix, or a link, to its ID. Routes that take only an ID need it.
+func (c *Client) PageID(ctx context.Context, ref string) (string, error) {
+	ref = pageRef(ref)
+	if _, err := uuid.Parse(ref); err == nil {
+		return ref, nil
+	}
+	entry, err := c.Get(ctx, ref)
+	if err != nil {
+		return "", err
+	}
+	if entry.ID == "" {
+		return "", fmt.Errorf("no published page %q", ref)
+	}
+	return entry.ID, nil
+}
+
+// pageRef is the page reference in a link to a published page, such as
+// https://example.grafana.net/a/grafana-assistant-app/pages/ID, and ref itself
+// otherwise. The catalog's routes don't take links.
+func pageRef(ref string) string {
+	u, err := url.Parse(ref)
+	if err != nil || u.Host == "" {
+		return ref
+	}
+	_, after, found := strings.Cut(u.Path, "/a/grafana-assistant-app/pages/")
+	if !found || after == "" || strings.Contains(strings.TrimSuffix(after, "/"), "/") {
+		return ref
+	}
+	return strings.TrimSuffix(after, "/")
+}
+
+// History returns one batch of a published page's versions, newest first:
+// the latest ones, or with before, the ones older than that version.
+func (c *Client) History(ctx context.Context, id string, before int) (*HistoryBatch, error) {
+	path := catalogPath + "/" + url.PathEscape(id) + "/history"
+	if before > 0 {
+		path += "?before=" + strconv.Itoa(before)
+	}
+	var out struct {
+		Versions   []Version `json:"versions"`
+		NextBefore int       `json:"nextBefore"`
+	}
+	if err := c.do(ctx, http.MethodGet, path, nil, &out, "read page history"); err != nil {
+		return nil, err
+	}
+	if out.Versions == nil {
+		out.Versions = []Version{}
+	}
+	return &HistoryBatch{Versions: out.Versions, NextBefore: out.NextBefore}, nil
 }
 
 // Content returns a published page with its named queries, and what opts add.

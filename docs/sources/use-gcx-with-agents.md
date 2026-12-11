@@ -236,7 +236,12 @@ gcx resources get dashboards --json metadata.name,spec.title
 gcx resources get dashboards --jq '.items | length'
 ```
 
-In agent mode, `gcx` writes a hint to `stderr`, as a JSON line, that suggests these flags. It prints the hint once for each command, unless the command already uses `--jq` or `--json list`.
+Use the full dotted path for field selection. If a typed result does not define
+a requested path, `gcx` writes a warning to stderr and keeps `null` for that path.
+The warning does not change the exit code. Run `--json list` to find valid paths.
+To select values inside arrays, use `--jq`.
+
+When unfiltered JSON output is 8 KiB or larger, `gcx` writes a hint to `stderr` that suggests these flags, once per command. A spill receipt includes the same hint. Commands that use `--json` or `--jq`, or that have a fixed output format, don't print it.
 
 ### Detect incomplete lists
 
@@ -259,7 +264,7 @@ If a safety limit stops the command, `list_meta` includes `cap` and no `continue
 
 ### Handle large results
 
-A large result can fill an agent's context window. When a result is larger than 100 KiB, `gcx` writes the full result to a temporary file named `gcx-results-*.json` and prints a short receipt to `stdout` instead:
+A large result can fill an agent's context window. When a result is larger than 24 KiB, `gcx` writes the full result to a temporary file named `gcx-results-*.json` and prints a short receipt to `stdout` instead:
 
 ```json
 {
@@ -271,16 +276,16 @@ A large result can fill an agent's context window. When a result is larger than 
   "total_items": 312,
   "preview_sample": [
     {
-      "metadata": {
-        "name": "prod-overview"
-      }
+      "metadata.name": "prod-overview"
     }
   ],
-  "message": "Response too large for stdout (143200 bytes). Full data written to /tmp/gcx-results-3781234567.json. Read that file for complete results, or rerun with -o json to force inline output."
+  "preview_truncated": true,
+  "message": "Response too large for stdout (143200 bytes). Full data written to /tmp/gcx-results-3781234567.json. Read that file for complete results, or rerun with -o json to force inline output.",
+  "hint": "use --json list to discover the dotted paths, then --json <path>,<path> for field selection, or --jq '<expr>' for transformation (group_by, filter, count) — no external parsing needed"
 }
 ```
 
-The receipt includes a short `preview_sample`, never the complete result. The agent reads the file in `spilled_to` for the full data.
+The receipt includes a `preview_sample` of at most 2 KiB, never the complete result. The optional `preview_truncated` field is `true` when the preview leaves out entries to stay under 2 KiB. The agent reads the file in `spilled_to` for the full data.
 
 To avoid spilling, agents can pass `-o json` or redirect `stdout` to a file. To change the threshold, set [`GCX_AGENT_SPILL_BYTES`](../cli-reference/#gcx_agent_spill_bytes) in the agent's environment (`0` turns spilling off).
 

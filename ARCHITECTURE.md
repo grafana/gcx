@@ -33,6 +33,8 @@ A provider describes its name and configuration, supplies commands via `Commands
 
 See the [extension contracts](docs/architecture/extensions.md) for registration, capability selection, and command mounting.
 
+Third-party executables add commands at runtime under `gcx ext NAME`, outside the provider contracts. See [third-party extensions](docs/architecture/extensions.md#third-party-extensions-gcx-ext).
+
 ## The resource contract
 
 A manifest identifies its type with `apiVersion` and `kind`, carries object identity in `metadata`, and holds backend-specific data in its body. The pipeline carries an unstructured Kubernetes object and source information. A descriptor gives the pipeline the API group and version, kind, and singular and plural resource names. Grafana discovery supplies native descriptors at runtime; provider registrations supply descriptors for additional kinds.

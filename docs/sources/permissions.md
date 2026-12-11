@@ -8,7 +8,7 @@ labels:
     - enterprise
     - oss
 description: Roles and access policy scopes that `gcx` commands need, and how to fix authorization errors.
-weight: 6
+weight: 7
 ---
 
 # Roles and permissions
@@ -116,7 +116,7 @@ To learn more about roles and permissions for Agent Observability, refer to [Sec
 | Create, update, or delete data source-managed rules (`gcx alert ruler groups upsert`, `gcx alert ruler groups delete`, `gcx alert ruler namespaces delete`) | `alert.rules.external:write` on the data source |
 | View contact points, mute timings, templates, and notification policies | `alert.provisioning:read` or `alert.notifications.provisioning:read` (or the per-resource `alert.notifications.*:read` actions) |
 | Create, update, or delete contact points, mute timings, templates, and notification policies | `alert.provisioning:write` or `alert.notifications.provisioning:write` |
-| Stage or replace an imported Alertmanager configuration: `gcx alert alertmanager-imports upsert` | For a new identifier, `notifications.alerting.grafana.app/alertmanagerimports:create` (the Admin basic role has it). For an identifier that is already staged, `alert.notifications:write` or `notifications.alerting.grafana.app/alertmanagerimports:update` on the import. With `--force-replace`, also `alert.notifications:write` or `notifications.alerting.grafana.app/alertmanagerimports:delete` on any other staged import. With `--promote`, also the permissions that promote needs for the resources that the import adds: `alert.notifications.receivers:create`, `notifications.alerting.grafana.app/routingtrees:create`, `alert.notifications.templates:write`, `alert.notifications.time-intervals:write`, and `alert.notifications.inhibition-rules:write` |
+| Stage or replace an imported Alertmanager configuration: `gcx alert alertmanager-imports upsert` | For a new identifier, `notifications.alerting.grafana.app/alertmanagerimports:create` (the Admin basic role has it). For an identifier that is already staged, `alert.notifications:write` or `notifications.alerting.grafana.app/alertmanagerimports:update` on the import. With `--from-datasource`, also `datasources:read` and `datasources:query` on the data source. With `--force-replace`, also `alert.notifications:write` or `notifications.alerting.grafana.app/alertmanagerimports:delete` on any other staged import. With `--promote`, also the permissions that promote needs for the resources that the import adds: `alert.notifications.receivers:create`, `notifications.alerting.grafana.app/routingtrees:create`, `alert.notifications.templates:write`, `alert.notifications.time-intervals:write`, and `alert.notifications.inhibition-rules:write` |
 | View a staged Alertmanager configuration: `gcx alert alertmanager-imports get` | `alert.notifications:read` or `notifications.alerting.grafana.app/alertmanagerimports:get` on the import |
 | Delete a staged Alertmanager configuration: `gcx alert alertmanager-imports delete` | `alert.notifications:write` or `notifications.alerting.grafana.app/alertmanagerimports:delete` on the import |
 | Promote a staged Alertmanager configuration: `gcx alert alertmanager-imports promote` | `alert.notifications.receivers:create`, `notifications.alerting.grafana.app/routingtrees:create`, and `notifications.alerting.grafana.app/alertmanagerimports:get` and `notifications.alerting.grafana.app/alertmanagerimports:delete` on the import. If the import adds them, also `alert.notifications.templates:write`, `alert.notifications.time-intervals:write`, and `alert.notifications.inhibition-rules:write` |
@@ -182,7 +182,7 @@ To learn more about roles and permissions for Fleet Management, refer to [Role-b
 
 ### Frontend Observability
 
-`gcx frontend` commands use the Frontend Observability plugin (`grafana-kowalski-app`), except `apply-sourcemap`, which uploads directly to the Faro API using a Grafana Cloud credential. `gcx frontend sessions get` also queries the Loki or Pinot data source that stores your session data.
+`gcx frontend` commands use the Frontend Observability plugin (`grafana-kowalski-app`), except `apply-sourcemap`, which uploads directly to the Faro API using a Grafana Cloud credential. `gcx frontend sessions get` also queries the Loki or Pinot data source that stores your session data. `gcx frontend sessions list-recordings` lists recording IDs, and `gcx frontend sessions get-replay` exports one recording through the Session Replay plugin (`grafana-sessionreplay-app`).
 
 | Access or commands | Required role or permission |
 | --- | --- |
@@ -190,6 +190,7 @@ To learn more about roles and permissions for Fleet Management, refer to [Role-b
 | Create or update apps (`gcx frontend apps create`, `gcx frontend apps update`) | `grafana-kowalski-app.apps:write` (`plugins:grafana-kowalski-app:frontend-observability-editor` or Editor basic role) |
 | Delete apps or source map bundles (`gcx frontend apps delete`, `gcx frontend apps delete-sourcemap`) | `grafana-kowalski-app.apps:delete` (`plugins:grafana-kowalski-app:frontend-observability-admin` or Admin basic role) |
 | Read user sessions (`gcx frontend sessions get`) | `plugins:grafana-kowalski-app:frontend-observability-viewer` (or Viewer basic role), plus `datasources:read` and `datasources:query` on the Loki or Pinot data source |
+| List recordings or export a session replay (`gcx frontend sessions list-recordings`, `gcx frontend sessions get-replay`) | `grafana-sessionreplay-app.recordings:read` (Recordings Viewer role) |
 | Upload source maps (`gcx frontend apps apply-sourcemap`) | Grafana Cloud credential (plus Grafana sign-in if resolving app names by display name) |
 
 An account with only `grafana-kowalski-app.apps:write` can create and update apps, but can't delete apps or source map bundles.
@@ -275,7 +276,7 @@ Every Pages command needs `plugins.app:access` scoped to `plugins:id:grafana-ass
 
 | Access or commands | Required role or permission |
 | --- | --- |
-| Read or pull published pages (`gcx pages catalog list`, `get`, and `gcx pages drafts pull PAGE`) | `assistant.ext.grafana.app/pages:get` |
+| Read or pull published pages (`gcx pages catalog list`, `get`, `list-versions`, and `gcx pages drafts pull PAGE`) | `assistant.ext.grafana.app/pages:get` |
 | Create, push, snapshot, and publish drafts, or refresh an existing draft (`gcx pages drafts`) | `assistant.ext.grafana.app/pages:get`, `assistant.ext.grafana.app/pages:create`, `assistant.ext.grafana.app/pages:update`, and `grafana-assistant-app.chats:access` (refreshing an existing draft needs only `pages:get` and `chats:access`) |
 
 `gcx pages drafts snapshot` renders the page in Grafana, which also uses `grafana-assistant-app.settings.pages:read` (included in the built-in Assistant roles). Add this permission to custom roles so pages can load their network access policy.

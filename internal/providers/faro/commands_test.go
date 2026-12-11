@@ -193,6 +193,40 @@ func TestProviderCommands(t *testing.T) {
 	}
 }
 
+func TestSessionCommandsHaveSeparateConcepts(t *testing.T) {
+	p := &faro.FaroProvider{}
+	cmds := p.Commands()
+	require.Len(t, cmds, 1)
+	faroCmd := cmds[0]
+
+	var sessionsCmd *cobra.Command
+	for _, cmd := range faroCmd.Commands() {
+		if cmd.Name() == "sessions" {
+			sessionsCmd = cmd
+		}
+	}
+	require.NotNil(t, sessionsCmd)
+	assert.Equal(t, []string{"session"}, sessionsCmd.Aliases)
+
+	var sessionsGet, replayGet, recordingsList *cobra.Command
+	for _, cmd := range sessionsCmd.Commands() {
+		switch cmd.Name() {
+		case "get":
+			sessionsGet = cmd
+		case "get-replay":
+			replayGet = cmd
+		case "list-recordings":
+			recordingsList = cmd
+		}
+	}
+	require.NotNil(t, sessionsGet, "generic session data uses frontend sessions get")
+	require.NotNil(t, recordingsList, "session recordings use frontend sessions list-recordings")
+	require.NotNil(t, replayGet, "an individual rrweb recording uses frontend sessions get-replay")
+	legacyGet, _, err := faroCmd.Find([]string{"session", "get"})
+	require.NoError(t, err)
+	assert.Same(t, sessionsGet, legacyGet, "the released singular path remains an alias for generic session data")
+}
+
 func TestProviderInterface(t *testing.T) {
 	p := &faro.FaroProvider{}
 

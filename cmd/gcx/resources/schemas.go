@@ -43,7 +43,7 @@ func listTypesCmd(configOpts *cmdconfig.Options) *cobra.Command {
 		Use:   "list-types [RESOURCE_SELECTOR]",
 		Args:  cobra.MaximumNArgs(1),
 		Short: "List available Grafana API resource types",
-		Long:  "List available Grafana API resource types and their schemas by querying a live Grafana instance. Requires a connection to Grafana. Use --no-schema to skip OpenAPI spec fetching for faster results. Optionally filter by a resource selector.",
+		Long:  "List available Grafana API resource types and their schemas by querying a live Grafana instance. Requires a connection to Grafana. Use --no-schema to skip OpenAPI spec fetching for faster results. Optionally filter by a resource selector. The wide, JSON and YAML outputs show each type's scope: Namespaced or Cluster. Cluster-scoped types support get only: pull, push, edit and delete refuse them. When schemas are fetched, the JSON and YAML outputs leave out namespaced types that have no OpenAPI schema; use --no-schema to list every type.",
 		Example: `
 	gcx resources list-types
 	gcx resources list-types -o wide
@@ -54,6 +54,10 @@ func listTypesCmd(configOpts *cmdconfig.Options) *cobra.Command {
 	gcx resources list-types incidents.v1alpha1.incident.ext.grafana.app -o json
 `,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := opts.Validate(); err != nil {
+				return err
+			}
+
 			ctx := cmd.Context()
 
 			cfg, err := configOpts.LoadGrafanaConfig(ctx)
@@ -98,27 +102,6 @@ func listTypesCmd(configOpts *cmdconfig.Options) *cobra.Command {
 				res = filtered
 			}
 
-			// --json ? discovery: enumerate fields of a Descriptor element and exit.
-			if opts.IO.JSONDiscovery {
-				if len(res) == 0 {
-					return errors.New("no resources available for field discovery")
-				}
-				for _, field := range cmdio.DiscoverFields(descriptorToMap(res[0])) {
-					fmt.Fprintln(cmd.OutOrStdout(), field)
-				}
-				return nil
-			}
-
-			// --json field1,field2: use FieldSelectCodec for output.
-			if len(opts.IO.JSONFields) > 0 {
-				codec := cmdio.NewFieldSelectCodec(opts.IO.JSONFields)
-				items := make([]map[string]any, 0, len(res))
-				for _, d := range res {
-					items = append(items, descriptorToMap(d))
-				}
-				return codec.Encode(cmd.OutOrStdout(), map[string]any{"items": items})
-			}
-
 			// Fetch schemas regardless of output format (Pattern 13: format-agnostic
 			// data fetching). The --no-schema flag is the correct opt-out mechanism,
 			// not the output format. Tabular codecs simply ignore the schema data.
@@ -132,6 +115,25 @@ func listTypesCmd(configOpts *cmdconfig.Options) *cobra.Command {
 				if fetchErr != nil {
 					return fmt.Errorf("fetching schemas: %w", fetchErr)
 				}
+			}
+
+			// --json ? discovery and --json <path>,<path> selection both run on
+			// the descriptor list. Encode routes them, and descriptorEntry
+			// declares the field set for both, so an unknown path warns
+			// instead of silently printing a null. The schema filter matches -o json.
+			if opts.IO.JSONDiscovery || len(opts.IO.JSONFields) > 0 {
+				entries := make([]descriptorEntry, 0, len(res))
+				for _, d := range res {
+					if schemas != nil {
+						gvk := d.GroupVersion.Group + "/" + d.GroupVersion.Version + "/" + d.Kind
+						if _, hasSchema := resolveSchema(schemas, gvk, d); !hasSchema && !d.ClusterScoped {
+							continue
+						}
+					}
+					entries = append(entries, newDescriptorEntry(d))
+				}
+				opts.IO.ErrWriter = cmd.ErrOrStderr()
+				return opts.IO.Encode(cmd.OutOrStdout(), descriptorList{Items: entries})
 			}
 
 			switch opts.IO.OutputFormat {
@@ -153,23 +155,51 @@ func listTypesCmd(configOpts *cmdconfig.Options) *cobra.Command {
 	return cmd
 }
 
-// descriptorToMap converts a Descriptor to a map[string]any for field
-// selection and discovery. Keys use camelCase to match common JSON conventions.
-func descriptorToMap(d resources.Descriptor) map[string]any {
-	return map[string]any{
-		"group":    d.GroupVersion.Group,
-		"version":  d.GroupVersion.Version,
-		"kind":     d.Kind,
-		"singular": d.Singular,
-		"plural":   d.Plural,
+// descriptorList carries the descriptors of list-types for --json field
+// selection. It implements the output.ListEnvelope marker, so selection runs
+// per descriptor — the same fields that --json list enumerates. A plain
+// map[string]any envelope would put selection on the whole object instead,
+// and every Descriptor field would then look absent.
+type descriptorList struct {
+	Items []descriptorEntry `json:"items"`
+}
+
+// ListItemsKey names the key that holds the descriptors.
+func (descriptorList) ListItemsKey() string { return "items" }
+
+// descriptorEntry is one descriptor of the --json output. The struct declares
+// the field set, so gcx warns about a path that no descriptor carries instead
+// of silently printing a null. A map element declares nothing, and every
+// unknown path then looked valid.
+type descriptorEntry struct {
+	Group    string `json:"group"`
+	Version  string `json:"version"`
+	Kind     string `json:"kind"`
+	Singular string `json:"singular"`
+	Plural   string `json:"plural"`
+	Scope    string `json:"scope"`
+}
+
+// newDescriptorEntry converts a Descriptor to an entry for field selection
+// and discovery. Keys use camelCase to match common JSON conventions.
+func newDescriptorEntry(d resources.Descriptor) descriptorEntry {
+	return descriptorEntry{
+		Group:    d.GroupVersion.Group,
+		Version:  d.GroupVersion.Version,
+		Kind:     d.Kind,
+		Singular: d.Singular,
+		Plural:   d.Plural,
+		Scope:    d.Scope(),
 	}
 }
 
 // descriptorsToNested builds a nested group → version → []resource map for
 // JSON/YAML output. When schemas is non-nil, each resource entry includes a
-// "schema" key, and resources without an OpenAPI spec schema are dropped —
-// they typically represent unlistable sub-resources (connections, queryconvert)
-// that cannot be used for CRUD operations.
+// "schema" key, and namespaced resources without an OpenAPI spec schema are
+// dropped — they typically represent unlistable sub-resources (connections,
+// queryconvert) that cannot be used for CRUD operations. Cluster-scoped
+// resources are always kept, without a "schema" key when none resolves, so
+// that a client can see every cluster-scoped type the server serves.
 func descriptorsToNested(descs resources.Descriptors, schemas map[string]map[string]any) map[string]any {
 	// Use typed intermediate maps to avoid unchecked type assertions.
 	type versionMap = map[string][]map[string]any
@@ -184,15 +214,18 @@ func descriptorsToNested(descs resources.Descriptors, schemas map[string]map[str
 			"kind":     d.Kind,
 			"plural":   d.Plural,
 			"singular": d.Singular,
+			"scope":    d.Scope(),
 		}
 
 		if schemas != nil {
 			schema, hasSchema := resolveSchema(schemas, gvk, d)
-			if !hasSchema {
+			switch {
+			case hasSchema:
+				entry["schema"] = schema
+			case !d.ClusterScoped:
 				// No schema → unlistable sub-resource; skip entirely.
 				continue
 			}
-			entry["schema"] = schema
 		}
 
 		if groups[group] == nil {
@@ -236,7 +269,7 @@ func (c *tabCodec) Encode(output io.Writer, input any) error {
 
 	var t *style.TableBuilder
 	if c.wide {
-		t = style.NewTable("GROUP", "VERSION", "PLURAL", "SINGULAR", "KIND")
+		t = style.NewTable("GROUP", "VERSION", "PLURAL", "SINGULAR", "KIND", "SCOPE")
 	} else {
 		t = style.NewTable("GROUP", "VERSION", "PLURAL")
 	}
@@ -249,7 +282,8 @@ func (c *tabCodec) Encode(output io.Writer, input any) error {
 				sanitizeCell(gv.Version, noTruncate),
 				sanitizeCell(r.Plural, noTruncate),
 				sanitizeCell(r.Singular, noTruncate),
-				sanitizeCell(r.Kind, noTruncate))
+				sanitizeCell(r.Kind, noTruncate),
+				sanitizeCell(r.Scope(), noTruncate))
 		} else {
 			t.Row(
 				sanitizeCell(gv.Group, noTruncate),

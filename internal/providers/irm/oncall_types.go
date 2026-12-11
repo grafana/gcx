@@ -141,6 +141,7 @@ type OnCallAPI interface {
 	CreateEscalationPolicy(ctx context.Context, p EscalationPolicy) (*EscalationPolicy, error)
 	UpdateEscalationPolicy(ctx context.Context, id string, p EscalationPolicy) (*EscalationPolicy, error)
 	DeleteEscalationPolicy(ctx context.Context, id string) error
+	MoveEscalationPolicy(ctx context.Context, id string, position int) error
 	ListEscalationStepOptions(ctx context.Context) ([]EscalationStepOption, error)
 
 	ListSchedules(ctx context.Context) ([]Schedule, error)
@@ -161,6 +162,7 @@ type OnCallAPI interface {
 	CreateRoute(ctx context.Context, r Route) (*Route, error)
 	UpdateRoute(ctx context.Context, id string, r Route) (*Route, error)
 	DeleteRoute(ctx context.Context, id string) error
+	MoveRoute(ctx context.Context, id string, position int) error
 	ListRouteFilterTypes(ctx context.Context) ([]RouteFilterType, error)
 
 	ListWebhooks(ctx context.Context) ([]Webhook, error)
@@ -198,7 +200,7 @@ type OnCallAPI interface {
 
 	GetOrganization(ctx context.Context) (*Organization, error)
 
-	ListResolutionNotes(ctx context.Context, alertGroupID string) ([]ResolutionNote, error)
+	ListResolutionNotes(ctx context.Context, alertGroupID string, opts ...ListOption) ([]ResolutionNote, error)
 	GetResolutionNote(ctx context.Context, id string) (*ResolutionNote, error)
 	CreateResolutionNote(ctx context.Context, input CreateResolutionNoteInput) (*ResolutionNote, error)
 	UpdateResolutionNote(ctx context.Context, id string, input UpdateResolutionNoteInput) (*ResolutionNote, error)

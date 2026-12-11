@@ -98,6 +98,12 @@ func TestErrorsListActivity(t *testing.T) {
 	f := newFakeET(t)
 	const route = "GET projects/314/errors/42/activity"
 	f.handle(route, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("type") == "assignment" {
+			_, _ = w.Write([]byte(`{"activity":[
+                {"id":"assignment:2","type":"assignment","createdAt":"2026-11-17T10:00:00Z","actor":"u1","assignment":{"action":"unassigned","userUid":"u-bob","userName":"Bob"}},
+                {"id":"assignment:1","type":"assignment","createdAt":"2026-11-17T09:00:00Z","actor":"u1","assignment":{"action":"assigned","userUid":"u-bob"}}]}`))
+			return
+		}
 		if r.URL.Query().Get("cursor") == "" {
 			_, _ = w.Write([]byte(`{"activity":[{"id":"comment:7","type":"comment","createdAt":"2026-11-17T10:00:00Z","actor":"u1","actorName":"Alex","comment":{"id":7,"body":"Caused by the pricing rollout.\nMore.","canEdit":true}}],"nextCursor":"c1"}`))
 			return
@@ -116,6 +122,10 @@ func TestErrorsListActivity(t *testing.T) {
 			calls: []string{route}, query: map[string][]string{"limit": {"1"}, "type": {"comment"}}, has: []string{`"truncated": true`, `"canEdit": true`}},
 		{name: "status changes only", args: []string{"errors", "activity", "list", "42", "--project", "314", "--type", "status-change", "--limit", "1", "-o", "json"},
 			calls: []string{route}, query: map[string][]string{"limit": {"1"}, "type": {"statusChange"}}},
+		{name: "assignment table names the action and falls back to the UID", args: []string{"errors", "activity", "list", "42", "--project", "314", "--type", "assignment", "-o", "table"},
+			calls: []string{route}, query: map[string][]string{"type": {"assignment"}, "limit": {"50"}}, has: []string{"unassigned Bob", "assigned u-bob"}},
+		{name: "assignment fields survive JSON encoding", args: []string{"errors", "activity", "list", "42", "--project", "314", "--type", "assignment", "-o", "json"},
+			calls: []string{route}, has: []string{`"action": "unassigned"`, `"userUid": "u-bob"`, `"userName": "Bob"`}},
 		{name: "the review only", args: []string{"errors", "activity", "list", "42", "--project", "314", "--type", "review", "--limit", "1", "-o", "json"},
 			calls: []string{route}, query: map[string][]string{"limit": {"1"}, "type": {"review"}}},
 		{name: "a bad type", args: []string{"errors", "activity", "list", "42", "--project", "314", "--type", "comments"}, exit: gcxerrors.ExitUsageError},

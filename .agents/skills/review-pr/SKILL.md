@@ -43,14 +43,14 @@ When the prompt provides a previous review commit and open findings, follow the 
 Return the review as this run's structured output:
 
 ```json
-{"review": {"body": "<the summary>", "comments": []}}
+{"review": {"body": "<the summary>", "recommendation": "ready_to_merge", "comments": []}}
 ```
 
-`body` is the summary. `comments` carries the inline findings, mapped exactly as in *Mechanics* below: `path`, `line`, `side` and `body` on each one, plus `start_line` and `start_side` for a range. A complete review that found nothing keeps its short summary and an empty `comments` array. If your correctness pass could not complete, return `{"review": null}`; that is not a clean review, and the workflow fails the run instead of publishing one.
+`body` is the summary. `recommendation` is the machine-readable verdict enum matching the screening table (`ready_to_merge`, `needs_tweaks`, `needs_discussion`, `needs_rework`, or `does_not_fit`), which the workflow uses to set `status/*` and `rating/*` labels. `comments` carries the inline findings, mapped exactly as in *Mechanics* below: `path`, `line`, `side` and `body` on each one, plus `start_line` and `start_side` for a range. A complete review that found nothing keeps its short summary and an empty `comments` array. If your correctness pass could not complete, return `{"review": null}`; that is not a clean review, and the workflow fails the run instead of publishing one.
 
 Anchor every line — and read referenced files such as `.github/CODEOWNERS` or companion docs — against the **PR head**, not a newer local branch. A workflow run checks out the merge ref, and its line numbers can differ from the head's. *Mechanics* below has the commands for checking.
 
-**Publish nothing in this mode** — not through `gh`, not through an inline-comment tool, not as a PR comment. The workflow submits the payload as one `COMMENT` review against the commit it gave you, appends its own run marker, and checks GitHub's response before the job goes green. There is no label to set and no marker for you to carry.
+**Publish nothing in this mode** — not through `gh`, not through an inline-comment tool, not as a PR comment. The workflow submits the payload as one `COMMENT` review against the commit it gave you, appends its own run marker, updates the PR's `status/*` and `rating/*` labels from `recommendation`, and checks GitHub's response before the job goes green. There is no marker for you to carry and no label for you to set directly.
 
 ## Offering to post the review
 

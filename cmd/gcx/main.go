@@ -9,6 +9,7 @@ import (
 	"runtime/debug"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/grafana/gcx/cmd/gcx/fail"
 	"github.com/grafana/gcx/cmd/gcx/root"
@@ -79,7 +80,7 @@ func main() {
 	// Building the tree is costly, so only do it when validation can apply.
 	if root.NeedsArgValidation(cmd, os.Args[1:]) {
 		if err := root.ValidateArgs(root.Command(formattedVersion), os.Args[1:]); err != nil {
-			exitWith(cmd, gate, start, reportError(err, cmd))
+			exitWith(cmd, gate, start, err, reportError(err, cmd))
 		}
 	}
 
@@ -89,10 +90,10 @@ func main() {
 	// contradict a command interrupted before it wrote its result. It still
 	// exits through exitWith, so the event is emitted like any other outcome.
 	if isSilentCancellation(ctx, err) {
-		exitWith(cmd, gate, start, gcxerrors.ExitCancelled)
+		exitWith(cmd, gate, start, err, gcxerrors.ExitCancelled)
 	}
 
-	exitWith(cmd, gate, start, reportError(err, cmd))
+	exitWith(cmd, gate, start, err, reportError(err, cmd))
 }
 
 // interruptGate hands the SIGINT disposition from the watcher main installs to
@@ -168,11 +169,11 @@ func isSilentCancellation(ctx context.Context, err error) bool {
 // The invocation context is deliberately not passed in. The export must not
 // inherit it: for the case this whole path exists to report it is already
 // cancelled, so passing it would abort the very event being sent.
-func exitWith(cmd *cobra.Command, gate interruptGate, start time.Time, exitCode int) {
+func exitWith(cmd *cobra.Command, gate interruptGate, start time.Time, err error, exitCode int) {
 	if !abandonsExport(gate.settle(), exitCode) {
 		signal.Ignore(os.Interrupt)
 	}
-	emitUsageEvent(cmd, start, exitCode)
+	emitUsageEvent(cmd, start, err, exitCode)
 	os.Exit(exitCode)
 }
 
@@ -359,6 +360,11 @@ func loadDiagnosticsConfig() agentlog.Config {
 func truncate(s string, n int) string {
 	if len(s) <= n {
 		return s
+	}
+	// Back up to a rune boundary so a multi-byte character is dropped whole
+	// instead of being cut into invalid UTF-8.
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
 	}
 	return s[:n]
 }

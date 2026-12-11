@@ -3,7 +3,6 @@
 package modelcards
 
 import (
-	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -60,7 +59,7 @@ func (o *getOpts) setup(flags *pflag.FlagSet) {
 
 // Validate checks the flags and argument. A model key and a source pair are
 // alternatives, so exactly one is required.
-func (o *getOpts) Validate(args []string) error {
+func (o *getOpts) Validate(cmd *cobra.Command, args []string) error {
 	if err := o.IO.Validate(); err != nil {
 		return err
 	}
@@ -70,15 +69,15 @@ func (o *getOpts) Validate(args []string) error {
 
 	switch {
 	case hasKey && (source != "" || sourceModelID != ""):
-		return errors.New("give either a model key or --source with --source-model-id, not both")
+		return gcxerrors.NewCommandUsageError(cmd, "give either a model key or --source with --source-model-id, not both", nil)
 	case hasKey:
 		return nil
 	case source != "" && sourceModelID != "":
 		return nil
 	case source != "" || sourceModelID != "":
-		return errors.New("--source and --source-model-id must be given together")
+		return gcxerrors.NewCommandUsageError(cmd, "--source and --source-model-id must be given together", nil)
 	default:
-		return errors.New("a model key, or --source with --source-model-id, is required")
+		return gcxerrors.NewCommandUsageError(cmd, "a model key, or --source with --source-model-id, is required", nil)
 	}
 }
 
@@ -105,7 +104,7 @@ The result is the card itself. When the catalog reports itself stale, a warning 
   # Look up by a catalog source's own model ID.
   gcx agento11y model-cards get --source openrouter --source-model-id openai/gpt-4o-mini`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := opts.Validate(args); err != nil {
+			if err := opts.Validate(cmd, args); err != nil {
 				return err
 			}
 
@@ -170,20 +169,20 @@ func (o *listOpts) Validate(cmd *cobra.Command) error {
 		}
 	}
 	if o.Limit < 0 {
-		return errors.New("--limit cannot be negative")
+		return gcxerrors.NewCommandUsageError(cmd, "--limit cannot be negative", nil)
 	}
 	if o.MinContextLength < 0 {
-		return errors.New("--min-context-length cannot be negative")
+		return gcxerrors.NewCommandUsageError(cmd, "--min-context-length cannot be negative", nil)
 	}
 	switch strings.ToLower(o.Sort) {
 	case "", "name", "provider", "prompt_price", "context_length", "last_seen_at":
 	default:
-		return fmt.Errorf("--sort must be one of name, provider, prompt_price, context_length or last_seen_at, got %q", o.Sort)
+		return gcxerrors.NewCommandUsageError(cmd, fmt.Sprintf("--sort must be one of name, provider, prompt_price, context_length or last_seen_at, got %q", o.Sort), nil)
 	}
 	switch strings.ToLower(o.Order) {
 	case "", "asc", "desc":
 	default:
-		return fmt.Errorf("--order must be asc or desc, got %q", o.Order)
+		return gcxerrors.NewCommandUsageError(cmd, fmt.Sprintf("--order must be asc or desc, got %q", o.Order), nil)
 	}
 	return nil
 }

@@ -5,7 +5,7 @@ labels:
     - cloud
     - enterprise
     - oss
-description: Checks that every dashboard panel has a valid unit set.
+description: Checks that the unit set on each dashboard panel is a valid Grafana unit.
 keywords:
   - gcx
   - Grafana CLI
@@ -14,17 +14,20 @@ weight: 100
 
 # `panel-units`
 
-Checks that every panel has a unit specified, and that the unit is valid per the [current list](https://github.com/grafana/grafana/blob/main/packages/grafana-data/src/valueFormats/categories.ts) defined in Grafana.
+Checks that the unit set on each panel is in the [list of units](https://github.com/grafana/grafana/blob/main/packages/grafana-data/src/valueFormats/categories.ts) defined in Grafana. Grafana's custom unit forms (`prefix:`, `suffix:`, `time:`, `si:`, `count:`, `currency:` and `bool:` followed by text, for example `count:req` or `bool:yes/no`) are accepted too. Panels without a unit pass.
 
-## Best Practice
+## Best practice
 
-All panels should have an apprioriate unit set.
+Every panel should have an appropriate unit.
 
 ## Possible exceptions
 
-This rule is automatically excluded when:
+The rule reports any unit that isn't in the list, including on panels that use value mappings or show non-numeric values.
 
-* Value mappings are set in a panel.
-* A Stat panel is configured to show non-numeric values (like label's value), for that 'Fields options' are configured to any value other than 'Numeric fields' (which is default).
+A panel might show something that has no predefined unit, or whose unit is clear from the visualization title. In this case, you can turn off the rule when you run the linter:
 
-Also, a panel may be visualizing something which does not have a predefined unit, or which is self explanatory from the vizualization title. In this case you may wish to create a lint exclusion for this rule.
+```shell
+gcx dev lint run --disable panel-units ./resources
+```
+
+For more options, refer to [Configure linter rules](../../../lint-resources/#configure-linter-rules).

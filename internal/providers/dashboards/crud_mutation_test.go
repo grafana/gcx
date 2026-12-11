@@ -13,6 +13,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -21,9 +22,13 @@ import (
 
 	"github.com/fatih/color"
 	"github.com/grafana/gcx/internal/agent"
+	coredashboards "github.com/grafana/gcx/internal/dashboards"
+	"github.com/grafana/gcx/internal/gcxerrors"
 	"github.com/grafana/gcx/internal/providers/dashboards"
 	"github.com/grafana/gcx/internal/resources"
+	"github.com/grafana/gcx/internal/resources/dynamic"
 	"github.com/spf13/cobra"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/yaml"
@@ -36,7 +41,12 @@ type fakeMutationClient struct {
 	updateErr error
 	deleteErr error
 
+	// dropLabels makes Create return the object without its labels, like a
+	// Grafana that does not keep unknown labels.
+	dropLabels bool
+
 	createCalled bool
+	createdObj   *unstructured.Unstructured
 	updateCalled bool
 	deleteCalled bool
 	deletedName  string
@@ -46,10 +56,14 @@ func (f *fakeMutationClient) Create(
 	_ context.Context, _ resources.Descriptor, obj *unstructured.Unstructured, _ metav1.CreateOptions,
 ) (*unstructured.Unstructured, error) {
 	f.createCalled = true
+	f.createdObj = obj.DeepCopy()
 	if f.createErr != nil {
 		return nil, f.createErr
 	}
 	created := obj.DeepCopy()
+	if f.dropLabels {
+		created.SetLabels(nil)
+	}
 	created.SetUID("uid-created-123")
 	created.SetNamespace("default")
 	return created, nil
@@ -86,9 +100,9 @@ func mutationTestDesc() resources.Descriptor {
 }
 
 // writeTestManifest writes a valid JSON dashboard manifest and returns its path.
-func writeTestManifest(t *testing.T, name string) string {
+func writeTestManifest(t *testing.T) string {
 	t.Helper()
-	manifest := `{"apiVersion":"dashboard.grafana.app/v1","kind":"Dashboard","metadata":{"name":"` + name + `"},"spec":{"title":"Test"}}`
+	manifest := `{"apiVersion":"dashboard.grafana.app/v1","kind":"Dashboard","metadata":{"name":"my-dash"},"spec":{"title":"Test"}}`
 	path := filepath.Join(t.TempDir(), "dashboard.json")
 	if err := os.WriteFile(path, []byte(manifest), 0o600); err != nil {
 		t.Fatalf("write manifest: %v", err)
@@ -182,7 +196,7 @@ func TestMutationCommands_HumanDefaultByteIdentical(t *testing.T) {
 			fc := &fakeMutationClient{}
 			cmd := buildCommand(tt.verb, fc)
 
-			stdout, _, err := runMutationCmd(t, cmd, tt.args(writeTestManifest(t, "my-dash")), "")
+			stdout, _, err := runMutationCmd(t, cmd, tt.args(writeTestManifest(t)), "")
 			if err != nil {
 				t.Fatalf("Execute() = %v", err)
 			}
@@ -229,7 +243,7 @@ func TestMutationCommands_AgentModeSingleJSONDoc(t *testing.T) {
 			fc := &fakeMutationClient{}
 			cmd := buildCommand(tt.verb, fc)
 
-			stdout, _, err := runMutationCmd(t, cmd, tt.args(writeTestManifest(t, "my-dash")), "")
+			stdout, _, err := runMutationCmd(t, cmd, tt.args(writeTestManifest(t)), "")
 			if err != nil {
 				t.Fatalf("Execute() = %v", err)
 			}
@@ -293,7 +307,7 @@ func TestMutationCommands_ExplicitFormatOverride(t *testing.T) {
 			fc := &fakeMutationClient{}
 			cmd := buildCommand(tt.verb, fc)
 
-			manifest := writeTestManifest(t, "my-dash")
+			manifest := writeTestManifest(t)
 			args := make([]string, 0, 4)
 			switch tt.verb {
 			case "create":
@@ -407,5 +421,303 @@ func TestDeleteCommand_AgentModeRequiresForce(t *testing.T) {
 	}
 	if stdout != "" {
 		t.Errorf("stdout = %q, want empty (error rendering is owned by reportError)", stdout)
+	}
+}
+
+func TestCreateCommand_GrantsCreatorPermissions(t *testing.T) {
+	agent.SetFlag(false)
+	t.Cleanup(agent.ResetForTesting)
+
+	fc := &fakeMutationClient{}
+	cmd := buildCommand("create", fc)
+	if _, _, err := runMutationCmd(t, cmd, []string{"-f", writeTestManifest(t)}, ""); err != nil {
+		t.Fatalf("Execute() = %v", err)
+	}
+	if got := fc.createdObj.GetAnnotations()["grafana.app/grant-permissions"]; got != "default" {
+		t.Fatalf("grant-permissions annotation = %q, want %q", got, "default")
+	}
+}
+
+// writeRawManifest writes manifest to a temp file and returns its path.
+func writeRawManifest(t *testing.T, manifest string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "dashboard.json")
+	if err := os.WriteFile(path, []byte(manifest), 0o600); err != nil {
+		t.Fatalf("write manifest: %v", err)
+	}
+	return path
+}
+
+// labelledManifest is a dashboard manifest carrying the given
+// grafana.app/lifecycle label value.
+func labelledManifest(lifecycle string) string {
+	return `{"apiVersion":"dashboard.grafana.app/v1","kind":"Dashboard","metadata":{"name":"my-dash","labels":{"grafana.app/lifecycle":"` + lifecycle + `"}},"spec":{"title":"Test"}}`
+}
+
+// draftModeIs returns a draft mode override that records whether it ran.
+func draftModeIs(mode coredashboards.DraftMode, err error, read *bool) func(context.Context) (coredashboards.DraftMode, error) {
+	return func(context.Context) (coredashboards.DraftMode, error) {
+		*read = true
+		return mode, err
+	}
+}
+
+func TestCreateCommand_Draft(t *testing.T) {
+	const key = "grafana.app/lifecycle"
+	tests := []struct {
+		name          string
+		manifest      func(t *testing.T) string
+		draft         bool
+		wantLabelSet  bool
+		wantSettingRd bool
+		wantHint      bool
+	}{
+		{"no flag sends the manifest as is", writeTestManifest, false, false, false, false},
+		{"draft flag labels the dashboard", writeTestManifest, true, true, true, true},
+		{"manifest draft label kept without the flag", func(t *testing.T) string { t.Helper(); return writeRawManifest(t, labelledManifest("draft")) }, false, true, false, false},
+		{"draft flag with a manifest draft label", func(t *testing.T) string { t.Helper(); return writeRawManifest(t, labelledManifest("draft")) }, true, true, true, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			agent.SetFlag(false)
+			t.Cleanup(agent.ResetForTesting)
+
+			fc := &fakeMutationClient{}
+			args := []string{"-f", tt.manifest(t)}
+			if tt.draft {
+				args = append(args, "--draft")
+			}
+			read := false
+			cmd := dashboards.NewTestCreateCommandWithDraftMode(fc, mutationTestDesc(), draftModeIs(coredashboards.DraftModeOn, nil, &read))
+			stdout, stderr, err := runMutationCmd(t, cmd, args, "")
+			if err != nil {
+				t.Fatalf("Execute() = %v", err)
+			}
+			if read != tt.wantSettingRd {
+				t.Errorf("draft mode setting read = %v, want %v (only for --draft)", read, tt.wantSettingRd)
+			}
+			if !strings.Contains(stdout, `dashboard "my-dash" created`) {
+				t.Errorf("stdout = %q, want the created receipt", stdout)
+			}
+
+			got, ok := fc.createdObj.GetLabels()[key]
+			if ok != tt.wantLabelSet || (ok && got != "draft") {
+				t.Errorf("lifecycle label = %q (present=%v), want draft present=%v", got, ok, tt.wantLabelSet)
+			}
+			if gotHint := strings.Contains(stderr, "created as a draft"); gotHint != tt.wantHint {
+				t.Errorf("stderr draft hint = %v, want %v (stderr %q)", gotHint, tt.wantHint, stderr)
+			}
+			if tt.wantHint && !strings.Contains(stderr, "gcx dashboards list --include-drafts") {
+				t.Errorf("stderr = %q, want the --include-drafts command", stderr)
+			}
+			if strings.Contains(stdout, "draft") {
+				t.Errorf("stdout = %q, the draft notice belongs on stderr", stdout)
+			}
+		})
+	}
+}
+
+// --draft fails before anything is created when draft mode is not on. The
+// fake client cannot read the setting, which counts as unavailable.
+func TestCreateCommand_DraftNeedsDraftMode(t *testing.T) {
+	read := false
+	tests := []struct {
+		name string
+		cmd  func(fc *fakeMutationClient) *cobra.Command
+		want string
+	}{
+		{"draft mode off", func(fc *fakeMutationClient) *cobra.Command {
+			return dashboards.NewTestCreateCommandWithDraftMode(fc, mutationTestDesc(), draftModeIs(coredashboards.DraftModeOff, nil, &read))
+		}, "Draft mode is off"},
+		{"setting forbidden", func(fc *fakeMutationClient) *cobra.Command {
+			return dashboards.NewTestCreateCommandWithDraftMode(fc, mutationTestDesc(), draftModeIs(coredashboards.DraftModeUnavailable, fmt.Errorf("%w: forbidden", coredashboards.ErrSettingUnavailable), &read))
+		}, "Draft mode is unavailable"},
+		{"client cannot read the setting", func(fc *fakeMutationClient) *cobra.Command { return buildCommand("create", fc) }, "Draft mode is unavailable"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			agent.SetFlag(false)
+			t.Cleanup(agent.ResetForTesting)
+
+			fc := &fakeMutationClient{}
+			_, _, err := runMutationCmd(t, tt.cmd(fc), []string{"-f", writeTestManifest(t), "--draft"}, "")
+			var detailed gcxerrors.DetailedError
+			if !errors.As(err, &detailed) {
+				t.Fatalf("Execute() = %v, want a DetailedError", err)
+			}
+			if detailed.Summary != tt.want {
+				t.Errorf("Summary = %q, want %q", detailed.Summary, tt.want)
+			}
+			if !strings.Contains(detailed.Details, "Nothing was created") {
+				t.Errorf("Details = %q, want it to say nothing was created", detailed.Details)
+			}
+			if fc.createCalled {
+				t.Error("create must not be called when draft mode is not on")
+			}
+		})
+	}
+}
+
+// A setting read that failed for another reason (expired login, network,
+// 5xx) is not reported as unavailable draft mode: it is wrapped so the CLI
+// gives it its own summary, exit code and recovery.
+func TestCreateCommand_DraftModeReadFails(t *testing.T) {
+	unauthorized := dynamic.ParseStatusError(apierrors.NewUnauthorized("token expired"))
+	tests := []struct {
+		name       string
+		readErr    error
+		wantStatus int32
+	}{
+		{"unauthorized", unauthorized, 401},
+		{"network", errors.New("dial tcp: connection refused"), 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			agent.SetFlag(false)
+			t.Cleanup(agent.ResetForTesting)
+
+			read := false
+			fc := &fakeMutationClient{}
+			cmd := dashboards.NewTestCreateCommandWithDraftMode(fc, mutationTestDesc(), draftModeIs(coredashboards.DraftModeUnavailable, tt.readErr, &read))
+			_, _, err := runMutationCmd(t, cmd, []string{"-f", writeTestManifest(t), "--draft"}, "")
+			if err == nil {
+				t.Fatal("Execute() = nil, want the read error")
+			}
+			if _, ok := errors.AsType[gcxerrors.DetailedError](err); ok {
+				t.Errorf("error = %v, must not be a DetailedError so the CLI can classify it", err)
+			}
+			if !errors.Is(err, tt.readErr) {
+				t.Errorf("error = %v, want it to wrap %v", err, tt.readErr)
+			}
+			if !strings.Contains(err.Error(), "nothing was created") {
+				t.Errorf("error = %v, want it to say nothing was created", err)
+			}
+			if fc.createCalled {
+				t.Error("create must not be called when the draft mode read fails")
+			}
+			if tt.wantStatus != 0 {
+				var status apierrors.APIStatus
+				if !errors.As(err, &status) || status.Status().Code != tt.wantStatus {
+					t.Errorf("error = %v, the %d must stay visible to the CLI's API status handling", err, tt.wantStatus)
+				}
+			}
+		})
+	}
+}
+
+// The unavailable error names its reason once, as the parent, and an
+// unavailable read with no error still gets the unavailable guidance.
+func TestCreateCommand_DraftUnavailableReason(t *testing.T) {
+	reason := errors.New("404 page not found")
+	tests := []struct {
+		name       string
+		readErr    error
+		wantParent string
+	}{
+		{"with a reason", coredashboards.SettingUnavailable(reason), "404 page not found"},
+		{"no reason", nil, coredashboards.ErrSettingUnavailable.Error()},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			agent.SetFlag(false)
+			t.Cleanup(agent.ResetForTesting)
+
+			read := false
+			cmd := dashboards.NewTestCreateCommandWithDraftMode(&fakeMutationClient{}, mutationTestDesc(), draftModeIs(coredashboards.DraftModeUnavailable, tt.readErr, &read))
+			_, _, err := runMutationCmd(t, cmd, []string{"-f", writeTestManifest(t), "--draft"}, "")
+			detailed, ok := errors.AsType[gcxerrors.DetailedError](err)
+			if !ok {
+				t.Fatalf("Execute() = %v, want a DetailedError", err)
+			}
+			if detailed.Parent == nil || detailed.Parent.Error() != tt.wantParent {
+				t.Errorf("Parent = %v, want %q", detailed.Parent, tt.wantParent)
+			}
+			if strings.Contains(detailed.Details, tt.wantParent) {
+				t.Errorf("Details = %q must not repeat the reason", detailed.Details)
+			}
+			if strings.Contains(err.Error(), "%!") {
+				t.Errorf("error = %q has a formatting artifact", err.Error())
+			}
+		})
+	}
+}
+
+// A Grafana that drops the label leaves a published dashboard: create warns
+// instead of printing the draft hint.
+func TestCreateCommand_DraftLabelDropped(t *testing.T) {
+	agent.SetFlag(false)
+	t.Cleanup(agent.ResetForTesting)
+
+	read := false
+	fc := &fakeMutationClient{dropLabels: true}
+	cmd := dashboards.NewTestCreateCommandWithDraftMode(fc, mutationTestDesc(), draftModeIs(coredashboards.DraftModeOn, nil, &read))
+	_, stderr, err := runMutationCmd(t, cmd, []string{"-f", writeTestManifest(t), "--draft"}, "")
+	if err != nil {
+		t.Fatalf("Execute() = %v", err)
+	}
+	if !strings.Contains(stderr, "Grafana did not keep it") {
+		t.Errorf("stderr = %q, want the dropped-label warning", stderr)
+	}
+	if strings.Contains(stderr, "created as a draft") {
+		t.Errorf("stderr = %q, the draft hint must not print for a dropped label", stderr)
+	}
+}
+
+func TestCreateCommand_DraftRejected(t *testing.T) {
+	tests := []struct {
+		name     string
+		manifest string
+		want     string
+	}{
+		{"other lifecycle value", labelledManifest(""), `grafana.app/lifecycle=""`},
+		{"not a dashboard", `{"apiVersion":"dashboard.grafana.app/v1","kind":"LibraryPanel","metadata":{"name":"my-panel"},"spec":{}}`, `kind "LibraryPanel"`},
+		{"no apiVersion", `{"kind":"Dashboard","metadata":{"name":"my-dash"},"spec":{}}`, `kind "Dashboard" and apiVersion ""`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			agent.SetFlag(false)
+			t.Cleanup(agent.ResetForTesting)
+
+			read := false
+			fc := &fakeMutationClient{}
+			cmd := dashboards.NewTestCreateCommandWithDraftMode(fc, mutationTestDesc(), draftModeIs(coredashboards.DraftModeOn, nil, &read))
+			_, _, err := runMutationCmd(t, cmd, []string{"-f", writeRawManifest(t, tt.manifest), "--draft"}, "")
+			if err == nil {
+				t.Fatal("Execute() = nil, want a --draft usage error")
+			}
+			for _, want := range []string{"--draft", tt.want} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error = %v, want it to mention %q", err, want)
+				}
+			}
+			if fc.createCalled {
+				t.Error("create must not be called on a usage error")
+			}
+			if read {
+				t.Error("the draft mode setting must not be read on a usage error")
+			}
+		})
+	}
+}
+
+func TestCreateCommand_DraftErrorNamesStdin(t *testing.T) {
+	agent.SetFlag(false)
+	t.Cleanup(agent.ResetForTesting)
+
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("pipe: %v", err)
+	}
+	if _, err := w.WriteString(labelledManifest("")); err != nil {
+		t.Fatalf("write stdin: %v", err)
+	}
+	_ = w.Close()
+	orig := os.Stdin
+	os.Stdin = r
+	t.Cleanup(func() { os.Stdin = orig; _ = r.Close() })
+
+	_, _, err = runMutationCmd(t, buildCommand("create", &fakeMutationClient{}), []string{"-f", "-", "--draft"}, "")
+	if err == nil || !strings.Contains(err.Error(), "apply to stdin") {
+		t.Fatalf("Execute() = %v, want the --draft error to name stdin", err)
 	}
 }

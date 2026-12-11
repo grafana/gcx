@@ -55,8 +55,8 @@ type Options struct {
 
 // SetJSONFieldValidator registers an optional validator invoked before field
 // extraction when --json is used for field selection. The validator receives
-// the list of requested field names and may return UnknownFieldSelectionError
-// (or any error) to abort encoding with an error.
+// the list of requested field names. UnknownFieldSelectionError and
+// ArrayPathSelectionError become warnings; any other error aborts encoding.
 //
 // The validator is NOT invoked for --json list (field discovery) — that path
 // enumerates available fields and returns them; selection is not performed.
@@ -164,7 +164,7 @@ func (opts *Options) BindFlags(flags *pflag.FlagSet) {
 	if len(opts.artifactFormats) > 0 {
 		_ = flags.SetAnnotation("output", ArtifactFormatsAnnotation, opts.artifactFormats)
 	}
-	flags.String("json", "", "Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields")
+	flags.String("json", "", "Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths")
 	flags.String("jq", "", "jq expression to apply to JSON output. Mutually exclusive with --json.")
 
 	opts.flags = flags
@@ -299,25 +299,67 @@ func (opts *Options) Encode(dst io.Writer, value any) error {
 		return err
 	}
 
-	// Nudge agents toward jq once, even with field selection. Pinned file-output
-	// commands reject --json/--jq, so recommending those flags would be wrong.
+	// Suppress low-value hints for small or already-selected results.
+	// Pinned file-output commands reject --json and --jq, so they get no hint.
 	isJSONLike := IsJSONFormat(string(codec.Format()))
-	if !opts.jsonFieldsHintShown && agent.IsAgentMode() && isJSONLike && !opts.JSONDiscovery && opts.jqQuery == nil && !opts.defaultFormatPinned {
+	offerHint := !opts.jsonFieldsHintShown && agent.IsAgentMode() &&
+		!opts.JSONDiscovery && len(opts.JSONFields) == 0 && opts.jqQuery == nil && !opts.defaultFormatPinned
+
+	if !isJSONLike {
+		return codec.Encode(dst, value)
+	}
+	if !offerHint {
+		return opts.encodeJSONLike(dst, codec, value)
+	}
+
+	// A spill receipt carries the hint in its "hint" field. Other output gets
+	// the hint on stderr after the payload, and only when the payload is large.
+	agents, isAgents := codec.(*agentsCodec)
+	if isAgents {
+		agents.receiptHint = fieldsHintSummary
+	}
+	counter := &countingWriter{w: dst}
+	if err := codec.Encode(counter, value); err != nil {
+		return err
+	}
+	if isAgents && agents.spilled {
+		opts.jsonFieldsHintShown = true
+		return nil
+	}
+	if counter.n >= fieldsHintMinBytes {
 		opts.jsonFieldsHintShown = true
 		w := opts.ErrWriter
 		if w == nil {
 			w = os.Stderr
 		}
-		emitHint(w,
-			"use --json list / --json field1,field2 for field selection, or --jq '<expr>' for transformation (group_by, filter, count) — no external parsing needed",
-			"",
-		)
+		emitHint(w, fieldsHintSummary, "")
 	}
+	return nil
+}
 
-	// Apply JSON transformations before encoding or spilling.
-	if !isJSONLike {
-		return codec.Encode(dst, value)
-	}
+// fieldsHintSummary is the text of the agent-mode field-selection hint.
+const fieldsHintSummary = "use --json list to discover the dotted paths, then --json <path>,<path> for field selection, or --jq '<expr>' for transformation (group_by, filter, count) — no external parsing needed"
+
+// fieldsHintMinBytes is the encoded payload size at which gcx shows the
+// field-selection hint. A smaller payload costs few tokens, so the hint
+// gives no value there.
+const fieldsHintMinBytes = 8 * 1024
+
+// countingWriter counts the bytes that pass through to w.
+type countingWriter struct {
+	w io.Writer
+	n int
+}
+
+func (c *countingWriter) Write(p []byte) (int, error) {
+	n, err := c.w.Write(p)
+	c.n += n
+	return n, err
+}
+
+// encodeJSONLike applies --jq, --json list, and --json field selection before
+// it encodes value with a JSON-like codec.
+func (opts *Options) encodeJSONLike(dst io.Writer, codec format.Codec, value any) error {
 	if opts.jqQuery != nil {
 		jq := NewJQCodec(opts.jqQuery)
 		if agents, ok := codec.(*agentsCodec); ok {
@@ -329,7 +371,13 @@ func (opts *Options) Encode(dst io.Writer, value any) error {
 		return opts.encodeDiscovery(dst, value)
 	}
 	if len(opts.JSONFields) > 0 {
-		return NewFieldSelectCodecWithValidator(opts.JSONFields, opts.jsonFieldValidator).Encode(dst, value)
+		fieldCodec := NewFieldSelectCodecWithValidator(opts.JSONFields, opts.jsonFieldValidator)
+		warningWriter := opts.ErrWriter
+		if warningWriter == nil {
+			warningWriter = os.Stderr
+		}
+		fieldCodec.SetWarningWriter(warningWriter)
+		return fieldCodec.Encode(dst, value)
 	}
 
 	return codec.Encode(dst, value)
@@ -409,7 +457,7 @@ func marshalToSampleMap(value any) (map[string]any, error) {
 
 	// Reflection fallback: enumerate exported struct fields from the Go type.
 	// Handles empty typed slices where there is no data to sample.
-	if fields := reflectFields(reflect.TypeOf(value)); len(fields) > 0 {
+	if fields := reflectFieldPaths(reflect.TypeOf(value)); len(fields) > 0 {
 		return nullFieldMap(fields), nil
 	}
 
@@ -420,7 +468,9 @@ func marshalToSampleMap(value any) (map[string]any, error) {
 // reflection. Handles slices and pointers by unwrapping to the element type.
 // Returns nil if the type is not a struct after unwrapping.
 // Fields tagged json:"-" are excluded. Fields with no json tag use the
-// struct field name.
+// struct field name. The fields of an embedded struct are promoted into the
+// parent, exactly as encoding/json writes them, so discovery lists only names
+// that field selection accepts.
 func reflectFields(t reflect.Type) []string {
 	if t == nil {
 		return nil
@@ -431,23 +481,17 @@ func reflectFields(t reflect.Type) []string {
 	if t.Kind() != reflect.Struct {
 		return nil
 	}
+	return jsonFieldNames(t, embeddedDepth)
+}
 
-	var fields []string
-	for f := range t.Fields() {
-		if !f.IsExported() {
-			continue
-		}
-		tag := f.Tag.Get("json")
-		if tag == "-" {
-			continue
-		}
-		name, _, _ := strings.Cut(tag, ",")
-		if name == "" {
-			name = f.Name
-		}
-		fields = append(fields, name)
+// reflectFieldPaths returns all field paths that --json can select. It is
+// used when an empty typed result has no object from which to discover paths.
+func reflectFieldPaths(t reflect.Type) []string {
+	t = unwrapType(t)
+	if implementsJSONMarshaler(t) {
+		return nil
 	}
-	return fields
+	return typePaths(t, "", typePathDepth)
 }
 
 // sampleFromObject picks the representative sample map for field discovery
@@ -557,7 +601,7 @@ func reflectSingleSliceField(t reflect.Type) []string {
 	if exported != 1 || sliceType == nil {
 		return nil
 	}
-	return reflectFields(sliceType)
+	return reflectFieldPaths(sliceType)
 }
 
 // reflectSliceFieldByKey returns the JSON field names of the element type of
@@ -565,32 +609,7 @@ func reflectSingleSliceField(t reflect.Type) []string {
 // Used to discover item fields of an empty ListEnvelope. Returns nil when t
 // (after pointer unwrapping) is not a struct or has no matching slice field.
 func reflectSliceFieldByKey(t reflect.Type, key string) []string {
-	if t == nil {
-		return nil
-	}
-	for t.Kind() == reflect.Pointer {
-		t = t.Elem()
-	}
-	if t.Kind() != reflect.Struct {
-		return nil
-	}
-	for f := range t.Fields() {
-		if !f.IsExported() || f.Type.Kind() != reflect.Slice {
-			continue
-		}
-		tag := f.Tag.Get("json")
-		if tag == "-" {
-			continue
-		}
-		name, _, _ := strings.Cut(tag, ",")
-		if name == "" {
-			name = f.Name
-		}
-		if name == key {
-			return reflectFields(f.Type)
-		}
-	}
-	return nil
+	return reflectFieldPaths(sliceElemTypeByKey(t, key))
 }
 
 // We have to return an interface here.

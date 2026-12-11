@@ -9,7 +9,7 @@ description: Create or re-authenticate a gcx context with gcx login, and trouble
 keywords:
   - gcx
   - Grafana CLI
-weight: 7
+weight: 6
 ---
 
 # Log in to `gcx`
@@ -608,7 +608,7 @@ This section defines the terms that the troubleshooting entries use. For the int
 
 ### Contexts
 
-A context binds together a named *stack entry* (server URL, Grafana credentials, provider config) and, optionally, a named *cloud entry* (grafana.com credentials, shareable across contexts) in your `gcx` config file. `gcx login` creates a stack named after the context plus the binding; `gcx cloud login` creates or reuses a cloud entry and binds it. Commands run against the *current* context unless you pass `--context` to target another one. The model and on-disk format mirror `kubectl` kubeconfig. Refer to [Configuration, clients, and transport](https://github.com/grafana/gcx/blob/main/docs/architecture/config-and-clients.md) for the full layout.
+A context binds together a named *stack entry* (server URL, Grafana credentials, provider config) and, optionally, a named *cloud entry* (grafana.com credentials, shareable across contexts) in your `gcx` config file. `gcx login` creates a stack named after the context plus the binding, and refuses when another context already uses a stack of that name; `gcx cloud login` creates or reuses a cloud entry and binds it. Commands run against the *current* context unless you pass `--context` to target another one. The model and on-disk format mirror `kubectl` kubeconfig. Refer to [Configuration, clients, and transport](https://github.com/grafana/gcx/blob/main/docs/architecture/config-and-clients.md) for the full layout.
 
 ### Grafana Cloud versus self-managed
 

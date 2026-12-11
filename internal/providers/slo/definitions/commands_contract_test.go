@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/fatih/color"
@@ -200,7 +201,7 @@ func TestDefinitionsPushOutputContract(t *testing.T) {
 		{
 			name:       "human dry-run byte-identical",
 			extraArgs:  []string{"--dry-run"},
-			wantStdout: "🛈 [dry-run] Would push SLO \"SLO One\" (uuid=)\n🛈 [dry-run] Would push SLO \"SLO Two\" (uuid=uuid-2)\n",
+			wantStdout: "ℹ [dry-run] Would push SLO \"SLO One\" (uuid=)\nℹ [dry-run] Would push SLO \"SLO Two\" (uuid=uuid-2)\n",
 		},
 		{
 			name:      "agent mode single JSON document",
@@ -481,27 +482,23 @@ func TestDefinitionsStatusEmptyContract(t *testing.T) {
 	tests := []struct {
 		name       string
 		agentMode  bool
+		args       []string
 		wantStdout string
-		checkEmpty bool
 	}{
-		{name: "human default keeps prose notice", wantStdout: "🛈 No SLO definitions found.\n"},
-		{name: "agent mode emits one empty JSON document", agentMode: true, checkEmpty: true},
+		{name: "human default prints the empty table", args: []string{"status"}, wantStdout: "NAME  UUID  OBJECTIVE  WINDOW  SLI  BUDGET  STATUS\n"},
+		{name: "human graph prints nothing", args: []string{"status", "-o", "graph"}, wantStdout: ""},
+		{name: "agent mode emits one empty JSON document", agentMode: true, args: []string{"status"}, wantStdout: "[]\n"},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := newSLOServer(t, &sloAPIState{})
 
-			stdout, _, err := runDefinitions(t, srv.URL, tc.agentMode, "", "status")
+			stdout, stderr, err := runDefinitions(t, srv.URL, tc.agentMode, "", tc.args...)
 			require.NoError(t, err)
 
-			if tc.checkEmpty {
-				doc, ok := decodeSingleJSONValue(t, stdout).([]any)
-				require.True(t, ok, "empty status must encode as a JSON array, got: %q", stdout)
-				assert.Empty(t, doc)
-			} else {
-				assert.Equal(t, tc.wantStdout, stdout)
-			}
+			assert.Equal(t, tc.wantStdout, stdout)
+			assertEmptyHint(t, tc.agentMode, stderr, "no SLO definitions found")
 		})
 	}
 }
@@ -510,17 +507,19 @@ func TestDefinitionsTimelineEmptyContract(t *testing.T) {
 	tests := []struct {
 		name       string
 		agentMode  bool
+		args       []string
 		wantStdout string
 	}{
-		{name: "human default keeps prose notice", wantStdout: "🛈 No SLO definitions found.\n"},
-		{name: "agent mode emits one JSON document", agentMode: true},
+		{name: "human default graph prints nothing", args: []string{"timeline"}, wantStdout: ""},
+		{name: "human explicit graph prints nothing", args: []string{"timeline", "-o", "graph"}, wantStdout: ""},
+		{name: "agent mode emits one JSON document", agentMode: true, args: []string{"timeline"}},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := newSLOServer(t, &sloAPIState{})
 
-			stdout, _, err := runDefinitions(t, srv.URL, tc.agentMode, "", "timeline")
+			stdout, stderr, err := runDefinitions(t, srv.URL, tc.agentMode, "", tc.args...)
 			require.NoError(t, err)
 
 			if tc.agentMode {
@@ -531,6 +530,54 @@ func TestDefinitionsTimelineEmptyContract(t *testing.T) {
 			} else {
 				assert.Equal(t, tc.wantStdout, stdout)
 			}
+			assertEmptyHint(t, tc.agentMode, stderr, "no SLO definitions found")
+		})
+	}
+}
+
+func TestDefinitionsTimelineInvalidRangeSkipsHint(t *testing.T) {
+	srv := newSLOServer(t, &sloAPIState{})
+
+	stdout, stderr, err := runDefinitions(t, srv.URL, false, "", "timeline", "--from", "not-a-time")
+	require.ErrorContains(t, err, "invalid --from")
+	assert.Empty(t, stdout)
+	assert.NotContains(t, stderr, "no SLO definitions found")
+}
+
+// assertEmptyHint checks that the empty-result notice is the only stderr output
+// and is a typed hint record in agent mode.
+func assertEmptyHint(t *testing.T, agentMode bool, stderr, summary string) {
+	t.Helper()
+	if !agentMode {
+		assert.Equal(t, "hint: "+summary+"\n", stderr)
+		return
+	}
+	var rec map[string]any
+	require.NoError(t, json.Unmarshal([]byte(strings.TrimSpace(stderr)), &rec), "stderr: %q", stderr)
+	assert.Equal(t, "hint", rec["class"])
+	assert.Equal(t, summary, rec["summary"])
+}
+
+func TestDefinitionsTimelineInvalidRangeMakesNoRequests(t *testing.T) {
+	for _, args := range [][]string{
+		{"--step", "-1m"},
+		{"--step", "0s"},
+		{"--step", "bogus"},
+		{"--from", "garbage"},
+		{"--to", "garbage"},
+		{"--from", "now", "--to", "now-1h"},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			var hits atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				hits.Add(1)
+				_, _ = w.Write([]byte(`{}`))
+			}))
+			defer srv.Close()
+
+			_, _, err := runDefinitions(t, srv.URL, false, "", append([]string{"timeline"}, args...)...)
+			require.Error(t, err)
+			assert.Zero(t, hits.Load(), "invalid input must fail before any HTTP call")
 		})
 	}
 }

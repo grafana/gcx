@@ -255,11 +255,16 @@ func TestBuildUsageEventOutcomeVocabulary(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
 		help          bool
+		parseError    *root.ParseFailure
 		exitCode      int
 		wantOutcome   string
 		wantErrorKind string
 	}{
 		{name: "success", exitCode: gcxerrors.ExitSuccess, wantOutcome: telemetry.OutcomeOK},
+		{
+			name: "parse error", parseError: &root.ParseFailure{Kind: "unknown_command", Distance: -1},
+			exitCode: gcxerrors.ExitUsageError, wantOutcome: telemetry.OutcomeParseError, wantErrorKind: "usage_error",
+		},
 		{name: "help", help: true, exitCode: gcxerrors.ExitSuccess, wantOutcome: telemetry.OutcomeHelp},
 		{name: "canceled", exitCode: gcxerrors.ExitCancelled, wantOutcome: telemetry.OutcomeCanceled},
 		{name: "runtime error", exitCode: gcxerrors.ExitGeneralError, wantOutcome: telemetry.OutcomeRuntimeError, wantErrorKind: "error"},
@@ -272,6 +277,7 @@ func TestBuildUsageEventOutcomeVocabulary(t *testing.T) {
 			isolate(t)
 			info := pushInfo()
 			info.Help = tc.help
+			info.ParseError = tc.parseError
 
 			event := buildUsageEvent(info, time.Now(), tc.exitCode)
 

@@ -61,6 +61,9 @@ func newListCommand(loader *providers.ConfigLoader) *cobra.Command {
 			if err := opts.IO.Validate(); err != nil {
 				return err
 			}
+			if err := agento11yhttp.ValidateLimit(cmd, opts.Limit); err != nil {
+				return err
+			}
 			client, err := newClient(cmd, loader)
 			if err != nil {
 				return err

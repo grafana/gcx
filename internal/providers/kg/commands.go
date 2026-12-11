@@ -195,20 +195,18 @@ func resolveTimeEpochMs(since string) (int64, int64, error) {
 		return now - 3600000, now, nil
 	}
 	d, err := time.ParseDuration(since)
-	//nolint:nestif
 	if err != nil {
-		// Try common suffixes: 7d, 30d, etc.
-		if strings.HasSuffix(since, "d") {
-			days := since[:len(since)-1]
-			var n int
-			if _, err := fmt.Sscanf(days, "%d", &n); err == nil {
-				d = time.Duration(n) * 24 * time.Hour
-			} else {
-				return 0, 0, fmt.Errorf("invalid duration %q", since)
-			}
-		} else {
+		// Try the "Nd" day suffix (7d, 30d). Atoi, not Sscanf, so trailing
+		// junk such as "1.5d" errors instead of being read as one day.
+		days, ok := strings.CutSuffix(since, "d")
+		if !ok {
 			return 0, 0, fmt.Errorf("invalid duration %q: %w", since, err)
 		}
+		n, perr := strconv.Atoi(days)
+		if perr != nil {
+			return 0, 0, fmt.Errorf("invalid duration %q", since)
+		}
+		d = time.Duration(n) * 24 * time.Hour
 	}
 	return now - d.Milliseconds(), now, nil
 }
@@ -266,14 +264,27 @@ func scopeStr(scope map[string]string) string {
 //	name=value   — exact match (EQUALS)
 //	name=~value  — substring match (CONTAINS); mirrors PromQL label-selector syntax
 func parsePropertyFlag(s string) (PropertyMatcher, error) {
-	if name, value, ok := strings.Cut(s, "=~"); ok && name != "" {
-		return PropertyMatcher{Name: name, Op: "CONTAINS", Value: value}, nil
-	}
-	name, value, ok := strings.Cut(s, "=")
-	if !ok || name == "" {
+	name, op, value, ok := splitMatcher(s)
+	if !ok {
 		return PropertyMatcher{}, fmt.Errorf("--property %q: expected format name=value or name=~value", s)
 	}
-	return PropertyMatcher{Name: name, Op: "=", Value: value}, nil
+	return PropertyMatcher{Name: name, Op: op, Value: value}, nil
+}
+
+// splitMatcher splits a "name=value" or "name=~value" filter at its first "="
+// and reports the operator: "=" for an exact match, "CONTAINS" when the "="
+// is directly followed by "~". Splitting at the first "=" keeps a value that
+// itself contains "=~" (for example "pattern=a=~b") intact. The last result is
+// false when there is no "=" or the name is empty.
+func splitMatcher(s string) (string, string, string, bool) {
+	name, value, found := strings.Cut(s, "=")
+	if !found || name == "" {
+		return "", "", "", false
+	}
+	if rest, contains := strings.CutPrefix(value, "~"); contains {
+		return name, "CONTAINS", rest, true
+	}
+	return name, "=", value, true
 }
 
 // insightMatcher is one predicate from --insight, applied client-side against
@@ -302,18 +313,11 @@ func parseInsightFlag(s string) (insightMatcher, error) {
 	if strings.HasPrefix(s, "-") {
 		return insightMatcher{}, fmt.Errorf("--insight %q: a predicate cannot start with \"-\"; use --insight any to match any insight, or --insight key=value", s)
 	}
-	if name, value, ok := strings.Cut(s, "=~"); ok && name != "" {
-		m := insightMatcher{Key: strings.ToLower(name), Op: "CONTAINS", Value: value}
-		if err := validateInsightMatcher(m); err != nil {
-			return insightMatcher{}, err
-		}
-		return m, nil
-	}
-	name, value, ok := strings.Cut(s, "=")
-	if !ok || name == "" {
+	name, op, value, ok := splitMatcher(s)
+	if !ok {
 		return insightMatcher{}, fmt.Errorf("--insight %q: expected 'any' or format key=value / key=~value", s)
 	}
-	m := insightMatcher{Key: strings.ToLower(name), Op: "=", Value: value}
+	m := insightMatcher{Key: strings.ToLower(name), Op: op, Value: value}
 	if err := validateInsightMatcher(m); err != nil {
 		return insightMatcher{}, err
 	}

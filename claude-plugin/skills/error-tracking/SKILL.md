@@ -1,7 +1,7 @@
 ---
 name: error-tracking
 description: >-
-  (Experimental) Moves an app from Sentry to Grafana Error Tracking or adds a Sentry SDK, then fixes and triages its errors. Use for Sentry SDKs or DSNs, an Error Tracking error or its ID, or the Error Tracking errors a release added or reopened. For metrics, logs and traces use debug-with-grafana.
+  (Experimental) Moves an app from Sentry to Grafana Error Tracking or adds a Sentry SDK, then fixes and triages its errors. Use for Sentry SDKs or DSNs, uploading source maps of a JavaScript app with a Sentry SDK, an Error Tracking error or its ID, the Error Tracking errors a release added or reopened, or events per custom field value across projects. For metrics, logs and traces use debug-with-grafana.
 allowed-tools: Bash, Read, Write, Edit, Grep, Glob, WebFetch
 ---
 
@@ -25,11 +25,13 @@ Grafana Error Tracking speaks Sentry's protocol: any Sentry SDK sends to it, and
 | The person wants | Go to |
 |------------------|-------|
 | Move an app from Sentry, send to both, or add error tracking to an app | [sentry-migration.md](references/sentry-migration.md) |
+| Upload the source maps of a JavaScript app with a Sentry SDK, or set up their upload | [Source maps](#source-maps) |
 | The latest, worst or busiest errors, or one customer's | [Browse](#browse) |
 | One error explained: its events, frequency, users, cause | [Investigate](#investigate) |
 | Fix the new errors: find them, fix one, open a PR, resolve when it ships | [New errors to fix](#new-errors-to-fix) |
 | A fix for an error | [Fix](#fix) |
 | What broke after a deploy or release, or a CI check for it | [Check a release](#check-a-release) |
+| Events per customer, region or other field value across projects, by day | [Heatmaps](#heatmaps) |
 | Resolve, ignore, snooze, reopen, review or assign errors | [Triage](#triage) |
 | The trace or logs behind an error | [Trace](#trace) |
 
@@ -46,7 +48,7 @@ gcx et releases list --project checkout-api --since 7d
 gcx et environments list --project checkout-api
 ```
 
-`errors list` shows open and regressed errors, newest last seen first. "The worst" means regressed first, then the most events in the last day.
+`errors list` shows open and regressed errors, newest last seen first. "The worst" means regressed first, then the most events in the last day. It covers one project, and gcx has no list across projects. For all projects at once, call the MCP tool `error_tracking_errors_read` with operation `list` and no project; it also returns each project's events over time.
 
 For one customer, tenant or team:
 
@@ -119,7 +121,47 @@ echo "new: $n, regressed: $r"
 
 Wait a few minutes after the deploy so traffic reaches the new code. This uses the deploy time, not the release name, so a release with no events yet passes instead of failing.
 
+## Source maps
+
+This is for apps that send errors with a Sentry SDK. A Frontend Observability (Faro) app has no `Sentry.init`, and its maps go up with `gcx frontend apps apply-sourcemap` instead.
+
+Frames resolve only when the maps are uploaded under the exact `release` the SDK sends with each event. An upload under any other release succeeds and changes nothing.
+
+1. Find the release the app's SDK sends and where its value comes from. If nothing sets it, use the app's name and version, and tell the person they can pick another, such as the git SHA.
+2. Build the app the way it ships, with source maps on, and search the built files for that exact release string. Browser code has no environment variables, so it has the release only if the build writes it in. When browser code lacks the string, change the build so it writes the release in, rebuild, and search again. This changes only the app's build config, so make it without waiting for a yes and list it in your answer.
+3. Stop and show the release and the files you will send, even when the person asked for the upload. Upload only after a yes, then wait for the names:
+
+   ```bash
+   gcx et sourcemaps upsert --project <project> --release <release> -f <build-dir>
+   gcx et sourcemaps status --project <project> --release <release> --wait 10m
+   ```
+
+4. For CI, run the same two commands after the build and before the deploy, with the release value the build writes in.
+
+[sentry-migration.md](references/sentry-migration.md#source-maps) covers the two credentials the upload needs, how gcx pairs each map with its bundle, what `status` shows, and deleting maps.
+
+## Heatmaps
+
+Use a heatmap when the question spans projects, such as which customers or regions send the most events; `errors list` covers one project. Look in `heatmaps list` for one that fits before you create one.
+
+```bash
+gcx et heatmaps list
+gcx et heatmaps report "Checkout by region"
+```
+
+- A heatmap counts events, not errors, so one noisy error can fill a row. For the errors behind a value, list them in each project that `breakdown` names, over the same time: `gcx et errors list --project checkout-api --custom-field region:eu --since 24h --sort events-in-range`.
+- A value missing from `report` can still have events, because `report` keeps only the 50 values with the most. Check it with `breakdown --value` before you say it has none.
+- The default report leaves out today. For today, pass `--day` with today's date.
+
+A heatmap is shared by the whole stack, so a change shows for everyone. Pick `--field` from `gcx et fields list --project checkout-api`, show the heatmap you will create and wait for a yes:
+
+```bash
+gcx et heatmaps create --name "Checkout by region" --field region --window-days 14 --projects checkout-api --projects web
+```
+
 ## Triage
+
+To see who assigned or unassigned someone, use `gcx et errors activity list <error> --project checkout-api --type assignment`.
 
 Find the errors with `errors list`, show a table of id, message, current status and proposed change, and wait for a yes. Then:
 

@@ -2844,3 +2844,50 @@ func TestRunCloudOAuthPropagatesManualPaste(t *testing.T) {
 	assert.True(t, gotFlowOpts.Manual)
 	assert.Same(t, reader, gotFlowOpts.Reader)
 }
+
+// TestRunCloudOAuthLeavesBrowserCancelUnwrapped keeps a Cancel on the
+// grafana.com consent page mappable to "Operation cancelled" (exit 5): a
+// DetailedError around it would be returned as-is and exit 1.
+func TestRunCloudOAuthLeavesBrowserCancelUnwrapped(t *testing.T) {
+	opts := internallogin.Options{
+		Hooks: internallogin.Hooks{
+			NewCloudAuthFlow: func(internalauth.GCOMOptions) internallogin.CloudAuthFlow {
+				return &stubCloudAuthFlow{err: fmt.Errorf("OAuth flow failed: %w", internalauth.ErrBrowserCancelled)}
+			},
+		},
+	}
+
+	err := runCloudOAuth(context.Background(), &opts)
+	require.ErrorIs(t, err, internalauth.ErrBrowserCancelled)
+	var detailed gcxerrors.DetailedError
+	assert.NotErrorAs(t, err, &detailed, "a cancel must not be wrapped in a DetailedError")
+	var detailedPtr *gcxerrors.DetailedError
+	assert.NotErrorAs(t, err, &detailedPtr, "a cancel must not be wrapped in a DetailedError")
+}
+
+func TestLoginRefusesASharedStackBeforeTheBrowser(t *testing.T) {
+	signupEnvironment(t, "true")
+	browser := stubSignupBrowser(t, nil)
+	var seed config.Config
+	seed.SetStack("fresh", config.StackConfig{Grafana: &config.GrafanaConfig{Server: "https://old.example.invalid"}})
+	seed.SetContext("old", true, config.Context{Stack: "fresh"})
+	path := writeSignupConfig(t, seed)
+	before, err := os.ReadFile(path)
+	require.NoError(t, err)
+
+	cmd := Command()
+	cmd.SilenceErrors = true
+	cmd.SilenceUsage = true
+	cmd.SetOut(&bytes.Buffer{})
+	cmd.SetErr(&bytes.Buffer{})
+	cmd.SetArgs([]string{"fresh", "--config", path, "--server", "https://new.example.invalid", "--oauth", "--yes"})
+	err = cmd.ExecuteContext(t.Context())
+
+	var det gcxerrors.DetailedError
+	require.ErrorAs(t, err, &det)
+	assert.Contains(t, det.Details, `already used by context "old"`)
+	assert.Zero(t, browser.started(), "the refusal must come before the browser step")
+	after, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, string(before), string(after))
+}

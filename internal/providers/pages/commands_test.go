@@ -11,9 +11,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	clientpages "github.com/grafana/gcx/internal/assistant/pages"
 	"github.com/grafana/gcx/internal/gcxerrors"
+	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -105,6 +107,9 @@ func TestSnapshotAndListFlagValidation(t *testing.T) {
 	require.ErrorContains(t, (&listOpts{Section: "all", Limit: 30}).Validate(), "--section")
 	require.ErrorContains(t, (&listOpts{Limit: -1}).Validate(), "--limit")
 	require.NoError(t, bound(&listOpts{}, func(o *listOpts) { o.Section = "mine" }).Validate())
+	require.ErrorContains(t, (&listVersionsOpts{Page: "pub-1", Limit: -1}).Validate(), "--limit")
+	require.ErrorContains(t, (&listVersionsOpts{Page: " "}).Validate(), "PAGE must be")
+	require.NoError(t, bound(&listVersionsOpts{}, func(o *listVersionsOpts) { o.Page, o.Limit = "pub-1", 0 }).Validate())
 
 	require.ErrorContains(t, (&createOpts{Title: "  "}).Validate(), "--title is required")
 }
@@ -141,6 +146,9 @@ func TestInvalidFlagsAreUsageErrors(t *testing.T) {
 	for _, args := range [][]string{
 		{"drafts", "snapshot", "--width", "100"},
 		{"catalog", "list", "--limit", "-1"},
+		{"catalog", "list-versions", "page-1", "--limit", "-1"},
+		{"catalog", "list-versions", ""},
+		{"catalog", "list-versions", "  "},
 		{"drafts", "create", "--title", ""},
 		{"drafts", "publish", "--folder", "ops", "--unlisted"},
 		{"drafts", "pull", "page-1", "--force"},
@@ -170,12 +178,12 @@ func TestMutationsUseTheSharedResult(t *testing.T) {
 				"chatId":"chat-1","pageId":"draft-1","title":"Checkout health","url":"https://example.grafana.net/draft","dir":"checkout-health","files":3}`,
 		},
 		"first push of a pulled page": {
-			result: newPushResult(&clientpages.PushResult{Status: clientpages.StatusBuilt, URL: "https://example.grafana.net/draft", ReleaseID: "rel-2", Written: []string{"src/App.tsx"}, Deleted: []string{}, DraftCreated: true}, "draft-1"),
+			result: newPushResult(&clientpages.PushResult{Status: clientpages.StatusBuilt, URL: "https://example.grafana.net/draft", ReleaseID: "rel-2", Written: []string{"src/App.tsx"}, Deleted: []string{}, DraftCreated: true}, "draft-1", "deck"),
 			want: `{"type":"gcx.mutation","schema_version":"1","action":"built","target":{"kind":"Page","id":"draft-1"},"changed":true,
 				"status":"built","url":"https://example.grafana.net/draft","releaseId":"rel-2","written":["src/App.tsx"],"deleted":[],"draftCreated":true}`,
 		},
 		"push with nothing to send": {
-			result: newPushResult(&clientpages.PushResult{Status: clientpages.StatusUnchanged, URL: "https://example.grafana.net/draft", Written: []string{}, Deleted: []string{}}, "draft-1"),
+			result: newPushResult(&clientpages.PushResult{Status: clientpages.StatusUnchanged, URL: "https://example.grafana.net/draft", Written: []string{}, Deleted: []string{}}, "draft-1", "deck"),
 			want: `{"type":"gcx.mutation","schema_version":"1","action":"unchanged","target":{"kind":"Page","id":"draft-1"},"changed":false,
 				"status":"unchanged","url":"https://example.grafana.net/draft","written":[],"deleted":[]}`,
 		},
@@ -207,8 +215,37 @@ func TestMutationsRenderForPeople(t *testing.T) {
 		},
 		"first push of a pulled page": {
 			render: renderPush,
-			result: newPushResult(&clientpages.PushResult{Status: clientpages.StatusBuilt, URL: "https://example.grafana.net/draft", Written: []string{"src/App.tsx"}, DraftCreated: true}, "draft-1"),
+			result: newPushResult(&clientpages.PushResult{Status: clientpages.StatusBuilt, URL: "https://example.grafana.net/draft", Written: []string{"src/App.tsx"}, DraftCreated: true}, "draft-1", "deck"),
 			want:   []string{"Started a draft from the published page", "Built: 1 file(s) written", "Draft: https://example.grafana.net/draft"},
+		},
+		"push of a pulled page with no changes": {
+			render: renderPush,
+			result: newPushResult(&clientpages.PushResult{Status: clientpages.StatusUnchanged, URL: "https://example.grafana.net/pub-1", NoDraft: true}, "pub-1", "deck"),
+			want:   []string{"Nothing to push: the directory matches the published page", "Published page: https://example.grafana.net/pub-1"},
+		},
+		"push that ignores a speaker notes file": {
+			render: renderPush,
+			result: newPushResult(&clientpages.PushResult{Status: clientpages.StatusSaved, URL: "https://example.grafana.net/draft", Ignored: []string{"pages.speaker-notes.json"}}, "draft-1", "deck"),
+			want:   []string{"Presenter notes aren't pushed; run " + notesCommand("deck", "deck/pages.speaker-notes.json")},
+		},
+		"push that ignores a speaker notes file in a directory with a space": {
+			render: renderPush,
+			result: newPushResult(&clientpages.PushResult{Status: clientpages.StatusSaved, URL: "https://example.grafana.net/draft", Ignored: []string{"pages.speaker-notes.json"}}, "draft-1", "Q4 review"),
+			want:   []string{notesCommand("Q4 review", "Q4 review/pages.speaker-notes.json")},
+		},
+		"first push to another stack": {
+			render: renderPush,
+			result: newPushResult(&clientpages.PushResult{Status: clientpages.StatusBuilt, URL: "https://staging.grafana.net/draft", Written: []string{"src/App.tsx"}, DraftCreated: true, Copied: true}, "draft-1", "Q4 review"),
+			want:   []string{"Copied the page to this stack as a new draft", cmdio.ShellCommand([]string{"gcx", "pages", "drafts", "speaker-notes", "update", "--dir", "Q4 review", "--from-context", "SOURCE_CONTEXT"}) + ",", "Draft: https://staging.grafana.net/draft"},
+		},
+		"first push to another stack with --context": {
+			render: renderPush,
+			result: func() pushResult {
+				r := newPushResult(&clientpages.PushResult{Status: clientpages.StatusBuilt, URL: "https://staging.grafana.net/draft", DraftCreated: true, Copied: true}, "draft-1", "deck")
+				r.context = "staging"
+				return r
+			}(),
+			want: []string{cmdio.ShellCommand([]string{"gcx", "pages", "drafts", "speaker-notes", "update", "--dir", "deck", "--from-context", "SOURCE_CONTEXT", "--context", "staging"})},
 		},
 		"publish": {
 			render: renderPublished,
@@ -224,6 +261,12 @@ func TestMutationsRenderForPeople(t *testing.T) {
 			}
 		})
 	}
+}
+
+// notesCommand is the command the hint should print; its quoting depends on
+// the OS, so build it with the CLI's own shell quoting.
+func notesCommand(dir, file string) string {
+	return cmdio.ShellCommand([]string{"gcx", "pages", "drafts", "speaker-notes", "update", "--dir", dir, "--file", file})
 }
 
 func TestPullValidatesForceAgainstPage(t *testing.T) {
@@ -313,8 +356,8 @@ func TestNotesCommandsNeedADraft(t *testing.T) {
 	link, err := json.Marshal(clientpages.Link{Grafana: "https://example.grafana.net", Title: "Q3", Files: map[string]string{}, Publication: &clientpages.Publication{ID: "pub-1", Version: 1}})
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, clientpages.LinkFile), link, 0o600))
-	_, err = draftLink(dir)
-	require.ErrorContains(t, err, "has no draft yet")
+	_, err = draftLink(clientpages.NewClient(nil, "https://example.grafana.net"), dir)
+	require.ErrorContains(t, err, "has no draft on https://example.grafana.net yet")
 }
 
 func TestNotesUpdateRefusesNullsBeforeAnyRequest(t *testing.T) {
@@ -391,4 +434,138 @@ func TestSendNotesReportsWhatLandedBeforeAFailure(t *testing.T) {
 	// A first request that fails reports the bare error: nothing landed.
 	err = sendNotes(context.Background(), func(context.Context, map[string]string) error { return errors.New("boom") }, send)
 	require.EqualError(t, err, "boom")
+}
+
+func TestListSaysWhatTheDefaultSectionCovers(t *testing.T) {
+	var out bytes.Buffer
+	require.NoError(t, renderList(&out, listResult{Items: []clientpages.Entry{}}))
+	assert.Contains(t, out.String(), "try --section mine")
+
+	out.Reset()
+	require.NoError(t, renderList(&out, listResult{Section: "mine", Items: []clientpages.Entry{}}))
+	assert.NotContains(t, out.String(), "try --section mine")
+}
+
+func TestRenderContentShowsWhenTheSharedLinkExpires(t *testing.T) {
+	expires := time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC)
+	var out bytes.Buffer
+	require.NoError(t, renderContent(&out, &clientpages.Content{Page: clientpages.Entry{Title: "Checkout health", LinkExpiresAt: &expires}}))
+	assert.Contains(t, out.String(), "Shared link expires:")
+
+	out.Reset()
+	require.NoError(t, renderContent(&out, &clientpages.Content{Page: clientpages.Entry{Title: "Checkout health"}}))
+	assert.NotContains(t, out.String(), "expires")
+}
+
+func TestNoDraftPushDoesNotSuggestSpeakerNotesUpdate(t *testing.T) {
+	var out bytes.Buffer
+	result := newPushResult(&clientpages.PushResult{Status: clientpages.StatusUnchanged, URL: "https://example.grafana.net/pub-1", NoDraft: true, Ignored: []string{"pages.speaker-notes.json"}}, "pub-1", "deck")
+	require.NoError(t, renderPush(&out, result))
+	assert.Contains(t, out.String(), "pages.speaker-notes.json")
+	assert.NotContains(t, out.String(), "speaker-notes update", "with no draft the command would fail")
+}
+
+// fakeHistory serves batches of a page's history by their before cursor.
+type fakeHistory struct {
+	batches map[int]clientpages.HistoryBatch
+	befores []int
+}
+
+func (f *fakeHistory) History(_ context.Context, _ string, before int) (*clientpages.HistoryBatch, error) {
+	f.befores = append(f.befores, before)
+	batch := f.batches[before]
+	return &batch, nil
+}
+
+func versions(from, to int) []clientpages.Version {
+	var out []clientpages.Version
+	for v := from; v >= to; v-- {
+		out = append(out, clientpages.Version{Version: v})
+	}
+	return out
+}
+
+func TestListVersionsFollowsTheCursorUpToTheLimit(t *testing.T) {
+	for name, tt := range map[string]struct {
+		limit       int
+		wantItems   int
+		wantBefores []int
+		truncated   bool
+	}{
+		"one batch covers the limit":   {limit: 20, wantItems: 20, wantBefores: []int{0}, truncated: true},
+		"the limit spans two batches":  {limit: 60, wantItems: 60, wantBefores: []int{0, 51}, truncated: true},
+		"zero reads the whole history": {limit: 0, wantItems: 70, wantBefores: []int{0, 51}},
+		"a limit above the history":    {limit: 100, wantItems: 70, wantBefores: []int{0, 51}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			history := &fakeHistory{batches: map[int]clientpages.HistoryBatch{
+				0:  {Versions: versions(100, 51), NextBefore: 51},
+				51: {Versions: versions(50, 31)},
+			}}
+			result, err := listVersions(context.Background(), history, "pub-1", tt.limit, []string{"gcx", "pages", "catalog", "list-versions", "pub-1"})
+			require.NoError(t, err)
+			assert.Len(t, result.Items, tt.wantItems)
+			assert.Equal(t, 100, result.Items[0].Version, "newest first")
+			assert.Equal(t, tt.wantBefores, history.befores)
+			assert.Equal(t, tt.truncated, result.ListMeta != nil && result.ListMeta.Truncated)
+		})
+	}
+}
+
+func TestListVersionsStopsAtTheCap(t *testing.T) {
+	batches := map[int]clientpages.HistoryBatch{}
+	for top := 1200; top > 0; top -= 50 {
+		batches[top+1] = clientpages.HistoryBatch{Versions: versions(top, top-49), NextBefore: top - 49}
+	}
+	batches[0] = batches[1201]
+	result, err := listVersions(context.Background(), &fakeHistory{batches: batches}, "pub-1", 0, []string{"gcx", "pages", "catalog", "list-versions", "pub-1", "--limit", "0"})
+	require.NoError(t, err)
+	assert.Len(t, result.Items, maxListed)
+	require.NotNil(t, result.ListMeta)
+	assert.Equal(t, maxListed, result.ListMeta.Cap, "--limit 0 hit the cap")
+	assert.Empty(t, result.ListMeta.Continue, "no larger --limit can read more")
+
+	result, err = listVersions(context.Background(), &fakeHistory{batches: batches}, "pub-1", 20, []string{"gcx", "pages", "catalog", "list-versions", "pub-1"})
+	require.NoError(t, err)
+	require.NotNil(t, result.ListMeta)
+	assert.Zero(t, result.ListMeta.Cap)
+	assert.Contains(t, result.ListMeta.Continue, "--limit", "the user's limit was the bound, so a larger one reads more")
+}
+
+func TestListVersionsRefusesACursorThatDoesNotAdvance(t *testing.T) {
+	for name, batches := range map[string]map[int]clientpages.HistoryBatch{
+		"the same cursor again": {0: {Versions: versions(100, 51), NextBefore: 51}, 51: {Versions: versions(50, 41), NextBefore: 51}},
+		"an empty batch":        {0: {Versions: []clientpages.Version{}, NextBefore: 51}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			history := &fakeHistory{batches: batches}
+			_, err := listVersions(context.Background(), history, "pub-1", 0, nil)
+			require.ErrorContains(t, err, "did not advance")
+			assert.LessOrEqual(t, len(history.befores), 2, "no loop")
+		})
+	}
+}
+
+func TestListVersionsOfAPageWithoutHistoryIsEmpty(t *testing.T) {
+	result, err := listVersions(context.Background(), &fakeHistory{batches: map[int]clientpages.HistoryBatch{0: {Versions: []clientpages.Version{}}}}, "pub-1", 20, nil)
+	require.NoError(t, err)
+	assert.NotNil(t, result.Items, "an empty list is [] in JSON")
+	assert.Nil(t, result.ListMeta)
+
+	var out bytes.Buffer
+	require.NoError(t, renderVersions(&out, result))
+	assert.Equal(t, "No versions found.\n", out.String())
+}
+
+func TestRenderVersions(t *testing.T) {
+	result := versionsResult{PageID: "pub-1", Items: []clientpages.Version{
+		{Version: 3, Title: "Checkout health", PublishedBy: "ana", Summary: "Added the latency panel."},
+		{Version: 2, Title: "Checkout health", SummaryPending: true},
+		{Version: 1, Title: "Checkout", RestoredFrom: 0},
+	}}
+	var out bytes.Buffer
+	require.NoError(t, renderVersions(&out, result))
+	for _, want := range []string{"VERSION", "Added the latency panel.", "(summary pending)", "ana", "Checkout"} {
+		assert.Contains(t, out.String(), want)
+	}
 }

@@ -56,9 +56,17 @@ func NewListScoresCommand(loader *providers.ConfigLoader) *cobra.Command {
 		Use:   "list-scores <generation-id>",
 		Short: "List evaluation scores for a generation.",
 		Long:  `List evaluation scores produced by online rules for a generation.`,
-		Args:  cobra.ExactArgs(1),
+		Example: `  # List the scores for a generation.
+  gcx agento11y generations list-scores gen-123
+
+  # Fetch at most 10.
+  gcx agento11y generations list-scores gen-123 --limit 10`,
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := opts.IO.Validate(); err != nil {
+				return err
+			}
+			if err := agento11yhttp.ValidateLimit(cmd, opts.Limit); err != nil {
 				return err
 			}
 			client, err := newClient(cmd, loader)

@@ -34,6 +34,7 @@ func TestBuildPathsEscapeDatasourceUID(t *testing.T) {
 		{"patterns", c.BuildPatternsPath(uid)},
 		{"labelValues", c.BuildLabelValuesPath(uid, "job")},
 		{"series", c.BuildSeriesPath(uid)},
+		{"droppedLogs", c.BuildDroppedLogsPath(uid)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -87,6 +88,32 @@ func TestClient_Labels_NoQuery(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Empty(t, capturedRawQuery)
+}
+
+func TestClient_LabelsInRange(t *testing.T) {
+	var capturedQuery url.Values
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		capturedQuery = r.URL.Query()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":"success","data":["app"]}`))
+	}))
+	defer server.Close()
+
+	client, err := loki.NewClient(config.NamespacedRESTConfig{Config: rest.Config{Host: server.URL}, Namespace: "default"})
+	require.NoError(t, err)
+
+	start, end := time.Unix(1700000000, 0), time.Unix(1700003600, 0)
+	_, err = client.LabelsInRange(context.Background(), "loki-uid", "", start, end)
+	require.NoError(t, err)
+	assert.Equal(t, "1700000000000000000", capturedQuery.Get("start"))
+	assert.Equal(t, "1700003600000000000", capturedQuery.Get("end"))
+	assert.False(t, capturedQuery.Has("query"))
+
+	// Zero bounds are omitted so the backend default applies.
+	_, err = client.LabelsInRange(context.Background(), "loki-uid", "", time.Time{}, time.Time{})
+	require.NoError(t, err)
+	assert.False(t, capturedQuery.Has("start"))
+	assert.False(t, capturedQuery.Has("end"))
 }
 
 func TestClient_LabelValues_Query(t *testing.T) {
@@ -450,7 +477,11 @@ func TestMetricQueryPreservesSampleValues(t *testing.T) {
 				defer server.Close()
 				client, err := loki.NewClient(config.NamespacedRESTConfig{Config: rest.Config{Host: server.URL}})
 				require.NoError(t, err)
-				resp, err := client.MetricQuery(context.Background(), "uid", loki.QueryRequest{Query: "count_over_time({app=\"api\"}[5m])"})
+				req := loki.QueryRequest{Query: "count_over_time({app=\"api\"}[5m])"}
+				if count == 2 {
+					req.Start, req.End, req.Step = time.Unix(0, 0), time.Unix(3600, 0), time.Minute
+				}
+				resp, err := client.MetricQuery(context.Background(), "uid", req)
 				require.NoError(t, err)
 				_, rows, err := resp.CSVRecords()
 				require.NoError(t, err)
@@ -462,6 +493,41 @@ func TestMetricQueryPreservesSampleValues(t *testing.T) {
 				encoded, err := json.Marshal(resp)
 				require.NoError(t, err)
 				assert.Contains(t, string(encoded), strconv.Quote(tc.want))
+			})
+		}
+	}
+
+	for _, count := range []int{1, 2} {
+		for _, tc := range []struct{ name, entityKey, want string }{
+			{"entity/+Inf", "Inf", "+Inf"},
+			{"entity/-Inf", "NegInf", "-Inf"},
+		} {
+			t.Run(fmt.Sprintf("%s/points=%d", tc.name, count), func(t *testing.T) {
+				timestamps, values, entityIdx := "1250", "null", "0"
+				if count == 2 {
+					timestamps += ",2500"
+					values += ",null"
+					entityIdx += ",1"
+				}
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					fmt.Fprintf(w, `{"results":{"A":{"frames":[{"schema":{"fields":[{"name":"Time","type":"time"},{"name":"Value","type":"number"}]},"data":{"values":[[%s],[%s]],"entities":[null,{%q:[%s]}]}}]}}}`, timestamps, values, tc.entityKey, entityIdx)
+				}))
+				defer server.Close()
+				client, err := loki.NewClient(config.NamespacedRESTConfig{Config: rest.Config{Host: server.URL}})
+				require.NoError(t, err)
+				req := loki.QueryRequest{Query: "count_over_time({app=\"api\"}[5m])"}
+				if count == 2 {
+					req.Start, req.End, req.Step = time.Unix(0, 0), time.Unix(3600, 0), time.Minute
+				}
+				resp, err := client.MetricQuery(context.Background(), "uid", req)
+				require.NoError(t, err)
+				_, rows, err := resp.CSVRecords()
+				require.NoError(t, err)
+				require.Len(t, rows, count)
+				assert.Equal(t, []string{"1.25", tc.want}, rows[0])
+				if count == 2 {
+					assert.Equal(t, []string{"2.5", tc.want}, rows[1])
+				}
 			})
 		}
 	}
@@ -504,4 +570,47 @@ func TestClientIndexStats(t *testing.T) {
 
 	_, err = client.IndexStats(context.Background(), "uid", `{app="x"}`, now, now.Add(-time.Hour))
 	require.Error(t, err)
+}
+
+func TestMetricQueryResultTypeFollowsRequest(t *testing.T) {
+	twoFrames := `{"results":{"A":{"frames":[` +
+		`{"schema":{"fields":[{"name":"Time","type":"time"},{"name":"Value","type":"number","labels":{"app":"a"}}]},"data":{"values":[[1000,2000],[1,2]]}},` +
+		`{"schema":{"fields":[{"name":"Time","type":"time"},{"name":"Value","type":"number","labels":{"app":"b"}}]},"data":{"values":[[1000],[3]]}}]}}}`
+	empty := `{"results":{"A":{"frames":[]}}}`
+	end := time.Unix(3600, 0)
+	rangeReq := loki.QueryRequest{Query: "rate({app=~\".+\"}[1m])", Start: end.Add(-time.Hour), End: end, Step: time.Minute}
+	instantReq := loki.QueryRequest{Query: "rate({app=~\".+\"}[1m])"}
+
+	tests := []struct {
+		name       string
+		body       string
+		req        loki.QueryRequest
+		wantType   string
+		wantSeries int
+	}{
+		{"range with mixed point counts", twoFrames, rangeReq, "matrix", 2},
+		{"range with no data", empty, rangeReq, "matrix", 0},
+		{"instant with no data", empty, instantReq, "vector", 0},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				fmt.Fprint(w, tc.body)
+			}))
+			defer server.Close()
+			client, err := loki.NewClient(config.NamespacedRESTConfig{Config: rest.Config{Host: server.URL}})
+			require.NoError(t, err)
+
+			resp, err := client.MetricQuery(context.Background(), "uid", tc.req)
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantType, resp.Data.ResultType)
+			require.Len(t, resp.Data.Result, tc.wantSeries)
+			for _, sample := range resp.Data.Result {
+				if tc.wantType == "matrix" {
+					assert.NotEmpty(t, sample.Values, "range samples carry Values")
+					assert.Empty(t, sample.Value)
+				}
+			}
+		})
+	}
 }
