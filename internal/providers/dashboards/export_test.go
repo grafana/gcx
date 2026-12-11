@@ -1,12 +1,15 @@
 package dashboards
 
 import (
+	"context"
 	"io"
 
+	coredashboards "github.com/grafana/gcx/internal/dashboards"
 	"github.com/grafana/gcx/internal/format"
 	"github.com/grafana/gcx/internal/resources"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
@@ -46,11 +49,21 @@ var WrapUpdateErrorForTest = wrapUpdateError
 // DefaultDashboardListLimitForTest exposes the list command's default page size.
 const DefaultDashboardListLimitForTest = defaultDashboardListLimit
 
+// NewTestListCommand exposes the list command with an injected config loader.
+func NewTestListCommand(loader GrafanaConfigLoader) *cobra.Command {
+	return newListCommand(loader)
+}
+
 // NewListOptsForTest constructs listOpts with flags bound for validation tests.
 func NewListOptsForTest(flags *pflag.FlagSet) *listOpts {
 	opts := &listOpts{}
 	opts.setup(flags)
 	return opts
+}
+
+// ListOptionsForTest exposes how the list command builds its request.
+func ListOptionsForTest(opts *listOpts, draftMode func() (coredashboards.DraftMode, error)) (metav1.ListOptions, string) {
+	return opts.listOptions(draftMode)
 }
 
 // EmitListPaginationHintForTest exposes the pagination hint helper.
@@ -68,6 +81,12 @@ func NewTestCreateCommand(client DashboardMutationClient, desc resources.Descrip
 // client and descriptor, bypassing real K8s discovery.
 func NewTestUpdateCommand(client DashboardMutationClient, desc resources.Descriptor) *cobra.Command {
 	return newUpdateCommandWithDeps(&mutationDeps{client: client, desc: desc})
+}
+
+// NewTestCreateCommandWithDraftMode is NewTestCreateCommand with the org's
+// draft mode setting read replaced by draftMode.
+func NewTestCreateCommandWithDraftMode(client DashboardMutationClient, desc resources.Descriptor, draftMode func(context.Context) (coredashboards.DraftMode, error)) *cobra.Command {
+	return newCreateCommandWithDeps(&mutationDeps{client: client, desc: desc, draftMode: draftMode})
 }
 
 // NewTestDeleteCommand exposes the delete command with an injected mutation
