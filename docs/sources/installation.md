@@ -51,7 +51,7 @@ Use these environment variables to customize the install script:
 | Environment variable | Default | Description |
 |----------------------|---------|-------------|
 | `GCX_INSTALL_DIR` | `$HOME/.local/bin` | Directory to install the binary into |
-| `GCX_VERSION` | latest | Specific version to install (e.g., `0.2.4`) |
+| `GCX_VERSION` | latest | Specific version to install (e.g., `1.10.0`) |
 | `GITHUB_TOKEN` | unset | GitHub token for API requests (avoids rate limits) |
 
 The script also accepts `INSTALL_DIR` and `VERSION`. The `GCX_` names take
@@ -63,8 +63,10 @@ common names, and `curl | sh` inherits every variable that your shell exports.
 Install a specific version:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/grafana/gcx/main/scripts/install.sh | GCX_VERSION=0.2.4 sh
+curl -fsSL https://raw.githubusercontent.com/grafana/gcx/main/scripts/install.sh | GCX_VERSION=1.10.0 sh
 ```
+
+Replace `1.10.0` with the version you want; the [releases page](https://github.com/grafana/gcx/releases) lists all available versions.
 
 Install to `/usr/local/bin`:
 
@@ -111,10 +113,12 @@ You can run `gcx` from PowerShell or Command Prompt (`cmd.exe`).
 To install a specific version or use another directory, set the environment variables before you run the command:
 
 ```powershell
-$env:GCX_VERSION = '0.2.4'
+$env:GCX_VERSION = '1.10.0'
 $env:GCX_INSTALL_DIR = 'C:\Tools\gcx'
 irm https://raw.githubusercontent.com/grafana/gcx/main/scripts/install.ps1 | iex
 ```
+
+Replace `1.10.0` with the version you want; the [releases page](https://github.com/grafana/gcx/releases) lists all available versions.
 
 The following environment variables are available:
 
@@ -160,7 +164,7 @@ To install manually:
 1. Compare the ZIP file's SHA-256 value with the value in that file:
 
 ```powershell
-Get-FileHash .\gcx_0.2.4_windows_amd64.zip -Algorithm SHA256
+Get-FileHash .\gcx_1.10.0_windows_amd64.zip -Algorithm SHA256
 ```
 
 Replace the example version and architecture with the names of the files you downloaded.
