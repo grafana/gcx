@@ -236,6 +236,11 @@ gcx resources get dashboards --json metadata.name,spec.title
 gcx resources get dashboards --jq '.items | length'
 ```
 
+Use the full dotted path for field selection. If a typed result does not define
+a requested path, `gcx` writes a warning to stderr and keeps `null` for that path.
+The warning does not change the exit code. Run `--json list` to find valid paths.
+To select values inside arrays, use `--jq`.
+
 When unfiltered JSON output is 8 KiB or larger, `gcx` writes a hint to `stderr` that suggests these flags, once per command. A spill receipt includes the same hint. Commands that use `--json` or `--jq`, or that have a fixed output format, don't print it.
 
 ### Detect incomplete lists
@@ -276,7 +281,7 @@ A large result can fill an agent's context window. When a result is larger than 
   ],
   "preview_truncated": true,
   "message": "Response too large for stdout (143200 bytes). Full data written to /tmp/gcx-results-3781234567.json. Read that file for complete results, or rerun with -o json to force inline output.",
-  "hint": "use --json list / --json field1,field2 for field selection, or --jq '<expr>' for transformation (group_by, filter, count) — no external parsing needed"
+  "hint": "use --json list to discover the dotted paths, then --json <path>,<path> for field selection, or --jq '<expr>' for transformation (group_by, filter, count) — no external parsing needed"
 }
 ```
 

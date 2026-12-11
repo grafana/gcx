@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"sort"
 	"strconv"
@@ -163,11 +164,77 @@ func newListSubcommand[T adapter.ResourceNamer](
 				return err
 			}
 
+			lo.IO.ErrWriter = cmd.ErrOrStderr()
 			return lo.IO.Encode(cmd.OutOrStdout(), objs)
 		},
 	}
+	// The command emits unstructured resource envelopes, but T declares the
+	// fields below spec. Use that declared shape so a leaf name such as
+	// username gets a warning with spec.username as the correction.
+	lo.IO.SetJSONFieldValidator(makeListFieldValidator[T](idField))
 	lo.setup(cmd.Flags(), resource)
 	return cmd
+}
+
+// makeListFieldValidator accounts for itemsToUnstructured moving the provider
+// identity field from spec to metadata.name. The declared provider type still
+// carries that field under spec, but the emitted resource does not.
+func makeListFieldValidator[T adapter.ResourceNamer](idField string) func(fields []string) error {
+	// Match the fields that itemsToUnstructured emits. ObjectMeta would also
+	// advertise fields such as uid and labels that these lists do not emit.
+	type listItem struct {
+		APIVersion string `json:"apiVersion"`
+		Kind       string `json:"kind"`
+		Metadata   struct {
+			Name      string `json:"name"`
+			Namespace string `json:"namespace"`
+		} `json:"metadata"`
+		Spec T `json:"spec"`
+	}
+	validate := cmdio.MakeFieldValidator(listItem{})
+	return func(fields []string) error {
+		err := validate(fields)
+		if _, ok := errors.AsType[cmdio.ArrayPathSelectionError](err); ok {
+			return err
+		}
+
+		var fieldErr cmdio.UnknownFieldSelectionError
+		if err != nil && !errors.As(err, &fieldErr) {
+			return err
+		}
+
+		unknown := make(map[string]bool, len(fieldErr.Fields)+2)
+		for _, field := range fieldErr.Fields {
+			unknown[field] = true
+		}
+		identityPath := "spec." + idField
+		for _, field := range fields {
+			if field == idField || field == identityPath {
+				unknown[field] = true
+			}
+		}
+		if len(unknown) == 0 {
+			return nil
+		}
+
+		ordered := make([]string, 0, len(unknown))
+		candidates := make(map[string][]string, len(fieldErr.Candidates)+2)
+		maps.Copy(candidates, fieldErr.Candidates)
+		for _, field := range fields {
+			if !unknown[field] {
+				continue
+			}
+			ordered = append(ordered, field)
+			if field == idField || field == identityPath {
+				candidates[field] = []string{"metadata.name"}
+			}
+		}
+
+		return cmdio.UnknownFieldSelectionError{
+			Fields:     ordered,
+			Candidates: candidates,
+		}
+	}
 }
 
 // newGetSubcommand creates a "get <id>" subcommand using TypedCRUD.
@@ -196,6 +263,7 @@ func newGetSubcommand[T adapter.ResourceNamer](
 				return err
 			}
 
+			go2.IO.ErrWriter = cmd.ErrOrStderr()
 			return go2.IO.Encode(cmd.OutOrStdout(), typedObj.Spec)
 		},
 	}
@@ -236,6 +304,7 @@ func newCreateSubcommand[T adapter.ResourceNamer](
 				return err
 			}
 
+			mo.IO.ErrWriter = cmd.ErrOrStderr()
 			return mo.IO.Encode(cmd.OutOrStdout(), result.Spec)
 		},
 	}
@@ -275,6 +344,7 @@ func newUpdateSubcommand[T adapter.ResourceNamer](
 				return err
 			}
 
+			mo.IO.ErrWriter = cmd.ErrOrStderr()
 			return mo.IO.Encode(cmd.OutOrStdout(), result.Spec)
 		},
 	}
@@ -325,6 +395,7 @@ func newDeleteSubcommand[T adapter.ResourceNamer](
 			result := cmdio.NewSingleMutation("deleted", cmdio.MutationTarget{Kind: kind, ID: id})
 			changed := true
 			result.Changed = &changed
+			do.IO.ErrWriter = cmd.ErrOrStderr()
 			return do.IO.Encode(cmd.OutOrStdout(), result)
 		},
 	}
@@ -713,6 +784,7 @@ func newResolutionNoteListSubcommand(loader OnCallConfigLoader) *cobra.Command {
 				return err
 			}
 
+			opts.IO.ErrWriter = cmd.ErrOrStderr()
 			if err := opts.IO.Encode(cmd.OutOrStdout(), objs); err != nil {
 				return err
 			}
@@ -720,6 +792,7 @@ func newResolutionNoteListSubcommand(loader OnCallConfigLoader) *cobra.Command {
 			return nil
 		},
 	}
+	opts.IO.SetJSONFieldValidator(makeListFieldValidator[ResolutionNote]("id"))
 	opts.setup(cmd.Flags())
 	return cmd
 }
