@@ -1,7 +1,7 @@
 package {{ .Package }}
 
 import (
-	dashboard "github.com/grafana/grafana-foundation-sdk/go/dashboardv2beta1"
+	dashboard "github.com/grafana/grafana-foundation-sdk/go/dashboardv2"
 	"github.com/grafana/grafana-foundation-sdk/go/resource"
 	"github.com/grafana/grafana-foundation-sdk/go/testdata"
 	"github.com/grafana/grafana-foundation-sdk/go/timeseries"
@@ -12,12 +12,12 @@ func {{ .FuncName }}() *resource.ManifestBuilder {
 		Panel("panel-1",
 			dashboard.NewPanelBuilder().
 				Title("New panel").
-				Visualization(timeseries.NewVisualizationBuilder()).
+				Visualization(timeseries.NewVisualizationV2Builder()).
 				Data(
 					dashboard.NewQueryGroupBuilder().
 						Target(
 							dashboard.NewTargetBuilder().Query(
-								testdata.NewQueryBuilder().
+								testdata.NewQueryV2Builder().
 									ScenarioId("random_walk").
 									SeriesCount(1),
 							),
