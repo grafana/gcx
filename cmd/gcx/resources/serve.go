@@ -78,10 +78,10 @@ While resources are loaded from disk, the server will use the Grafana instance
 described in the current context to access some data (example: to run queries
 when previewing dashboards).
 
-The local proxy supports token, Basic, and mTLS contexts. OAuth contexts fail
-before the server starts because this long-running process cannot yet persist
-rotated refresh-token generations safely; use a service-account token for local
-preview.
+The local proxy authenticates to Grafana with the current context's
+credentials: service account token, Basic, mTLS, or OAuth. With OAuth, the
+server refreshes the access token as needed and saves rotated tokens to the
+config file.
 
 Note on NFS/SMB and watch mode: fsnotify requires support from underlying
 OS to work. The current NFS and SMB protocols does not provide network level
@@ -103,7 +103,7 @@ support for file notifications.
 				return err
 			}
 
-			cfg, err := configOpts.LoadConfig(cmd.Context())
+			restCfg, currentContext, err := configOpts.LoadGrafanaConfigWithContext(cmd.Context())
 			if err != nil {
 				return err
 			}
@@ -189,7 +189,10 @@ support for file notifications.
 				Port:       opts.Port,
 				NoColor:    cmd.Flags().Lookup("no-color").Value.String() == "true",
 			}
-			resourceServer := server.New(serverCfg, cfg.GetCurrentContext(), parsedResources)
+			resourceServer, err := server.New(serverCfg, currentContext, parsedResources, restCfg)
+			if err != nil {
+				return err
+			}
 
 			logger.Debug(fmt.Sprintf("Listening on %s:%d", opts.Address, opts.Port))
 			cmdio.Info(cmd.OutOrStdout(), "Server will be available on http://localhost:%d/", opts.Port)
