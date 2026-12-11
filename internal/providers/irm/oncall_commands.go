@@ -180,7 +180,18 @@ func newListSubcommand[T adapter.ResourceNamer](
 // identity field from spec to metadata.name. The declared provider type still
 // carries that field under spec, but the emitted resource does not.
 func makeListFieldValidator[T adapter.ResourceNamer](idField string) func(fields []string) error {
-	validate := cmdio.MakeFieldValidator(adapter.TypedObject[T]{})
+	// Match the fields that itemsToUnstructured emits. ObjectMeta would also
+	// advertise fields such as uid and labels that these lists do not emit.
+	type listItem struct {
+		APIVersion string `json:"apiVersion"`
+		Kind       string `json:"kind"`
+		Metadata   struct {
+			Name      string `json:"name"`
+			Namespace string `json:"namespace"`
+		} `json:"metadata"`
+		Spec T `json:"spec"`
+	}
+	validate := cmdio.MakeFieldValidator(listItem{})
 	return func(fields []string) error {
 		err := validate(fields)
 		if _, ok := errors.AsType[cmdio.ArrayPathSelectionError](err); ok {
@@ -771,6 +782,7 @@ func newResolutionNoteListSubcommand(loader OnCallConfigLoader) *cobra.Command {
 				return err
 			}
 
+			opts.IO.ErrWriter = cmd.ErrOrStderr()
 			if err := opts.IO.Encode(cmd.OutOrStdout(), objs); err != nil {
 				return err
 			}
@@ -778,6 +790,7 @@ func newResolutionNoteListSubcommand(loader OnCallConfigLoader) *cobra.Command {
 			return nil
 		},
 	}
+	opts.IO.SetJSONFieldValidator(makeListFieldValidator[ResolutionNote]("id"))
 	opts.setup(cmd.Flags())
 	return cmd
 }

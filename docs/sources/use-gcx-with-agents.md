@@ -281,7 +281,7 @@ A large result can fill an agent's context window. When a result is larger than 
   ],
   "preview_truncated": true,
   "message": "Response too large for stdout (143200 bytes). Full data written to /tmp/gcx-results-3781234567.json. Read that file for complete results, or rerun with -o json to force inline output.",
-  "hint": "use --json list / --json field1,field2 for field selection, or --jq '<expr>' for transformation (group_by, filter, count) — no external parsing needed"
+  "hint": "use --json list to discover the dotted paths, then --json <path>,<path> for field selection, or --jq '<expr>' for transformation (group_by, filter, count) — no external parsing needed"
 }
 ```
 

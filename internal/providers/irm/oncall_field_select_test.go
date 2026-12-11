@@ -6,6 +6,7 @@ import (
 	"context"
 	"testing"
 
+	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -39,6 +40,8 @@ func TestUsersListFieldSelection(t *testing.T) {
 		{"pk", "metadata.name", `[{"pk":null}]`},
 		{"spec.pk", "metadata.name", `[{"spec.pk":null}]`},
 		{"metadata.name", "", `[{"metadata.name":"U123"}]`},
+		{"metadata.uid", "unknown field(s) in --json: metadata.uid", `[{"metadata.uid":null}]`},
+		{"uid", "unknown field(s) in --json: uid", `[{"uid":null}]`},
 	} {
 		t.Run(tc.fields, func(t *testing.T) {
 			cmd := newUsersCommand(&fakeLoader{client: client})
@@ -52,6 +55,7 @@ func TestUsersListFieldSelection(t *testing.T) {
 			assert.JSONEq(t, tc.wantJSON, stdout.String())
 			if tc.wantWarning != "" {
 				assert.Contains(t, stderr.String(), tc.wantWarning)
+				assert.NotContains(t, stderr.String(), "Did you mean metadata.uid")
 				return
 			}
 			assert.Empty(t, stderr.String())
@@ -66,4 +70,40 @@ func TestUsersListRejectsPositionalArgs(t *testing.T) {
 	cmd.SetArgs([]string{"list", "unexpected"})
 
 	require.Error(t, cmd.ExecuteContext(context.Background()))
+}
+
+func TestIntegrationListFieldSuggestions(t *testing.T) {
+	codec := cmdio.NewFieldSelectCodecWithValidator([]string{"labels"}, makeListFieldValidator[Integration]("id"))
+	objs, err := itemsToUnstructured([]Integration{{ID: "I123"}}, "Integration", "id", "default")
+	require.NoError(t, err)
+	var stdout, stderr bytes.Buffer
+	codec.SetWarningWriter(&stderr)
+	require.NoError(t, codec.Encode(&stdout, objs))
+	assert.Contains(t, stderr.String(), "Did you mean spec.labels?")
+	assert.NotContains(t, stderr.String(), "metadata.labels")
+	assert.JSONEq(t, `[{"labels":null}]`, stdout.String())
+}
+
+func TestResolutionNoteListFieldSelection(t *testing.T) {
+	resetAgentMode(t)
+	for _, tc := range []struct{ field, warning, output string }{
+		{"text", "Did you mean spec.text?", `[{"text":null}]`},
+		{"id", "Did you mean metadata.name?", `[{"id":null}]`},
+		{"metadata.name,spec.text", "", `[{"metadata.name":"M1","spec.text":"done"}]`},
+	} {
+		t.Run(tc.field, func(t *testing.T) {
+			cmd := newResolutionNotesCmd(&fakeLoader{client: &fakeResolutionNotesAPI{}})
+			var stdout, stderr bytes.Buffer
+			cmd.SetOut(&stdout)
+			cmd.SetErr(&stderr)
+			cmd.SetArgs([]string{"list", "--json", tc.field})
+			require.NoError(t, cmd.ExecuteContext(context.Background()))
+			assert.JSONEq(t, tc.output, stdout.String())
+			if tc.warning == "" {
+				assert.Empty(t, stderr.String())
+			} else {
+				assert.Contains(t, stderr.String(), tc.warning)
+			}
+		})
+	}
 }

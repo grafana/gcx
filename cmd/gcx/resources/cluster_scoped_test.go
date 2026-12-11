@@ -257,7 +257,6 @@ func TestClusterScoped_ListTypesShowsScope(t *testing.T) {
 	stdout = runClusterScopedCmd(t, cmd, "--json", "?")
 	require.NoError(t, cmd.ExecuteContext(t.Context()))
 	assert.Contains(t, "\n"+stdout.String(), "\nscope\n")
-
 }
 
 func TestClusterScoped_GetUsesClusterURL(t *testing.T) {

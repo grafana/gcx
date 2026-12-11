@@ -124,8 +124,10 @@ func TestQualityListJSONFieldSelection(t *testing.T) {
 	opts := cmdio.Options{OutputFormat: "json"}
 	opts.JSONFields = []string{"entityName", "qualityPercent", "failedCheckIds"}
 
-	var buf bytes.Buffer
+	var buf, warnings bytes.Buffer
+	opts.ErrWriter = &warnings
 	require.NoError(t, opts.Encode(&buf, items))
+	assert.Empty(t, warnings.String())
 
 	var got []map[string]any
 	require.NoError(t, json.Unmarshal(buf.Bytes(), &got))

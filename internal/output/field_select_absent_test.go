@@ -311,8 +311,11 @@ func TestEmptyTypedListWarnsForUnknownPath(t *testing.T) {
 
 	// The same flag must be accepted for a declared path, empty set or not.
 	okCodec := cmdio.NewFieldSelectCodec([]string{"uid"})
+	warnings.Reset()
+	okCodec.SetWarningWriter(&warnings)
 	buf.Reset()
 	require.NoError(t, okCodec.Encode(&buf, &envelope))
+	assert.Empty(t, warnings.String())
 	assert.JSONEq(t, `{"datasources":[]}`, buf.String())
 }
 
@@ -343,8 +346,10 @@ func TestEmptyUnstructuredSliceKeepsEveryPath(t *testing.T) {
 		"a nil slice":    []unstructured.Unstructured(nil),
 	} {
 		t.Run(name, func(t *testing.T) {
-			var buf bytes.Buffer
+			var buf, warnings bytes.Buffer
+			codec.SetWarningWriter(&warnings)
 			require.NoError(t, codec.Encode(&buf, value))
+			assert.Empty(t, warnings.String())
 		})
 	}
 }
@@ -357,12 +362,14 @@ func TestEmptyUnstructuredSliceKeepsEveryPath(t *testing.T) {
 func TestUnstructuredSingleObjectKeepsUnsetPath(t *testing.T) {
 	codec := cmdio.NewFieldSelectCodec([]string{"spec.tags"})
 
-	var buf bytes.Buffer
+	var buf, warnings bytes.Buffer
+	codec.SetWarningWriter(&warnings)
 	require.NoError(t, codec.Encode(&buf, unstructured.Unstructured{Object: map[string]any{
 		"metadata": map[string]any{"name": "untagged"},
 		"spec":     map[string]any{"title": "Untagged"},
 	}}))
 
+	assert.Empty(t, warnings.String())
 	var got map[string]any
 	require.NoError(t, json.Unmarshal(buf.Bytes(), &got))
 	assert.Contains(t, got, "spec.tags")

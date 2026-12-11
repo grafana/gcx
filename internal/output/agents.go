@@ -355,7 +355,7 @@ func previewItem(item any) any {
 	if !ok {
 		return item
 	}
-	proj := extractFields(m, previewIDFields())
+	proj := ExtractFields(m, previewIDFields())
 	maps.DeleteFunc(proj, func(_ string, v any) bool { return v == nil })
 	if len(proj) > 0 {
 		return proj
