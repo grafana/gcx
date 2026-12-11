@@ -255,8 +255,8 @@ func newCommand(version string, pp []providers.Provider) *cobra.Command {
 			err = errors.New("--log-http-payload has been renamed; use --insecure-log-http-payload instead")
 		}
 		// Carry the failing command out with the error so the exit path can
-		// classify the parse_error usage event.
-		return commandUsageError(cmd, &flagParseError{cmd: cmd, err: err})
+		// classify the parse_error usage event. Keep typo recovery guidance.
+		return flagUsageError(cmd, &flagParseError{cmd: cmd, err: err}, os.Args[1:])
 	})
 
 	rootCmd.SetOut(os.Stdout)
