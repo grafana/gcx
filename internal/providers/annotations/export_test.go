@@ -16,3 +16,7 @@ func NewDeleteCommandForTest(loader RESTConfigLoader) *cobra.Command {
 }
 
 func NewUpdateCommandForTest(loader RESTConfigLoader) *cobra.Command { return newUpdateCommand(loader) }
+
+func NewGetCommandForTest(loader RESTConfigLoader) *cobra.Command { return newGetCommand(loader) }
+
+func NewTagsCommandForTest(loader RESTConfigLoader) *cobra.Command { return newTagsCommand(loader) }
