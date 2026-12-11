@@ -33,7 +33,7 @@ func TestApplyActionFlags(t *testing.T) {
 	assert.ErrorContains(t, applyActionFlags(withActions, []string{"another"}, nil), "cannot be combined")
 }
 
-func TestReadActionFileDefaultsEnabled(t *testing.T) {
+func TestReadActionFileLeavesEnabledUnset(t *testing.T) {
 	action, err := readActionFile("-", bytes.NewBufferString(`
 condition:
   kind: all_evaluators_pass
@@ -42,7 +42,7 @@ action_config:
   collection_ids: [review]
 `))
 	require.NoError(t, err)
-	assert.True(t, action.Enabled)
+	assert.Nil(t, action.Enabled)
 	assert.Equal(t, "all_evaluators_pass", action.Condition.Kind)
 	assert.Equal(t, []string{"review"}, action.ActionConfig.CollectionIDs)
 }
@@ -75,8 +75,8 @@ func TestReconcileActions(t *testing.T) {
 	client := NewClient(base)
 
 	desired := []eval.RuleAction{
-		{Condition: eval.RuleActionCondition{Kind: "all_evaluators_pass"}, ActionConfig: eval.RuleActionConfig{Kind: "add_to_collection", CollectionIDs: []string{"review"}}, Enabled: true},
-		{ActionID: "keep", Condition: eval.RuleActionCondition{Kind: "all_evaluators_fail"}, ActionConfig: eval.RuleActionConfig{Kind: "add_to_collection", CollectionIDs: []string{"review"}}, Enabled: true},
+		{Condition: eval.RuleActionCondition{Kind: "all_evaluators_pass"}, ActionConfig: eval.RuleActionConfig{Kind: "add_to_collection", CollectionIDs: []string{"review"}}, Enabled: new(true)},
+		{ActionID: "keep", Condition: eval.RuleActionCondition{Kind: "all_evaluators_fail"}, ActionConfig: eval.RuleActionConfig{Kind: "add_to_collection", CollectionIDs: []string{"review"}}, Enabled: new(true)},
 	}
 	result, err := reconcileActions(t.Context(), client, "rule-1", desired, reconcileOpts{Prune: true})
 	require.NoError(t, err)
@@ -124,7 +124,7 @@ action_config: {kind: add_to_collection, collection_ids: [review]}
 				assert.Equal(t, http.MethodPost, r.Method)
 				assert.Equal(t, "/api/plugins/grafana-agento11y-app/resources/eval/rules/rule-1/actions", r.URL.Path)
 				w.Header().Set("Content-Type", "application/json")
-				assert.NoError(t, json.NewEncoder(w).Encode(eval.RuleAction{ActionID: "ra-created", RuleID: "rule-1", Enabled: true}))
+				assert.NoError(t, json.NewEncoder(w).Encode(eval.RuleAction{ActionID: "ra-created", RuleID: "rule-1", Enabled: new(true)}))
 			}))
 			t.Cleanup(srv.Close)
 
