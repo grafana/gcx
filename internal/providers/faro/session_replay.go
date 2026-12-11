@@ -31,27 +31,15 @@ func parseReplayAppID(name string) (string, error) {
 	return appID, nil
 }
 
-func fetchReplayManifests(ctx context.Context, client *Client, appID, sessionID string, recordings []RecordingListItem) ([]*RecordingManifestResponse, error) {
-	manifests := make([]*RecordingManifestResponse, len(recordings))
-	g, gctx := errgroup.WithContext(ctx)
-	g.SetLimit(replayFetchConcurrency)
-	for i, recording := range recordings {
-		g.Go(func() error {
-			manifest, err := client.GetManifest(gctx, appID, sessionID, recording.ID)
-			if err != nil {
-				return fmt.Errorf("fetching replay manifest %s: %w", recording.ID, err)
-			}
-			if manifest.ID != recording.ID || manifest.SessionID != sessionID {
-				return fmt.Errorf("replay manifest identity does not match session %s recording %s", sessionID, recording.ID)
-			}
-			manifests[i] = manifest
-			return nil
-		})
+func fetchReplayManifest(ctx context.Context, client *Client, appID, sessionID, recordingID string) (*RecordingManifestResponse, error) {
+	manifest, err := client.GetManifest(ctx, appID, sessionID, recordingID)
+	if err != nil {
+		return nil, fmt.Errorf("fetching replay manifest %s: %w", recordingID, err)
 	}
-	if err := g.Wait(); err != nil {
-		return nil, err
+	if manifest.ID != recordingID || manifest.SessionID != sessionID {
+		return nil, fmt.Errorf("replay manifest identity does not match session %s recording %s", sessionID, recordingID)
 	}
-	return manifests, nil
+	return manifest, nil
 }
 
 func fetchReplaySegmentBatch(ctx context.Context, client *Client, appID, sessionID, recordingID string, metadata []ManifestSegment) ([]*RecordingSegmentResponse, error) {
@@ -81,6 +69,72 @@ type sessionsGetReplayOpts struct {
 	IO   cmdio.Options
 	App  string
 	Save string
+}
+
+type sessionsGetReplayRecordingsOpts struct {
+	IO  cmdio.Options
+	App string
+}
+
+func (o *sessionsGetReplayRecordingsOpts) setup(flags *pflag.FlagSet) {
+	cmdio.RegisterTable(&o.IO, cmdio.Table[RecordingListItem]{
+		Columns: []cmdio.Column[RecordingListItem]{
+			{Header: "RECORDING ID", Content: func(recording RecordingListItem) string { return recording.ID }},
+		},
+	})
+	o.IO.DefaultFormat("table")
+	o.IO.BindFlags(flags)
+	flags.StringVar(&o.App, "app", "", "Frontend Observability app slug-id or numeric id (required)")
+}
+
+func newSessionReplayRecordingsCommand(loader RESTConfigLoader) *cobra.Command {
+	opts := &sessionsGetReplayRecordingsOpts{}
+	cmd := &cobra.Command{
+		Use:   "get-replay-recordings <session-id>",
+		Short: "List recordings in a Frontend Observability session.",
+		Long: `List the recording IDs available for a session. A session can contain
+multiple recordings; pass one of these IDs to sessions get-replay to export its
+rrweb event stream.`,
+		Example: `  gcx frontend sessions get-replay-recordings abc-session-123 --app my-web-app-42`,
+		Args: func(cmd *cobra.Command, args []string) error {
+			if err := cobra.ExactArgs(1)(cmd, args); err != nil {
+				return err
+			}
+			if strings.TrimSpace(args[0]) == "" {
+				return errors.New("session-id is required")
+			}
+			return nil
+		},
+		RunE: func(cmd *cobra.Command, args []string) error {
+			opts.App = strings.TrimSpace(opts.App)
+			if opts.App == "" {
+				return errors.New("--app is required")
+			}
+			if err := opts.IO.Validate(); err != nil {
+				return err
+			}
+			appID, err := parseReplayAppID(opts.App)
+			if err != nil {
+				return err
+			}
+			ctx := cmd.Context()
+			cfg, err := loader.LoadGrafanaConfig(ctx)
+			if err != nil {
+				return err
+			}
+			client, err := NewClient(cfg)
+			if err != nil {
+				return err
+			}
+			recordings, err := client.ListRecordings(ctx, appID, strings.TrimSpace(args[0]))
+			if err != nil {
+				return err
+			}
+			return opts.IO.Encode(cmd.OutOrStdout(), recordings)
+		},
+	}
+	opts.setup(cmd.Flags())
+	return cmd
 }
 
 func (o *sessionsGetReplayOpts) setup(flags *pflag.FlagSet) {
@@ -146,17 +200,17 @@ type replayArtifactReceipt struct {
 func newSessionReplayGetCommand(loader RESTConfigLoader) *cobra.Command {
 	opts := &sessionsGetReplayOpts{}
 	cmd := &cobra.Command{
-		Use:   "get-replay <session-id>",
-		Short: "Save all replays for a Frontend Observability session.",
-		Long: `Save every recording in a session to one JSON file. Each recording contains
-its complete rrweb event stream, assembled from its segments in order. Recording
-boundaries are preserved because separate recordings can overlap in time.`,
-		Example: `  # Save the replay for a session to a private JSON file.
-  gcx frontend sessions get-replay abc-session-123 --app my-web-app-42 --save replay.json`,
+		Use:   "get-replay <session-id> <recording-id>",
+		Short: "Save one session recording as an rrweb JSON file.",
+		Long: `Save one recording from a session to a JSON file. The recording contains
+its complete rrweb event stream, assembled from its segments in order. Use
+sessions get-replay-recordings to find the recording ID.`,
+		Example: `  # Save one recording to a private JSON file.
+  gcx frontend sessions get-replay abc-session-123 recording-456 --app my-web-app-42 --save replay.json`,
 
 		Args: func(cmd *cobra.Command, args []string) error {
-			if len(args) != 1 || strings.TrimSpace(args[0]) == "" {
-				err := errors.New("expected one non-empty session ID")
+			if len(args) != 2 || strings.TrimSpace(args[0]) == "" || strings.TrimSpace(args[1]) == "" {
+				err := errors.New("expected a non-empty session ID and recording ID")
 				return gcxerrors.NewCommandUsageError(cmd, err.Error(), err)
 			}
 			return nil
@@ -182,14 +236,8 @@ boundaries are preserved because separate recordings can overlap in time.`,
 				return err
 			}
 			sessionID := strings.TrimSpace(args[0])
-			recordings, err := client.ListRecordings(ctx, appID, sessionID)
-			if err != nil {
-				return err
-			}
-			if len(recordings) == 0 {
-				return fmt.Errorf("no replay found for session %s with app ID %s (the app may not exist or have no replay)", sessionID, appID)
-			}
-			count, err := saveSessionReplayEvents(ctx, client, appID, sessionID, recordings, opts.Save)
+			recordingID := strings.TrimSpace(args[1])
+			count, err := saveSessionReplayRecording(ctx, client, appID, sessionID, recordingID, opts.Save)
 			if err != nil {
 				return err
 			}
@@ -199,10 +247,10 @@ boundaries are preserved because separate recordings can overlap in time.`,
 				EventCount:      count,
 				ReplayURL:       replayURL,
 			}
-			receipt.Files = append(receipt.Files, cmdio.ArtifactFile{Path: opts.Save, Kind: "session-replay", Count: len(recordings)})
+			receipt.Files = append(receipt.Files, cmdio.ArtifactFile{Path: opts.Save, Kind: "session-replay", Count: 1})
 			receipt.Summary = cmdio.MutationSummary{Succeeded: 1}
 			return cmdio.EmitArtifactResult(cmd.OutOrStdout(), receipt, func(w io.Writer) error {
-				if _, err := fmt.Fprintf(w, "Wrote %d events from %d recordings to %s\n", count, len(recordings), opts.Save); err != nil {
+				if _, err := fmt.Fprintf(w, "Wrote %d events from recording %s to %s\n", count, recordingID, opts.Save); err != nil {
 					return err
 				}
 				if replayURL == "" {
@@ -275,10 +323,10 @@ func writeReplayBundleFooter(out io.Writer) error {
 	return err
 }
 
-// saveSessionReplayEvents bundles every recording, preserving boundaries and
-// manifest segment order. The destination stays intact if any read fails.
-func saveSessionReplayEvents(ctx context.Context, client *Client, appID, sessionID string, recordings []RecordingListItem, path string) (int, error) {
-	manifests, err := fetchReplayManifests(ctx, client, appID, sessionID, recordings)
+// saveSessionReplayRecording saves one recording, preserving manifest segment
+// order. The destination stays intact if any read fails.
+func saveSessionReplayRecording(ctx context.Context, client *Client, appID, sessionID, recordingID, path string) (int, error) {
+	manifest, err := fetchReplayManifest(ctx, client, appID, sessionID, recordingID)
 	if err != nil {
 		return 0, err
 	}
@@ -296,33 +344,28 @@ func saveSessionReplayEvents(ctx context.Context, client *Client, appID, session
 	encoder := json.NewEncoder(out)
 	encoder.SetEscapeHTML(false)
 	count := 0
-	for i, recording := range recordings {
-		manifest := manifests[i]
-		if err := writeReplayRecordingHeader(out, recording.ID, i == 0); err != nil {
+	if err := writeReplayRecordingHeader(out, recordingID, true); err != nil {
+		return 0, err
+	}
+	// Keep each batch bounded so only ten segment payloads are held in memory
+	// at once, even when a recording manifest is very large.
+	for start := 0; start < len(manifest.Segments); start += replayFetchConcurrency {
+		end := min(start+replayFetchConcurrency, len(manifest.Segments))
+		segments, err := fetchReplaySegmentBatch(ctx, client, appID, sessionID, recordingID, manifest.Segments[start:end])
+		if err != nil {
 			return 0, err
 		}
-		recordingCount := 0
-		// Keep each batch bounded so only ten segment payloads are held in
-		// memory at once, even when a recording manifest is very large.
-		for start := 0; start < len(manifest.Segments); start += replayFetchConcurrency {
-			end := min(start+replayFetchConcurrency, len(manifest.Segments))
-			segments, err := fetchReplaySegmentBatch(ctx, client, appID, sessionID, recording.ID, manifest.Segments[start:end])
-			if err != nil {
-				return 0, err
-			}
-			for _, segment := range segments {
-				for _, event := range segment.Events {
-					if err := writeReplayEvent(out, encoder, event, recordingCount == 0); err != nil {
-						return 0, err
-					}
-					recordingCount++
-					count++
+		for _, segment := range segments {
+			for _, event := range segment.Events {
+				if err := writeReplayEvent(out, encoder, event, count == 0); err != nil {
+					return 0, err
 				}
+				count++
 			}
 		}
-		if err := writeReplayRecordingFooter(out); err != nil {
-			return 0, err
-		}
+	}
+	if err := writeReplayRecordingFooter(out); err != nil {
+		return 0, err
 	}
 	if err := writeReplayBundleFooter(out); err != nil {
 		return 0, err

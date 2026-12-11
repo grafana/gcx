@@ -308,7 +308,8 @@ gcx logs series --match '{app="nginx"}'
 
 ### Session replay
 
-`frontend sessions get-replay` saves every recording for a session in one JSON file.
+`frontend sessions get-replay-recordings` lists the recordings in a session.
+`frontend sessions get-replay` saves one selected recording to a JSON file.
 
 ### Check what's firing
 

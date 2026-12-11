@@ -22,7 +22,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestSessionReplayGetBundlesAllRecordingsAsOneFile(t *testing.T) {
+func TestSessionReplayRecordingsListsAllRecordingIDs(t *testing.T) {
 	testutils.SetAgentMode(t, true)
 	var paths []string
 	var pathsMu sync.Mutex
@@ -40,64 +40,22 @@ func TestSessionReplayGetBundlesAllRecordingsAsOneFile(t *testing.T) {
 			} else {
 				_, _ = w.Write([]byte(`{"session_id":"sess-1","items":[{"id":"newest","status":"finished"}],"page":{"hasNext":true,"next":"next","totalItems":2}}`))
 			}
-		case strings.HasSuffix(r.URL.Path, "/newest/manifest"):
-			_, _ = w.Write([]byte(`{"id":"newest","session_id":"sess-1","status":"finished","segments":[{"id":0},{"id":3}]}`))
-		case strings.HasSuffix(r.URL.Path, "/older/manifest"):
-			_, _ = w.Write([]byte(`{"id":"older","session_id":"sess-1","status":"finished","segments":[{"id":0}]}`))
-		case strings.HasSuffix(r.URL.Path, "/newest/segments/0"):
-			_, _ = w.Write([]byte(`{"id":"0","recording_id":"newest","events":[{"type":4,"timestamp":1000,"data":{"href":"/?a=1&b=<x>"}}]}`))
-		case strings.HasSuffix(r.URL.Path, "/newest/segments/3"):
-			_, _ = w.Write([]byte(`{"id":"3","recording_id":"newest","events":[{"type":3,"timestamp":2000,"data":{"source":2}}]}`))
-		case strings.HasSuffix(r.URL.Path, "/older/segments/0"):
-			_, _ = w.Write([]byte(`{"id":"0","recording_id":"older","events":[{"type":4,"timestamp":1500,"data":{"href":"/older"},"extra":"preserved"}]}`))
 		default:
 			http.NotFound(w, r)
 		}
 	}))
 	t.Cleanup(server.Close)
 
-	path := filepath.Join(t.TempDir(), "replay.json")
-	cmd := newSessionReplayGetCommand(&fakeConfigLoader{grafanaURL: server.URL, deepLinkURL: "https://public.example.net"})
+	cmd := newSessionReplayRecordingsCommand(&fakeConfigLoader{grafanaURL: server.URL})
 	var stdout bytes.Buffer
 	cmd.SetOut(&stdout)
-	cmd.SetArgs([]string{"sess-1", "--app", "my-app-42", "--save", path})
+	cmd.SetArgs([]string{"sess-1", "--app", "my-app-42", "--output", "json"})
 	require.NoError(t, cmd.Execute())
 
-	var receipt replayArtifactReceipt
-	require.NoError(t, json.Unmarshal(stdout.Bytes(), &receipt))
-	assert.Equal(t, 3, receipt.EventCount)
-	require.Len(t, receipt.Files, 1)
-	assert.Equal(t, 2, receipt.Files[0].Count)
-	assert.Equal(t, "https://public.example.net/a/grafana-sessionreplay-app/app/42/session/sess-1", receipt.ReplayURL)
-	assert.Equal(t, path, receipt.Files[0].Path)
-	assert.Len(t, paths, 7)
-
-	contents, err := os.ReadFile(path)
-	require.NoError(t, err)
-	var bundle struct {
-		AppID      string `json:"app_id"`
-		SessionID  string `json:"session_id"`
-		Recordings []struct {
-			ID     string       `json:"id"`
-			Events []RRWebEvent `json:"events"`
-		} `json:"recordings"`
-	}
-	require.NoError(t, json.Unmarshal(contents, &bundle))
-	assert.Equal(t, "42", bundle.AppID)
-	assert.Equal(t, "sess-1", bundle.SessionID)
-	require.Len(t, bundle.Recordings, 2)
-	assert.Equal(t, "newest", bundle.Recordings[0].ID)
-	assert.Equal(t, "older", bundle.Recordings[1].ID)
-	assert.JSONEq(t, `{"type":4,"timestamp":1000,"data":{"href":"/?a=1&b=<x>"}}`, string(bundle.Recordings[0].Events[0]))
-	assert.JSONEq(t, `{"type":3,"timestamp":2000,"data":{"source":2}}`, string(bundle.Recordings[0].Events[1]))
-	assert.JSONEq(t, `{"type":4,"timestamp":1500,"data":{"href":"/older"},"extra":"preserved"}`, string(bundle.Recordings[1].Events[0]))
-	assert.Contains(t, string(contents), `"extra":"preserved"`)
-	assert.Contains(t, string(contents), `"href":"/?a=1&b=<x>"`)
-	if runtime.GOOS != "windows" {
-		info, statErr := os.Stat(path)
-		require.NoError(t, statErr)
-		assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
-	}
+	var recordings []RecordingListItem
+	require.NoError(t, json.Unmarshal(stdout.Bytes(), &recordings))
+	assert.Equal(t, []RecordingListItem{{ID: "newest"}, {ID: "older"}}, recordings)
+	assert.Len(t, paths, 2)
 }
 
 func TestSessionReplayGetWritesEmptyRecording(t *testing.T) {
@@ -105,8 +63,6 @@ func TestSessionReplayGetWritesEmptyRecording(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
-		case strings.HasSuffix(r.URL.Path, "/sess-1/recordings"):
-			_, _ = w.Write([]byte(`{"items":[{"id":"rec-1"}],"page":{}}`))
 		case strings.HasSuffix(r.URL.Path, "/rec-1/manifest"):
 			_, _ = w.Write([]byte(`{"id":"rec-1","session_id":"sess-1","segments":[]}`))
 		default:
@@ -118,7 +74,7 @@ func TestSessionReplayGetWritesEmptyRecording(t *testing.T) {
 	cmd := newSessionReplayGetCommand(&fakeConfigLoader{grafanaURL: server.URL})
 	var stdout bytes.Buffer
 	cmd.SetOut(&stdout)
-	cmd.SetArgs([]string{"sess-1", "--app", "42", "--save", path})
+	cmd.SetArgs([]string{"sess-1", "rec-1", "--app", "42", "--save", path})
 	require.NoError(t, cmd.Execute())
 	var receipt replayArtifactReceipt
 	require.NoError(t, json.Unmarshal(stdout.Bytes(), &receipt))
@@ -146,8 +102,6 @@ func TestSessionReplayGetWritesJSONEventsWithC1Characters(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
-		case strings.HasSuffix(r.URL.Path, "/sess-1/recordings"):
-			_, _ = w.Write([]byte(`{"items":[{"id":"rec-1"}],"page":{}}`))
 		case strings.HasSuffix(r.URL.Path, "/rec-1/manifest"):
 			_, _ = w.Write([]byte(`{"id":"rec-1","session_id":"sess-1","segments":[{"id":0}]}`))
 		case strings.HasSuffix(r.URL.Path, "/rec-1/segments/0"):
@@ -161,7 +115,7 @@ func TestSessionReplayGetWritesJSONEventsWithC1Characters(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "replay.json")
 	cmd := newSessionReplayGetCommand(&fakeConfigLoader{grafanaURL: server.URL})
 	cmd.SetOut(&bytes.Buffer{})
-	cmd.SetArgs([]string{"sess-1", "--app", "42", "--save", path})
+	cmd.SetArgs([]string{"sess-1", "rec-1", "--app", "42", "--save", path})
 	require.NoError(t, cmd.Execute())
 	data, err := os.ReadFile(path)
 	require.NoError(t, err)
@@ -182,6 +136,11 @@ func TestSessionReplayGetWritesJSONEventsWithC1Characters(t *testing.T) {
 	assert.Equal(t, "rec-1", bundle.Recordings[0].ID)
 	require.Len(t, bundle.Recordings[0].Events, 1)
 	assert.JSONEq(t, `{"type":4,"timestamp":1000,"data":{"href":"/?a=1&b=<x>","text":"before\u0085after\u009f"}}`, string(bundle.Recordings[0].Events[0]))
+	if runtime.GOOS != "windows" {
+		info, statErr := os.Stat(path)
+		require.NoError(t, statErr)
+		assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	}
 }
 
 func TestSessionReplayGetFetchesBoundedSegmentsInManifestOrder(t *testing.T) {
@@ -191,8 +150,6 @@ func TestSessionReplayGetFetchesBoundedSegmentsInManifestOrder(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
-		case strings.HasSuffix(r.URL.Path, "/sess-1/recordings"):
-			_, _ = w.Write([]byte(`{"items":[{"id":"rec-1"}],"page":{}}`))
 		case strings.HasSuffix(r.URL.Path, "/rec-1/manifest"):
 			segments := make([]ManifestSegment, segmentCount)
 			for i := range segments {
@@ -231,7 +188,7 @@ func TestSessionReplayGetFetchesBoundedSegmentsInManifestOrder(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "replay.json")
 	cmd := newSessionReplayGetCommand(&fakeConfigLoader{grafanaURL: server.URL})
 	cmd.SetOut(&bytes.Buffer{})
-	cmd.SetArgs([]string{"sess-1", "--app", "42", "--save", path})
+	cmd.SetArgs([]string{"sess-1", "rec-1", "--app", "42", "--save", path})
 	require.NoError(t, cmd.Execute())
 	assert.Equal(t, int32(replayFetchConcurrency), maxActive.Load())
 	var bundle struct {
@@ -255,8 +212,6 @@ func TestSessionReplayGetSegmentFailurePreservesDestination(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
-		case strings.HasSuffix(r.URL.Path, "/sess-1/recordings"):
-			_, _ = w.Write([]byte(`{"items":[{"id":"rec-1"}],"page":{}}`))
 		case strings.HasSuffix(r.URL.Path, "/rec-1/manifest"):
 			_, _ = w.Write([]byte(`{"id":"rec-1","session_id":"sess-1","segments":[{"id":0},{"id":1}]}`))
 		case strings.HasSuffix(r.URL.Path, "/rec-1/segments/0"):
@@ -272,7 +227,7 @@ func TestSessionReplayGetSegmentFailurePreservesDestination(t *testing.T) {
 	cmd := newSessionReplayGetCommand(&fakeConfigLoader{grafanaURL: server.URL})
 	cmd.SetOut(&bytes.Buffer{})
 	cmd.SetErr(&bytes.Buffer{})
-	cmd.SetArgs([]string{"sess-1", "--app", "42", "--save", path})
+	cmd.SetArgs([]string{"sess-1", "rec-1", "--app", "42", "--save", path})
 	require.ErrorContains(t, cmd.Execute(), "fetching replay segment 1")
 	contents, err := os.ReadFile(path)
 	require.NoError(t, err)
@@ -293,8 +248,6 @@ func TestSessionReplayGetRejectsMismatchedResponseIdentity(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				switch {
-				case strings.HasSuffix(r.URL.Path, "/sess-1/recordings"):
-					_, _ = w.Write([]byte(`{"items":[{"id":"rec-1"}],"page":{}}`))
 				case strings.HasSuffix(r.URL.Path, "/rec-1/manifest"):
 					_ = json.NewEncoder(w).Encode(RecordingManifestResponse{ID: tt.manifestID, SessionID: "sess-1", Segments: []ManifestSegment{{ID: 0}}})
 				case strings.HasSuffix(r.URL.Path, "/rec-1/segments/0"):
@@ -309,7 +262,7 @@ func TestSessionReplayGetRejectsMismatchedResponseIdentity(t *testing.T) {
 			cmd := newSessionReplayGetCommand(&fakeConfigLoader{grafanaURL: server.URL})
 			cmd.SetOut(&bytes.Buffer{})
 			cmd.SetErr(&bytes.Buffer{})
-			cmd.SetArgs([]string{"sess-1", "--app", "42", "--save", path})
+			cmd.SetArgs([]string{"sess-1", "rec-1", "--app", "42", "--save", path})
 			require.ErrorContains(t, cmd.Execute(), tt.wantErr)
 			contents, err := os.ReadFile(path)
 			require.NoError(t, err)
@@ -323,16 +276,16 @@ func TestSessionReplayGetValidatesFlagsBeforeIO(t *testing.T) {
 		args    []string
 		wantErr string
 	}{
-		{args: []string{"sess-1", "--save", "replay.json"}, wantErr: "--app is required"},
-		{args: []string{"sess-1", "--app", "42"}, wantErr: "--save is required"},
-		{args: []string{"sess-1", "--app", "42", "--save", "missing-directory/replay.json"}, wantErr: "replay output directory"},
-		{args: []string{"sess-1", "--app", "my-web-app", "--save", "replay.json"}, wantErr: "expected a numeric ID or slug-id"},
-		{args: []string{"", "--app", "42", "--save", "replay.json"}, wantErr: "non-empty session ID"},
-		{args: []string{"sess-1", "--app", "42", "--save", "replay.json", "-o", "agents"}, wantErr: "cannot be used with sessions get-replay"},
-		{args: []string{"sess-1", "--app", "42", "--save", "replay.json", "-o", "yaml"}, wantErr: "use -o json"},
-		{args: []string{"sess-1", "--app", "42", "--save", "replay.json", "--json", "session_id"}, wantErr: "--json cannot be used with sessions get-replay"},
-		{args: []string{"sess-1", "--app", "42", "--save", "replay.json", "--json", "list"}, wantErr: "--json cannot be used with sessions get-replay"},
-		{args: []string{"sess-1", "--app", "42", "--save", "replay.json", "--jq", "."}, wantErr: "--jq cannot be used with sessions get-replay"},
+		{args: []string{"sess-1", "rec-1", "--save", "replay.json"}, wantErr: "--app is required"},
+		{args: []string{"sess-1", "rec-1", "--app", "42"}, wantErr: "--save is required"},
+		{args: []string{"sess-1", "rec-1", "--app", "42", "--save", "missing-directory/replay.json"}, wantErr: "replay output directory"},
+		{args: []string{"sess-1", "rec-1", "--app", "my-web-app", "--save", "replay.json"}, wantErr: "expected a numeric ID or slug-id"},
+		{args: []string{"", "rec-1", "--app", "42", "--save", "replay.json"}, wantErr: "non-empty session ID and recording ID"},
+		{args: []string{"sess-1", "rec-1", "--app", "42", "--save", "replay.json", "-o", "agents"}, wantErr: "cannot be used with sessions get-replay"},
+		{args: []string{"sess-1", "rec-1", "--app", "42", "--save", "replay.json", "-o", "yaml"}, wantErr: "use -o json"},
+		{args: []string{"sess-1", "rec-1", "--app", "42", "--save", "replay.json", "--json", "session_id"}, wantErr: "--json cannot be used with sessions get-replay"},
+		{args: []string{"sess-1", "rec-1", "--app", "42", "--save", "replay.json", "--json", "list"}, wantErr: "--json cannot be used with sessions get-replay"},
+		{args: []string{"sess-1", "rec-1", "--app", "42", "--save", "replay.json", "--jq", "."}, wantErr: "--jq cannot be used with sessions get-replay"},
 	}
 	for _, tt := range tests {
 		cmd := newSessionReplayGetCommand(&fakeConfigLoader{})
@@ -355,7 +308,7 @@ func TestSessionReplayGetRejectsDirectorySaveTarget(t *testing.T) {
 	cmd := newSessionReplayGetCommand(&fakeConfigLoader{})
 	cmd.SetOut(&bytes.Buffer{})
 	cmd.SetErr(&bytes.Buffer{})
-	cmd.SetArgs([]string{"sess-1", "--app", "42", "--save", dir})
+	cmd.SetArgs([]string{"sess-1", "rec-1", "--app", "42", "--save", dir})
 	err := cmd.Execute()
 	require.ErrorContains(t, err, "replay output path")
 	var usageErr *gcxerrors.UsageError

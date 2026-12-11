@@ -429,6 +429,7 @@
  "gcx frontend apps update": "finite",
  "gcx frontend sessions get": "artifact",
  "gcx frontend sessions get-replay": "artifact",
+ "gcx frontend sessions get-replay-recordings": "finite",
  "gcx help": "prose",
  "gcx help-tree": "finite",
  "gcx instrumentation check": "finite",

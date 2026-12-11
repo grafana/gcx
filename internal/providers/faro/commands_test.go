@@ -208,17 +208,20 @@ func TestSessionCommandsHaveSeparateConcepts(t *testing.T) {
 	require.NotNil(t, sessionsCmd)
 	assert.Empty(t, sessionsCmd.Aliases)
 
-	var sessionsGet, replayGet *cobra.Command
+	var sessionsGet, replayGet, recordingsList *cobra.Command
 	for _, cmd := range sessionsCmd.Commands() {
 		switch cmd.Name() {
 		case "get":
 			sessionsGet = cmd
 		case "get-replay":
 			replayGet = cmd
+		case "get-replay-recordings":
+			recordingsList = cmd
 		}
 	}
 	require.NotNil(t, sessionsGet, "generic session data uses frontend sessions get")
-	require.NotNil(t, replayGet, "rrweb replay uses frontend sessions get-replay")
+	require.NotNil(t, recordingsList, "session replay recordings use frontend sessions get-replay-recordings")
+	require.NotNil(t, replayGet, "an individual rrweb recording uses frontend sessions get-replay")
 }
 
 func TestProviderInterface(t *testing.T) {
