@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -59,6 +60,7 @@ type Registry struct {
 	client   Client
 	index    RegistryIndex
 	adapters map[schema.GroupVersionKind]adapter.Factory
+	private  schema.GroupResource
 }
 
 // defaultDiscoveryCacheTTL is how long cached discovery results remain valid.
@@ -77,12 +79,22 @@ func NewDefaultRegistry(ctx context.Context, cfg config.NamespacedRESTConfig) (*
 // NewDefaultRegistryWithCacheDir creates a new discovery registry using a disk-cached
 // discovery client with the specified cache directory.
 func NewDefaultRegistryWithCacheDir(ctx context.Context, cfg config.NamespacedRESTConfig, cacheDir string) (*Registry, error) {
+	return newDefaultRegistry(ctx, cfg, cacheDir, schema.GroupResource{})
+}
+
+// NewRegistryWithPrivateResource adds one hidden resource to a provider's isolated registry.
+// The ordinary discovery registry continues to exclude that resource.
+func NewRegistryWithPrivateResource(ctx context.Context, cfg config.NamespacedRESTConfig, resource schema.GroupResource) (*Registry, error) {
+	return newDefaultRegistry(ctx, cfg, DiscoveryCacheDir(cfg.Host, ""), resource)
+}
+
+func newDefaultRegistry(ctx context.Context, cfg config.NamespacedRESTConfig, cacheDir string, private schema.GroupResource) (*Registry, error) {
 	client, err := newCachedClient(&cfg.Config, cacheDir)
 	if err != nil {
 		return nil, err
 	}
 
-	reg, err := NewRegistry(ctx, client)
+	reg, err := newRegistry(ctx, client, private)
 	if err != nil {
 		return reg, err
 	}
@@ -126,7 +138,12 @@ func NewCachedRegistry(ctx context.Context, client Client) (*Registry, error) {
 //
 // The registry will perform the discovery upon initialization.
 func NewRegistry(ctx context.Context, client Client) (*Registry, error) {
+	return newRegistry(ctx, client, schema.GroupResource{})
+}
+
+func newRegistry(ctx context.Context, client Client, private schema.GroupResource) (*Registry, error) {
 	reg := &Registry{
+		private:  private,
 		client:   client,
 		index:    NewRegistryIndex(),
 		adapters: make(map[schema.GroupVersionKind]adapter.Factory),
@@ -226,8 +243,12 @@ func (r *Registry) Discover(ctx context.Context) error {
 		return err
 	}
 
-	// Filter out ignored resource groups.
-	apiGroups, apiResources, err = FilterDiscoveryResults(ignoredResourceGroups, partiallyExposedGroups, apiGroups, apiResources)
+	partial := partiallyExposedGroups
+	if exposed, ok := partial[r.private.Group]; ok && r.private.Resource != "" {
+		partial = maps.Clone(partial)
+		partial[r.private.Group] = slices.Concat(exposed, []string{r.private.Resource})
+	}
+	apiGroups, apiResources, err = FilterDiscoveryResults(ignoredResourceGroups, partial, apiGroups, apiResources)
 	if err != nil {
 		return err
 	}

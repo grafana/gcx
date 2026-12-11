@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/grafana/gcx/internal/providers"
 	yamlv3 "gopkg.in/yaml.v3"
 )
 
@@ -53,26 +54,13 @@ func readAlertmanagerUserConfig(file string, stdin io.Reader, templatePaths []st
 	return cfg, nil
 }
 
-// readImportInput returns the raw bytes of file, or of stdin when file is "-".
-// It does not use providers.ReadFileOrStdin because that function parses YAML,
-// but a plain Alertmanager configuration must remain byte-for-byte unchanged.
+// readImportInput reads the original bytes and rejects whitespace-only input.
 func readImportInput(file string, stdin io.Reader) ([]byte, error) {
-	if file == "" {
-		return nil, errors.New("--filename is required (use - to read from stdin)")
-	}
-
-	reader := stdin
-	if file != "-" {
-		f, err := os.Open(file)
-		if err != nil {
-			return nil, fmt.Errorf("failed to open file %s: %w", file, err)
-		}
-		defer f.Close()
-		reader = f
-	}
-
-	data, err := readBoundedAlertmanagerImportInput(reader, importInputName(file), "input")
+	data, err := providers.ReadFileOrStdinBytesLimit(file, stdin, alertmanagerImportFileLimit)
 	if err != nil {
+		if _, ok := errors.AsType[*providers.InputTooLargeError](err); ok {
+			return nil, fmt.Errorf("%s: input exceeds the %d MiB limit", importInputName(file), alertmanagerImportFileLimit>>20)
+		}
 		return nil, err
 	}
 	if len(bytes.TrimSpace(data)) == 0 {

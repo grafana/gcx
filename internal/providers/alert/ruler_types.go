@@ -21,21 +21,27 @@ type RulerRule struct {
 }
 
 // RulerRuleGroup is a ruler config rule group as accepted and returned by the
-// Mimir/Loki ruler API.
+// Mimir/Loki ruler API. gcx forwards query_offset, limit and labels when set.
 type RulerRuleGroup struct {
-	Name     string      `json:"name"`
-	Interval string      `json:"interval,omitempty"`
-	Rules    []RulerRule `json:"rules"`
+	Name        string            `json:"name"`
+	Interval    string            `json:"interval,omitempty"`
+	QueryOffset string            `json:"query_offset,omitempty"`
+	Limit       int               `json:"limit,omitempty"`
+	Rules       []RulerRule       `json:"rules"`
+	Labels      map[string]string `json:"labels,omitempty"`
 }
 
 // RulerUpsertInput accepts both upsert input shapes in a single decode: a
 // standard Prometheus rules file (`groups:` list, as used by mimirtool) and a
 // bare single rule group (`name`/`interval`/`rules` at the top level).
 type RulerUpsertInput struct {
-	Groups   []RulerRuleGroup `json:"groups,omitempty"`
-	Name     string           `json:"name,omitempty"`
-	Interval string           `json:"interval,omitempty"`
-	Rules    []RulerRule      `json:"rules,omitempty"`
+	Groups      []RulerRuleGroup  `json:"groups,omitempty"`
+	Name        string            `json:"name,omitempty"`
+	Interval    string            `json:"interval,omitempty"`
+	QueryOffset string            `json:"query_offset,omitempty"`
+	Limit       int               `json:"limit,omitempty"`
+	Rules       []RulerRule       `json:"rules,omitempty"`
+	Labels      map[string]string `json:"labels,omitempty"`
 }
 
 // RuleGroups returns the rule groups described by the input.
@@ -47,7 +53,14 @@ func (in RulerUpsertInput) RuleGroups() ([]RulerRuleGroup, error) {
 		return in.Groups, nil
 	}
 	if in.Name != "" || len(in.Rules) > 0 {
-		return []RulerRuleGroup{{Name: in.Name, Interval: in.Interval, Rules: in.Rules}}, nil
+		return []RulerRuleGroup{{
+			Name:        in.Name,
+			Interval:    in.Interval,
+			QueryOffset: in.QueryOffset,
+			Limit:       in.Limit,
+			Rules:       in.Rules,
+			Labels:      in.Labels,
+		}}, nil
 	}
 	return nil, errors.New("input contains neither a `groups:` list nor a rule group")
 }
