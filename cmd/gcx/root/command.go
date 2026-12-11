@@ -33,6 +33,7 @@ import (
 	"github.com/grafana/gcx/internal/notifier"
 	"github.com/grafana/gcx/internal/output"
 	"github.com/grafana/gcx/internal/providers"
+	_ "github.com/grafana/gcx/internal/providers/accesspolicies"  // Provider registrations — blank imports trigger init() self-registration.
 	_ "github.com/grafana/gcx/internal/providers/agento11y"       // Provider registrations — blank imports trigger init() self-registration.
 	_ "github.com/grafana/gcx/internal/providers/alert"           // Provider registrations — blank imports trigger init() self-registration.
 	_ "github.com/grafana/gcx/internal/providers/annotations"     // Provider registrations — blank imports trigger init() self-registration.
