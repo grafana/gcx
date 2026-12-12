@@ -1,4 +1,6 @@
 ---
+aliases:
+  - ../resources/link-github-account/ # /docs/grafana/<GRAFANA_VERSION>/ai-tools/grafana-cli/gcx/resources/link-github-account/
 title: Link your GitHub account to Grafana Assistant
 menuTitle: Link your GitHub account
 description: Use gcx to link the GitHub account Grafana Assistant uses to author pull requests and answer @grafana mentions with your GitHub permissions.
@@ -10,7 +12,7 @@ keywords:
   - gcx
   - assistant
   - github
-weight: 110
+weight: 150
 ---
 
 # Link your GitHub account to Grafana Assistant

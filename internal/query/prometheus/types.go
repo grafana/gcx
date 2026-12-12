@@ -195,17 +195,22 @@ func convertGrafanaResponse(grafanaResp *GrafanaQueryResponse, isRange bool) *Qu
 		// Shape the sample by request intent, not point count: a range sample
 		// always uses Values (even a single point), so a one-point range is not
 		// mistyped as an instant value.
+		nonFinite := frame.Data.NonFiniteColumnValues(valueIdx)
 		if isRange {
 			sample.Values = make([][]any, len(timeValues))
 			for i := range timeValues {
 				// Convert milliseconds to seconds for Prometheus compatibility
 				ts := toFloat64(timeValues[i]) / 1000.0
-				val := dataframe.MetricValue(valueValues[i])
+				var rawVal any
+				if i < len(valueValues) {
+					rawVal = valueValues[i]
+				}
+				val := dataframe.MetricValueWithLookup(rawVal, nonFinite, i)
 				sample.Values[i] = []any{ts, val}
 			}
 		} else {
 			ts := toFloat64(timeValues[0]) / 1000.0
-			val := dataframe.MetricValue(valueValues[0])
+			val := dataframe.MetricValueWithLookup(valueValues[0], nonFinite, 0)
 			sample.Value = []any{ts, val}
 		}
 

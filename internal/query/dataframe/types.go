@@ -66,6 +66,15 @@ type FieldConfig struct {
 
 // Data contains column-oriented Grafana data frame values.
 type Data struct {
-	Values [][]any `json:"values,omitempty"`
-	Nanos  [][]int `json:"nanos,omitempty"`
+	Values   [][]any          `json:"values,omitempty"`
+	Nanos    [][]int          `json:"nanos,omitempty"`
+	Entities []*FieldEntities `json:"entities,omitempty"`
+}
+
+// FieldEntities records row indices within a column where non-finite floats
+// (NaN, Inf, NegInf) are encoded as JSON null in Values.
+type FieldEntities struct {
+	NaN    []int `json:"NaN,omitempty"`
+	Inf    []int `json:"Inf,omitempty"`
+	NegInf []int `json:"NegInf,omitempty"`
 }

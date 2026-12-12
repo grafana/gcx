@@ -65,10 +65,18 @@ func (o *listOpts) setup(flags *pflag.FlagSet) {
 func newListCommand(loader *providers.ConfigLoader) *cobra.Command {
 	opts := &listOpts{}
 	cmd := &cobra.Command{
-		Use:   "list",
+		Use: "list",
+		Example: `  # List collections.
+  gcx agento11y collections list
+
+  # Fetch every collection.
+  gcx agento11y collections list --limit 0`,
 		Short: "List collections.",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := opts.IO.Validate(); err != nil {
+				return err
+			}
+			if err := agento11yhttp.ValidateLimit(cmd, opts.Limit); err != nil {
 				return err
 			}
 
@@ -398,11 +406,19 @@ func (o *membersListOpts) setup(flags *pflag.FlagSet) {
 func newListConversationsCommand(loader *providers.ConfigLoader) *cobra.Command {
 	opts := &membersListOpts{}
 	cmd := &cobra.Command{
-		Use:   "list-conversations <collection-id>",
+		Use: "list-conversations <collection-id>",
+		Example: `  # List the saved conversations in a collection.
+  gcx agento11y collections list-conversations col-123
+
+  # Fetch at most 10.
+  gcx agento11y collections list-conversations col-123 --limit 10`,
 		Short: "List saved conversations belonging to a collection.",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := opts.IO.Validate(); err != nil {
+				return err
+			}
+			if err := agento11yhttp.ValidateLimit(cmd, opts.Limit); err != nil {
 				return err
 			}
 			client, err := newClient(cmd, loader)

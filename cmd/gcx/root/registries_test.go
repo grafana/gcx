@@ -28,6 +28,7 @@ var selfHostedAreas = map[string]bool{
 	"gcx datasources": true,
 	"gcx dev":         true,
 	"gcx docs":        true,
+	"gcx ext":         true,
 	"gcx help":        true,
 	"gcx help-tree":   true,
 	"gcx login":       true,

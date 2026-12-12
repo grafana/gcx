@@ -41,7 +41,11 @@ func TestCommands_InvalidInput(t *testing.T) {
 			cmd.SilenceUsage = true
 			cmd.SilenceErrors = true
 			cmd.SetArgs(tt.args)
-			require.ErrorContains(t, cmd.Execute(), tt.want)
+			err := cmd.Execute()
+			require.ErrorContains(t, err, tt.want)
+			// Invalid input is a usage error, which exits 2 rather than 1.
+			var usageErr *gcxerrors.UsageError
+			require.ErrorAs(t, err, &usageErr)
 		})
 	}
 }

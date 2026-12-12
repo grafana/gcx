@@ -4,7 +4,7 @@ Use this guide to choose an extension point, implement a provider (native or ada
 
 ## Choosing an extension contract
 
-A command extension does not imply a resource registration, and a resource registration does not imply new commands. All extension contracts are compiled Go interfaces and `init()` registration hooks, not runtime-loaded plugins.
+A command extension does not imply a resource registration, and a resource registration does not imply new commands. These contracts are compiled Go interfaces and `init()` registration hooks, not runtime-loaded plugins. Third-party executables plug in separately through `gcx ext`; see [third-party extensions](#third-party-extensions-gcx-ext).
 
 | Caller needs to… | Contract | What the framework supplies |
 | --- | --- | --- |
@@ -188,3 +188,9 @@ validate input → ConfigLoader → resolve datasource UID & kind
 - **Transport:** use `internal/query/grafanaquery` and `internal/query/dataframe` for Grafana's unified query API (handles `/api/ds/query` fallback, response bounds, and typed HTTP errors). Other APIs use the datasource proxy or product client per [config and clients](config-and-clients.md).
 - **Generated PromQL:** build with `promql-builder` and pass label values through its matcher methods.
 - **Aggregation & rendering:** keep status/timeline joins in the owning domain, preserve query errors and missing-data semantics, and pass the assembled result to the renderer per [Preserve the result across renderings](../design/output.md#preserve-the-result-across-renderings).
+
+## Third-party extensions (`gcx ext`)
+
+`gcx ext NAME` starts an installed executable as a [go-plugin](https://github.com/hashicorp/go-plugin) gRPC plugin (`internal/extensions`). `Host.Execute` runs each gcx command the extension asks for in a new gcx process with the invoking context, config file and agent mode, so the protocol never passes credentials to the extension. The extension still runs as the user and can read anything they can. `Host.Output` carries the extension's own stdout and stderr.
+
+The Go SDK, `extsdk`, is a separate module that gcx never imports. Both sides generate from `extsdk/proto/extension.proto`; regenerate them together with `mise run generate:extsdk`. The [RFC](../rfcs/2026-12-10-third-party-extensions.md) records why, and the [extensions guide](../sources/guides/extensions.md) covers installing and publishing.
