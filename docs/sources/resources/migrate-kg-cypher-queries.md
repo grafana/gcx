@@ -7,10 +7,10 @@ description: Move Cypher queries from gcx kg entities query to gcx kg graph quer
 keywords:
   - gcx
   - Grafana CLI
-weight: 100
+weight: 300
 ---
 
-# Migrating Knowledge Graph Cypher queries
+# Migrate Knowledge Graph Cypher queries
 
 Use `gcx kg graph query` for new Cypher workflows. It preserves the query's
 projected columns and rows, including scalars, aggregates, nodes, relationships,

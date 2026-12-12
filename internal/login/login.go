@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"sort"
 	"strings"
 	"unicode"
 
@@ -16,6 +17,7 @@ import (
 	"github.com/grafana/gcx/internal/config"
 	"github.com/grafana/gcx/internal/credentials"
 	"github.com/grafana/gcx/internal/docs"
+	"github.com/grafana/gcx/internal/gcxerrors"
 	"github.com/grafana/gcx/internal/httputils"
 	"github.com/grafana/gcx/internal/telemetry/capture"
 )
@@ -1094,6 +1096,13 @@ func persistContext(ctx context.Context, opts Options, contextName string, tempC
 	cfg.ResolveContext(contextName)
 
 	existing := cfg.Contexts[contextName]
+	// A context without a stack of its own is saved to the stack entry named
+	// after it, so a context already bound to that entry would move with it.
+	if existing == nil || existing.Stack == "" {
+		if sharing := ContextsSharingStack(cfg, contextName); len(sharing) > 0 {
+			return StackSharedError(contextName, sharing)
+		}
+	}
 	// An unbound context may already have a same-named raw stack containing
 	// provider/resource settings. Bind and reuse that owned entry before the
 	// destination guard; replacing it with an empty stack would lose unrelated
@@ -1171,6 +1180,39 @@ func mergeAuthIntoExisting(
 
 	cfg.Resolve()
 	return nil
+}
+
+// ContextsSharingStack returns, sorted, the contexts other than contextName
+// that are bound to the stack entry named contextName. A login of contextName
+// without a stack of its own saves to that entry (see mergeGrafanaAuthIntoStack),
+// so it would change their connection too.
+func ContextsSharingStack(cfg config.Config, contextName string) []string {
+	var sharing []string
+	for name, other := range cfg.Contexts {
+		if name != contextName && other != nil && other.Stack == contextName {
+			sharing = append(sharing, name)
+		}
+	}
+	sort.Strings(sharing)
+	return sharing
+}
+
+// StackSharedError refuses a login of contextName whose save would rewrite
+// the stack entry the sharing contexts use.
+func StackSharedError(contextName string, sharing []string) error {
+	quoted := make([]string, len(sharing))
+	suggestions := make([]string, 0, 1+len(sharing))
+	suggestions = append(suggestions, "Choose a context name that is not in use: gcx login <new-name>")
+	for i, name := range sharing {
+		quoted[i] = fmt.Sprintf("context %q", name)
+		suggestions = append(suggestions, "To refresh the existing connection, run gcx login "+name)
+	}
+	return gcxerrors.DetailedError{
+		Summary: "Invalid command usage",
+		Details: fmt.Sprintf("The stack entry %q is already used by %s. Saving context %q there would change that connection too.",
+			contextName, strings.Join(quoted, ", "), contextName),
+		Suggestions: suggestions,
+	}
 }
 
 // mergeGrafanaAuthIntoStack writes the incoming grafana auth onto the

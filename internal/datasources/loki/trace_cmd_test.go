@@ -36,6 +36,9 @@ type fakeLoki struct {
 	matchSubstr string
 	matchExact  string
 	failExpr    string // queries containing this substring return a 500
+	sampled     bool   // matched lines carry the Adaptive Logs sampled marker
+	labelsCalls int
+	tmExprs     []string // queries sent to the time machine route
 }
 
 func (f *fakeLoki) handler(t *testing.T) http.HandlerFunc {
@@ -45,9 +48,15 @@ func (f *fakeLoki) handler(t *testing.T) http.HandlerFunc {
 		switch {
 		case r.URL.Path == "/bootdata":
 			http.Error(w, `{"message":"not a cloud stack"}`, http.StatusNotFound)
+		case strings.Contains(r.URL.Path, "/time-machine/loki/api/v1/query_range"):
+			f.mu.Lock()
+			f.tmExprs = append(f.tmExprs, r.URL.Query().Get("query"))
+			f.mu.Unlock()
+			_, _ = w.Write([]byte(`{"status":"success","data":{"resultType":"streams","result":[{"stream":{"service_name":"app"},"values":[["1711893600000000000","dropped trace line",{"structuredMetadata":{"__time_machine__":"q-1"}}]]}]}}`))
 		case strings.HasSuffix(r.URL.Path, "/resources/labels"):
 			f.mu.Lock()
 			f.labelQuery = r.URL.Query()
+			f.labelsCalls++
 			f.mu.Unlock()
 			b, err := json.Marshal(map[string]any{"status": "success", "data": f.labels})
 			assert.NoError(t, err)
@@ -76,7 +85,12 @@ func (f *fakeLoki) handler(t *testing.T) http.HandlerFunc {
 				return
 			}
 
-			if (f.matchSubstr != "" && strings.Contains(expr, f.matchSubstr)) || (f.matchExact != "" && expr == f.matchExact) {
+			matched := (f.matchSubstr != "" && strings.Contains(expr, f.matchSubstr)) || (f.matchExact != "" && expr == f.matchExact)
+			if matched && f.sampled {
+				_, _ = w.Write([]byte(`{"results":{"A":{"frames":[{"schema":{"fields":[{"name":"labels","type":"other"},{"name":"labelTypes","type":"other"},{"name":"Time","type":"time"},{"name":"Line","type":"string"}]},"data":{"values":[[{"service_name":"app","__adaptive_logs_sampled__":"90.00"}],[{"service_name":"I","__adaptive_logs_sampled__":"S"}],[1711893600000],["hello trace"]]}}]}}}`))
+				return
+			}
+			if matched {
 				_, _ = w.Write([]byte(`{"results":{"A":{"frames":[{"schema":{"fields":[{"name":"labels","type":"other"},{"name":"Time","type":"time"},{"name":"Line","type":"string"}]},"data":{"values":[[{"service_name":"app"}],[1711893600000],["hello trace"]]}}]}}}`))
 				return
 			}

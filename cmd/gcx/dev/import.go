@@ -120,9 +120,12 @@ func importCmd() *cobra.Command {
 				return err
 			}
 
+			// Cluster-scoped kinds are not part of an as-code project, so an
+			// import without a selector skips them, as pull does.
 			res, err := resources.FetchResources(ctx, resources.FetchRequest{
-				Config:      cfg,
-				StopOnError: true,
+				Config:               cfg,
+				StopOnError:          true,
+				ExcludeClusterScoped: true,
 			}, args)
 			if err != nil {
 				return err

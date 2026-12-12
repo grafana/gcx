@@ -43,6 +43,13 @@ func writeFile(t *testing.T, dir, name, content string) string {
 }
 
 func TestReadAlertmanagerUserConfig_Formats(t *testing.T) {
+	const plainWithMerge = `route:
+  receiver: default
+  routes:
+    - &base {receiver: first}
+    - <<: *base
+      receiver: second
+`
 	tests := []struct {
 		name  string
 		input string
@@ -61,6 +68,11 @@ func TestReadAlertmanagerUserConfig_Formats(t *testing.T) {
 			},
 		},
 		{
+			name:  "plain config with a merge override is sent byte for byte",
+			input: plainWithMerge,
+			want:  alert.AlertmanagerUserConfig{AlertmanagerConfig: plainWithMerge},
+		},
+		{
 			name:  "mimir user config in YAML accepts extra fields",
 			input: mimirUserConfig + "metadata: {source: mimir}\n",
 			want: alert.AlertmanagerUserConfig{
@@ -72,6 +84,11 @@ func TestReadAlertmanagerUserConfig_Formats(t *testing.T) {
 			name:  "mimir user config in JSON without templates",
 			input: `{"alertmanager_config": "route:\n  receiver: webhook\n"}`,
 			want:  alert.AlertmanagerUserConfig{AlertmanagerConfig: "route:\n  receiver: webhook\n"},
+		},
+		{
+			name:  "numeric alertmanager_config is kept as text",
+			input: "alertmanager_config: 12\n",
+			want:  alert.AlertmanagerUserConfig{AlertmanagerConfig: "12"},
 		},
 	}
 
@@ -87,26 +104,42 @@ func TestReadAlertmanagerUserConfig_Formats(t *testing.T) {
 	}
 }
 
-func TestReadAlertmanagerUserConfig_TemplateNameCompatibility(t *testing.T) {
+func TestReadAlertmanagerUserConfig_TemplateFiles(t *testing.T) {
 	tests := []struct {
 		name  string
 		input string
 		want  map[string]string
 	}{
 		{
-			name: "template-only merges and repeated merge keys",
-			input: `template_files:
-  <<: {yes: first}
-  <<: [{on: second}, {1.0: third}]
+			name: "explicit template overrides a merge",
+			input: `metadata: &base {yes: first, on: retained}
+template_files:
+  <<: *base
+  yes: second
 `,
-			want: map[string]string{"yes": "first", "on": "second", "1.0": "third"},
+			want: map[string]string{"yes": "second", "on": "retained"},
 		},
 		{
-			name: "shared alias keeps legacy key handling",
-			input: `metadata: &shared {yes: first}
+			name: "anchor shared with an extra field keeps template names as text",
+			input: `metadata: &shared {yes: first, on: second}
 template_files: *shared
 `,
-			want: map[string]string{"true": "first"},
+			want: map[string]string{"yes": "first", "on": "second"},
+		},
+		{
+			name:  "boolean and numeric template contents are kept as text",
+			input: "template_files: {yes: true, on: 12}\n",
+			want:  map[string]string{"yes": "true", "on": "12"},
+		},
+		{
+			name:  "null template name is ignored",
+			input: "template_files: {null: first}\n",
+			want:  map[string]string{},
+		},
+		{
+			name:  "alias of an explicit template name keeps the last value",
+			input: "template_files: {&n x: first, *n : second}\n",
+			want:  map[string]string{"x": "second"},
 		},
 		{
 			name:  "null template contents",
@@ -142,8 +175,8 @@ func TestReadAlertmanagerUserConfig_InvalidInput(t *testing.T) {
 		wantErr string
 	}{
 		{name: "empty input", input: " \n\t\n", wantErr: "input is empty"},
-		{name: "list document", input: "- route: {}\n", wantErr: "failed to parse input"},
-		{name: "scalar document", input: "route\n", wantErr: "failed to parse input"},
+		{name: "list document", input: "- route: {}\n", wantErr: "input is not an object"},
+		{name: "scalar document", input: "route\n", wantErr: "input is not an object"},
 		{name: "null document", input: "null\n", wantErr: "input is not an object"},
 		{
 			name:    "alertmanager_config is an object",
@@ -156,8 +189,13 @@ func TestReadAlertmanagerUserConfig_InvalidInput(t *testing.T) {
 			wantErr: "alertmanager_config must be a non-empty string",
 		},
 		{
-			name:    "alertmanager_config is a number",
-			input:   "alertmanager_config: 10\ntemplate_files: {yes: first}\n",
+			name:    "alertmanager_config is empty",
+			input:   "alertmanager_config: ''\n",
+			wantErr: "alertmanager_config must be a non-empty string",
+		},
+		{
+			name:    "alertmanager_config is a list",
+			input:   "alertmanager_config: [route]\n",
 			wantErr: "alertmanager_config must be a non-empty string",
 		},
 		{
@@ -168,27 +206,12 @@ func TestReadAlertmanagerUserConfig_InvalidInput(t *testing.T) {
 		{
 			name:    "invalid explicit tag on a template name",
 			input:   "alertmanager_config: 'route: {}'\ntemplate_files: {!!int x: first, yes: second}\n",
-			wantErr: "cannot decode !!str `x` as a !!int",
+			wantErr: "template_files must map template file names to their contents",
 		},
 		{
-			name:    "template contents are a boolean",
-			input:   "alertmanager_config: 'route: {}'\ntemplate_files: {yes: on}\n",
-			wantErr: "template_files must map template file names to their contents: json: cannot unmarshal bool",
-		},
-		{
-			name:    "template contents are a number",
-			input:   "alertmanager_config: 'route: {}'\ntemplate_files: {yes: 10}\n",
-			wantErr: "template_files must map template file names to their contents: json: cannot unmarshal number",
-		},
-		{
-			name:    "shared alias keeps legacy duplicate check",
-			input:   "alertmanager_config: 'route: {}'\nmetadata: &shared {yes: first, on: second}\ntemplate_files: *shared\n",
-			wantErr: "key true already set in map",
-		},
-		{
-			name:    "template merge override is rejected",
-			input:   "alertmanager_config: 'route: {}'\ntemplate_files: {<<: {yes: first}, yes: second}\n",
-			wantErr: "key true already set in map",
+			name:    "template contents are an object",
+			input:   "alertmanager_config: 'route: {}'\ntemplate_files: {a.tmpl: {name: first}}\n",
+			wantErr: "template_files must map template file names to their contents",
 		},
 		{
 			name:    "template_files is a list",
@@ -201,10 +224,16 @@ func TestReadAlertmanagerUserConfig_InvalidInput(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			_, err := alert.ReadAlertmanagerUserConfig("-", strings.NewReader(tt.input), nil)
 
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), tt.wantErr)
+			require.ErrorContains(t, err, tt.wantErr)
 		})
 	}
+}
+
+func TestReadAlertmanagerUserConfig_TemplateShapeErrorOmitsScalar(t *testing.T) {
+	const input = "alertmanager_config: 'route: {}'\ntemplate_files: secret\n"
+	_, err := alert.ReadAlertmanagerUserConfig("-", strings.NewReader(input), nil)
+
+	require.EqualError(t, err, "stdin: template_files must map template file names to their contents")
 }
 
 func TestReadAlertmanagerUserConfig_RequiresFilename(t *testing.T) {

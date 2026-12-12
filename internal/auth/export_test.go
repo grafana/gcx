@@ -189,3 +189,9 @@ func HandleGCOMCallbackOutcome(ctx context.Context, gcomURL string, q url.Values
 	}
 	return CallbackOutcome{Err: cerr.err, Spent: cerr.spent, Retryable: cerr.retryable}
 }
+
+// ExchangeGCOMToken runs the grafana.com code exchange against gcomURL.
+func ExchangeGCOMToken(ctx context.Context, gcomURL, code, codeVerifier string) (*GCOMResult, error) {
+	f := NewGCOMFlow(GCOMOptions{ClientID: "gcx", GCOMURL: gcomURL, Writer: io.Discard})
+	return f.exchangeGCOMToken(ctx, code, codeVerifier, "http://127.0.0.1/callback")
+}

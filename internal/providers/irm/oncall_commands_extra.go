@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -372,7 +373,7 @@ func newAlertGroupListCommand(loader OnCallConfigLoader) *cobra.Command {
 		Example: alertGroupListExample,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := opts.Validate(); err != nil {
-				return err
+				return gcxerrors.NewCommandUsageError(cmd, "", err)
 			}
 			if err := opts.IO.Validate(); err != nil {
 				return err
@@ -380,7 +381,7 @@ func newAlertGroupListCommand(loader OnCallConfigLoader) *cobra.Command {
 
 			filters, err := resolveAlertGroupListFilters(cmd, opts)
 			if err != nil {
-				return err
+				return gcxerrors.NewCommandUsageError(cmd, "", err)
 			}
 
 			client, namespace, err := loader.LoadOnCallClient(cmd.Context())
@@ -947,10 +948,14 @@ func listAlertGroupsRaw(ctx context.Context, c *OnCallClient, filters alertGroup
 }
 
 func parseDuration(s string) (time.Duration, error) {
-	if len(s) > 1 && s[len(s)-1] == 'd' {
-		var days int
-		if _, err := fmt.Sscanf(s, "%dd", &days); err == nil {
-			return time.Duration(days) * 24 * time.Hour, nil
+	if days, ok := strings.CutSuffix(s, "d"); ok && days != "" {
+		// Atoi, not Sscanf, so trailing text such as "7dd" is an error
+		// instead of being dropped.
+		if n, err := strconv.Atoi(days); err == nil {
+			if n < 0 || n > int(math.MaxInt64/int64(24*time.Hour)) {
+				return 0, fmt.Errorf("invalid duration %q: day count out of range", s)
+			}
+			return time.Duration(n) * 24 * time.Hour, nil
 		}
 	}
 	return time.ParseDuration(s)

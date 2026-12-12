@@ -372,7 +372,7 @@ func TestOutputEdges(t *testing.T) {
 	long := strings.Repeat("x", 70)
 	f.reply("GET projects/314/errors", 200, `{"errors":[{"id":1,"message":"`+long+`"}]}`)
 	f.reply("GET projects/314/errors/42", 200, `{"id":42,"history":[]}`)
-	f.reply("GET projects/314/errors/42/activity", 200, `{"activity":[{"id":"assignment:1","type":"assignment","createdAt":"2026-11-17T08:20:00Z","actor":"u1"}]}`)
+	f.reply("GET projects/314/errors/42/activity", 200, `{"activity":[{"id":"future:1","type":"future","createdAt":"2026-11-17T08:20:00Z","actor":"u1"}]}`)
 	f.reply("GET projects/314/errors/42/customFields", 200, ``)
 	f.runCases(t, []cliCase{
 		{name: "a long message is cut in the table", args: []string{"errors", "list", "--project", "314"},
@@ -387,7 +387,7 @@ func TestOutputEdges(t *testing.T) {
 				assert.True(t, strings.HasSuffix(strings.TrimSpace(lines[1]), "-"), "%q", lines[1])
 			}},
 		{name: "an activity type gcx does not know shows as its type", args: []string{"errors", "activity", "list", "42", "--project", "314"},
-			calls: []string{"GET projects/314/errors/42/activity"}, has: []string{"assignment"}},
+			calls: []string{"GET projects/314/errors/42/activity"}, has: []string{"future"}},
 		{name: "an empty reply is no data", args: []string{"errors", "fields", "list", "42", "--project", "314", "-o", "json"},
 			calls: []string{"GET projects/314/errors/42/customFields"}, json: `{"items":[]}`},
 		{name: "field discovery prints no truncation hint", setup: func(f *fakeET) {

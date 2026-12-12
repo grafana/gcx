@@ -4,11 +4,13 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"time"
 
 	"github.com/grafana/gcx/internal/agent"
 	"github.com/grafana/gcx/internal/config"
 	dsquery "github.com/grafana/gcx/internal/datasources/query"
+	"github.com/grafana/gcx/internal/gcxerrors"
 	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/grafana/gcx/internal/providers"
 	"github.com/grafana/gcx/internal/query/loki"
@@ -36,20 +38,7 @@ func countEntries(resp *loki.QueryResponse) int {
 	return n
 }
 
-// QueryCmd returns the `query` subcommand for a Loki datasource parent.
-func QueryCmd(loader *providers.ConfigLoader) *cobra.Command {
-	shared := &dsquery.SharedOpts{}
-	share := &dsquery.ExploreLinkOpts{}
-	drilldown := &dsquery.DrilldownLinkOpts{}
-	trace := &traceOpts{}
-	var limit int
-	var datasource string
-	var force bool
-
-	cmd := &cobra.Command{
-		Use:   "query [EXPR]",
-		Short: "Execute a LogQL query against a Loki datasource",
-		Long: `Execute a LogQL query against a Loki datasource.
+const queryLong = `Execute a LogQL query against a Loki datasource.
 
 EXPR is the LogQL expression to evaluate.
 Datasource is resolved from -d flag or datasources.loki in your context.
@@ -100,7 +89,41 @@ when it exceeds the tenant's byte budget or time-range cap, or when its stream
 selector matches too broadly, whatever its estimated size. Pass --force to run
 a query you know is wide. In agent mode a query whose cost estimate fails is
 also refused; a query gcx cannot parse is passed to Loki, which reports its own
-syntax error. Self-hosted Grafana targets are not guarded.`,
+syntax error. Self-hosted Grafana targets are not guarded.
+
+When Adaptive Logs sampling dropped some matching lines, a stderr hint gives
+the --dropped-logs command that queries the Adaptive Logs time machine for the
+same window. A missing hint does not prove nothing was dropped: rules that
+drop every line of a kind leave no surviving line to report it.
+
+--dropped-logs (experimental) returns only the dropped lines, never the lines
+a normal query returns; each carries __time_machine__ structured metadata.
+Merge them with a normal query's results yourself, matching on stream labels
+and timestamp. It accepts log queries only (no metric queries or --step),
+returns at most 10000 lines (--limit 0 uses the time machine's default of
+100), and cannot be combined with Explore or Drilldown links or with
+--trace-id, --span-id or --trace-service. After a --trace-id query, the hint
+gives the --dropped-logs command for the query that matched. Lines older
+than the time machine's retention are not available; stderr notes when the
+window was cut short. It reads the time machine, not Loki, so the cost
+guardrail does not apply. It needs a Grafana Cloud Logs datasource on a stack
+with the time machine enabled.`
+
+// QueryCmd returns the `query` subcommand for a Loki datasource parent.
+func QueryCmd(loader *providers.ConfigLoader) *cobra.Command {
+	shared := &dsquery.SharedOpts{}
+	share := &dsquery.ExploreLinkOpts{}
+	drilldown := &dsquery.DrilldownLinkOpts{}
+	trace := &traceOpts{}
+	var limit int
+	var datasource string
+	var droppedLogs bool
+	var force bool
+
+	cmd := &cobra.Command{
+		Use:   "query [EXPR]",
+		Short: "Execute a LogQL query against a Loki datasource",
+		Long:  queryLong,
 		Example: `
   # Query logs using configured default datasource
   gcx datasources loki query '{job="varlogs"}'
@@ -127,11 +150,22 @@ syntax error. Self-hosted Grafana targets are not guarded.`,
   gcx datasources loki query -d UID '{job="varlogs"}' -o raw
 
   # Output as JSON
-  gcx datasources loki query -d UID '{job="varlogs"}' -o json`,
+  gcx datasources loki query -d UID '{job="varlogs"}' -o json
+
+  # Lines Adaptive Logs dropped in a window (experimental)
+  gcx datasources loki query -d UID '{job="varlogs"}' --from 2026-01-02T15:00:00Z --to 2026-01-02T15:15:00Z --dropped-logs -o json`,
 		Args: cobra.RangeArgs(0, 1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := dsquery.ValidateLimit(limit); err != nil {
 				return err
+			}
+			if droppedLogs {
+				if err := rejectDroppedLogsWithTrace(cmd, os.Args, *trace, shared, limit, args); err != nil {
+					return err
+				}
+				if err := validateDroppedLogs(shared.Step, limit, *share, *drilldown); err != nil {
+					return gcxerrors.NewCommandUsageError(cmd, "", err)
+				}
 			}
 
 			expr, err := prepareQuery(cmd, shared, trace, args)
@@ -163,14 +197,20 @@ syntax error. Self-hosted Grafana targets are not guarded.`,
 				return fmt.Errorf("failed to create client: %w", err)
 			}
 
+			req := loki.QueryRequest{Query: expr, Start: start, End: end, Step: step, Limit: limit}
 			resp, expr, err := executeQuery(ctx, cmd.ErrOrStderr(), queryExec{
 				cfgCtx: cfgCtx, cfg: cfg, client: client, datasourceUID: datasourceUID,
-				force: force, trace: *trace, now: now,
-				req: loki.QueryRequest{Query: expr, Start: start, End: end, Step: step, Limit: limit},
+				force: force, trace: *trace, droppedLogs: droppedLogs, now: now, req: req,
 			})
 			if err != nil {
 				return err
 			}
+			if droppedLogs {
+				return encodeDroppedLogs(cmd, shared, resp, limit, dsquery.EmptyResultContext{
+					Expr: expr, DatasourceUID: datasourceUID, Start: start, End: end,
+				})
+			}
+			done := time.Now()
 
 			graphHinted := false
 			if shared.IO.OutputFormat == "graph" {
@@ -183,6 +223,13 @@ syntax error. Self-hosted Grafana targets are not guarded.`,
 			if !graphHinted {
 				dsquery.SurfaceLogLimit(cmd.ErrOrStderr(), resp, limit)
 			}
+
+			windowStart, windowEnd := req.CoveredRange(now, done)
+			followUp := DroppedLogsCommand(os.Args, windowStart, windowEnd, limit)
+			if trace.enabled() {
+				followUp = TraceDroppedLogsCommand(os.Args, positionalExpr(args), expr, windowStart, windowEnd, limit)
+			}
+			dsquery.SurfaceDroppedLogs(cmd.ErrOrStderr(), resp, followUp)
 			exploreURL := LogsExploreURL(cfg.GrafanaURL, dsquery.ExploreQuery{
 				DatasourceUID:  datasourceUID,
 				DatasourceType: dsType,
@@ -244,6 +291,7 @@ syntax error. Self-hosted Grafana targets are not guarded.`,
 	cmd.Flags().StringVar(&trace.Service, "trace-service", "", "With --trace-id, restrict the search to this service name (service_name or job label); mutually exclusive with EXPR")
 	share.Setup(cmd.Flags(), "executed query")
 	drilldown.Setup(cmd.Flags(), "executed query", "Logs Drilldown")
+	cmd.Flags().BoolVar(&droppedLogs, "dropped-logs", false, "[experimental] Query logs dropped by Adaptive Logs")
 
 	return cmd
 }
@@ -257,6 +305,7 @@ type queryExec struct {
 	datasourceUID string
 	force         bool
 	trace         traceOpts
+	droppedLogs   bool
 	now           time.Time
 	req           loki.QueryRequest
 }
@@ -265,7 +314,18 @@ type queryExec struct {
 // probes the trace candidates (each guarded per stream selector). It returns the
 // response and the expression that produced it, which in trace mode is the
 // matched candidate rather than the optional selector that was passed in.
+// With droppedLogs it queries the time machine instead, which callers never
+// combine with trace mode.
 func executeQuery(ctx context.Context, stderr io.Writer, x queryExec) (*loki.QueryResponse, string, error) {
+	if x.droppedLogs {
+		// The time machine enforces its own cost limit; the Loki guardrail does not apply.
+		resp, err := x.client.QueryDroppedLogs(ctx, x.datasourceUID, x.req)
+		if err != nil {
+			return nil, "", fmt.Errorf("query failed: %w", err)
+		}
+		return resp, x.req.Query, nil
+	}
+
 	run := func(ctx context.Context, e string) (*loki.QueryResponse, error) {
 		r := x.req
 		r.Query = e
@@ -291,4 +351,18 @@ func executeQuery(ctx context.Context, stderr io.Writer, x queryExec) (*loki.Que
 		return nil, "", fmt.Errorf("query failed: %w", err)
 	}
 	return resp, x.req.Query, nil
+}
+
+// encodeDroppedLogs writes a --dropped-logs result. It has no Explore or
+// Drilldown link: neither can show dropped lines.
+func encodeDroppedLogs(cmd *cobra.Command, shared *dsquery.SharedOpts, resp *loki.QueryResponse, limit int, empty dsquery.EmptyResultContext) error {
+	surfaceDroppedLogsLimit(cmd.ErrOrStderr(), resp, limit)
+	dsquery.SurfaceNotices(cmd.ErrOrStderr(), resp)
+	if err := shared.IO.Encode(cmd.OutOrStdout(), resp); err != nil {
+		return err
+	}
+	if shared.ErrorOnEmpty {
+		return dsquery.ErrorOnEmptyWithContext(resp, empty)
+	}
+	return nil
 }

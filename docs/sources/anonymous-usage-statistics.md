@@ -44,7 +44,7 @@ Each `gcx` event contains the following properties:
 | `command` | The resolved command path only, no arguments are sent. | `dashboards push` |
 | `flags` | The **names** of the flags you set, sorted. No flag values are sent in this field. | `dry-run,folder` |
 | `provider` | The resource provider the command belongs to. | `dashboards` |
-| `outcome` | How the invocation ended: `ok`, `runtime_error`, `canceled`, or `help`. (`parse_error` is reserved and not sent yet — see below.) | `ok` |
+| `outcome` | How the invocation ended: `ok`, `runtime_error`, `canceled`, `help`, or `parse_error` when the command line was rejected before any command ran. | `ok` |
 | `exit_code` | The process exit code. | `0` |
 | `error_kind` | A coarse error category when the command failed: `usage_error`, `auth_failure`, `partial_failure`, `version_incompatible`, or `error`. Never an error message. Empty when the command did not fail, including when it was canceled. | `auth_failure` |
 | `duration_ms` | Total invocation duration in milliseconds. | `1234` |
@@ -147,15 +147,15 @@ These constraints are part of the contract:
 
 ### Parse-failure fields
 
-When the invocation fails to parse, these additional fields are set. They capture what was attempted so the team can understand the differences between what users expect and what exists. They are not populated yet: a parse failure currently reports no event at all (see [Invocations that report nothing](#invocations-that-report-nothing)), and `outcome` is never `parse_error` today.
+When the invocation fails to parse, these additional fields are set. They capture what was attempted so the team can understand the differences between what users expect and what exists.
 
 | Field | Description | Example |
 | :---- | :---- | :---- |
 | `parse_error_kind` | The kind of parse failure: `unknown_command`, `unknown_flag`, or `invalid_args`. | `unknown_command` |
 | `parse_error_parent` | The deepest valid command reached before the failure. | `dashboards` |
-| `parse_error_token` | The first unknown toke. It's only sent if it looks like a command name (short, lowercase, no digits, not a URL, IP address, or UUID); otherwise it's replaced with `<redacted>`. | `serch` |
+| `parse_error_token` | The first unknown token. It's only sent if it's close to a real command name (a likely typo), looks like a command name (short, lowercase, no digits, not a URL, IP address, or UUID), and isn't the name of one of your configured contexts, stacks, or Cloud entries; otherwise it's replaced with `<redacted>`. If a config file can't be read, every token is redacted. | `serch` |
 | `attempted_command` | The parent command plus the unknown token, truncated at the unknown token so no later arguments are included. | `dashboards serch` |
-| `parse_error_flags` | The **names** of unknown flags. No flag values are sent. | `verbsoe` |
+| `parse_error_flags` | The **name** of the unknown flag, without its value. A shorthand keeps its leading `-`, for example `-q`. The name is redacted by the same rules as `parse_error_token`, except that it doesn't need to be close to a real flag. | `verbsoe` |
 | `parse_error_nearest` | The nearest real command or flag name, if one is close. | `search` |
 | `parse_error_distance` | The edit distance to the nearest real name, or `-1` if there is no near match. | `2` |
 
@@ -176,8 +176,7 @@ You can verify all of this for any invocation with `GCX_TELEMETRY=log` (see [Ins
 Some invocations never emit an event:
 
 - **Shell completion** — the completion machinery runs on every tab-press and carries no usage signal.  
-- **`gcx version`**  
-- **Invocations that failed to parse** — an unknown command or flag reports nothing today, which is why the `parse_error_*` properties above are not yet populated.
+- **`gcx version`**
 
 ## How the report is sent
 

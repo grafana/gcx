@@ -137,3 +137,14 @@ func TestPull_FilenameByExistingFiles(t *testing.T) {
 		}
 	}
 }
+
+func TestPull_EmptyPathIsUsageError(t *testing.T) {
+	f := newReadOnlyCommandFixture(t, "TemplateGroup")
+	cmd := pullCmd(f.config)
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+	cmd.SetArgs([]string{f.plural, "--path", ""})
+
+	var usageErr *gcxerrors.UsageError
+	require.ErrorAs(t, cmd.ExecuteContext(t.Context()), &usageErr)
+}

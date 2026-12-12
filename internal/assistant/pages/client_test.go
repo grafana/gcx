@@ -521,6 +521,23 @@ func TestPullOnlyReadsThePublishedPage(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, pages.StatusUnchanged, result.Status)
 	assert.NotContains(t, f.requests, "POST /chats", "a push with nothing to build makes no draft")
+	assert.True(t, result.NoDraft)
+	assert.Equal(t, "https://example.grafana.net/a/grafana-assistant-app/pages/pub-1", result.URL, "with no draft, the URL is the published page, not a draft link")
+}
+
+func TestPushRefusesAnImportFormatManifestBeforeMakingADraft(t *testing.T) {
+	f, client := newFake(t)
+	dir := filepath.Join(t.TempDir(), "page")
+	_, err := client.Pull(context.Background(), dir, "pub-1")
+	require.NoError(t, err)
+	write(t, dir, "src/App.tsx", "export const App = () => 'faster';\n")
+	write(t, dir, "page.json", `{"version":1,"title":"Checkout health"}`)
+	before := len(f.requests)
+
+	_, err = client.Push(context.Background(), dir, mustLink(t, dir))
+	require.ErrorContains(t, err, "import format")
+	assert.NotContains(t, err.Error(), "--force", "the recovery must not discard other edits")
+	assert.Len(t, f.requests, before, "the manifest is checked before any request, so no conversation is left behind")
 }
 
 func TestFirstPushOfAPulledPageBuildsADraftAndPublishUpdatesThePage(t *testing.T) {
@@ -633,6 +650,7 @@ func TestPushToAnotherStackCopiesThePage(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, pages.StatusBuilt, result.Status)
 	assert.True(t, result.DraftCreated)
+	assert.True(t, result.Copied, "the draft is the page's copy on another stack")
 	assert.Equal(t, "https://staging.grafana.net/a/grafana-assistant-app/pages/new/"+chatID+"?page="+pageID, result.URL)
 	assert.Equal(t, []string{"page.json", "src/App.css"}, result.Written, "the files that differ from the template")
 	assert.Equal(t, []string{"src/main.tsx"}, result.Deleted, "the template's files the page doesn't have")
@@ -981,4 +999,63 @@ func TestValidateSpeakerNotes(t *testing.T) {
 			require.ErrorContains(t, err, tt.err)
 		})
 	}
+}
+
+func TestChangesAndPublishAcceptAnImportFormatManifest(t *testing.T) {
+	_, client := newFake(t)
+	dir := filepath.Join(t.TempDir(), "page")
+	_, err := client.Create(context.Background(), dir, "Checkout health", "")
+	require.NoError(t, err)
+	write(t, dir, "page.json", `{"version":1,"title":"Checkout health"}`)
+
+	diff, err := pages.Changes(dir, mustLink(t, dir))
+	require.NoError(t, err, "only a push that would send the file refuses it")
+	assert.Equal(t, "page.json", diff.Changed[0].Path)
+}
+
+func TestHistoryReadsABatchAndItsCursor(t *testing.T) {
+	var queries []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, base+"/page-catalog/"+pageID+"/history", r.URL.Path)
+		queries = append(queries, r.URL.RawQuery)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":"success","data":{"versions":[{"version":52,"revisionId":"rev-52","publishedAt":"2026-12-01T10:00:00Z","publishedBy":"ana","title":"Checkout health","summary":"Added the latency panel.","restoredFrom":40}],"nextBefore":52}}`))
+	}))
+	t.Cleanup(server.Close)
+	baseClient, err := assistanthttp.NewClient(config.NamespacedRESTConfig{Config: rest.Config{Host: server.URL}})
+	require.NoError(t, err)
+	client := pages.NewClient(baseClient, server.URL)
+
+	batch, err := client.History(context.Background(), pageID, 0)
+	require.NoError(t, err)
+	require.Len(t, batch.Versions, 1)
+	assert.Equal(t, pages.Version{Version: 52, RevisionID: "rev-52", PublishedAt: batch.Versions[0].PublishedAt, PublishedBy: "ana", Title: "Checkout health", Summary: "Added the latency panel.", RestoredFrom: 40}, batch.Versions[0])
+	assert.Equal(t, "2026-12-01T10:00:00Z", batch.Versions[0].PublishedAt.UTC().Format("2006-01-02T15:04:05Z"))
+	assert.Equal(t, 52, batch.NextBefore)
+
+	_, err = client.History(context.Background(), pageID, 52)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"", "before=52"}, queries)
+}
+
+func TestPageIDResolvesAReferenceOnlyWhenItIsNotAnID(t *testing.T) {
+	f, client := newFake(t)
+	id, err := client.PageID(context.Background(), pageID)
+	require.NoError(t, err)
+	assert.Equal(t, pageID, id)
+	assert.Empty(t, f.requests, "an ID needs no request")
+
+	id, err = client.PageID(context.Background(), "https://example.grafana.net/a/grafana-assistant-app/pages/"+pageID)
+	require.NoError(t, err)
+	assert.Equal(t, pageID, id, "a link names the page's ID")
+	assert.Empty(t, f.requests)
+
+	id, err = client.PageID(context.Background(), "pub-1")
+	require.NoError(t, err)
+	assert.Equal(t, "pub-1", id)
+	assert.Equal(t, []string{"GET /page-catalog/pub-1"}, f.requests)
+
+	f.catalog.ID = ""
+	_, err = client.PageID(context.Background(), "pub-1")
+	require.ErrorContains(t, err, `no published page "pub-1"`, "an entry without an ID is no page to read")
 }

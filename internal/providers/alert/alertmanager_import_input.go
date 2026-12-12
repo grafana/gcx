@@ -2,17 +2,16 @@ package alert
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	yamlv3 "gopkg.in/yaml.v3"
-	"sigs.k8s.io/yaml"
 )
 
 // Top-level keys of a Mimir/Cortex Alertmanager user configuration. A plain
@@ -35,14 +34,15 @@ const alertmanagerImportFileLimit = 10 << 20
 //   - a plain Alertmanager configuration (route, receivers, ...). Its bytes
 //     are sent unchanged as alertmanager_config.
 //
-// A template file name that occurs two times is an error.
+// Duplicate template keys are an error. If an alias key repeats a template
+// name, the last value wins. The decoder skips null template keys.
 func readAlertmanagerUserConfig(file string, stdin io.Reader, templatePaths []string) (AlertmanagerUserConfig, error) {
 	data, err := readImportInput(file, stdin)
 	if err != nil {
 		return AlertmanagerUserConfig{}, err
 	}
 
-	cfg, err := parseAlertmanagerUserConfig(data)
+	cfg, err := parseAlertmanagerUserConfig(data, false)
 	if err != nil {
 		return AlertmanagerUserConfig{}, fmt.Errorf("%s: %w", importInputName(file), err)
 	}
@@ -71,15 +71,23 @@ func readImportInput(file string, stdin io.Reader) ([]byte, error) {
 		reader = f
 	}
 
-	data, err := io.ReadAll(io.LimitReader(reader, alertmanagerImportFileLimit+1))
+	data, err := readBoundedAlertmanagerImportInput(reader, importInputName(file), "input")
 	if err != nil {
-		return nil, fmt.Errorf("failed to read input: %w", err)
-	}
-	if len(data) > alertmanagerImportFileLimit {
-		return nil, fmt.Errorf("%s: input exceeds the %d MiB limit", importInputName(file), alertmanagerImportFileLimit>>20)
+		return nil, err
 	}
 	if len(bytes.TrimSpace(data)) == 0 {
 		return nil, errors.New("input is empty")
+	}
+	return data, nil
+}
+
+func readBoundedAlertmanagerImportInput(reader io.Reader, source, readSubject string) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(reader, alertmanagerImportFileLimit+1))
+	if err != nil {
+		return nil, fmt.Errorf("failed to read %s: %w", readSubject, err)
+	}
+	if len(data) > alertmanagerImportFileLimit {
+		return nil, fmt.Errorf("%s: input exceeds the %d MiB limit", source, alertmanagerImportFileLimit>>20)
 	}
 	return data, nil
 }
@@ -93,151 +101,142 @@ func importInputName(file string) string {
 }
 
 // parseAlertmanagerUserConfig detects the input format and returns the user
-// configuration to send.
-func parseAlertmanagerUserConfig(data []byte) (AlertmanagerUserConfig, error) {
-	var doc map[string]json.RawMessage
-	strictErr := yaml.UnmarshalStrict(data, &doc)
-	if normalized := normalizeAlertmanagerTemplateNames(data); normalized != nil {
-		var normalizedDoc map[string]json.RawMessage
-		normalizedErr := yaml.UnmarshalStrict(normalized, &normalizedDoc)
-		// Validate template names as text even if the original decode cannot
-		// represent a name as a JSON key. Keep the original error if both fail.
-		if strictErr == nil || normalizedErr == nil {
-			doc, strictErr = normalizedDoc, normalizedErr
+// configuration to send. When requireWrapper is true, empty or unwrapped
+// input returns an empty configuration instead of a plain configuration.
+func parseAlertmanagerUserConfig(data []byte, requireWrapper bool) (AlertmanagerUserConfig, error) {
+	var root yamlv3.Node
+	if err := yamlv3.Unmarshal(data, &root); err != nil {
+		// Unlike scanner and parser diagnostics, the unknown-anchor error quotes input.
+		if strings.HasPrefix(err.Error(), "yaml: unknown anchor '") {
+			return AlertmanagerUserConfig{}, errors.New("failed to parse input: yaml: unknown anchor referenced")
 		}
+		return AlertmanagerUserConfig{}, fmt.Errorf("failed to parse input: %w", err)
 	}
-	if strictErr != nil {
-		return AlertmanagerUserConfig{}, fmt.Errorf("failed to parse input: %w", strictErr)
+	if requireWrapper && len(root.Content) == 0 {
+		return AlertmanagerUserConfig{}, nil
 	}
-	if doc == nil {
+	if len(root.Content) != 1 || root.Content[0].Kind != yamlv3.MappingNode {
+		if requireWrapper && len(root.Content) == 1 && root.Content[0].ShortTag() == "!!null" {
+			var value any
+			if root.Decode(&value) == nil && value == nil {
+				return AlertmanagerUserConfig{}, nil
+			}
+		}
 		return AlertmanagerUserConfig{}, errors.New("input is not an object")
 	}
+	if err := checkAlertmanagerWrapperKeys(root.Content[0]); err != nil {
+		return AlertmanagerUserConfig{}, fmt.Errorf("failed to parse input: %w", err)
+	}
 
-	// Ignore extra wrapper keys to match Mimir's user-config decoder.
-	rawConfig, isUserConfig := doc[userConfigAlertmanagerKey]
-	rawTemplates, hasTemplates := doc[userConfigTemplatesKey]
-	if !isUserConfig && !hasTemplates {
+	var doc map[string]any
+	docErr := root.Decode(&doc)
+	_, hasConfig := doc[userConfigAlertmanagerKey]
+	_, hasTemplates := doc[userConfigTemplatesKey]
+	if docErr != nil {
+		if duplicateErr := yamlDuplicateKeyError(docErr); duplicateErr != nil {
+			return AlertmanagerUserConfig{}, fmt.Errorf("failed to parse input: %w", duplicateErr)
+		}
+		// A value error can stop the map decode before it reaches the wrapper keys.
+		// Decode only the keys to detect the format without decoding the values.
+		var fields map[string]yamlv3.Node
+		if root.Decode(&fields) != nil {
+			return AlertmanagerUserConfig{}, errors.New("failed to parse input")
+		}
+		_, hasConfig = fields[userConfigAlertmanagerKey]
+		_, hasTemplates = fields[userConfigTemplatesKey]
+	}
+	if !hasConfig && !hasTemplates {
+		if docErr != nil {
+			return AlertmanagerUserConfig{}, errors.New("failed to parse input")
+		}
+		if requireWrapper {
+			return AlertmanagerUserConfig{}, nil
+		}
 		// A plain Alertmanager configuration: keep the bytes the user wrote.
 		return AlertmanagerUserConfig{AlertmanagerConfig: string(data)}, nil
 	}
 
+	// Ignore extra wrapper keys in the struct decode, as Mimir does.
 	var cfg AlertmanagerUserConfig
-	if err := json.Unmarshal(rawConfig, &cfg.AlertmanagerConfig); err != nil || cfg.AlertmanagerConfig == "" {
+	err := root.Decode(&cfg)
+	if duplicateErr := yamlDuplicateKeyError(err); duplicateErr != nil {
+		return AlertmanagerUserConfig{}, fmt.Errorf("failed to parse input: %w", duplicateErr)
+	}
+	var configErr error
+	if err != nil && cfg.AlertmanagerConfig == "" && hasConfig {
+		// A bad template can stop decoding before alertmanager_config is read.
+		var configOnly struct {
+			AlertmanagerConfig string `yaml:"alertmanager_config"`
+		}
+		configErr = root.Decode(&configOnly)
+		if configErr == nil {
+			cfg.AlertmanagerConfig = configOnly.AlertmanagerConfig
+		}
+	}
+	if cfg.AlertmanagerConfig == "" && (!requireWrapper || configErr != nil) {
 		return AlertmanagerUserConfig{}, fmt.Errorf(
 			"%s must be a non-empty string that holds the Alertmanager configuration", userConfigAlertmanagerKey)
 	}
-	if hasTemplates {
-		if err := json.Unmarshal(rawTemplates, &cfg.TemplateFiles); err != nil {
-			return AlertmanagerUserConfig{}, fmt.Errorf(
-				"%s must map template file names to their contents: %w", userConfigTemplatesKey, err)
-		}
+	if err != nil {
+		return AlertmanagerUserConfig{}, fmt.Errorf("%s must map template file names to their contents", userConfigTemplatesKey)
+	}
+	if docErr != nil {
+		return AlertmanagerUserConfig{}, errors.New("failed to parse input")
 	}
 	return cfg, nil
 }
 
-// normalizeAlertmanagerTemplateNames makes the strict decoder read template names as
-// strings, like Mimir. It does not change the interpretation of template values.
-func normalizeAlertmanagerTemplateNames(data []byte) []byte {
-	doc := new(yamlv3.Node)
-	if err := yamlv3.Unmarshal(data, doc); err != nil || len(doc.Content) == 0 {
-		return nil
-	}
-
-	type role uint8
-	const (
-		other role = 1 << iota
-		wrapper
-		templates
-		name
-	)
-	seen := make(map[*yamlv3.Node]role)
-	var visit func(*yamlv3.Node, role)
-	visit = func(node *yamlv3.Node, at role) {
-		if seen[node]&at != 0 {
-			return
+// checkAlertmanagerWrapperKeys checks root keys before a bad value can stop decoding.
+func checkAlertmanagerWrapperKeys(mapping *yamlv3.Node) error {
+	seen := make(map[string]*yamlv3.Node, 2)
+	for i := 0; i < len(mapping.Content); i += 2 {
+		key := mapping.Content[i]
+		scalar := key
+		if key.Kind == yamlv3.AliasNode {
+			scalar = key.Alias
 		}
-		seen[node] |= at
-		switch {
-		case node.Kind == yamlv3.AliasNode:
-			visit(node.Alias, at)
-		case node.Kind == yamlv3.MappingNode && (at == wrapper || at == templates):
-			for i := 0; i < len(node.Content); i += 2 {
-				key, value := node.Content[i], node.Content[i+1]
-				switch {
-				case key.ShortTag() == "!!merge" && key.Kind == yamlv3.ScalarNode:
-					visit(value, at)
-				case at == templates:
-					visit(key, name)
-					visit(value, other)
-				default:
-					visit(key, other)
-					if key.Kind == yamlv3.AliasNode {
-						key = key.Alias
-					}
-					if key.Kind == yamlv3.ScalarNode && key.ShortTag() == "!!str" && key.Value == userConfigTemplatesKey {
-						visit(value, templates)
-					} else {
-						visit(value, other)
-					}
-				}
-			}
-		default:
-			if node.Kind != yamlv3.SequenceNode || at == name {
-				at = other
-			}
-			for _, child := range node.Content {
-				visit(child, at)
-			}
-		}
-	}
-	visit(doc.Content[0], wrapper)
-
-	changed := false
-	for node, at := range seen {
-		if at&name == 0 || node.Kind == yamlv3.AliasNode {
+		if scalar == nil || scalar.Kind != yamlv3.ScalarNode {
 			continue
 		}
-		if node.Kind != yamlv3.ScalarNode {
-			return nil // Keep legacy handling of complex names.
-		}
-		if !alertmanagerTemplateNameNeedsQuoting(node) {
+		field := scalar.Value
+		if field != userConfigAlertmanagerKey && field != userConfigTemplatesKey {
 			continue
 		}
-		// Do not change an anchor that is also used outside template names.
-		if at != name {
-			return nil
+		if first := seen[field]; first != nil {
+			var msg string
+			if first.Kind == yamlv3.ScalarNode && key.Kind == yamlv3.ScalarNode {
+				msg = fmt.Sprintf("line %d: mapping key %q already defined at line %d", key.Line, field, first.Line)
+			} else {
+				msg = fmt.Sprintf("line %d: field %s already set in type %T", key.Line, field, AlertmanagerUserConfig{})
+			}
+			return &yamlv3.TypeError{Errors: []string{msg}}
 		}
-		node.Tag, node.Style = "!!str", yamlv3.DoubleQuotedStyle
-		changed = true
+		seen[field] = key
 	}
-	if !changed {
-		return nil
-	}
-	normalized, err := yamlv3.Marshal(doc)
-	if err != nil {
-		return nil
-	}
-	return normalized
+	return nil
 }
 
-func alertmanagerTemplateNameNeedsQuoting(node *yamlv3.Node) bool {
-	switch node.ShortTag() {
-	case "!!str":
-		if node.Style == 0 {
-			switch strings.ToLower(node.Value) {
-			case "y", "yes", "n", "no", "on", "off":
-				return true
-			}
-		}
-	case "!!bool", "!!int", "!!float", "!!timestamp":
-		if node.Style&yamlv3.TaggedStyle == 0 {
-			return true
-		}
-		// Check explicit tags before replacing them with a string tag.
-		scalar, err := yamlv3.Marshal(node)
-		return err == nil && yaml.UnmarshalStrict(scalar, new(string)) == nil
+var yamlDuplicateKeyPattern = regexp.MustCompile(
+	`^line [0-9]+: (mapping key "(?:[^"\\]|\\.)*" already defined at line [0-9]+|field (alertmanager_config|template_files) already set in type alert\.AlertmanagerUserConfig)$`,
+)
+
+// yamlDuplicateKeyError retains key-only diagnostics without exposing scalar
+// excerpts from other type errors in the same decode.
+func yamlDuplicateKeyError(err error) error {
+	typeErr, ok := errors.AsType[*yamlv3.TypeError](err)
+	if !ok {
+		return nil
 	}
-	return false // Leave unhandled tags to the strict decoder.
+	var duplicates []string
+	for _, msg := range typeErr.Errors {
+		if yamlDuplicateKeyPattern.MatchString(msg) {
+			duplicates = append(duplicates, msg)
+		}
+	}
+	if len(duplicates) == 0 {
+		return nil
+	}
+	return &yamlv3.TypeError{Errors: duplicates}
 }
 
 // addTemplateFiles adds the template files at paths to cfg. Each path must be

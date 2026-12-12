@@ -127,6 +127,14 @@ Publishing uses the draft's last successful build, not your local files. If the 
 
 A page you pulled, or published before, keeps its folder and sharing, and earlier versions stay in its history. To change its folder or sharing, use Grafana, then publish without `--folder`, `--unlisted`, or `--link-sharing`.
 
+To see a published page's versions, including who published each version and what changed, starting with the newest one, run:
+
+```shell
+gcx pages catalog list-versions PAGE
+```
+
+Add `--limit 0` to list up to 1,000 versions.
+
 ## Copy a page to another stack
 
 Copy a page to another stack, for example from production to a test stack, by pushing its directory with the other stack's context:
@@ -138,6 +146,14 @@ gcx pages drafts publish --dir ./checkout-health --context staging --folder FOLD
 ```
 
 The first push with another stack's context makes a draft there and writes the directory's files into it. The copy keeps that stack's Pages SDK and agent guidance. `.gcx-page.json` records the copy, so later pushes with that context send only the files you changed, and `publish` with that context publishes the copy as that stack's page.
+
+A deck's presenter notes aren't part of its source, so `push` copies the page's files without them. Copy the notes after the first push with the other stack's context:
+
+```shell
+gcx pages drafts speaker-notes update --dir ./checkout-health --from-context production --context staging
+```
+
+With `--from-context` instead of `--file`, `update` reads the notes of the page on that context's stack and writes them to the copy. Run it again when the notes change. Add `--prune` to also clear notes the copy has for slides that have none on the other stack.
 
 To keep the stacks in step, edit the directory, then push and publish with each context. Download changes made in Grafana with the page's own stack, the one you pulled it from or created it on; `pull --dir` with another stack's context refuses.
 
@@ -165,7 +181,7 @@ gcx pages drafts speaker-notes get --dir ./q3-review
 
 Slides the file leaves out keep their notes, and an empty string clears a slide's notes. Add `--prune` to clear the notes of every slide the file leaves out. The result lists the slides it `set`, `cleared` and left `unchanged`. A page holds notes for at most 200 slides, 4,000 characters each, and a slide ID is 1 to 64 letters, digits, underscores, dots, or hyphens. If someone else edits the notes in Grafana meanwhile, whoever saves last wins.
 
-The directory needs a draft: for a page you pulled, run `push` first. To read the notes of a published page, use `gcx pages catalog get PAGE --speaker-notes`.
+The directory needs a draft: for a page you pulled, push a change first (a push with no changes makes no draft). To read the notes of a published page, use `gcx pages catalog get PAGE --speaker-notes`.
 
 ## Use Pages with coding agents
 

@@ -2,13 +2,17 @@ package alert
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
 
+	"github.com/grafana/gcx/internal/datasources"
 	"github.com/grafana/gcx/internal/gcxerrors"
+	"github.com/grafana/gcx/internal/httputils"
+	"github.com/grafana/gcx/internal/providers"
 	"k8s.io/apimachinery/pkg/util/validation"
 )
 
@@ -16,6 +20,13 @@ import (
 // API. It stages an imported Alertmanager configuration next to the Grafana
 // configuration, and it promotes it into the Grafana configuration.
 const alertmanagerImportPath = "/api/convert/api/v1/alerts"
+
+// The datasource proxy path exposes the raw Mimir/Cortex Alertmanager user
+// configuration.
+const (
+	alertmanagerDatasourceProxyPath  = "/api/datasources/proxy/uid/"
+	alertmanagerDatasourceConfigPath = "/api/v1/alerts"
+)
 
 // Request headers of the Alertmanager convert API.
 const (
@@ -90,6 +101,82 @@ type AlertmanagerRenames struct {
 type AlertmanagerMergeResult struct {
 	RenameResources *AlertmanagerRenames    `json:"rename_resources,omitempty" yaml:"rename_resources,omitempty"`
 	Stats           *AlertmanagerMergeStats `json:"stats,omitempty" yaml:"stats,omitempty"`
+}
+
+// AlertmanagerConfigFromDatasource returns the raw configuration stored by the
+// Mimir or Cortex Alertmanager behind a Grafana datasource and its datasource
+// name. It does not parse or re-serialize the Alertmanager configuration.
+func (c *Client) AlertmanagerConfigFromDatasource(ctx context.Context, uid string) (*AlertmanagerUserConfig, string, error) {
+	datasource, err := datasources.NewClientWithHTTP(c.host, c.httpClient).GetByUID(ctx, uid)
+	if err != nil {
+		return nil, "", err
+	}
+	if datasource.Type != "alertmanager" {
+		return nil, "", fmt.Errorf("datasource must be of type alertmanager, got %s", datasource.Type)
+	}
+	implementation, _ := datasource.JSONData["implementation"].(string)
+	implementation = strings.ToLower(implementation)
+	// Grafana's Alertmanager datasource editor treats an empty implementation
+	// as Mimir (public/app/plugins/datasource/alertmanager/ConfigEditor.tsx),
+	// so gcx does the same.
+	if implementation == "" {
+		implementation = "mimir"
+	}
+	if implementation != "mimir" && implementation != "cortex" {
+		return nil, "", fmt.Errorf("datasource implementation %s is not supported; only Mimir and Cortex Alertmanagers expose their configuration", implementation)
+	}
+
+	path := alertmanagerDatasourceProxyPath + url.PathEscape(uid) + alertmanagerDatasourceConfigPath
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.host+path, nil)
+	if err != nil {
+		return nil, "", fmt.Errorf("failed to create datasource proxy request: %w", err)
+	}
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return nil, "", fmt.Errorf("failed to execute datasource proxy request: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, "", alertmanagerDatasourceProxyError(resp, uid)
+	}
+
+	const source = "Alertmanager datasource configuration"
+	body, err := readBoundedAlertmanagerImportInput(resp.Body, source, source)
+	if err != nil {
+		return nil, "", err
+	}
+	userConfig, err := parseAlertmanagerUserConfig(body, true)
+	if err != nil {
+		return nil, "", fmt.Errorf("%s: %w", source, err)
+	}
+	if userConfig.AlertmanagerConfig == "" {
+		return nil, "", fmt.Errorf("the Alertmanager behind datasource %s has no stored configuration", uid)
+	}
+	return &userConfig, datasource.Name, nil
+}
+
+func alertmanagerDatasourceProxyError(resp *http.Response, uid string) error {
+	if resp.StatusCode < http.StatusBadRequest {
+		return fmt.Errorf("datasource proxy returned %s", resp.Status)
+	}
+
+	if resp.StatusCode != http.StatusNotFound {
+		return fmt.Errorf("datasource proxy: %w", providers.HandleErrorResponse(resp))
+	}
+
+	// A 404 with a JSON message is a proxy error, not a missing configuration.
+	body, err := httputils.ReadResponseBody(resp.Body, 1<<20)
+	if err != nil {
+		return fmt.Errorf("datasource proxy returned %s and its response body could not be read: %w", resp.Status, err)
+	}
+	var proxyError struct {
+		Message string `json:"message"`
+	}
+	if json.Unmarshal(body, &proxyError) == nil && proxyError.Message != "" {
+		return fmt.Errorf("datasource proxy returned 404: %s", proxyError.Message)
+	}
+	return fmt.Errorf("the Alertmanager behind datasource %s has no stored configuration", uid)
 }
 
 // ImportAlertmanagerConfig stages, validates (DryRun), or promotes (Promote)

@@ -423,7 +423,7 @@ func TestGroupsStatusOutputContract(t *testing.T) {
 		stdout, _, err := runCmdSplit(t, alert.NewGroupsStatusCommandForTest(loader),
 			[]string{"status"}, "")
 		require.NoError(t, err)
-		assert.Equal(t, "🛈 No alert rule groups found.\n", stdout)
+		assert.Equal(t, "ℹ No alert rule groups found.\n", stdout)
 	})
 
 	t.Run("agent mode non-empty result emits one JSON value", func(t *testing.T) {
@@ -511,4 +511,32 @@ func TestInstancesListOutputContract(t *testing.T) {
 		assert.Equal(t, "uid-1", docs[0]["ruleUid"])
 		assert.False(t, json.Valid([]byte(stdout)), "-o yaml must not produce JSON, got: %q", stdout)
 	})
+}
+
+// TestAlertListEmptyJSON pins that list commands encode an empty result as an
+// empty JSON array, not null.
+func TestAlertListEmptyJSON(t *testing.T) {
+	// A group without rules leaves nothing to list.
+	emptyGroup := []alert.RuleGroup{{Name: "g", FolderUID: "f"}}
+	tests := []struct {
+		name string
+		cmd  func(alert.GrafanaConfigLoader) *cobra.Command
+	}{
+		{"rules list", alert.NewRulesListCommandForTest},
+		{"instances list", alert.NewInstancesListCommandForTest},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			setAgentMode(t, false)
+
+			loader := newAlertFixture(t, serveRules(emptyGroup))
+			stdout, _, err := runCmdSplit(t, tc.cmd(loader), []string{"list", "-o", "json"}, "")
+			require.NoError(t, err)
+
+			doc := decodeSingleJSONDocument(t, stdout)
+			items, ok := doc.([]any)
+			require.True(t, ok, "empty list should be a JSON array, got %T: %q", doc, stdout)
+			assert.Empty(t, items)
+		})
+	}
 }

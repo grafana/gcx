@@ -96,7 +96,7 @@ Credentials belong to a specific destination — never reuse a Grafana credentia
 
 Every HTTP client must pass through [`httputils.WireTransport`](../../internal/httputils/wire.go) — via `httputils.NewClient`/`NewDefaultClient`, `ToRESTConfig` + `rest.HTTPClientFor`, or a shared client built from them. A bare `http.Client` bypasses retries, logging, caller metadata, and the WebAssembly host transport.
 
-- **Logging:** ordinary `-vvv` logs method, URL, and status. Opt-in `--insecure-log-http-payload -vvv` dumps full headers and bodies (including credentials) near the wire and buffers non-event-stream bodies.
+- **Logging:** ordinary `-vvv` logs method, URL, status, and duration. Opt-in `--insecure-log-http-payload -vvv` dumps full headers and bodies (including credentials) near the wire and buffers non-event-stream bodies. `NewClient(ctx, …)` and `NewDefaultClient(ctx)` read the flag from `ctx`; set `ClientOpts.OmitPayloadDump` on clients whose requests carry secrets in the body (OAuth code exchanges, source map uploads).
 - **Rate limiting:** client-go resource clients apply a rate limiter; plain `rest.HTTPClientFor` does not. Resource batches separately bound concurrency via `errgroup.SetLimit` (see [concurrency limits](resource-model.md#concurrency-limits)).
 
 ### WebAssembly host boundary

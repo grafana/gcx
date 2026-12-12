@@ -16,10 +16,6 @@ import (
 //
 //nolint:gochecknoglobals // constant-like lookup table for test validation
 var unlinkedTimeRangedCommands = map[string]string{
-	"gcx datasources infinity query":                 "query, missing link",
-	"gcx datasources influxdb query":                 "query, missing link",
-	"gcx datasources mysql query":                    "query, missing link",
-	"gcx datasources postgres query":                 "query, missing link",
 	"gcx datasources loki query-patterns":            "query, missing link",
 	"gcx datasources prometheus search-label-names":  "metadata",
 	"gcx datasources prometheus search-label-values": "metadata",

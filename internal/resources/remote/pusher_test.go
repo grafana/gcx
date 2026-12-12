@@ -882,4 +882,7 @@ func TestPusher_Push_GrantsCreatorPermissionsOnCreateOnly(t *testing.T) {
 	// Other kinds in the dashboard group are not annotated: Grafana rejects it.
 	require.NotContains(t, mockClient.createdObjects["panel-new"].GetAnnotations(), key)
 	require.NotContains(t, mockClient.updatedObjects["dash-existing"].GetAnnotations(), key)
+	// Push never marks dashboards as drafts: like Terraform and Git Sync it
+	// creates published dashboards, whatever the org's draft mode.
+	require.NotContains(t, mockClient.createdObjects["dash-new"].GetLabels(), "grafana.app/lifecycle")
 }

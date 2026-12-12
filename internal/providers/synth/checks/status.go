@@ -220,10 +220,8 @@ Prometheus datasource, the values here come only from the app.`,
 			}
 
 			if len(filtered) == 0 {
-				if opts.IO.OutputFormat == "graph" {
-					cmdio.Info(cmd.OutOrStdout(), "No checks found.")
-					return nil
-				}
+				// The hint is diagnostic: stdout carries only the empty result.
+				cmdio.EmitHint(cmd.ErrOrStderr(), "no checks found", "")
 				return opts.IO.Encode(cmd.OutOrStdout(), []CheckStatusResult{})
 			}
 
@@ -411,13 +409,9 @@ Requires a Prometheus datasource containing SM metrics.`,
 			series := buildTimelineSeries(resp)
 
 			if len(series) == 0 {
-				// Prose formats keep the historical notice; structured
-				// formats (json/yaml/agents) fall through and encode the
-				// (empty) payload so stdout still carries one document.
-				if opts.IO.OutputFormat == "graph" || opts.IO.OutputFormat == "table" {
-					cmdio.Info(cmd.OutOrStdout(), "No time-series data available for check %d.", id)
-					return nil
-				}
+				// The hint is diagnostic: every format still encodes the
+				// (empty) payload so stdout carries only the result.
+				cmdio.EmitHint(cmd.ErrOrStderr(), fmt.Sprintf("no time-series data available for check %d", id), "")
 				series = []TimelineSeries{}
 			}
 
@@ -999,11 +993,6 @@ func StatusTable() cmdio.Table[CheckStatusResult] {
 			{Header: "PROBES", Visible: cmdio.WideOnly, Content: func(r CheckStatusResult) string { return strings.Join(r.ProbeNames, ", ") }},
 			{Header: "STATUS", Content: func(r CheckStatusResult) string { return r.Status }},
 		},
-		// Keep prose in the table codec so JSON, YAML and agents still encode [].
-		Empty: func(w io.Writer) error {
-			cmdio.Info(w, "No checks found.")
-			return nil
-		},
 	}
 }
 
@@ -1022,7 +1011,7 @@ func (c *TimelineGraphCodec) Encode(w io.Writer, v any) error {
 	}
 
 	if len(payload.Series) == 0 {
-		fmt.Fprintln(w, "No time-series data available.")
+		// The command reports the empty result on stderr.
 		return nil
 	}
 
@@ -1101,7 +1090,7 @@ func (c *StatusGraphCodec) Encode(w io.Writer, v any) error {
 	}
 
 	if len(results) == 0 {
-		fmt.Fprintln(w, "No checks found.")
+		// The command reports the empty result on stderr.
 		return nil
 	}
 

@@ -39,6 +39,14 @@ type PullClient interface {
 	) (*unstructured.UnstructuredList, error)
 }
 
+// PullLister is an optional PullClient capability. It lists resources for a
+// pull, returning complete objects for types whose List returns summaries.
+type PullLister interface {
+	ListForPull(
+		ctx context.Context, desc resources.Descriptor, opts metav1.ListOptions,
+	) (*unstructured.UnstructuredList, error)
+}
+
 // PullRegistry is a registry of resources that can be pulled from Grafana.
 type PullRegistry interface {
 	PreferredResources() resources.Descriptors
@@ -112,6 +120,11 @@ type PullRequest struct {
 	// Whether read-only native objects should be excluded from artifact operations.
 	ExcludeReadOnly bool
 
+	// Whether to leave cluster-scoped kinds out when no filters are given.
+	// gcx resources pull sets it: cluster-scoped kinds are not part of a
+	// stack backup. gcx resources get leaves it unset and lists them.
+	ExcludeClusterScoped bool
+
 	// Whether the operation should stop upon encountering an error.
 	StopOnError bool
 
@@ -122,6 +135,11 @@ type PullRequest struct {
 
 	// IdentityOnlyDelete uses optional identity selection before configuration reads.
 	IdentityOnlyDelete bool
+
+	// CompleteListing asks adapters that implement PullLister for complete
+	// objects when listing a whole resource type. Only exports such as
+	// `resources pull` need it, because it can cost one read per object.
+	CompleteListing bool
 }
 
 // Pull pulls resources from Grafana.
@@ -137,6 +155,9 @@ func (p *Puller) Pull(ctx context.Context, req PullRequest) (*OperationSummary, 
 
 		filters = make(resources.Filters, 0, len(preferred))
 		for _, r := range preferred {
+			if req.ExcludeClusterScoped && r.ClusterScoped {
+				continue
+			}
 			filters = append(filters, resources.Filter{
 				Type:       resources.FilterTypeAll,
 				Descriptor: r,
@@ -253,7 +274,11 @@ func (p *Puller) pullFilter(ctx, invocationCtx context.Context, req PullRequest,
 
 	switch filt.Type {
 	case resources.FilterTypeAll:
-		res, err := p.client.List(ctx, filt.Descriptor, metav1.ListOptions{Limit: req.Limit})
+		list := p.client.List
+		if lister, ok := p.client.(PullLister); ok && req.CompleteListing {
+			list = lister.ListForPull
+		}
+		res, err := list(ctx, filt.Descriptor, metav1.ListOptions{Limit: req.Limit})
 		if partial, ok := errors.AsType[adapter.PartialReadError](err); ok {
 			if recordErr := recordPartialRead(ctx, summary, partial, req.StopOnError); recordErr != nil {
 				return nil, recordErr

@@ -89,9 +89,31 @@ output.Info(cmd.ErrOrStderr(), "Using context %q", ctx)
 
 Use `EmitHint` for advisory hints (human `hint: ...`, agent JSONL `{"class":"hint","summary":...,"command":...}`). Hints may appear on success and are independent of verbosity. See [`format.go`](../../internal/output/format.go) and [`messages.go`](../../internal/output/messages.go).
 
+Agent field-selection hints apply only to JSON-like output without `--json`,
+`--jq`, or a pinned default format. For inline payloads, emit the hint only at
+8 KiB or larger, after the payload on stderr. For eligible `agents` spills,
+put it in the receipt's optional `hint` field. A lower spill threshold can
+produce a receipt below 8 KiB.
+
+In agent mode, do not repeat the file hint on stderr after a spill. Explicit
+`-o agents` in human mode keeps its stderr file hint. These rules reduce
+advisory noise. They do not make merged streams safe for JSON parsing. Keep
+stdout and stderr separate.
+
 ### Bound agent stdout with a spill reference
 
-The `agents` codec emits compact JSON (no indentation or HTML escaping). Above `GCX_AGENT_SPILL_BYTES` (default `102400` = 100 KiB; `0` disables spilling), it writes the full payload to `$TMPDIR/gcx-results-<random>.json` and emits one `gcx.spill_reference` (`schema_version: "1"`) with `spilled_to`, `bytes`, `content_format` (`json` or `jsonl`), optional `total_items` (or `total_values` for jq streams), `preview_sample` (up to 3 items, sorted keys, or `null`), and `message`. Never pre-truncate data for agent mode. See [`agents.go`](../../internal/output/agents.go).
+The `agents` codec emits compact JSON (no indentation or HTML escaping). Above `GCX_AGENT_SPILL_BYTES` (default `24576` = 24 KiB; `0` disables spilling), it writes the full payload to `$TMPDIR/gcx-results-<random>.json` and emits one `gcx.spill_reference` (`schema_version: "1"`) with `spilled_to`, `bytes`, `content_format` (`json` or `jsonl`), optional `total_items` (or `total_values` for jq streams), `preview_sample` (up to 3 items, sorted keys, or `null`), `message`, and an optional field-selection `hint`. Never pre-truncate data for agent mode. See [`agents.go`](../../internal/output/agents.go).
+
+Keep `preview_sample` within 2 KiB. Inspect at most the first three list
+items and project their identifying fields. Skip entries that exceed the byte
+budget. Set `preview_truncated` when that budget omits entries or object keys.
+Use `null` when no entry fits. A preview is never a complete domain result.
+
+List counts and item previews follow the shared field-selection shapes.
+Dynamic maps need valid `list_meta` to opt in. Other maps use object-key
+previews. Eligible document receipts include the field-selection hint described
+above. JSONL receipts suggest a narrower jq result. These additive fields
+retain schema version `1`.
 
 ## Shape and bound structured results
 
@@ -101,9 +123,17 @@ operation → complete response or disclosed page → projection / jq → codec 
 
 ### Select fields and discover their paths
 
-`--json field1,field2` projects dot paths into flat keys (`{"metadata.name":"my-dash"}`; missing fields are `null`). `--json list` and `--json '?'` print sorted paths and exit 0 (never add an extra API call solely for discovery).
+`--json <path>,<path>` projects dot paths into flat keys (`{"metadata.name":"my-dash"}`; missing fields are `null`). `--json list` and `--json '?'` print sorted paths and exit 0 (never add an extra API call solely for discovery).
 
 Projection preserves collection shape: single objects stay flat, bare arrays stay bare arrays, resource lists keep `items` + pagination, and multi-key typed provider envelopes opt in by implementing `output.ListEnvelope` (`ListItemsKey() string`). See [`field_select.go`](../../internal/output/field_select.go) and [`listmeta_selection_test.go`](../../internal/output/listmeta_selection_test.go).
+
+Invalid paths on typed results emit a warning to stderr and keep `null` in the
+selected result. They do not change the command exit code. This also applies
+after a successful mutation. A declared but absent field keeps `null` without a
+warning. Empty typed lists use their declared item type for the same decision.
+Dynamic objects and types that implement `json.Marshaler` do not warn because
+reflection cannot define their wire fields. A path present in any emitted item
+remains valid. Paths that enter an array warn and direct the caller to `--jq`.
 
 ### Transform the result with jq
 

@@ -78,11 +78,7 @@ func loadUsersClient(ctx context.Context, binding native.Binding, token string, 
 	if err != nil {
 		return nil, fmt.Errorf("load SCIM TLS settings: %w", err)
 	}
-	middlewares := []httputils.Middleware{httputils.LoggingMiddleware}
-	if httputils.PayloadLogging(ctx) {
-		middlewares = []httputils.Middleware{httputils.RequestResponseLoggingMiddleware, httputils.LoggingMiddleware}
-	}
-	client := httputils.NewClient(httputils.ClientOpts{TLSConfig: tlsConfig, Middlewares: middlewares, CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }})
+	client := httputils.NewClient(ctx, httputils.ClientOpts{TLSConfig: tlsConfig, CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }})
 	return &usersClient{base: base, token: token, http: client}, nil
 }
 

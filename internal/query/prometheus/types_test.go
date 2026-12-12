@@ -139,3 +139,49 @@ func TestConvertGrafanaResponse_PreservesSampleValues(t *testing.T) {
 		}
 	}
 }
+
+func TestConvertGrafanaResponse_EntitiesNonFinite(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name      string
+		isRange   bool
+		entityKey string
+		want      string
+	}{
+		{name: "instant +Inf", isRange: false, entityKey: "Inf", want: "+Inf"},
+		{name: "instant -Inf", isRange: false, entityKey: "NegInf", want: "-Inf"},
+		{name: "instant NaN", isRange: false, entityKey: "NaN", want: "NaN"},
+		{name: "range +Inf", isRange: true, entityKey: "Inf", want: "+Inf"},
+		{name: "range -Inf", isRange: true, entityKey: "NegInf", want: "-Inf"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			raw := fmt.Sprintf(`{
+				"results": {
+					"A": {
+						"frames": [{
+							"schema": {"fields": [{"name": "Time", "type": "time"}, {"name": "Value", "type": "number", "labels": {"job": "api"}}]},
+							"data": {
+								"values": [[1700000000000], [null]],
+								"entities": [null, {%q: [0]}]
+							}
+						}]
+					}
+				}
+			}`, tc.entityKey)
+			var resp prometheus.GrafanaQueryResponse
+			require.NoError(t, json.Unmarshal([]byte(raw), &resp))
+
+			got := prometheus.ConvertGrafanaResponse(&resp, tc.isRange)
+			require.Len(t, got.Data.Result, 1)
+			if tc.isRange {
+				require.Len(t, got.Data.Result[0].Values, 1)
+				assert.Equal(t, tc.want, got.Data.Result[0].Values[0][1])
+			} else {
+				require.Len(t, got.Data.Result[0].Value, 2)
+				assert.Equal(t, tc.want, got.Data.Result[0].Value[1])
+			}
+		})
+	}
+}

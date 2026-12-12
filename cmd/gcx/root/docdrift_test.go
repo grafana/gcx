@@ -465,6 +465,9 @@ func docIntentionalReferences() []driftAllowance {
 		// the ellipsis is prose, not a subcommand
 		{"docs/sources/costs.md", "unknown command `gcx irm oncall …`"},
 		{"docs/sources/costs.md", "unknown command `gcx irm incidents …`"},
+		// arguments after the extension name belong to the extension, which
+		// the command tree can't know
+		{"docs/sources/guides/extensions.md", "unknown flag --name on `gcx ext`"},
 	}
 }
 

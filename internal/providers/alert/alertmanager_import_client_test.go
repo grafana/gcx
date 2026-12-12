@@ -45,6 +45,25 @@ func recordRequests(t *testing.T, got *recordedRequest, status int, body string)
 	}
 }
 
+func TestClient_AlertmanagerConfigFromDatasource_ReadError(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/datasources/uid/am", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"name":"AM","type":"alertmanager"}`)
+	})
+	mux.HandleFunc("GET /api/datasources/proxy/uid/am/api/v1/alerts", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", "100")
+		_, _ = io.WriteString(w, `{}`)
+	})
+	loader := newAlertFixture(t, mux.ServeHTTP)
+	client, err := alert.NewClient(loader.cfg)
+	require.NoError(t, err)
+
+	_, _, err = client.AlertmanagerConfigFromDatasource(t.Context(), "am")
+
+	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+	assert.EqualError(t, err, "failed to read Alertmanager datasource configuration: unexpected EOF")
+}
+
 func TestClient_ImportAlertmanagerConfig_Request(t *testing.T) {
 	userConfig := alert.AlertmanagerUserConfig{
 		AlertmanagerConfig: plainAlertmanagerConfig,

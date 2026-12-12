@@ -28,19 +28,47 @@ var nonSlug = regexp.MustCompile(`[^a-z0-9]+`)
 
 // errNoDraft reports a pulled directory that has not been pushed: it has no
 // build of its own to capture or publish yet.
-var errNoDraft = errors.New("this directory has no draft yet: push it first, which builds a draft from the pulled page")
+var errNoDraft = errors.New("this directory has no draft yet: push a change first (a push with no changes makes no draft), which builds a draft from the pulled page")
+
+// parseManifest reads page.json and checks that it has the metadata a draft's
+// manifest needs. The import format, which a page's export and its git
+// repository hold, has none.
+func parseManifest(data []byte) (map[string]any, map[string]any, error) {
+	var manifest map[string]any
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		return nil, nil, fmt.Errorf("page.json is not valid JSON: %w", err)
+	}
+	metadata, _ := manifest["metadata"].(map[string]any)
+	if metadata != nil {
+		return manifest, metadata, nil
+	}
+	if _, has := manifest["apiVersion"]; !has && (manifest["version"] != nil || manifest["title"] != nil) {
+		return nil, nil, errors.New("page.json is in the import format; push needs the page.json from the pull: restore just that file, or pull the page into a separate directory and copy its page.json here")
+	}
+	return nil, nil, errors.New(`page.json has no metadata; keep {"apiVersion":"grafana.ai/v0alpha1","kind":"Page","metadata":{"name":"…","uid":"…"}}`)
+}
+
+// checkManifest refuses a page.json that push would send but could not write,
+// so the push fails before it makes a draft or writes any file. Publish and
+// Refresh don't send files, so they keep working with such a file.
+func checkManifest(diff Diff) error {
+	for _, change := range diff.Changed {
+		if change.Path == "page.json" {
+			if _, _, err := parseManifest(change.Content); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
 
 // ownManifest makes page.json name the draft it is written to. A pulled page's
 // manifest names the published page, and a draft whose page.json names another
 // page loses its project.
 func ownManifest(data []byte, pageID string) ([]byte, error) {
-	var manifest map[string]any
-	if err := json.Unmarshal(data, &manifest); err != nil {
-		return nil, fmt.Errorf("page.json is not valid JSON: %w", err)
-	}
-	metadata, _ := manifest["metadata"].(map[string]any)
-	if metadata == nil {
-		return nil, errors.New(`page.json has no metadata; keep {"apiVersion":"grafana.ai/v0alpha1","kind":"Page","metadata":{"name":"…","uid":"…"}}`)
+	manifest, metadata, err := parseManifest(data)
+	if err != nil {
+		return nil, err
 	}
 	if metadata["uid"] == pageID {
 		return data, nil
@@ -95,6 +123,20 @@ type PushResult struct {
 	// published page, the first push after a pull, or the page's copy on
 	// another stack, the first push with that stack's context.
 	DraftCreated bool `json:"draftCreated,omitempty"`
+	// NoDraft reports a push of a pulled directory with no changes: it makes
+	// no draft, and URL is the published page.
+	NoDraft bool `json:"noDraft,omitempty"`
+	// Copied reports that the draft this push made is the page's copy on
+	// another stack. The copy has its files but not the page's speaker notes.
+	Copied bool `json:"copied,omitempty"`
+}
+
+// pointAtPublishedPage marks a no-change push of a pulled directory, which has
+// no draft to link to, and points its URL at the published page.
+func (c *Client) pointAtPublishedPage(out *PushResult, link *Link) {
+	if !link.HasDraft() && link.Publication != nil {
+		out.NoDraft, out.URL = true, c.PageURL(link.Publication.ID)
+	}
 }
 
 // Create starts a draft page from the Pages template in a new conversation,
@@ -166,7 +208,11 @@ func (c *Client) buildStarter(ctx context.Context, chatID, title, style string) 
 // deletes the template's others. The copy keeps its stack's SDK and agent
 // guidance. Files gcx cannot write fail before anything is created.
 func (c *Client) startCopy(ctx context.Context, dir string, root *Link) (*Link, error) {
-	if _, err := Changes(dir, &Link{Files: map[string]string{}, isCopy: true}); err != nil {
+	diff, err := Changes(dir, &Link{Files: map[string]string{}, isCopy: true})
+	if err == nil {
+		err = checkManifest(diff)
+	}
+	if err != nil {
 		return nil, fmt.Errorf("copy the page to %s: %w", c.host, err)
 	}
 	page, err := c.newDraft(ctx, root.Title, "")
@@ -262,6 +308,44 @@ func (c *Client) Stack(root *Link) (*Link, error) {
 		return link, nil
 	}
 	return nil, fmt.Errorf("this directory's page is on %s and has no copy on %s yet; push with this context to copy it here", root.Grafana, c.host)
+}
+
+// Draft returns the directory's draft on this client's stack: the page's
+// own draft, or its copy there. A pulled page gets a draft at its first push,
+// and another stack gets a copy at the first push with its context.
+func (c *Client) Draft(root *Link) (*Link, error) {
+	link, err := c.Stack(root)
+	if err != nil {
+		return nil, err
+	}
+	if link.ChatID == "" || link.PageID == "" {
+		return nil, fmt.Errorf("this directory has no draft on %s yet; push it with this context first, which builds one", c.host)
+	}
+	return link, nil
+}
+
+// PageNotes returns the presenter notes of the directory's page on this
+// client's stack: its draft's, or for a page pulled but not pushed yet, its
+// published page's, which are the same notes.
+func (c *Client) PageNotes(ctx context.Context, root *Link) (map[string]string, error) {
+	link, err := c.Stack(root)
+	if err != nil {
+		return nil, err
+	}
+	if link.ChatID != "" && link.PageID != "" {
+		return c.SpeakerNotes(ctx, link.ChatID, link.PageID)
+	}
+	if link.Publication == nil {
+		return nil, fmt.Errorf("this directory's page on %s has no draft or publication to read notes from", c.host)
+	}
+	content, err := c.Content(ctx, link.Publication.ID, ContentOptions{SpeakerNotes: true})
+	if err != nil {
+		return nil, err
+	}
+	if content.SpeakerNotes == nil {
+		return map[string]string{}, nil
+	}
+	return content.SpeakerNotes, nil
 }
 
 // Refresh downloads the directory's page into it again, for changes made in
@@ -382,9 +466,13 @@ func (c *Client) Push(ctx context.Context, dir string, root *Link) (*PushResult,
 	if err != nil {
 		return nil, err
 	}
-	out := &PushResult{Status: StatusUnchanged, URL: c.DraftURL(link.ChatID, link.PageID), ReleaseID: link.ReleaseID, Written: []string{}, Deleted: []string{}, Ignored: diff.Ignored, DraftCreated: madeCopy}
+	if err := checkManifest(diff); err != nil {
+		return nil, err
+	}
+	out := &PushResult{Status: StatusUnchanged, URL: c.DraftURL(link.ChatID, link.PageID), ReleaseID: link.ReleaseID, Written: []string{}, Deleted: []string{}, Ignored: diff.Ignored, DraftCreated: madeCopy, Copied: madeCopy}
 	if diff.Empty() {
 		if link.PendingCandidate == "" {
+			c.pointAtPublishedPage(out, link)
 			return out, nil
 		}
 		// An earlier push built a version but stopped before making it the

@@ -929,6 +929,34 @@ func TestLoadDiagnostics_LayersLocalOverUser(t *testing.T) {
 	assert.Equal(t, "/local/logs", d.LogDir, "local layer overrides log-dir")
 }
 
+func TestLoadContextNames_CollectsNamesFromCurrentAndLegacyLayers(t *testing.T) {
+	userDir, workDir := isolatedLoaderEnv(t)
+	writeLoaderConfig(t, filepath.Join(userDir, "gcx", "config.yaml"),
+		"version: 1\nstacks:\n  Prod-Stack:\n    slug: prodslug\n  derived:\n    grafana:\n      server: https://serverslug.grafana.net\ncloud:\n  my-cloud: {}\ncurrent-context: work\ncontexts:\n  work:\n    stack: Prod-Stack\n    cloud: my-cloud\n")
+	writeLoaderConfig(t, filepath.Join(workDir, ".gcx.yaml"),
+		"current-context: old\ncontexts:\n  old:\n    grafana:\n      server: https://legacyserver.grafana.net\n    cloud:\n      stack: legacyslug\n")
+	extra := filepath.Join(t.TempDir(), "extra.yaml")
+	writeLoaderConfig(t, extra, "version: 1\ncontexts:\n  explicit: {}\n")
+	t.Setenv("GRAFANA_CLOUD_STACK", "envslug")
+	t.Setenv("GRAFANA_SERVER", "https://envserver.grafana.net")
+
+	names, ok := config.LoadContextNames(t.Context(), extra, filepath.Join(t.TempDir(), "missing.yaml"))
+	require.True(t, ok, "a missing file holds no names, so it doesn't fail the lookup")
+	assert.ElementsMatch(t, []string{
+		"work", "prod-stack", "prodslug", "derived", "serverslug", "my-cloud",
+		"old", "legacyslug", "legacyserver", "explicit", "envslug", "envserver",
+	}, names)
+}
+
+func TestLoadContextNames_FailsClosedOnUndecodableLayer(t *testing.T) {
+	userDir, _ := isolatedLoaderEnv(t)
+	writeLoaderConfig(t, filepath.Join(userDir, "gcx", "config.yaml"),
+		"version: 1\nstacks:\n  example:\n    unknown-field: x\n")
+
+	_, ok := config.LoadContextNames(t.Context())
+	assert.False(t, ok)
+}
+
 func TestLoadForWrite_multipleSources_errors(t *testing.T) {
 	userDir, workDir := isolatedLoaderEnv(t)
 	writeLoaderConfig(t, filepath.Join(userDir, "gcx", "config.yaml"),
