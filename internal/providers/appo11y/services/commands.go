@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strconv"
 	"strings"
 
@@ -324,19 +325,12 @@ func runList(loader *providers.ConfigLoader, opts *listOpts) func(*cobra.Command
 			items = annotateServicesFromKG(items, warnKGIndex(cmd.ErrOrStderr(), kgResult))
 		}
 
-		truncated := false
-		if opts.Limit > 0 && len(items) > opts.Limit {
-			items = items[:opts.Limit]
-			truncated = true
-		}
-
 		if opts.Count {
 			return opts.IO.Encode(cmd.OutOrStdout(), summarizeByLanguage(items))
 		}
-		if truncated {
-			emitLimitHint(cmd.ErrOrStderr(), opts.Limit)
-		}
-		return opts.IO.Encode(cmd.OutOrStdout(), &ServicesResponse{Items: items})
+		items, meta := cmdio.TruncateCompleteList(items, opts.Limit)
+		meta = cmdio.AttachListMeta(meta, os.Args)
+		return opts.IO.EncodeListPage(cmd.OutOrStdout(), cmd.ErrOrStderr(), &ServicesResponse{Items: items, ListMeta: meta}, meta)
 	}
 }
 
@@ -528,16 +522,6 @@ func orDash(v string) string {
 		return "-"
 	}
 	return v
-}
-
-// emitLimitHint surfaces a truncation hint on stderr when the result was
-// capped by --limit. Format mirrors the IRM alert-groups list hint: TTY users
-// get a runnable command pointing at a doubled limit; agent mode gets the
-// structured JSON record.
-func emitLimitHint(stderr io.Writer, limit int) {
-	cmdio.EmitHint(stderr,
-		fmt.Sprintf("showing first %d services", limit),
-		fmt.Sprintf("gcx appo11y services list --limit %d", limit*2))
 }
 
 func upperHeaders(labels []string) []string {

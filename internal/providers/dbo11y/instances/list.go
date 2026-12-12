@@ -3,6 +3,7 @@ package instances
 import (
 	"fmt"
 	"io"
+	"os"
 
 	"github.com/grafana/gcx/internal/agent"
 	dsquery "github.com/grafana/gcx/internal/datasources/query"
@@ -144,18 +145,10 @@ func runList(loader *providers.ConfigLoader, opts *listOpts) func(*cobra.Command
 			}
 		}
 
-		truncated := false
-		if opts.Limit > 0 && len(items) > opts.Limit {
-			items = items[:opts.Limit]
-			truncated = true
-		}
-		if truncated {
-			cmdio.EmitHint(cmd.ErrOrStderr(),
-				fmt.Sprintf("showing first %d instances", opts.Limit),
-				fmt.Sprintf("gcx dbo11y instances list --limit %d", opts.Limit*2))
-		}
+		items, meta := cmdio.TruncateCompleteList(items, opts.Limit)
+		meta = cmdio.AttachListMeta(meta, os.Args)
 
-		return opts.IO.Encode(cmd.OutOrStdout(), &InstancesResponse{Items: items})
+		return opts.IO.EncodeListPage(cmd.OutOrStdout(), cmd.ErrOrStderr(), &InstancesResponse{Items: items, ListMeta: meta}, meta)
 	}
 }
 
