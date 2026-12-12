@@ -39,7 +39,7 @@ Stderr does not close the gap. Agents routinely run `gcx ... -o json 2>/dev/null
 
 Extensions make this more pressing. An extension runs gcx commands through the host and parses their output, and the [extensions design](2026-12-10-third-party-extensions.md) notes that this output has no schema or versioning promise yet. A typed, versioned list envelope is the first such promise for the most common output kind.
 
-The immediate driver is grafana/gcx#1670, which adds `--filter` and `--limit` to the SQL discovery commands. Athena and BigQuery have shipped that part already, on `list_meta` and a stderr-only warning respectively. PostgreSQL, MySQL, MSSQL and ClickHouse have not; they should ship on the final shape rather than change twice.
+The immediate driver is grafana/gcx#1670, which adds `--filter` and `--limit` to the SQL discovery commands. Athena and BigQuery have shipped that part already, on `list_meta` and a stderr-only warning respectively. PostgreSQL, MySQL, MSSQL and ClickHouse have not. Their discovery output shipped in v1 releases, so moving it to any new shape is a breaking change; doing it once, together with the new flags, is cheaper for callers than changing twice.
 
 ## Scope
 
@@ -75,7 +75,7 @@ $ gcx datasources postgres list-tables --schema public --filter events -o json
     "limits": {"requested": 500, "hardcap": null},
     "counts": {"returned": 500, "total": null},
     "filters": {
-      "applied": {"schema": "public", "filter": "events"},
+      "applied": {"--schema": "public", "--filter": "events"},
       "available": ["--filter", "--schema"]
     },
     "next": "gcx datasources postgres list-tables --schema public --filter events -o json --limit 1000"
@@ -99,7 +99,7 @@ When the result is complete, the shape is the same:
     "truncated": false,
     "limits": {"requested": 500, "hardcap": null},
     "counts": {"returned": 42, "total": 42},
-    "filters": {"applied": {"schema": "public"}, "available": ["--filter", "--schema"]},
+    "filters": {"applied": {"--schema": "public"}, "available": ["--filter", "--schema"]},
     "next": null
   },
   "items": [ ... ]
@@ -136,6 +136,8 @@ No other top-level keys are allowed. Information a command used to put beside it
 
 `type` and `schema_version` are the discriminators the [design rules](../../DESIGN.md#choose-the-result-and-its-protocol) require of every new gcx-owned envelope, and follow the `gcx.<name>` / `"1"` convention of `gcx.mutation`, `gcx.artifact_receipt` and `gcx.spill_reference`. One `type` covers all lists: consumers dispatch on the shape, and what an item is follows from the command they ran.
 
+Adding a key to `metadata` stays within version `1`, and consumers must ignore keys they do not know. Removing, renaming or retyping a key, or changing what a key means, bumps `schema_version`.
+
 ### `metadata`
 
 Every key is always present. `null` means unknown or not applicable. There are no sentinel values (`-1`, `""`): a sentinel survives arithmetic and comparison as if it were real, and `null` does not.
@@ -147,8 +149,8 @@ Every key is always present. `null` means unknown or not applicable. There are n
 | `limits.hardcap` | int or null | A gcx safety cap that bounded the fetch, set only when that cap, not `--limit`, was the bound. |
 | `counts.returned` | int | Number of items in `items`. |
 | `counts.total` | int or null | Size of the complete set, only when actually observed. Never estimated. |
-| `filters.applied` | object | Filter flags the user set, by flag name without dashes, with their values. `{}` when none. |
-| `filters.available` | array of strings | Flags that narrow this list, with dashes. `[]` when the command has none. |
+| `filters.applied` | object | Filter flags the user set, keyed by flag name with dashes (`--schema`), with their values. `{}` when none. |
+| `filters.available` | array of strings | Flags that narrow this list, with dashes, spelled as in `applied`. `[]` when the command has none. |
 | `next` | string or null | A runnable command that retrieves more. `null` when not truncated, or when `hardcap` was the bound. |
 
 `metadata` is a superset of today's `list_meta`:
@@ -164,7 +166,7 @@ Every key is always present. `null` means unknown or not applicable. There are n
 
 The population rules carry over from `list_meta` unchanged:
 
-- **`total` is observed, never guessed.** A fully fetched source reports it. A paginated or over-fetched source reports `null` unless pagination ended while trimming to the bound.
+- **`total` is observed, never guessed.** When `truncated` is `false`, `counts.total` equals `counts.returned` for every source: the command saw the whole set. On a truncated page, a fully fetched source reports the total, and a paginated or over-fetched source reports `null`.
 - **`next` is derived from the real invocation.** It is built from the process argv with any prior `--limit` removed, so the user's filters survive. With a known total it suggests `--limit 0`; with an unknown total it suggests double the number returned; on a hardcap page it is `null`, because no `--limit` can beat the cap.
 - **`hardcap` wins over `requested`.** When the cap was the bound, the page is truncated, `next` is `null`, and the hint tells the reader to narrow with filters.
 - **`filters` comes from the command's declared filter flags.** A command names its filter flags once; `applied` lists those the user changed and `available` lists all of them. Non-filter flags (output, datasource, context) never appear.
@@ -219,7 +221,7 @@ flowchart LR
 
 1. **Design.** This RFC records the design. The output guide and contributor skills keep describing `list_meta` until the helpers exist.
 2. **Helpers.** The envelope helpers land beside the `list_meta` helpers, and the output guide's bounded-lists section is rewritten in the same change: new list commands, and list commands whose output shape changes for other reasons, must use the envelope, and `list_meta` is deprecated. Existing commands keep emitting `list_meta`; nothing breaks.
-3. **New commands.** The PostgreSQL, MySQL, MSSQL and ClickHouse discovery commands from grafana/gcx#1670 are the first adopters. Their structured output already changes there: from `{columns, rows}` or a bare array to the envelope.
+3. **First adopters.** The PostgreSQL, MySQL, MSSQL and ClickHouse discovery commands from grafana/gcx#1670 move from `{columns, rows}` or a bare array to the envelope when they gain `--filter` and `--limit`. Those commands shipped in v1 releases, so each of these changes is breaking: it needs the same waiver as the migration and is marked breaking (`!`).
 4. **Migration.** One change moves every remaining `list_meta` producer, BigQuery discovery and the bundled skills that document `list_meta`, then deletes `list_meta` support. Run `git grep ListMeta` for the current producers; Athena discovery, `datasources list`, `docs search`, `metrics list-names`, Prometheus search, `tempo baseline` and the OnCall alert-group list are among them. Producers added in the meantime, such as those in grafana/gcx#1411 and grafana/gcx#1995, join this set.
 
 This RFC becomes `accepted` when the migration lands.
@@ -228,14 +230,14 @@ This RFC becomes `accepted` when the migration lands.
 
 The envelope changes the JSON and YAML shape of every command it reaches. The output guide says JSON and YAML [serialize the domain response directly](../design/output.md#preserve-the-result-across-renderings), without adding an envelope; the helpers change adds an exception for list envelopes.
 
-For new commands and the first adopters this is allowed: the design rules require new gcx-owned envelopes to carry `type` and `schema_version`, and the first adopters' shapes change in the same work for other reasons.
+For list commands that have not shipped, this is allowed: the design rules require new gcx-owned envelopes to carry `type` and `schema_version`.
 
-The migration is different. The [design rules](../../DESIGN.md#choose-the-result-and-its-protocol) say previously shipped shapes stay intact, and gcx is at v1. Moving shipped `list_meta` commands to the envelope breaks that rule, so the migration change needs a [waiver](../../DESIGN.md#rules-for-review) approved by a maintainer in that PR. Approving this RFC records the intent to migrate; it does not grant the waiver. The migration commit is marked breaking (`!`) and the changelog names every command whose shape changed. Released command paths, flags and positional syntax do not change.
+Every shipped command is different. The [design rules](../../DESIGN.md#choose-the-result-and-its-protocol) say previously shipped shapes stay intact, and gcx is at v1. Moving a shipped command to the envelope breaks that rule, whether it is a first adopter (step 3) or a `list_meta` producer (step 4). Each such change needs a [waiver](../../DESIGN.md#rules-for-review) approved by a maintainer in its PR. Approving this RFC records the intent to make these changes; it does not grant the waivers. Each of those commits is marked breaking (`!`), and the changelog names every command whose shape changed. Released command paths, flags and positional syntax do not change.
 
 ## Drawbacks
 
 - Every adopting command has a one-time breaking change in structured output. Scripts using `.[]` or a command-specific key must change to `.items[]`.
-- The migration breaks a design rule at v1 and needs a waiver. Scripts written against `list_meta` break once.
+- The first adopters and the migration break a design rule at v1, and each needs a waiver. Scripts written against the current shapes break once.
 - A complete list now carries a `metadata` block that adds a few hundred bytes per call.
 - Two list shapes coexist until the migration lands, and the `list_meta` set grows in the meantime. The output guide says which applies, but readers may meet both in that window.
 - The `metadata` name matches Kubernetes List metadata but not its contents. A Kubernetes-aware reader may expect `resourceVersion` or a `continue` token there.
@@ -244,6 +246,7 @@ The migration is different. The [design rules](../../DESIGN.md#choose-the-result
 
 - **Keep `list_meta`.** No migration cost, but the payload key stays per-command, complete lists stay silent, and absence remains the signal. Those are the problems this RFC exists to fix.
 - **`{"items": [...], "list_meta": {...}}` everywhere (grafana/gcx#1411).** Fixes the payload key but keeps metadata optional and absence-based. Always-present `metadata` costs little more and removes the need to know whether a command participates.
+- **First adopters keep their shapes until the migration.** Avoids an early break, but the SQL discovery commands then change twice (flags now, shape later), and agents get no `metadata` for them in between.
 - **New commands only, no migration.** Avoids the waiver, but leaves two shapes for good, and problems 1 and 2 persist for every shipped command. Deferring the migration to the next major version has the same cost for longer.
 - **Omit unknown keys instead of `null`.** Smaller output, but the reader cannot distinguish "unknown" from "this version does not report it", and the shape again varies with the data.
 - **Sentinels (`total: -1`, `next: ""`).** Fixed shape without nullable types, but `total - returned` and `total > 100` give wrong answers silently.
@@ -261,7 +264,7 @@ The migration is different. The [design rules](../../DESIGN.md#choose-the-result
 
 ## Unresolved questions
 
-1. **Extra keys in existing producers.** Several `list_meta` producers return more than a list. The Prometheus `search-*` commands return `warnings` beside their results. `tempo baseline` returns the seed trace's profile (`seedTraceID`, `query`, span and service counts) beside its `candidates`, and `tempo exceptions` has a similar profile. `pages list` can report a degraded, partial result. Some error-tracking commands nest `list_meta` inside a larger report. Diagnostics such as warnings fit in `metadata` (for example `metadata.warnings`, always present as `[]`). Data that describes the request rather than the list has no obvious home there. Either `metadata` gains a command-specific `context` object, or such commands are single-object results that contain a list and stay outside `gcx.list`. Resolve this before the helpers land: adding a key to `metadata` after the first adopters ship changes version `1`.
+1. **Extra keys in existing producers.** Several `list_meta` producers return more than a list. The Prometheus `search-*` commands return `warnings` beside their results. `tempo baseline` returns the seed trace's profile (`seedTraceID`, `query`, span and service counts) beside its `candidates`, and `tempo exceptions` has a similar profile. `pages list` can report a degraded, partial result. Some error-tracking commands nest `list_meta` inside a larger report. Diagnostics such as warnings fit in `metadata` (for example `metadata.warnings`, always present as `[]`). Data that describes the request rather than the list has no obvious home there. Either `metadata` gains a command-specific `context` object, or such commands are single-object results that contain a list and stay outside `gcx.list`. Adding `metadata.warnings` or `metadata.context` later stays within version `1` (see [Envelope](#envelope)), so this can be settled when the migration change audits each producer.
 2. **`filters.applied` value types.** Repeated or map-valued filter flags (`--label k=v` given twice) need a representation. Proposal: the flag's parsed value (string, array or object). Resolve with the first command that has one.
 3. **Unit of counting.** Commands whose items nest (alert rule groups containing rules) must state what `counts` and `--limit` count. The migration change settles this per command.
 
