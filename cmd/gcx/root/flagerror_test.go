@@ -284,3 +284,57 @@ func TestCorrectionsDoNotEchoConfigSetValues(t *testing.T) {
 		})
 	}
 }
+
+func TestCorrectionsRedactHeadersAndBodies(t *testing.T) {
+	const header = "Authorization=Bearer synthetic-header-sentinel"
+	const body = `{"secureJsonData":{"password":"synthetic-body-sentinel"}}`
+	for _, flag := range []struct {
+		name string
+		args []string
+	}{
+		{"header", []string{"--header", header}},
+		{"header equals", []string{"--header=" + header}},
+		{"header shorthand", []string{"-H", header}},
+		{"header shorthand equals", []string{"-H=" + header}},
+		{"header shorthand attached", []string{"-H" + header}},
+		{"header cluster", []string{"-vH" + header}},
+		{"body", []string{"--data", body}},
+		{"body equals", []string{"--data=" + body}},
+		{"body shorthand", []string{"-d", body}},
+		{"body shorthand equals", []string{"-d=" + body}},
+		{"body shorthand attached", []string{"-d" + body}},
+		{"repeated header", []string{"-H", header, "--header=" + header}},
+	} {
+		for _, kind := range []string{"flag", "command"} {
+			t.Run(kind+"/"+flag.name, func(t *testing.T) {
+				cmd := newFlagTestCommand(t)
+				cmd.Flags().StringArrayP("header", "H", nil, "Request headers")
+				cmd.Root().PersistentFlags().StringP("data", "d", "", "Request body")
+				cmd.Root().PersistentFlags().BoolP("verbose", "v", false, "Verbose output")
+				args := append([]string{"resources", "get"}, flag.args...)
+				var err error
+				if kind == "flag" {
+					args = append(args, "--formt", "json")
+					err = root.FlagUsageErrorForTest(cmd, parseFlagError(t, cmd, args[2:]), args)
+				} else {
+					args[1] = "gte"
+					err = root.ValidateArgs(cmd.Root(), args)
+				}
+				var usage *fail.UsageError
+				require.ErrorAs(t, err, &usage)
+				require.NotEmpty(t, usage.Corrections)
+				for _, correction := range usage.Corrections {
+					assert.Contains(t, correction.Command, "<redacted>")
+					assert.NotContains(t, correction.Command, "synthetic-header-sentinel")
+					assert.NotContains(t, correction.Command, "synthetic-body-sentinel")
+				}
+				assert.NotContains(t, usage.Error(), "synthetic-header-sentinel")
+				assert.NotContains(t, usage.Error(), "synthetic-body-sentinel")
+				for _, suggestion := range usage.Suggestions {
+					assert.NotContains(t, suggestion, "synthetic-header-sentinel")
+					assert.NotContains(t, suggestion, "synthetic-body-sentinel")
+				}
+			})
+		}
+	}
+}

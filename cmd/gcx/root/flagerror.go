@@ -118,13 +118,15 @@ var sensitiveFlagNames = map[string]struct{}{ //nolint:gochecknoglobals // const
 	"secret":        {},
 	"client-secret": {},
 	"api-key":       {},
+	"header":        {},
+	"data":          {},
 }
 
 // redactSensitiveValues returns a copy of args with the value of any
 // sensitive flag (see sensitiveFlagNames) replaced by "<redacted>". Other
 // flags and positionals are left untouched so the correction stays runnable
 // as typed, minus the secret.
-func redactSensitiveValues(args []string) []string {
+func redactSensitiveValues(cmd *cobra.Command, args []string) []string {
 	redacted := make([]string, len(args))
 	copy(redacted, args)
 
@@ -135,21 +137,54 @@ func redactSensitiveValues(args []string) []string {
 			redactNext = false
 			continue
 		}
-		name, isLongFlag := strings.CutPrefix(arg, "--")
-		if !isLongFlag {
+		prefix, sensitive := sensitiveFlagPrefix(cmd, arg)
+		if !sensitive {
 			continue
 		}
-		if flag, value, hasEquals := strings.Cut(name, "="); hasEquals {
-			if _, sensitive := sensitiveFlagNames[flag]; sensitive && value != "" {
-				redacted[i] = "--" + flag + "=<redacted>"
-			}
-			continue
-		}
-		if _, sensitive := sensitiveFlagNames[name]; sensitive {
+		if len(prefix) < len(arg) {
+			redacted[i] = prefix + "<redacted>"
+		} else if !strings.HasSuffix(prefix, "=") {
 			redactNext = true
 		}
 	}
 	return redacted
+}
+
+// sensitiveFlagPrefix finds the part before a sensitive value. Short flags
+// use the command's registrations, including inherited flags and clusters.
+func sensitiveFlagPrefix(cmd *cobra.Command, arg string) (string, bool) {
+	if name, ok := strings.CutPrefix(arg, "--"); ok {
+		name, _, hasEquals := strings.Cut(name, "=")
+		_, sensitive := sensitiveFlagNames[name]
+		prefix := "--" + name
+		if hasEquals {
+			prefix += "="
+		}
+		return prefix, sensitive
+	}
+	if cmd == nil || !strings.HasPrefix(arg, "-") {
+		return "", false
+	}
+	for i := 1; i < len(arg); i++ {
+		flag := cmd.Flags().ShorthandLookup(arg[i : i+1])
+		if flag == nil {
+			flag = cmd.InheritedFlags().ShorthandLookup(arg[i : i+1])
+		}
+		if flag == nil {
+			break
+		}
+		if _, sensitive := sensitiveFlagNames[flag.Name]; sensitive {
+			end := i + 1
+			if end < len(arg) && arg[end] == '=' {
+				end++
+			}
+			return arg[:end], true
+		}
+		if flag.NoOptDefVal == "" {
+			break // The rest of this token is this flag's value.
+		}
+	}
+	return "", false
 }
 
 // correctionCommand omits config invocations because positional values can
@@ -165,5 +200,5 @@ func correctionCommand(cmd *cobra.Command, args []string) (string, bool) {
 		return "", false
 	}
 	rootName := strings.Fields(cmd.CommandPath())[0]
-	return cmdio.ShellCommand(append([]string{rootName}, redactSensitiveValues(args)...)), true
+	return cmdio.ShellCommand(append([]string{rootName}, redactSensitiveValues(cmd, args)...)), true
 }

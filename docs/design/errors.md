@@ -71,7 +71,8 @@ Before a stream opens or file production begins, a command fails through ordinar
 ### Offer safe correction invocations
 
 Corrections preserve the original context, flags, and arguments. Credential
-flag values use `<redacted>`. The caller must replace those values before
+flag values, headers, and request bodies use `<redacted>`, including values
+passed with registered short flags. The caller must replace those values before
 running a correction. Quoting follows the current platform; quoted Windows
 corrections use PowerShell.
 

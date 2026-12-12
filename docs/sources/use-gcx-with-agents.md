@@ -303,7 +303,8 @@ The `error` object can also include `details`, `suggestions`, `corrections`, and
 
 For a mistyped command or flag, `error.corrections` can contain ranked
 invocations. Each entry has a `command` and may have a `hint`. Review the
-command and replace any `<redacted>` credential value before running it.
+command and replace any `<redacted>` credential, header, or request-body value
+before running it. This also applies to values passed with short flags.
 Quoted Windows corrections use PowerShell. Config commands and root flag
 failures omit complete corrections when the invocation cannot be suggested
 safely.

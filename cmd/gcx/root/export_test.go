@@ -31,5 +31,5 @@ func SubstituteFlagForTest(args []string, unknown, candidate string) ([]string, 
 // RedactSensitiveValuesForTest exposes redactSensitiveValues for external
 // (_test) packages.
 func RedactSensitiveValuesForTest(args []string) []string {
-	return redactSensitiveValues(args)
+	return redactSensitiveValues(nil, args)
 }
