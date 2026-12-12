@@ -12,6 +12,7 @@ import (
 // EscapeSQLString escapes single quotes for use in SQL string literals.
 // Matches the ClickHouse plugin's own escapeSQLString implementation.
 func EscapeSQLString(s string) string {
+	s = strings.ReplaceAll(s, `\`, `\\`)
 	return strings.ReplaceAll(s, "'", "''")
 }
 
