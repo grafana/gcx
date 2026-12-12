@@ -3,6 +3,7 @@ package mssql
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/grafana/gcx/internal/agent"
 	dsquery "github.com/grafana/gcx/internal/datasources/query"
@@ -17,6 +18,8 @@ type listTablesOpts struct {
 	IO         cmdio.Options
 	Datasource string
 	Schema     string
+	Filter     string
+	Limit      int
 }
 
 func (opts *listTablesOpts) setup(flags *pflag.FlagSet) {
@@ -25,10 +28,34 @@ func (opts *listTablesOpts) setup(flags *pflag.FlagSet) {
 	opts.IO.BindFlags(flags)
 	flags.StringVarP(&opts.Datasource, "datasource", "d", "", "Datasource UID (required unless datasources.mssql is configured)")
 	flags.StringVar(&opts.Schema, "schema", "", "Filter tables to this schema (e.g. dbo)")
+	flags.StringVar(&opts.Filter, "filter", "", "Only list tables whose name contains this text (case-insensitive)")
+	opts.IO.BindListLimit(flags, &opts.Limit, "tables", 0)
 }
 
 func (opts *listTablesOpts) Validate() error {
 	return opts.IO.Validate()
+}
+
+// buildListTablesSQL builds the INFORMATION_SCHEMA.TABLES query. MSSQL has no
+// LIMIT clause, so a positive limit becomes TOP (limit+1) for truncation
+// detection; limit 0 emits no cap.
+func buildListTablesSQL(schema, filter string, limit int) string {
+	top := ""
+	if limit > 0 {
+		top = fmt.Sprintf("TOP (%d) ", limit+1)
+	}
+	sql := "SELECT " + top + "TABLE_SCHEMA, TABLE_NAME, TABLE_TYPE FROM INFORMATION_SCHEMA.TABLES"
+	var predicates []string
+	if schema != "" {
+		predicates = append(predicates, fmt.Sprintf("TABLE_SCHEMA = '%s'", mssql.EscapeSQLString(schema)))
+	}
+	if clause := metadataFilterClause("TABLE_NAME", filter); clause != "" {
+		predicates = append(predicates, clause)
+	}
+	if len(predicates) > 0 {
+		sql += " WHERE " + strings.Join(predicates, " AND ")
+	}
+	return sql + " ORDER BY TABLE_SCHEMA, TABLE_NAME"
 }
 
 // ListTablesCmd returns the `list-tables` subcommand for an MSSQL datasource parent.
@@ -77,11 +104,7 @@ on the same server.`,
 				return err
 			}
 
-			sql := "SELECT TABLE_SCHEMA, TABLE_NAME, TABLE_TYPE FROM INFORMATION_SCHEMA.TABLES"
-			if opts.Schema != "" {
-				sql += fmt.Sprintf(" WHERE TABLE_SCHEMA = '%s'", mssql.EscapeSQLString(opts.Schema))
-			}
-			sql += " ORDER BY TABLE_SCHEMA, TABLE_NAME"
+			sql := buildListTablesSQL(opts.Schema, opts.Filter, opts.Limit)
 
 			client, err := mssql.NewClient(cfg)
 			if err != nil {
@@ -94,9 +117,9 @@ on the same server.`,
 			}
 
 			// Surface any server-side plugin notices (e.g. "Results have been
-			// limited to N ..."); this command injects no cap of its own, so
-			// capped/eff/maxLimit are all zero.
+			// limited to N ..."), then our own --limit truncation warning.
 			dsquery.SurfaceRowLimits(cmd.ErrOrStderr(), resp, false, 0, 0)
+			warnIfMetadataTruncated(cmd.ErrOrStderr(), resp, "tables", opts.Limit)
 
 			return opts.IO.Encode(cmd.OutOrStdout(), resp)
 		},
@@ -104,7 +127,7 @@ on the same server.`,
 
 	cmd.Annotations = map[string]string{
 		agent.AnnotationTokenCost: "small",
-		agent.AnnotationLLMHint:   `gcx datasources mssql list-tables --schema dbo -o json`,
+		agent.AnnotationLLMHint:   `gcx datasources mssql list-tables --schema dbo --filter SUBSTRING -o json`,
 	}
 
 	opts.setup(cmd.Flags())
