@@ -362,7 +362,7 @@ func (o *createOpts) setup(flags *pflag.FlagSet) {
 	o.Callback.Secret.bind(flags, "")
 	o.Callback.Token.bind(flags, "")
 	flags.StringVar(&o.CallbackNotify, "callback-notify", "", experimental+"When to send to the callback: firstCompletion (server default) or everyFinish")
-	flags.BoolVar(&o.CallbackIncludeSummary, "callback-include-summary", true, experimental+"Include the report summary in completed callback deliveries")
+	flags.BoolVar(&o.CallbackIncludeSummary, "callback-include-summary", true, experimental+"Include the model-written report (status, summary and scope labels) in completed callback deliveries")
 }
 
 // callbackFlagNames are every per-request callback flag, for v1 rejection and

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -43,7 +44,9 @@ endpoint, signed when the callback has a signing secret. A callback chooses
 investigations by what started them: alerts, incidents, watchers or the API.
 The api source covers investigations a service account starts. Investigations
 people start themselves, including with gcx under a user login, are never
-sent; attach a per-request callback to those instead.
+sent; attach a per-request callback to those instead. Source label rules
+narrow a callback further: --source-label team=payments matches only
+investigations whose source carried that label.
 
 Callback URLs, signing secrets and bearer tokens are write-only: the server
 returns only the URL's scheme and host and whether each credential is saved.
@@ -177,6 +180,56 @@ func normalizeNotify(flag, raw string) (string, error) {
 	return "", fmt.Errorf("invalid --%s %q: must be one of %s", flag, raw, strings.Join(callbackNotify, ", "))
 }
 
+// includeReportUsage describes --include-summary. The report fields arrive
+// under investigation.report in each completed delivery.
+const includeReportUsage = "Include the model-written report (status, summary and scope labels) in completed deliveries"
+
+// sourceLabelUsage describes the repeatable --source-label flag.
+const sourceLabelUsage = "Source label rule as NAME=VALUE, for example team=payments (repeatable). Repeat a name to accept several values; every name must match"
+
+// parseSourceLabels turns --source-label NAME=VALUE values into rules: a
+// name repeated with other values accepts any of them. Names and values are
+// sent as given; the server checks them against what a label can hold.
+func parseSourceLabels(flag string, values []string) (map[string][]string, error) {
+	rules := map[string][]string{}
+	for _, raw := range values {
+		name, value, ok := strings.Cut(raw, "=")
+		name = strings.TrimSpace(name)
+		if !ok || name == "" || value == "" {
+			return nil, fmt.Errorf("invalid --%s %q: use NAME=VALUE, for example team=payments", flag, raw)
+		}
+		if !slices.Contains(rules[name], value) {
+			rules[name] = append(rules[name], value)
+		}
+	}
+	return rules, nil
+}
+
+// formatSourceLabels renders rules as name=value|value, sorted by name.
+func formatSourceLabels(rules map[string][]string) string {
+	if len(rules) == 0 {
+		return "-"
+	}
+	parts := make([]string, 0, len(rules))
+	for _, name := range slices.Sorted(maps.Keys(rules)) {
+		parts = append(parts, name+"="+strings.Join(rules[name], "|"))
+	}
+	return strings.Join(parts, " ")
+}
+
+// sourceLabelsUnsupported explains a stack whose Assistant predates source
+// label rules: it ignores them, so a callback saved there would receive every
+// investigation from its sources.
+func sourceLabelsUnsupported() gcxerrors.DetailedError {
+	return gcxerrors.DetailedError{
+		Summary: "Source label rules are not available on this stack",
+		Details: "This stack's Grafana Assistant does not support source label rules on investigation callbacks yet, and would ignore them.",
+		Suggestions: []string{
+			"Match on --source only, or try again after this stack's Grafana Assistant is updated",
+		},
+	}
+}
+
 // endpointFlags supplies a callback's write-only URL and credentials. The URL
 // may be inline, since it is often not a credential; secrets and tokens come
 // only from a file, standard input or an environment variable.
@@ -260,6 +313,7 @@ func callbacksTable() cmdio.Table[InvestigationCallback] {
 			{Header: "NAME", Content: func(c InvestigationCallback) string { return c.Name }},
 			{Header: "ENABLED", Content: func(c InvestigationCallback) string { return strconv.FormatBool(c.Enabled) }},
 			{Header: "SOURCES", Content: func(c InvestigationCallback) string { return strings.Join(c.Sources, ",") }},
+			{Header: "SOURCE LABELS", Content: func(c InvestigationCallback) string { return formatSourceLabels(c.SourceLabels) }},
 			{Header: "NOTIFY", Content: func(c InvestigationCallback) string { return c.Notify }},
 			{Header: "URL", Content: func(c InvestigationCallback) string { return cmdio.OrDash(c.URLDisplay) }},
 			{Header: "LAST DELIVERY", Content: lastDeliveryCell},
@@ -392,13 +446,17 @@ only as whether they are saved.`,
 // --- create and update ---
 
 type callbackEditOpts struct {
-	IO             cmdio.Options
-	Name           string
-	Sources        []string
-	Notify         string
-	IncludeSummary bool
-	Enabled        bool
-	Endpoint       endpointFlags
+	IO                cmdio.Options
+	Name              string
+	Sources           []string
+	SourceLabelArgs   []string
+	ClearSourceLabels bool
+	Notify            string
+	IncludeSummary    bool
+	Enabled           bool
+	Endpoint          endpointFlags
+
+	sourceLabels map[string][]string // parsed from SourceLabelArgs
 }
 
 func (o *callbackEditOpts) setup(flags *pflag.FlagSet, create bool) {
@@ -407,10 +465,13 @@ func (o *callbackEditOpts) setup(flags *pflag.FlagSet, create bool) {
 	o.Endpoint = newEndpointFlags("", !create)
 	flags.StringVar(&o.Name, "name", "", "Callback name, shown in settings and sent in each delivery")
 	flags.StringSliceVar(&o.Sources, "source", nil, "Launch source to match: alert, incident, watcher or api (started by a service account); repeatable or comma-separated")
+	flags.StringArrayVar(&o.SourceLabelArgs, "source-label", nil, sourceLabelUsage)
 	flags.StringVar(&o.Notify, "notify", "", "When to send: firstCompletion (server default) or everyFinish")
-	flags.BoolVar(&o.IncludeSummary, "include-summary", true, "Include the report summary in completed deliveries")
+	flags.BoolVar(&o.IncludeSummary, "include-summary", true, includeReportUsage)
 	if create {
 		flags.BoolVar(&o.Enabled, "enabled", true, "Create the callback turned on")
+	} else {
+		flags.BoolVar(&o.ClearSourceLabels, "clear-source-labels", false, "Remove every source label rule")
 	}
 	o.Endpoint.bind(flags)
 }
@@ -426,6 +487,16 @@ func (o *callbackEditOpts) Validate(flags *pflag.FlagSet) error {
 		}
 		o.Sources = sources
 	}
+	if flags.Changed("source-label") {
+		if o.ClearSourceLabels {
+			return errors.New("pass either --source-label or --clear-source-labels, not both")
+		}
+		rules, err := parseSourceLabels("source-label", o.SourceLabelArgs)
+		if err != nil {
+			return err
+		}
+		o.sourceLabels = rules
+	}
 	if flags.Changed("notify") {
 		notify, err := normalizeNotify("notify", o.Notify)
 		if err != nil {
@@ -434,6 +505,19 @@ func (o *callbackEditOpts) Validate(flags *pflag.FlagSet) error {
 		o.Notify = notify
 	}
 	return o.Endpoint.validate(flags)
+}
+
+// sourceLabelsChange is the update's new rules: nil keeps the saved ones, an
+// empty map removes them.
+func (o *callbackEditOpts) sourceLabelsChange(flags *pflag.FlagSet) *map[string][]string {
+	switch {
+	case flags.Changed("source-label"):
+		return &o.sourceLabels
+	case o.ClearSourceLabels:
+		empty := map[string][]string{}
+		return &empty
+	}
+	return nil
 }
 
 func newCallbacksCreateCommand(loader *providers.ConfigLoader) *cobra.Command {
@@ -447,6 +531,11 @@ send the first completion (with any failed or canceled runs before it), and
 include the report summary, unless flags say otherwise. A stack can have at
 most 10 callbacks. There is no --dry-run; use preview to see what would match.
 
+--source-label NAME=VALUE narrows the callback to investigations whose source
+carried that label. Repeat a name to accept several values; every name given
+must match. Automatic investigations copy their source's labels once, when
+they start.
+
 The signing secret and bearer token are optional and come only from a file,
 standard input or an environment variable. Send the bearer token without the
 "Bearer " prefix; Assistant adds it.`,
@@ -457,6 +546,11 @@ standard input or an environment variable. Send the bearer token without the
   # Sign deliveries with a secret from an environment variable
   gcx assistant investigations callbacks create --name "Pager bridge" --source alert,incident \
     --url https://hooks.example.com/assistant --signing-secret-env CALLBACK_SECRET
+
+  # Send only the payments and checkout teams' alert investigations
+  gcx assistant investigations callbacks create --name "Payments" --source alert \
+    --source-label team=payments --source-label team=checkout \
+    --url https://payments.example.com/assistant
 
   # Read a bearer token from standard input and send every finished run
   op read op://vault/hook/token | gcx assistant investigations callbacks create \
@@ -485,7 +579,7 @@ standard input or an environment variable. Send the bearer token without the
 			if err != nil {
 				return err
 			}
-			saved, err := client.CreateCallback(cmd.Context(), CallbackBody{
+			body := CallbackBody{
 				Name:           strings.TrimSpace(opts.Name),
 				Enabled:        &opts.Enabled,
 				Sources:        opts.Sources,
@@ -494,9 +588,16 @@ standard input or an environment variable. Send the bearer token without the
 				URL:            endpoint.URL,
 				SigningSecret:  endpoint.Secret,
 				Authorization:  endpoint.Token,
-			})
+			}
+			if len(opts.sourceLabels) > 0 {
+				body.SourceLabels = &opts.sourceLabels
+			}
+			saved, err := client.CreateCallback(cmd.Context(), body)
 			if err != nil {
 				return callbacksUnavailable(err)
+			}
+			if body.SourceLabels != nil && saved.SourceLabels == nil {
+				return rulesDroppedOnCreate(cmd, client, saved)
 			}
 			return opts.IO.Encode(cmd.OutOrStdout(), newCallbackMutation("created", *saved, nil))
 		},
@@ -518,11 +619,17 @@ The API replaces a callback's settings as a whole, so gcx reads the callback
 first and sends its current values with your changes. A change someone else
 saves between that read and this save is overwritten.
 
+--source-label replaces every saved source label rule with the ones given;
+--clear-source-labels removes them. Without either, the saved rules stay.
+
 When the URL changes, the saved signing secret and bearer token must be replaced
 or removed in the same update: pass a new one with --*-file or --*-env, or
 --clear-signing-secret and --clear-bearer-token.`,
 		Example: `  # Also send watcher investigations
   gcx assistant investigations callbacks update "Pager bridge" --source alert,incident,watcher
+
+  # Send only the payments team's investigations
+  gcx assistant investigations callbacks update "Pager bridge" --source-label team=payments
 
   # Rotate the signing secret from a file
   gcx assistant investigations callbacks update "Pager bridge" --signing-secret-file ./new-secret.txt
@@ -536,7 +643,7 @@ or removed in the same update: pass a new one with --*-file or --*-env, or
 			if err := opts.Validate(flags); err != nil {
 				return err
 			}
-			changes := slices.ContainsFunc([]string{"name", "source", "notify", "include-summary"}, flags.Changed) ||
+			changes := slices.ContainsFunc([]string{"name", "source", "source-label", "clear-source-labels", "notify", "include-summary"}, flags.Changed) ||
 				opts.Endpoint.set(flags)
 			if !changes {
 				return gcxerrors.NewCommandUsageError(cmd, "nothing to update: pass at least one setting to change", nil)
@@ -556,6 +663,10 @@ or removed in the same update: pass a new one with --*-file or --*-env, or
 			if err != nil {
 				return err
 			}
+			labels := opts.sourceLabelsChange(flags)
+			if labels != nil && current.SourceLabels == nil {
+				return sourceLabelsUnsupported()
+			}
 			// The PUT replaces every setting, and an omitted enabled or
 			// includeSummary reads as true, so send the current values.
 			body := CallbackBody{
@@ -564,6 +675,7 @@ or removed in the same update: pass a new one with --*-file or --*-env, or
 				Sources:        current.Sources,
 				Notify:         current.Notify,
 				IncludeSummary: &current.IncludeSummary,
+				SourceLabels:   labels,
 				URL:            endpoint.URL,
 				SigningSecret:  endpoint.Secret,
 				Authorization:  endpoint.Token,
@@ -598,6 +710,26 @@ func mutationNotFound(err error, ref string) error {
 		return callbackNotFoundError(ref)
 	}
 	return err
+}
+
+// rulesDroppedOnCreate handles an Assistant that saved a new callback but
+// ignored its source label rules, so it would receive every investigation from
+// its sources. It turns the callback off and says how to remove it.
+func rulesDroppedOnCreate(cmd *cobra.Command, client *Client, saved *InvestigationCallback) error {
+	failed := sourceLabelsUnsupported()
+	failed.Summary = "Investigation callback saved without its source label rules"
+	failed.Suggestions = []string{"Delete it: gcx assistant investigations callbacks delete " + saved.ID}
+	if !saved.Enabled {
+		failed.Details = "This stack's Grafana Assistant does not support source label rules yet, so it saved callback " + saved.ID + " without them. It is off, so it sends nothing."
+		return failed
+	}
+	if _, err := client.SetCallbackEnabled(cmd.Context(), saved.ID, false); err != nil {
+		failed.Details = "This stack's Grafana Assistant does not support source label rules yet, so it saved callback " + saved.ID + " without them, and turning it off failed. It sends every finished investigation from its sources."
+		failed.Parent = err
+		return failed
+	}
+	failed.Details = "This stack's Grafana Assistant does not support source label rules yet, so it saved callback " + saved.ID + " without them. gcx turned it off so it does not send every investigation from its sources."
+	return failed
 }
 
 // --- delete ---
@@ -805,8 +937,9 @@ endpoint could not be reached or did not answer with a success status.`,
 // --- preview ---
 
 type callbacksPreviewOpts struct {
-	IO      cmdio.Options
-	Sources []string
+	IO              cmdio.Options
+	Sources         []string
+	SourceLabelArgs []string
 }
 
 func (o *callbacksPreviewOpts) setup(flags *pflag.FlagSet) {
@@ -814,6 +947,7 @@ func (o *callbacksPreviewOpts) setup(flags *pflag.FlagSet) {
 	o.IO.DefaultFormat(cmdio.FormatText)
 	o.IO.BindFlags(flags)
 	flags.StringSliceVar(&o.Sources, "source", nil, "Launch source to match: alert, incident, watcher or api (started by a service account); repeatable or comma-separated")
+	flags.StringArrayVar(&o.SourceLabelArgs, "source-label", nil, sourceLabelUsage)
 }
 
 func newCallbacksPreviewCommand(loader *providers.ConfigLoader) *cobra.Command {
@@ -822,14 +956,17 @@ func newCallbacksPreviewCommand(loader *providers.ConfigLoader) *cobra.Command {
 		Use:   "preview [CALLBACK]",
 		Short: "Preview which recent investigations a callback would match.",
 		Long: `Count the investigations created in the last 30 days that a saved callback's
-sources, or the sources given with --source, would match, and show the newest
-five. Nothing is sent or saved. A count marked as a lower bound stopped at the
-server's scan limit.`,
+sources and source label rules, or the ones given with --source and
+--source-label, would match, and show the newest five. Nothing is sent or
+saved. A count marked as a lower bound stopped at the server's scan limit.`,
 		Example: `  # Preview a saved callback
   gcx assistant investigations callbacks preview "Pager bridge"
 
   # Preview sources before creating a callback
   gcx assistant investigations callbacks preview --source alert,incident
+
+  # Preview a source label rule
+  gcx assistant investigations callbacks preview --source alert --source-label team=payments
 
   # Return the preview as JSON
   gcx assistant investigations callbacks preview --source api -o json`,
@@ -839,16 +976,23 @@ server's scan limit.`,
 				return err
 			}
 			hasSources := cmd.Flags().Changed("source")
+			hasLabels := cmd.Flags().Changed("source-label")
 			switch {
-			case len(args) == 1 && hasSources:
-				return gcxerrors.NewCommandUsageError(cmd, "pass either CALLBACK or --source, not both", nil)
+			case len(args) == 1 && (hasSources || hasLabels):
+				return gcxerrors.NewCommandUsageError(cmd, "pass either CALLBACK or --source and --source-label, not both", nil)
 			case len(args) == 0 && !hasSources:
 				return gcxerrors.NewCommandUsageError(cmd, "pass a saved CALLBACK or --source", nil)
 			}
-			sources := opts.Sources
+			var req CallbackPreviewRequest
 			if hasSources {
 				var err error
-				if sources, err = normalizeSources("source", opts.Sources); err != nil {
+				if req.Sources, err = normalizeSources("source", opts.Sources); err != nil {
+					return err
+				}
+			}
+			if hasLabels {
+				var err error
+				if req.SourceLabels, err = parseSourceLabels("source-label", opts.SourceLabelArgs); err != nil {
 					return err
 				}
 			}
@@ -861,9 +1005,9 @@ server's scan limit.`,
 				if err != nil {
 					return err
 				}
-				sources = current.Sources
+				req = CallbackPreviewRequest{Sources: current.Sources, SourceLabels: current.SourceLabels}
 			}
-			preview, err := client.PreviewCallback(cmd.Context(), sources)
+			preview, err := client.PreviewCallback(cmd.Context(), req)
 			if err != nil {
 				return callbacksUnavailable(err)
 			}

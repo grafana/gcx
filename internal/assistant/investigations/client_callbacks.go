@@ -141,9 +141,10 @@ func (c *Client) TestCallback(ctx context.Context, req CallbackTestRequest) (*Ca
 	return result, withPermission(err, callbackWritePermission)
 }
 
-// PreviewCallback counts recent investigations the sources would match.
-func (c *Client) PreviewCallback(ctx context.Context, sources []string) (*CallbackPreview, error) {
-	preview, err := assistanthttp.DoEnvelopeRequest[CallbackPreview](c.base, ctx, http.MethodPost, callbacksPreviewPath, CallbackPreviewRequest{Sources: sources}, "preview investigation callback")
+// PreviewCallback counts recent investigations the sources and source label
+// rules would match.
+func (c *Client) PreviewCallback(ctx context.Context, req CallbackPreviewRequest) (*CallbackPreview, error) {
+	preview, err := assistanthttp.DoEnvelopeRequest[CallbackPreview](c.base, ctx, http.MethodPost, callbacksPreviewPath, req, "preview investigation callback")
 	if err != nil {
 		return nil, withPermission(err, callbackWritePermission)
 	}

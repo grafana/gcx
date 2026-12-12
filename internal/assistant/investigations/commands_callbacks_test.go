@@ -46,6 +46,38 @@ type fakeCallbacks struct {
 	requests  []recordedRequest
 	test      investigations.CallbackTestResult
 	status    int // when set, every route answers with this status
+	// noSourceLabels plays an Assistant from before source label rules: it
+	// ignores sourceLabels in requests and leaves them out of responses.
+	noSourceLabels bool
+}
+
+// out is cb as the server returns it: the current API always sends
+// sourceLabels, {} when there are none; an older one never does.
+func (f *fakeCallbacks) out(cb investigations.InvestigationCallback) investigations.InvestigationCallback {
+	switch {
+	case f.noSourceLabels:
+		cb.SourceLabels = nil
+	case cb.SourceLabels == nil:
+		cb.SourceLabels = map[string][]string{}
+	}
+	return cb
+}
+
+// sourceLabels reads a request's sourceLabels; ok is false when it has none.
+func sourceLabels(body map[string]any) (map[string][]string, bool) {
+	raw, ok := body["sourceLabels"].(map[string]any)
+	if !ok {
+		return nil, false
+	}
+	rules := map[string][]string{}
+	for name, values := range raw {
+		list, _ := values.([]any)
+		for _, v := range list {
+			value, _ := v.(string)
+			rules[name] = append(rules[name], value)
+		}
+	}
+	return rules, true
 }
 
 func (f *fakeCallbacks) recorded(method, suffix string) []recordedRequest {
@@ -81,12 +113,20 @@ func (f *fakeCallbacks) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case rest == "" && r.Method == http.MethodGet:
-		writeJSON(w, map[string]any{"data": investigations.CallbackList{Callbacks: f.callbacks, Limit: 10}})
+		list := make([]investigations.InvestigationCallback, 0, len(f.callbacks))
+		for _, cb := range f.callbacks {
+			list = append(list, f.out(cb))
+		}
+		writeJSON(w, map[string]any{"data": investigations.CallbackList{Callbacks: list, Limit: 10}})
 	case rest == "" && r.Method == http.MethodPost:
 		name, _ := body["name"].(string)
 		enabled, _ := body["enabled"].(bool)
 		cb := investigations.InvestigationCallback{ID: "new-id", Name: name, Enabled: enabled, URLDisplay: "https://hooks.example.com/…"}
-		writeJSON(w, map[string]any{"data": cb})
+		if rules, ok := sourceLabels(body); ok && !f.noSourceLabels {
+			cb.SourceLabels = rules
+		}
+		f.callbacks = append(f.callbacks, cb)
+		writeJSON(w, map[string]any{"data": f.out(cb)})
 	case rest == "/test":
 		writeJSON(w, map[string]any{"data": f.test})
 	case rest == "/preview":
@@ -97,7 +137,7 @@ func (f *fakeCallbacks) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if f.callbacks[i].ID == id {
 				enabled, _ := body["enabled"].(bool)
 				f.callbacks[i].Enabled = enabled
-				writeJSON(w, map[string]any{"data": f.callbacks[i]})
+				writeJSON(w, map[string]any{"data": f.out(f.callbacks[i])})
 				return
 			}
 		}
@@ -106,7 +146,10 @@ func (f *fakeCallbacks) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		id := strings.TrimPrefix(rest, "/")
 		for i := range f.callbacks {
 			if f.callbacks[i].ID == id {
-				writeJSON(w, map[string]any{"data": f.callbacks[i]})
+				if rules, ok := sourceLabels(body); ok && !f.noSourceLabels {
+					f.callbacks[i].SourceLabels = rules
+				}
+				writeJSON(w, map[string]any{"data": f.out(f.callbacks[i])})
 				return
 			}
 		}
@@ -122,7 +165,8 @@ func seededCallbacks() *fakeCallbacks {
 	return &fakeCallbacks{callbacks: []investigations.InvestigationCallback{
 		{
 			ID: "cb-1", Name: "Pager bridge", Enabled: false, Sources: []string{"alert", "incident"},
-			Notify: "everyFinish", IncludeSummary: false, URLDisplay: "https://hooks.example.com/…",
+			SourceLabels: map[string][]string{"team": {"payments", "checkout"}},
+			Notify:       "everyFinish", IncludeSummary: false, URLDisplay: "https://hooks.example.com/…",
 			SecureFields: investigations.CallbackSecureFields{URL: true, SigningSecret: true, Authorization: true},
 		},
 		{ID: "cb-2", Name: "Audit", Enabled: true, Sources: []string{"api"}, Notify: "firstCompletion", IncludeSummary: true},
@@ -539,7 +583,10 @@ func TestCallbacksPreview(t *testing.T) {
 	fake := seededCallbacks()
 	out, _, err := runWithStdin(t, fake, "", "callbacks", "preview", "Pager bridge")
 	require.NoError(t, err)
-	assert.Equal(t, map[string]any{"sources": []any{"alert", "incident"}}, fake.recorded(http.MethodPost, "/preview")[0].Body)
+	assert.Equal(t, map[string]any{
+		"sources":      []any{"alert", "incident"},
+		"sourceLabels": map[string]any{"team": []any{"payments", "checkout"}},
+	}, fake.recorded(http.MethodPost, "/preview")[0].Body, "a saved callback's preview applies its source label rules")
 	assert.Contains(t, out, "At least 3 investigations from the last 30 days match.")
 	assert.Contains(t, out, "CPU alert")
 
@@ -717,4 +764,146 @@ func TestCallbacks_PayloadLogLeavesOutCredentials(t *testing.T) {
 			}
 		})
 	}
+}
+
+// --- source label rules ---
+
+func TestCallbacksCreate_SourceLabels(t *testing.T) {
+	setAgentMode(t, false)
+	fake := seededCallbacks()
+
+	out, _, err := runWithStdin(t, fake, "",
+		"callbacks", "create", "--name", "Payments", "--source", "alert", "--url", "https://hooks.example.com/a",
+		"--source-label", "team=payments", "--source-label", "team=checkout", "--source-label", "team=payments",
+		"--source-label", "env=prod=eu", "-o", "json")
+	require.NoError(t, err)
+
+	body := fake.recorded(http.MethodPost, "")[0].Body
+	assert.Equal(t, map[string]any{
+		"team": []any{"payments", "checkout"},
+		"env":  []any{"prod=eu"},
+	}, body["sourceLabels"], "a repeated name adds a value once; only the first = splits")
+	assert.Contains(t, out, `"sourceLabels"`)
+	assert.Empty(t, fake.recorded(http.MethodPut, "/new-id/enabled"))
+}
+
+func TestCallbacksCreate_NoSourceLabelsSendsNone(t *testing.T) {
+	setAgentMode(t, false)
+	fake := seededCallbacks()
+	_, _, err := runWithStdin(t, fake, "", "callbacks", "create", "--name", "CI", "--source", "api", "--url", "https://hooks.example.com/a")
+	require.NoError(t, err)
+	assert.NotContains(t, fake.recorded(http.MethodPost, "")[0].Body, "sourceLabels")
+}
+
+func TestCallbacks_RejectsBadSourceLabels(t *testing.T) {
+	setAgentMode(t, false)
+	tests := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"no equals", []string{"callbacks", "create", "--name", "x", "--source", "api", "--url", "https://h.example.com", "--source-label", "team"}, "use NAME=VALUE"},
+		{"empty name", []string{"callbacks", "create", "--name", "x", "--source", "api", "--url", "https://h.example.com", "--source-label", "=payments"}, "use NAME=VALUE"},
+		{"empty value", []string{"callbacks", "preview", "--source", "api", "--source-label", "team="}, "use NAME=VALUE"},
+		{"set and clear", []string{"callbacks", "update", "Audit", "--source-label", "team=a", "--clear-source-labels"}, "not both"},
+		{"saved callback and rules", []string{"callbacks", "preview", "Audit", "--source-label", "team=a"}, "not both"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := seededCallbacks()
+			_, _, err := runWithStdin(t, fake, "", tc.args...)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.want)
+			fake.mu.Lock()
+			defer fake.mu.Unlock()
+			assert.Empty(t, fake.requests, "bad input is refused before anything is sent")
+		})
+	}
+}
+
+func TestCallbacksUpdate_SourceLabels(t *testing.T) {
+	setAgentMode(t, false)
+
+	t.Run("replaces the saved rules", func(t *testing.T) {
+		fake := seededCallbacks()
+		_, _, err := runWithStdin(t, fake, "", "callbacks", "update", "Pager bridge", "--source-label", "team=search")
+		require.NoError(t, err)
+		body := fake.recorded(http.MethodPut, "/cb-1")[0].Body
+		assert.Equal(t, map[string]any{"team": []any{"search"}}, body["sourceLabels"])
+	})
+	t.Run("clear sends an empty object", func(t *testing.T) {
+		fake := seededCallbacks()
+		_, _, err := runWithStdin(t, fake, "", "callbacks", "update", "Pager bridge", "--clear-source-labels")
+		require.NoError(t, err)
+		body := fake.recorded(http.MethodPut, "/cb-1")[0].Body
+		require.Contains(t, body, "sourceLabels")
+		assert.Equal(t, map[string]any{}, body["sourceLabels"])
+	})
+	t.Run("other changes keep the saved rules", func(t *testing.T) {
+		fake := seededCallbacks()
+		_, _, err := runWithStdin(t, fake, "", "callbacks", "update", "Pager bridge", "--name", "Renamed")
+		require.NoError(t, err)
+		assert.NotContains(t, fake.recorded(http.MethodPut, "/cb-1")[0].Body, "sourceLabels",
+			"an omitted sourceLabels keeps the saved rules")
+	})
+}
+
+func TestCallbacksPreview_SourceLabels(t *testing.T) {
+	setAgentMode(t, false)
+	fake := seededCallbacks()
+	_, _, err := runWithStdin(t, fake, "", "callbacks", "preview", "--source", "alert", "--source-label", "team=payments")
+	require.NoError(t, err)
+	assert.Equal(t, map[string]any{
+		"sources":      []any{"alert"},
+		"sourceLabels": map[string]any{"team": []any{"payments"}},
+	}, fake.recorded(http.MethodPost, "/preview")[0].Body)
+}
+
+func TestCallbacksList_ShowsSourceLabels(t *testing.T) {
+	setAgentMode(t, false)
+	out, _, err := runWithStdin(t, seededCallbacks(), "", "callbacks", "list")
+	require.NoError(t, err)
+	assert.Contains(t, out, "SOURCE LABELS")
+	assert.Contains(t, out, "team=payments|checkout")
+
+	out, _, err = runWithStdin(t, seededCallbacks(), "", "callbacks", "get", "Pager bridge", "-o", "yaml")
+	require.NoError(t, err)
+	assert.Contains(t, out, "sourceLabels:\n  team:\n  - payments\n  - checkout")
+}
+
+// An Assistant from before source label rules ignores them, so a callback
+// saved there would get every investigation from its sources.
+func TestCallbacks_SourceLabelsOnOlderAssistant(t *testing.T) {
+	setAgentMode(t, false)
+
+	t.Run("update refuses before saving", func(t *testing.T) {
+		fake := seededCallbacks()
+		fake.noSourceLabels = true
+		_, _, err := runWithStdin(t, fake, "", "callbacks", "update", "Audit", "--source-label", "team=a")
+		var detailed gcxerrors.DetailedError
+		require.ErrorAs(t, err, &detailed)
+		assert.Equal(t, "Source label rules are not available on this stack", detailed.Summary)
+		assert.Empty(t, fake.recorded(http.MethodPut, "/cb-2"))
+	})
+	t.Run("create turns off the callback it saved without rules", func(t *testing.T) {
+		fake := seededCallbacks()
+		fake.noSourceLabels = true
+		_, _, err := runWithStdin(t, fake, "", "callbacks", "create", "--name", "Payments", "--source", "alert",
+			"--url", "https://hooks.example.com/a", "--source-label", "team=payments")
+		var detailed gcxerrors.DetailedError
+		require.ErrorAs(t, err, &detailed)
+		assert.Equal(t, "Investigation callback saved without its source label rules", detailed.Summary)
+		assert.Contains(t, detailed.Details, "turned it off")
+		assert.Contains(t, detailed.Suggestions[0], "callbacks delete new-id")
+		toggles := fake.recorded(http.MethodPut, "/new-id/enabled")
+		require.Len(t, toggles, 1)
+		assert.Equal(t, false, toggles[0].Body["enabled"])
+	})
+	t.Run("create without rules works as before", func(t *testing.T) {
+		fake := seededCallbacks()
+		fake.noSourceLabels = true
+		_, _, err := runWithStdin(t, fake, "", "callbacks", "create", "--name", "CI", "--source", "api", "--url", "https://hooks.example.com/a")
+		require.NoError(t, err)
+		assert.Empty(t, fake.recorded(http.MethodPut, "/new-id/enabled"))
+	})
 }

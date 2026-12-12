@@ -26,11 +26,17 @@ const (
 
 // InvestigationCallback is a saved stack-wide callback. The server returns
 // only the URL's scheme and host and whether credentials are saved.
+//
+// SourceLabels are the callback's source label rules: for every label, an
+// investigation's source label must have one of the listed values. The API
+// returns {} when there are none, so nil means an Assistant from before
+// source label rules (grafana-assistant-app#20875), which ignores them.
 type InvestigationCallback struct {
 	ID             string                `json:"id"`
 	Name           string                `json:"name"`
 	Enabled        bool                  `json:"enabled"`
 	Sources        []string              `json:"sources"`
+	SourceLabels   map[string][]string   `json:"sourceLabels"`
 	Notify         string                `json:"notify"`
 	IncludeSummary bool                  `json:"includeSummary"`
 	URLDisplay     string                `json:"urlDisplay"`
@@ -68,16 +74,18 @@ func (CallbackList) ListItemsKey() string { return "callbacks" }
 // CallbackBody is the create and update body. The server treats an update as
 // a full replacement of name, enabled, sources, notify and includeSummary:
 // an omitted enabled or includeSummary reads as true. Nil endpoint fields keep
-// the saved value; an empty string removes a saved secret or token.
+// the saved value; an empty string removes a saved secret or token. Nil
+// SourceLabels keep the saved rules; an empty map removes them.
 type CallbackBody struct {
-	Name           string   `json:"name"`
-	Enabled        *bool    `json:"enabled,omitempty"`
-	Sources        []string `json:"sources"`
-	Notify         string   `json:"notify,omitempty"`
-	IncludeSummary *bool    `json:"includeSummary,omitempty"`
-	URL            *string  `json:"url,omitempty"`
-	SigningSecret  *string  `json:"signingSecret,omitempty"`
-	Authorization  *string  `json:"authorization,omitempty"`
+	Name           string               `json:"name"`
+	Enabled        *bool                `json:"enabled,omitempty"`
+	Sources        []string             `json:"sources"`
+	SourceLabels   *map[string][]string `json:"sourceLabels,omitempty"`
+	Notify         string               `json:"notify,omitempty"`
+	IncludeSummary *bool                `json:"includeSummary,omitempty"`
+	URL            *string              `json:"url,omitempty"`
+	SigningSecret  *string              `json:"signingSecret,omitempty"`
+	Authorization  *string              `json:"authorization,omitempty"`
 }
 
 // CallbackEnabledRequest is the body for PUT .../callbacks/{id}/enabled.
@@ -104,11 +112,12 @@ type CallbackTestResult struct {
 
 // CallbackPreviewRequest is the body for POST .../callbacks/preview.
 type CallbackPreviewRequest struct {
-	Sources []string `json:"sources"`
+	Sources      []string            `json:"sources"`
+	SourceLabels map[string][]string `json:"sourceLabels,omitempty"`
 }
 
 // CallbackPreview counts the investigations created in the last 30 days that
-// the sources match. Incomplete means Count is a lower bound.
+// the sources and source label rules match. Incomplete means Count is a lower bound.
 type CallbackPreview struct {
 	Count      int                    `json:"count"`
 	Incomplete bool                   `json:"incomplete"`
