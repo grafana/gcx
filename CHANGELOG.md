@@ -1,3 +1,90 @@
+## v1.10.0 (2026-12-07)
+
+### Breaking changes
+
+- `gcx kg stats` no longer prints the top-level `insights.byName` map. It
+  repeated the per-name counts that are already under each category. Read them
+  from `insights.byCategory.<category>.byName` instead, for example
+  `gcx kg stats --jq '.insights.byCategory[].byName'`. (#1941)
+- `gcx kg suppressions upsert` now rejects unknown or mis-cased field names,
+  such as `matchlabels` instead of `matchLabels`, and input with more than one
+  YAML document. It used to drop those fields and upload the suppression
+  without them. It also rejects a suppression with an empty `name` before it
+  sends any request, including with `--dry-run`. Correct the field names
+  (they are case-sensitive), split multi-document files, and give every
+  suppression a `name`. (#1835)
+
+### New commands and improvements
+
+- **New:** `gcx org` commands to manage users, service accounts, and roles
+- **New:** Error Tracking area (experimental) with an `error-tracking` skill
+- **New:** `gcx assistant github-account` (experimental) links a GitHub account
+- **New:** Pages (experimental): read/write speaker notes and copy a page across stacks
+- **New:** `kg-tune-insights` skill for tuning Knowledge Graph insights
+- **New:** Traces exceptions table for the Drilldown Exceptions tab
+- **New:** SQL datasource query results render with `-o graph`
+- **New:** `kg suppressions upsert` accepts `kg suppressions list -o yaml` output
+- **Knowledge Graph fixes:**
+  - `kg entities list` follows pages and suggests the right type
+  - `kg stats` excludes catalog records from entity totals and breaks down insights by category
+  - Empty drill-down config answers read as no configs
+  - `suppressions upsert --dry-run` compares `managedBy`
+  - `kg graph query` help states the 5-hop maximum
+- **Pages fixes:**
+  - Pulling a published page fetches its whole project
+  - A draft that fails to start now archives its conversation
+- **Other fixes:**
+  - `login` refuses a Grafana token passed as the server URL
+  - Database Observability reads native Alloy database identities
+  - k6 keeps v6 run identities and results
+  - Faro `create`/`update` accept the one-element list from `apps get`
+  - Linter expands v2 dashboard variables in PromQL rules
+- **Docs:** rebuilt architecture and CLI design guides, new guides for org users and service accounts, adaptive telemetry, and AI agent usage; user reference docs moved under `docs/sources`
+- **Skills:** Packslip discovery metadata published for skills
+
+
+## v1.9.1 (2026-11-26)
+
+- `gcx api` can now stream server-sent event (SSE) responses.
+- Sandbox: ship a pre-initialized gcx WebAssembly module for faster startup.
+- Sandbox: each instance now gets its own random source.
+- Smaller binary and faster startup: gcx no longer links the generated Grafana API client.
+
+
+## v1.9.0 (2026-11-26)
+
+### Breaking changes
+
+- `gcx metrics adaptive rules delete` (and rule deletes through `gcx resources` for these kinds) now need the `adaptive-metrics-rules:write` scope. They used to need
+  `adaptive-metrics-rules:delete`, which is no longer used. Grant `:write` to tokens that delete rules. `:write`
+  also allows creating and updating rules. Custom Grafana roles that use the
+  plugin proxy need `grafana-adaptive-metrics-app.rules:write`. (#1908)
+
+### New commands and improvements
+
+- **Adaptive Metrics:** rules and recommendations now use the v2 API
+- **Adaptive Metrics:** new `gcx metrics adaptive metrics get` and `list` commands
+- **Pages (experimental):** new `gcx pages` commands to build and publish Grafana Pages
+- **Assistant:** new change-review `checks` and `stats` commands
+- **Assistant:** investigation `pause`, `resume` and `mode` are deprecated
+- **Assistant:** fix watcher updates when automatic recalibration is disabled
+- **Agent Observability:** add human review queues, human evaluators, manual fixtures
+- **IRM:** add team working hours for OnCall
+- **IRM:** associate an OnCall page with an existing incident via `--incident-id`
+- **SCIM:** manage sync settings, endpoint and users
+- **Traces:** open the Traces Drilldown Exceptions tab from a query
+- **Knowledge Graph:** accept `tenant/<name>` domains in entity and relationship writes
+- **Config:** prefer `whoami` over `/bootdata` for stack namespace discovery
+- **Config:** fail fast on unreachable `whoami` and cache non-cloud servers
+- **Skills:** new `map-source-code` skill links services to their repositories
+- **Skills:** new `grafana-pages` skill; updated `agento11y-instrument` guidance
+- **Performance:** faster startup: leaner command tree build, no duplicate validation tree
+- **Performance:** replace client-go's disk-cached discovery client with a smaller one
+- **Licensing:** drop the AGPL-3.0 `grafana/grafana` apimachinery dependency
+- **Docs:** new "Use gcx with agents" guide and permissions consistency sweep
+- **Docs:** reorganised resource guides; "Assistant Watchers" renamed to "Watchers"
+
+
 ## v1.8.0 (2026-11-17)
 
 ### Breaking changes

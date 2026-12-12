@@ -32,6 +32,11 @@ func ParseInsightFlag(s string) (InsightMatcher, error) {
 	return parseInsightFlag(s)
 }
 
+// ParsePropertyFlag wraps the unexported parsePropertyFlag for testing.
+func ParsePropertyFlag(s string) (PropertyMatcher, error) {
+	return parsePropertyFlag(s)
+}
+
 // FilterByInsightMatchers wraps the unexported filterByInsightMatchers for testing.
 func FilterByInsightMatchers(results []SearchResult, matchers []InsightMatcher) []SearchResult {
 	return filterByInsightMatchers(results, matchers)
@@ -73,6 +78,27 @@ func RunLabelsDiagnose(ctx context.Context, client *Client, promClient *promethe
 // ComputeOrientation wraps the unexported computeOrientation function for testing.
 func ComputeOrientation(in OrientationInput, scope *ScopeFlags) Orientation {
 	return computeOrientation(in, scope)
+}
+
+// EntitiesSummary is an exported alias for the `kg stats` entities block.
+type EntitiesSummary = entitiesSummary
+
+// EntityCount is an exported alias for entityCount.
+type EntityCount = entityCount
+
+// SummarizeEntityCounts wraps the unexported summarizeEntityCounts for testing.
+func SummarizeEntityCounts(counts map[string]int64, listed map[string]bool) EntitiesSummary {
+	return summarizeEntityCounts(counts, listed)
+}
+
+// ListedSchemaTypes wraps the unexported listedSchemaTypes for testing.
+func ListedSchemaTypes(resp GraphSchemaResponse) map[string]bool {
+	return listedSchemaTypes(resp)
+}
+
+// IsCatalogType wraps the unexported isCatalogType for testing.
+func IsCatalogType(t string, listed map[string]bool) bool {
+	return isCatalogType(t, listed)
 }
 
 // BuildEntityOverview wraps the unexported buildEntityOverview function for testing.
@@ -234,6 +260,21 @@ func NewDescribeAllCommand(loader RESTConfigLoader) *cobra.Command {
 	return newDescribeAllCmd(loader)
 }
 
+// NewDescribeLogsCommand exposes `kg meta logs` for tests.
+func NewDescribeLogsCommand(loader RESTConfigLoader) *cobra.Command {
+	return newDescribeLogsCmd(loader)
+}
+
+// NewDescribeTracesCommand exposes `kg meta traces` for tests.
+func NewDescribeTracesCommand(loader RESTConfigLoader) *cobra.Command {
+	return newDescribeTracesCmd(loader)
+}
+
+// NewDescribeProfilesCommand exposes `kg meta profiles` for tests.
+func NewDescribeProfilesCommand(loader RESTConfigLoader) *cobra.Command {
+	return newDescribeProfilesCmd(loader)
+}
+
 // EncodeDiagnoseResult wraps encodeDiagnoseResult for testing.
 func EncodeDiagnoseResult(w io.Writer, ioOpts *cmdio.Options, result any, failed, total int) error {
 	return encodeDiagnoseResult(w, ioOpts, result, failed, total)
@@ -253,3 +294,30 @@ func NewCypherCommand(loader RESTConfigLoader) *cobra.Command { return newCypher
 func NewGraphQueryCommand(loader RESTConfigLoader) *cobra.Command {
 	return newGraphQueryCommand(loader)
 }
+
+// InsightsSummary is an exported alias for the `kg stats` insights block.
+type InsightsSummary = insightsSummary
+
+// InsightGroup is an exported alias for insightGroup.
+type InsightGroup = insightGroup
+
+// SummarizeInsights wraps the unexported summarizeInsights for testing.
+func SummarizeInsights(results []SearchResult) InsightsSummary {
+	return summarizeInsights(results)
+}
+
+// NewSummaryCommand exposes the `kg stats` command for testing.
+func NewSummaryCommand(loader RESTConfigLoader) *cobra.Command {
+	return newSummaryCommand(loader)
+}
+
+// SetStatsMaxSearchPages lowers the per-type page bound of the `kg stats`
+// insight search for a test and returns a function that restores it.
+func SetStatsMaxSearchPages(n int) func() {
+	old := statsMaxSearchPages
+	statsMaxSearchPages = n
+	return func() { statsMaxSearchPages = old }
+}
+
+// ScopesFromMap exposes scopesFromMap for tests.
+func ScopesFromMap(m map[string][]string) []Scope { return scopesFromMap(m) }

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/grafana/gcx/internal/config"
+	"github.com/grafana/gcx/internal/gcxerrors"
 	"github.com/grafana/gcx/internal/providers"
 	"k8s.io/client-go/rest"
 )
@@ -213,9 +214,21 @@ func collectN[T any](it iter.Seq2[T, error], n int) ([]T, error) {
 	return items, nil
 }
 
+// resourceNotFoundError reports that the API has no resource with the given ID.
+// Callers that need to tell "no such resource" from other failures match it with
+// errors.As.
+type resourceNotFoundError struct {
+	resourceType string
+	id           string
+}
+
+func (e *resourceNotFoundError) Error() string {
+	return fmt.Sprintf("irm: %s %q not found", e.resourceType, e.id)
+}
+
 func getResource[T any](ctx context.Context, c *OnCallClient, basePath, id, resourceType string) (*T, error) {
 	return getResourceWithNotFound[T](ctx, c, basePath, id, resourceType,
-		fmt.Errorf("irm: %s %q not found", resourceType, id))
+		&resourceNotFoundError{resourceType: resourceType, id: id})
 }
 
 // getResourceWithNotFound lets a resource opt in to a typed missing-object error.
@@ -461,6 +474,12 @@ func (c *OnCallClient) DeleteEscalationPolicy(ctx context.Context, id string) er
 	return deleteResource(ctx, c, escalationPoliciesPath, id, "escalation policy")
 }
 
+// MoveEscalationPolicy moves an escalation step to a zero-based position
+// inside its chain. The backend renumbers the other steps of the chain.
+func (c *OnCallClient) MoveEscalationPolicy(ctx context.Context, id string, position int) error {
+	return c.moveToPosition(ctx, escalationPoliciesPath, id, position, "escalation policy")
+}
+
 // ListEscalationStepOptions fetches the catalog of allowed `step` values from
 // GET /escalation_policies/escalation_options/.
 func (c *OnCallClient) ListEscalationStepOptions(ctx context.Context) ([]EscalationStepOption, error) {
@@ -561,6 +580,33 @@ func (c *OnCallClient) UpdateRoute(ctx context.Context, id string, r Route) (*Ro
 
 func (c *OnCallClient) DeleteRoute(ctx context.Context, id string) error {
 	return deleteResource(ctx, c, routesPath, id, "route")
+}
+
+// MoveRoute moves a route to a zero-based position inside its integration.
+// The backend renumbers the other routes of the integration.
+func (c *OnCallClient) MoveRoute(ctx context.Context, id string, position int) error {
+	return c.moveToPosition(ctx, routesPath, id, position, "route")
+}
+
+// moveToPosition calls the move_to_position action of an ordered resource.
+// The backend takes the target index as a query parameter, and it answers with
+// an empty body, so there is no applied index to read back. An index past the
+// end of the list gives HTTP 400 "Invalid position": the backend does not
+// clamp the index.
+func (c *OnCallClient) moveToPosition(ctx context.Context, basePath, id string, position int, resourceType string) error {
+	params := url.Values{"position": []string{strconv.Itoa(position)}}
+	path := pathWithParams(fmt.Sprintf("%s%s/move_to_position/", basePath, url.PathEscape(id)), params)
+
+	resp, err := c.DoRequest(ctx, http.MethodPut, path, nil)
+	if err != nil {
+		return fmt.Errorf("irm: move %s: %w", resourceType, err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
+		return providers.HandleErrorResponse(resp)
+	}
+	return nil
 }
 
 // ListRouteFilterTypes reads the allowed filtering_term_type values from the
@@ -788,6 +834,94 @@ func (c *OnCallClient) GetTeam(ctx context.Context, id string) (*Team, error) {
 	return getResource[Team](ctx, c, teamsPath, id, "team")
 }
 
+// teamWorkingHoursPath returns the sub-resource path of a team's business hours.
+func teamWorkingHoursPath(id string) string {
+	return teamsPath + url.PathEscape(id) + "/working_hours/"
+}
+
+// teamWorkingHoursNotFound turns a 404 from the team hours endpoint into a
+// helpful error. The backend answers a missing team with a JSON
+// {"detail": "Not found."} body, while a backend that predates the endpoint
+// answers with a bare HTML 404 page, so the two are told apart by the body.
+func teamWorkingHoursNotFound(resp *http.Response, id string) error {
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
+
+	var detail struct {
+		Detail string `json:"detail"`
+	}
+	if json.Unmarshal(body, &detail) == nil && detail.Detail != "" {
+		return &gcxerrors.DetailedError{
+			Summary:     fmt.Sprintf("Team %q not found", id),
+			Suggestions: []string{"List the teams and their IDs with: gcx irm oncall teams list"},
+			ExitCode:    new(gcxerrors.ExitUsageError),
+		}
+	}
+
+	return &gcxerrors.DetailedError{
+		Summary: "This IRM backend does not support team hours",
+		Details: "The teams/<id>/working_hours/ endpoint does not exist on the stack.",
+		Suggestions: []string{
+			"Team working hours need a newer IRM version; upgrade the stack and try again",
+		},
+	}
+}
+
+// GetTeamHours returns the business hours of a team.
+//
+// The document is {"team_hours": [...]}: a list of named intervals,
+// each with up to three time ranges per weekday, or null when the team has
+// none. It is carried as a map rather than a Go struct so that a get followed
+// by an update never drops a field this build does not know about.
+func (c *OnCallClient) GetTeamHours(ctx context.Context, id string) (map[string]any, error) {
+	resp, err := c.DoRequest(ctx, http.MethodGet, teamWorkingHoursPath(id), nil)
+	if err != nil {
+		return nil, fmt.Errorf("irm: get team hours: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, teamWorkingHoursNotFound(resp, id)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, providers.HandleErrorResponse(resp)
+	}
+
+	var doc map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&doc); err != nil {
+		return nil, fmt.Errorf("irm: decode team hours: %w", err)
+	}
+	return doc, nil
+}
+
+// UpdateTeamHours replaces the business hours of a team and returns the
+// stored document. The given intervals become the team's entire set; send
+// {"team_hours": null} to clear them.
+func (c *OnCallClient) UpdateTeamHours(ctx context.Context, id string, hours map[string]any) (map[string]any, error) {
+	data, err := json.Marshal(hours)
+	if err != nil {
+		return nil, fmt.Errorf("irm: marshal team hours: %w", err)
+	}
+
+	resp, err := c.DoRequest(ctx, http.MethodPut, teamWorkingHoursPath(id), bytes.NewReader(data))
+	if err != nil {
+		return nil, fmt.Errorf("irm: update team hours: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, teamWorkingHoursNotFound(resp, id)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, providers.HandleErrorResponse(resp)
+	}
+
+	var doc map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&doc); err != nil {
+		return nil, fmt.Errorf("irm: decode updated team hours: %w", err)
+	}
+	return doc, nil
+}
+
 // --- User Groups ---
 
 func (c *OnCallClient) ListUserGroups(ctx context.Context) ([]UserGroup, error) {
@@ -835,12 +969,13 @@ func (c *OnCallClient) GetOrganization(ctx context.Context) (*Organization, erro
 
 // --- Resolution Notes ---
 
-func (c *OnCallClient) ListResolutionNotes(ctx context.Context, alertGroupID string) ([]ResolutionNote, error) {
+func (c *OnCallClient) ListResolutionNotes(ctx context.Context, alertGroupID string, opts ...ListOption) ([]ResolutionNote, error) {
 	params := url.Values{}
 	if alertGroupID != "" {
-		params.Set("alert_group_id", alertGroupID)
+		params.Set("alert_group", alertGroupID)
 	}
-	return collectAll(iterResources[ResolutionNote](ctx, c, pathWithParams(resolutionNotesPath, params), "resolution note"))
+	cfg := ApplyListOpts(opts)
+	return collectN(iterResources[ResolutionNote](ctx, c, pathWithParams(resolutionNotesPath, params), "resolution note"), cfg.Limit)
 }
 
 func (c *OnCallClient) GetResolutionNote(ctx context.Context, id string) (*ResolutionNote, error) {

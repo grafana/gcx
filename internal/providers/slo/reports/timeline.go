@@ -99,6 +99,13 @@ grafana_slo_sli_window metrics.`,
 				opts.To = "now"
 			}
 
+			// Resolve and validate the time range before any config load or
+			// API call, so invalid input never reaches the network.
+			start, end, step, err := definitions.ResolveTimelineRange(opts.From, opts.To, opts.Step, time.Now())
+			if err != nil {
+				return err
+			}
+
 			ctx := cmd.Context()
 
 			reportClient, restCfg, err := resource.Load(ctx)
@@ -129,14 +136,6 @@ grafana_slo_sli_window metrics.`,
 				}
 			}
 
-			if len(rpts) == 0 && (opts.IO.OutputFormat == "graph" || opts.IO.OutputFormat == "table") {
-				// Prose formats keep the historical notice; structured
-				// formats (json/yaml/agents) fall through and encode the
-				// (empty) payload so stdout still carries one document.
-				cmdio.Info(cmd.OutOrStdout(), "No SLO reports found.")
-				return nil
-			}
-
 			// Collect all unique SLO UUIDs across all reports.
 			uuidSet := make(map[string]struct{})
 			for _, r := range rpts {
@@ -163,26 +162,11 @@ grafana_slo_sli_window metrics.`,
 				}
 			}
 
-			// Parse time range.
-			now := time.Now()
-			start, err := parseReportTimelineTime(opts.From, now)
-			if err != nil {
-				return fmt.Errorf("invalid --from: %w", err)
-			}
-			end, err := parseReportTimelineTime(opts.To, now)
-			if err != nil {
-				return fmt.Errorf("invalid --to: %w", err)
-			}
-
-			// Compute step.
-			var step time.Duration
-			if opts.Step != "" {
-				step, err = time.ParseDuration(opts.Step)
-				if err != nil {
-					return fmt.Errorf("invalid --step: %w", err)
-				}
-			} else {
-				step = definitions.AutoStep(start, end)
+			if len(rpts) == 0 {
+				// The hint is diagnostic: every format still encodes the
+				// (empty) payload so stdout carries only the result. It comes
+				// after the time range checks so a bad range only reports the error.
+				cmdio.EmitHint(cmd.ErrOrStderr(), "no SLO reports found", "")
 			}
 
 			// Create Prometheus client and fetch range metrics.
@@ -210,11 +194,6 @@ grafana_slo_sli_window metrics.`,
 	return cmd
 }
 
-// parseReportTimelineTime delegates to the definitions package's time parsing.
-func parseReportTimelineTime(s string, now time.Time) (time.Time, error) {
-	return definitions.ParseTimelineTime(s, now)
-}
-
 // ---------------------------------------------------------------------------
 // report timeline graph codec
 // ---------------------------------------------------------------------------
@@ -231,6 +210,10 @@ func (c *ReportTimelineGraphCodec) Encode(w io.Writer, v any) error {
 	payload, ok := v.(ReportTimelinePayload)
 	if !ok {
 		return fmt.Errorf("reportTimelineGraphCodec: expected ReportTimelinePayload, got %T", v)
+	}
+	if len(payload.Reports) == 0 {
+		// The command reports the empty result on stderr.
+		return nil
 	}
 
 	anyData := false

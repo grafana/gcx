@@ -397,22 +397,9 @@ func isGcxCommandWord(tok string) bool {
 // `resources delete`) is a mention, not a runnable command.
 func inlineGcxCommands(line string) [][]string {
 	var cmds [][]string
-	for i := 0; i < len(line); {
-		if line[i] != '`' {
-			i++
-			continue
-		}
-		open := i
-		for i < len(line) && line[i] == '`' {
-			i++
-		}
-		delim := line[open:i]
-		end := strings.Index(line[i:], delim)
-		if end < 0 {
-			break
-		}
-		content := strings.TrimSpace(line[i : i+end])
-		i += end + len(delim)
+	spans, _ := codeSpans(line)
+	for _, span := range spans {
+		content := strings.TrimSpace(span)
 		for _, w := range gcxCommandWords() {
 			if strings.HasPrefix(content, w+" ") {
 				cmds = append(cmds, parseCommands(content)...)

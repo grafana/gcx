@@ -220,10 +220,8 @@ Prometheus datasource, the values here come only from the app.`,
 			}
 
 			if len(filtered) == 0 {
-				if opts.IO.OutputFormat == "graph" {
-					cmdio.Info(cmd.OutOrStdout(), "No checks found.")
-					return nil
-				}
+				// The hint is diagnostic: stdout carries only the empty result.
+				cmdio.EmitHint(cmd.ErrOrStderr(), "no checks found", "")
 				return opts.IO.Encode(cmd.OutOrStdout(), []CheckStatusResult{})
 			}
 
@@ -411,13 +409,9 @@ Requires a Prometheus datasource containing SM metrics.`,
 			series := buildTimelineSeries(resp)
 
 			if len(series) == 0 {
-				// Prose formats keep the historical notice; structured
-				// formats (json/yaml/agents) fall through and encode the
-				// (empty) payload so stdout still carries one document.
-				if opts.IO.OutputFormat == "graph" || opts.IO.OutputFormat == "table" {
-					cmdio.Info(cmd.OutOrStdout(), "No time-series data available for check %d.", id)
-					return nil
-				}
+				// The hint is diagnostic: every format still encodes the
+				// (empty) payload so stdout carries only the result.
+				cmdio.EmitHint(cmd.ErrOrStderr(), fmt.Sprintf("no time-series data available for check %d", id), "")
 				series = []TimelineSeries{}
 			}
 
@@ -881,7 +875,7 @@ func ParseCheckTimelineTime(s string, now time.Time) (time.Time, error) {
 	return time.Time{}, fmt.Errorf("unable to parse time: %q", s)
 }
 
-// ParseWindow parses a duration string like "6h", "24h", "7d", "30m".
+// ParseWindow parses a positive duration string like "6h", "24h", "7d", "30m".
 func ParseWindow(s string) (time.Duration, error) {
 	if s == "" {
 		return 0, errors.New("window must not be empty")
@@ -889,6 +883,9 @@ func ParseWindow(s string) (time.Duration, error) {
 
 	// Try standard Go duration first (handles "6h", "30m", "1h30m", etc.).
 	if d, err := time.ParseDuration(s); err == nil {
+		if d <= 0 {
+			return 0, fmt.Errorf("invalid window %q: must be greater than zero", s)
+		}
 		return d, nil
 	}
 
@@ -898,6 +895,12 @@ func ParseWindow(s string) (time.Duration, error) {
 		n, err := strconv.Atoi(numStr)
 		if err != nil {
 			return 0, fmt.Errorf("invalid window %q: %w", s, err)
+		}
+		if n <= 0 {
+			return 0, fmt.Errorf("invalid window %q: must be greater than zero", s)
+		}
+		if int64(n) > int64(math.MaxInt64/(24*time.Hour)) {
+			return 0, fmt.Errorf("invalid window %q: too large", s)
 		}
 		return time.Duration(n) * 24 * time.Hour, nil
 	}
@@ -990,11 +993,6 @@ func StatusTable() cmdio.Table[CheckStatusResult] {
 			{Header: "PROBES", Visible: cmdio.WideOnly, Content: func(r CheckStatusResult) string { return strings.Join(r.ProbeNames, ", ") }},
 			{Header: "STATUS", Content: func(r CheckStatusResult) string { return r.Status }},
 		},
-		// Keep prose in the table codec so JSON, YAML and agents still encode [].
-		Empty: func(w io.Writer) error {
-			cmdio.Info(w, "No checks found.")
-			return nil
-		},
 	}
 }
 
@@ -1013,7 +1011,7 @@ func (c *TimelineGraphCodec) Encode(w io.Writer, v any) error {
 	}
 
 	if len(payload.Series) == 0 {
-		fmt.Fprintln(w, "No time-series data available.")
+		// The command reports the empty result on stderr.
 		return nil
 	}
 
@@ -1092,7 +1090,7 @@ func (c *StatusGraphCodec) Encode(w io.Writer, v any) error {
 	}
 
 	if len(results) == 0 {
-		fmt.Fprintln(w, "No checks found.")
+		// The command reports the empty result on stderr.
 		return nil
 	}
 

@@ -29,6 +29,7 @@ type WebhookWriteAction struct {
 	URL                 *string                `json:"url,omitempty"`
 	AuthorizationScheme *string                `json:"authorizationScheme,omitempty"`
 	SecureSettings      *WebhookSecureSettings `json:"secureSettings,omitempty"`
+	Version             *string                `json:"version,omitempty"`
 }
 
 type WebhookSecureSettings struct {

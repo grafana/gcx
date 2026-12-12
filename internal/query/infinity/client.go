@@ -26,19 +26,25 @@ func NewClient(cfg config.NamespacedRESTConfig) (*Client, error) {
 	return &Client{queryClient: queryClient}, nil
 }
 
-// Query executes an Infinity query against the specified datasource.
-func (c *Client) Query(ctx context.Context, datasourceUID string, req QueryRequest) (*QueryResponse, error) {
-	query := map[string]any{
+// datasourceType is the Grafana plugin ID of the Infinity datasource.
+const datasourceType = "yesoreyeram-infinity-datasource"
+
+// BuildQueryModel returns the Infinity query model sent to /api/ds/query and
+// embedded in Explore URLs, so both stay identical. dsType is the plugin ID
+// recorded in the datasource reference; expr is the optional root selector.
+func BuildQueryModel(dsType, datasourceUID, expr string) map[string]any {
+	return map[string]any{
 		"refId": "A",
 		"datasource": map[string]any{
-			"type": "yesoreyeram-infinity-datasource",
+			"type": dsType,
 			"uid":  datasourceUID,
 		},
+		"type":             "json",
 		"source":           "url",
 		"format":           "table",
 		"url":              "",
 		"parser":           "backend",
-		"root_selector":    req.Expr,
+		"root_selector":    expr,
 		"columns":          []any{},
 		"filters":          []any{},
 		"computed_columns": []any{},
@@ -46,6 +52,11 @@ func (c *Client) Query(ctx context.Context, datasourceUID string, req QueryReque
 		"uql":              "",
 		"groq":             "",
 	}
+}
+
+// Query executes an Infinity query against the specified datasource.
+func (c *Client) Query(ctx context.Context, datasourceUID string, req QueryRequest) (*QueryResponse, error) {
+	query := BuildQueryModel(datasourceType, datasourceUID, req.Expr)
 
 	var from, to string
 	if req.IsRange() {

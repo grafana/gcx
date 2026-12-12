@@ -1,7 +1,7 @@
 # METADATA
 # description: Checks that Prometheus targets defined in dashboard panels use valid PromQL queries.
 # related_resources:
-#  - ref: https://github.com/grafana/gcx/blob/main/docs/reference/linter-rules/dashboard/target-valid-promql.md
+#  - ref: https://github.com/grafana/gcx/blob/main/docs/sources/resources/linter-rules/dashboard/target-valid-promql.md
 #    description: documentation
 # custom:
 #  severity: error

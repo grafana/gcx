@@ -17,6 +17,7 @@ import (
 	"github.com/grafana/gcx/internal/query/loki"
 	"github.com/grafana/gcx/internal/query/opensearch"
 	"github.com/grafana/gcx/internal/query/prometheus"
+	querysql "github.com/grafana/gcx/internal/query/sql"
 	"github.com/grafana/gcx/internal/query/tempo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -413,5 +414,38 @@ func TestQueryCodecsCloudMonitoring(t *testing.T) {
 		var out bytes.Buffer
 		require.NoError(t, newIO("graph").Encode(&out, resp))
 		assert.Contains(t, out.String(), "cpu/utilization")
+	})
+}
+
+func TestGraphCodecSQL(t *testing.T) {
+	newGraphIO := func() *cmdio.Options {
+		t.Helper()
+		ioOpts := &cmdio.Options{OutputFormat: "graph"}
+		dsquery.RegisterCodecs(ioOpts, true)
+		return ioOpts
+	}
+
+	t.Run("renders a time series result", func(t *testing.T) {
+		resp := &querysql.QueryResponse{
+			Columns: []querysql.Column{{Name: "hour", Type: "time"}, {Name: "users", Type: "number"}},
+			Rows: [][]any{
+				{float64(1747000000000), float64(3)},
+				{float64(1747003600000), float64(4)},
+			},
+		}
+		var out bytes.Buffer
+		require.NoError(t, newGraphIO().Encode(&out, resp))
+		assert.Contains(t, out.String(), "users")
+	})
+
+	t.Run("rejects a result without a time column", func(t *testing.T) {
+		resp := &querysql.QueryResponse{
+			Columns: []querysql.Column{{Name: "users", Type: "number"}},
+			Rows:    [][]any{{float64(3)}},
+		}
+		var out bytes.Buffer
+		err := newGraphIO().Encode(&out, resp)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "graph output needs a time column")
 	})
 }

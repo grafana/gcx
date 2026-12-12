@@ -15,6 +15,7 @@ import (
 	internalconfig "github.com/grafana/gcx/internal/config"
 	"github.com/grafana/gcx/internal/providers"
 	"github.com/grafana/gcx/internal/resources/adapter"
+	"github.com/grafana/gcx/internal/shared"
 	"golang.org/x/sync/errgroup"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
@@ -68,7 +69,7 @@ func NewTypedCRUDForClientArchived(client *watchers.Client, namespace string, ar
 			failures := make([]error, len(raw))
 			skipped := make([]bool, len(raw))
 			group, readCtx := errgroup.WithContext(ctx)
-			group.SetLimit(10)
+			group.SetLimit(shared.DefaultMaxConcurrency)
 			for i := range raw {
 				group.Go(func() error {
 					// Collection entries are summaries; detail and enrollment establish the
@@ -292,7 +293,7 @@ func WatcherFromResponse(raw watchers.Watcher, automaticRecalibration bool) Watc
 		Sensitivity: raw.Sensitivity, SkipReviewOnCleanRuns: !raw.DisableDecisionSkip,
 		Labels: configurationLabels(raw.Labels), AutomaticRecalibration: EnabledSetting{Enabled: automaticRecalibration},
 		Notifications: Notifications{Slack: SlackNotification{TargetType: "channel", Severity: "warning-and-critical"}, Teams: ChannelNotification{Severity: "warning-and-critical"}, Alerting: AlertingNotification{Severity: "warning-and-critical"}, Webhook: WebhookNotification{Severity: "warning-and-critical"}},
-		Investigation: Investigation{TeamAccess: []string{}}, serverID: raw.ID,
+		Investigation: Investigation{TeamAccess: []string{}, Severity: defaultInvestigationSeverity}, serverID: raw.ID,
 	}
 	result.Notifications.Alerting.RoutingTree = raw.Labels[legacyRoutingLabel]
 	if raw.AutoStop != nil {
@@ -330,6 +331,12 @@ func WatcherFromResponse(raw watchers.Watcher, automaticRecalibration bool) Watc
 	if action := raw.Actions.Investigation; action != nil {
 		result.Investigation.Enabled = action.Enabled
 		result.Investigation.TeamAccess = append([]string{}, action.TeamNames...)
+		if action.MinSeverity != "" {
+			result.Investigation.Severity = severityFromResponse(action.MinSeverity)
+		}
+		if action.MaxPer24Hours != nil {
+			result.Investigation.MaxPer24Hours = *action.MaxPer24Hours
+		}
 	}
 	return result
 }

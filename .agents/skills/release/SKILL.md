@@ -44,6 +44,13 @@ changes together on a `release/vX.Y.Z` branch and pushes the branch. Then:
 
 The tag push triggers the GoReleaser workflow.
 
+## Release the SDK
+
+Release `extsdk` alongside gcx when it has changed since the last gcx release; [extsdk/CONTRIBUTING.md](../../../extsdk/CONTRIBUTING.md#releasing-extsdk) owns the process. Check with `git log "$(svu current)"..origin/main -- extsdk`, and if nothing changed, skip this section.
+
+1. In the release PR, make sure SDK changes appear in `CHANGELOG.md` and `.release-notes.md` as their own bullets prefixed with `[extsdk]`.
+2. After pushing the gcx tag, tag the module as `extsdk/vX.Y.Z`, versioned from the latest `extsdk/v*` tag (`git tag -l 'extsdk/v*' --sort=-version:refname | head -1`).
+
 If release code changes during review, rerun `mise run docs:refresh -- vX.Y.Z`
 with the upcoming version and commit the updated references to the same PR.
 Without a version argument, `mise run docs:refresh` uses the latest published
@@ -51,4 +58,4 @@ stable release; use that only for standalone documentation updates.
 
 ## Contribution handoff
 
-Before declaring the release complete, report the required contributions' draft paths and CMS submission/publication status. If submission is outstanding, name the comms owner and remaining action; a local draft alone is not a submitted contribution. If no contribution is required, state why.
+Before declaring the release complete, report the `extsdk` tag you pushed, or why none was needed, and report the required contributions' draft paths and CMS submission/publication status. If submission is outstanding, name the comms owner and remaining action; a local draft alone is not a submitted contribution. If no contribution is required, state why.

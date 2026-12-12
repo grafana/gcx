@@ -59,13 +59,37 @@ type EnvVar struct {
 // TestRunStatus represents the status of a k6 test run.
 type TestRunStatus struct {
 	ID           int             `json:"id,omitempty"`
-	LoadTestID   int             `json:"load_test_id"`
+	LoadTestID   int             `json:"load_test_id,omitempty"`
+	TestID       int             `json:"test_id,omitempty"`
+	ProjectID    int             `json:"project_id,omitempty"`
+	Result       string          `json:"result,omitempty"`
 	Status       string          `json:"status"`
-	ResultStatus int             `json:"result_status"`
+	ResultStatus *int            `json:"result_status,omitempty"`
 	Created      string          `json:"created,omitempty"`
 	Ended        string          `json:"ended,omitempty"`
 	ReferenceID  string          `json:"reference_id,omitempty"`
 	Options      json.RawMessage `json:"options,omitempty"`
+}
+
+// UnmarshalJSON adds current identity and result fields to legacy responses.
+// Legacy fields remain present for callers that use the existing output keys.
+func (r *TestRunStatus) UnmarshalJSON(data []byte) error {
+	type wire TestRunStatus
+	var decoded wire
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	if decoded.TestID == 0 {
+		decoded.TestID = decoded.LoadTestID
+	}
+	if decoded.LoadTestID == 0 {
+		decoded.LoadTestID = decoded.TestID
+	}
+	if decoded.Result == "" && decoded.ResultStatus != nil && (*decoded.ResultStatus == 1 || *decoded.ResultStatus == 2) {
+		decoded.Result = resultStatusString(*decoded.ResultStatus)
+	}
+	*r = TestRunStatus(decoded)
+	return nil
 }
 
 // projectsResponse is the response from listing projects.
@@ -110,21 +134,32 @@ type Schedule struct {
 	LoadTestID     int             `json:"load_test_id,omitzero"`
 	Starts         string          `json:"starts,omitzero"`
 	RecurrenceRule *RecurrenceRule `json:"recurrence_rule,omitzero"`
+	Cron           *ScheduleCron   `json:"cron,omitzero"`
 	Deactivated    bool            `json:"deactivated,omitzero"`
-	Created        string          `json:"created,omitzero"`
-	NextRun        string          `json:"next_run,omitzero"`
+	NextRun        *string         `json:"next_run"`
+	CreatedBy      *string         `json:"created_by"`
 }
 
 // RecurrenceRule defines how often a schedule runs.
 type RecurrenceRule struct {
-	Frequency string `json:"frequency"` // HOURLY, DAILY, WEEKLY, MONTHLY
-	Interval  int    `json:"interval"`
+	Frequency string   `json:"frequency"` // HOURLY, DAILY, WEEKLY, MONTHLY
+	Interval  int      `json:"interval,omitzero"`
+	ByDay     []string `json:"byday,omitempty"`
+	Until     *string  `json:"until,omitempty"`
+	Count     *int     `json:"count,omitempty"`
+}
+
+// ScheduleCron defines a cron expression and its IANA timezone.
+type ScheduleCron struct {
+	Schedule string `json:"schedule"`
+	TimeZone string `json:"time_zone"`
 }
 
 // ScheduleRequest is the request body for creating or updating a schedule.
 type ScheduleRequest struct {
 	Starts         string          `json:"starts,omitzero"`
 	RecurrenceRule *RecurrenceRule `json:"recurrence_rule,omitzero"`
+	Cron           *ScheduleCron   `json:"cron,omitzero"`
 }
 
 // schedulesResponse is the response from listing schedules.
@@ -192,4 +227,15 @@ type AllowedLoadZone struct {
 // allowedLoadZonesResponse is the response from listing allowed load zones.
 type allowedLoadZonesResponse struct {
 	Value []AllowedLoadZone `json:"value"`
+}
+
+// resultString prefers the v6 result and preserves legacy response support.
+func (r *TestRunStatus) resultString() string {
+	if r.Result != "" {
+		return r.Result
+	}
+	if r.ResultStatus != nil {
+		return resultStatusString(*r.ResultStatus)
+	}
+	return "-"
 }

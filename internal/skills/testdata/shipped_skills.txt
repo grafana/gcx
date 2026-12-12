@@ -22,3 +22,7 @@ slo-optimize
 synth-check-status
 synth-investigate-check
 synth-manage-checks
+map-source-code
+grafana-pages
+error-tracking
+kg-tune-insights

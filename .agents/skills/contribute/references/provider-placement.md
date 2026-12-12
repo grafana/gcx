@@ -1,105 +1,24 @@
 # Provider versus resource placement
 
-Consult only when placement remains unresolved; reuse an accepted placement
-decision rather than deriving it again.
+Consult only when placement remains unresolved; reuse an accepted placement decision rather than deriving it again.
 
-When should you create a new provider vs using the existing `gcx resources` command?
+## Choose the command owner and backend
 
-## Quick Decision
+First check whether the existing command surface covers the operation. For a new product workflow, extend the provider that owns it, or contribute a provider when the domain has no existing owner. Select its backend access separately:
 
-```
-Do you need only standard CRUD on a type that is externally accessible
-and discoverable on Grafana's /apis endpoint?
-├── YES → `gcx resources` already covers it; no provider needed for CRUD.
-│         But if the product also has non-CRUD operations (restore a
-│         version, export a tree, validate a rule), those still need
-│         placement analysis — `gcx dashboards` and `gcx alert` are
-│         dedicated command trees over /apis-backed products for exactly
-│         that reason. Being on /apis does not settle the command surface.
-│
-└── NO → Does the product have its own REST API?
-    ├── YES → Create a new provider
-    │         The provider wraps the product's REST API. Plain provider
-    │         commands are a complete integration on their own; resource
-    │         types that belong in the `gcx resources` pipeline additionally
-    │         get an adapter + K8s envelope mapping.
-    │
-    └── NO → The product likely has no external API.
-              Check if it's a UI-only feature or if the API is internal.
-              → Cannot integrate without an accessible API.
+| Backend and operation | Placement |
+| --- | --- |
+| Ordinary resource operation on a discoverable Grafana kind | Use the existing generic resource command and dynamic discovery. |
+| Dedicated workflow over that native kind | Contribute a provider command and use [the native binding](../../../../docs/architecture/extensions.md#bind-a-native-resource). Discovery already supplies the resource kind. |
+| Product API with an object that belongs in manifest workflows | [Declare a provider-backed resource](../../../../docs/architecture/extensions.md#declare-a-provider-backed-resource). Generic resource operations and dedicated CRUD share its typed operations and manifest conversion. |
+| Product operation without a manifest contract | Contribute a domain command using the appropriate product client. |
+| Datasource query by kind | Use the [datasource extension contract](../../../../docs/architecture/extensions.md#datasource-kinds-and-query-command-mounting). |
 
-NOTE: provider commands over native /apis resources must use the shared
-native binding (internal/providers/native), as required by CONSTITUTION.md.
-Do not call the K8s dynamic client or build a discovery registry directly.
-```
-
-## Detailed Criteria
-
-### Use `gcx resources` (NO provider needed) when:
-
-- The product registers K8s-style CRDs accessible via `/apis/{group}/{version}/...`
-- Resources appear in `gcx resources list-types`
-- Standard CRUD operations work via the dynamic client
-- No product-specific auth beyond the Grafana service account token
-
-**Examples**: Dashboards, Folders, AlertRules, ContactPoints all use Grafana's
-native K8s API and need no provider **for standard CRUD** — `gcx resources` covers
-get/push/pull/delete on them today.
-
-Note what that does not mean: three of those four also have provider command
-trees, because their non-CRUD operations are not reachable through `resources`
-(`gcx dashboards` for versions and snapshots, `gcx alert contact-points` /
-`alert rules` for the alerting families). Only Folders has no provider. So this
-row rules out a provider for CRUD, not for the product.
-
-### Create a new provider when:
-
-- The product uses a plugin API (`/api/plugins/{id}/resources/...`)
-- The product requires product-specific authentication or configuration
-- The product's API returns non-K8s response envelopes
-- You need product-specific commands beyond basic CRUD (e.g., `status`, `timeline`)
-- The product has multiple related resource types that should be grouped
-
-**Examples**: SLO (plugin API, custom status commands), Synthetic Monitoring
-(separate service URL + token), OnCall (IRM plugin resources on the stack host).
-
-**Adapters are conditional, not mandatory.** Plain provider commands are valid
-and first-class on their own — an adapter must never be created merely to
-unlock a CRUD verb (CONSTITUTION § Provider Architecture). When a resource type
-does belong in the unified pipeline, the provider implements `ResourceIdentity`
-on the domain type, builds a `TypedCRUD[T]`-backed `adapter.Registration`
-(non-nil `Schema`), and returns it from `TypedRegistrations()` — the single
-`providers.Register()` call in `init()` performs the registration (provider code
-never calls `adapter.Register()` directly). The type then ALSO becomes
-accessible through `gcx resources`:
-
-```
-gcx resources get slos          # alongside: gcx slo definitions list
-gcx resources get slos/<uuid>   # alongside: gcx slo definitions get <uuid>
-gcx resources push -p ./        # alongside: gcx slo definitions push
-gcx resources pull slos -p ./   # alongside: gcx slo definitions pull
-gcx resources delete slos/<id>  # alongside: gcx slo definitions delete <id>
-```
-
-**Dual CRUD access paths are permanent** for adapter-backed resources
-(CONSTITUTION § Provider Architecture): neither the provider commands nor the
-`resources` path is deprecated, no deprecation warnings are printed, and both
-must return identical JSON/YAML by construction (both go through the adapter's
-TypedCRUD).
-
-### Edge cases
-
-| Situation | Decision | Reason |
-|-----------|----------|--------|
-| Product has K8s CRDs but they're internal-only | Create provider | CRDs not accessible externally |
-| Product uses Grafana token but has custom API | Create provider | Non-K8s API needs adapter layer |
-| Product has one simple endpoint | Consider provider | Even simple products benefit from typed config |
-| Product is in beta with unstable API | Create provider, mark `v1alpha1` | Isolate instability in provider code |
+The [product vision](../../../../VISION.md) preserves both access paths for adapter-backed resources. The [output contract](../../../../DESIGN.md) requires structured CRUD results to agree across those paths. For where provider-specific docs live and when a provider warrants markdown at all, follow [provider vs. core placement](../../../../docs/contributing/doc-maintenance.md#provider-vs-core-placement).
 
 ## Auth Decision Matrix
 
-Pick the row by **where the request goes and which credential it carries**, then
-take the transport from that destination — not the other way round.
+Pick the row by **where the request goes and which credential it carries**, then take the transport from that destination — not the other way round.
 
 | Auth model | ConfigKeys | Resolve with | Transport |
 |------------|-----------|--------------|-----------|
@@ -108,32 +27,19 @@ take the transport from that destination — not the other way round.
 | Grafana Cloud operation targeting a stack | Empty `[]` | `LoadCloudConfig` | `cloudCfg.HTTPClient(ctx)` for requests to `cfg.Host`; `httputils.NewDefaultClient(ctx)` for any other host |
 | Product API authenticated directly, endpoint fixed or configurable | `[{Name: "token", Secret: true}]`, plus `{Name: "url"}` if the endpoint is configurable | `LoadDirectProviderSnapshot` | `httputils.NewDefaultClient(ctx)` |
 
-Provider code never reads context credentials directly. Direct-auth product APIs
-go through `LoadDirectProviderSnapshot` even when the endpoint is not
-configurable: it runs the endpoint/credential trust checks before any credential
-reaches provider code, and it is what every shipped direct-auth provider uses
-(`internal/providers/{synth,faro,k6}`). `LoadProviderConfig` returns the raw
-provider config map and performs no such check — use it for non-credential
-values, not to obtain a token. Client construction: `docs/reference/provider-guide.md`
-Steps 4 and 4b.
+Choose the loader for the request destination. Direct-auth product APIs use `LoadDirectProviderSnapshot` to check the endpoint and its credential together. Use `LoadProviderConfig` for non-secret settings. For the implementation, see [command configuration](../../../../docs/architecture/extensions.md#command-configuration) and [destination and credential selection](../../../../docs/architecture/config-and-clients.md#destination-and-credential-selection).
 
 ## Validation
 
-Before committing to a provider, verify with a real API call. Probe through
-`bin/gcx api`, which takes the base URL and credentials from the configured
-context, so no token reaches the command line or the process table:
+Before committing to a provider, verify with a real API call. Probe through `bin/gcx api`, which takes the base URL and credentials from the configured context, so no token reaches the command line or the process table:
 
 ```bash
 # Test if the K8s API serves it (if yes → no provider needed for CRUD;
 #  non-CRUD operations still need placement analysis)
 bin/gcx api /apis/ --jq '.groups[].name' | grep {product}
 
-# Test plugin API (if this works → provider needed)
+# Check whether the product API is reachable on this stack
 bin/gcx api /api/plugins/{product}-app/resources/v1/
 ```
 
-A probe that returns nothing is not proof the product has no API — it may be
-plan-gated, disabled on the configured stack, or served in another tenant. Treat
-an empty result as inconclusive: investigate the product's source code for route
-registration, and record the probe as `UNVERIFIED` if you could not run it
-against a stack where the product is enabled.
+A probe that returns nothing is not proof the product has no API — it may be plan-gated, disabled on the configured stack, or served in another tenant. Treat an empty result as inconclusive: investigate the product's source code for route registration, and record the probe as `UNVERIFIED` if you could not run it against a stack where the product is enabled.

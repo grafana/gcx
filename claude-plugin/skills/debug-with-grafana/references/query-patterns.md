@@ -33,12 +33,14 @@ to work around an empty result without explaining the changed scope.
 ## Reuse dashboard and alert evidence
 
 Inspect a supplied dashboard immediately if it provides the relevant query.
-If discovery is necessary, search narrowly rather than pulling all dashboards:
+To find a relevant dashboard, search by service or symptom. Use the hit’s `resource.name` as the dashboard UID.
 
 ```bash
-gcx dashboards search <service-or-keyword> --limit 10 -o agents
+gcx resources search "<service-or-symptom>" --resource dashboards.dashboard.grafana.app --limit 10 -o agents
 gcx dashboards get <dashboard-uid> -o agents
 ```
+
+If global search is unavailable, use `gcx dashboards search "<service-or-symptom>" --limit 10 -o agents` and take the dashboard UID from `metadata.name`.
 
 Check the returned `apiVersion` and `spec` before extracting fields:
 
@@ -246,11 +248,52 @@ gcx logs query -d "$LOKI_UID" \
   --from "$FROM" --to "$TO" --limit 20 -o agents
 ```
 
+When you only have a trace id and do not know how logs carry it, let gcx try
+the common conventions (`traceID`, `trace_id`, `traceId`, `TraceID`, `TraceId`,
+`otel_trace_id`, then a plain line filter) until one returns lines. The
+expression becomes an optional bare stream selector; `--trace-service` or
+`--span-id` narrow the search, and the matched query is reported on stderr.
+Without a selector or `--trace-service` it derives one from the datasource's
+labels, and the window defaults to the last hour, so pass `--from`/`--to` for
+older traces:
+
+```bash
+gcx logs query -d "$LOKI_UID" --trace-id "<trace-id>" --trace-service api \
+  --from "$FROM" --to "$TO" --limit 20 -o agents
+```
+
 Choose actual fields and parsers. If `trace_id` is structured metadata, filter
 it after a pipe without parsing the body. gcx defaults to **50 log lines**;
 explicit limits bound samples, not frequency. Omitting the CLI cap does not
 establish complete backend coverage. The earliest returned line is only the
 earliest **observed in that sample**, not necessarily the first occurrence.
+
+### Lines dropped by Adaptive Logs
+
+Adaptive Logs may drop part of the matching lines at ingest. Each line that
+survived partial sampling carries `__adaptive_logs_sampled__` structured
+metadata, whose value is the drop rate as a percentage. When `logs query` sees
+the marker or Loki's sampling notice, stderr carries a hint with a follow-up
+command that queries the Adaptive Logs time machine for the same window:
+
+```bash
+gcx logs query -d "$LOKI_UID" '{service_name="api"}' \
+  --from "$FROM" --to "$TO" --limit 100 --dropped-logs -o agents
+```
+
+`--dropped-logs` is experimental. It returns **only** the dropped lines, so
+merge them with the normal results yourself by stream labels and timestamp.
+Each recovered line carries `__time_machine__` structured metadata and has no
+`detected_level`. It accepts log selectors only (no metric queries or
+`--step`), returns at most 10000 lines, and a stderr hint notes when the window
+predates the time machine's retention. No hint does not prove nothing was
+dropped: rules that drop every line of a kind leave no marker behind.
+
+`--dropped-logs` cannot be combined with `--trace-id`, `--span-id` or
+`--trace-service`. After a `--trace-id` search, the hint's command passes the
+query that matched as `--expr`. If the search found no lines, search the
+dropped lines with a line filter such as
+`'{service_name="api"} |= "<trace-id>"'` instead.
 
 ### Log-derived trends
 
@@ -335,7 +378,9 @@ local file tools for those. Projection reduces model input, not backend work.
 ### Optional native transformations
 
 These are examples, not a required processing stage. Keep stdout and stderr
-separate; never pipe `2>&1` into a JSON parser. The filters below modify only
+separate; never pipe `2>&1` into a JSON parser. Small or projected results
+suppress the field-selection hint, but truncation notices and other diagnostics
+can still appear on stderr. The filters below modify only
 successful results of the expected kind, preserving the surrounding response,
 including notices and warnings. Retain stderr diagnostics too.
 

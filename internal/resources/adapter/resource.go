@@ -16,7 +16,7 @@ import (
 // fully-configured client (logging, retry, --insecure-log-http-payload,
 // timeouts, and the correct auth mode already wired) — Resource[T].NewClient
 // implementations must use it as-is and must never construct their own
-// transport (see docs/architecture/patterns.md § Provider ConfigLoader).
+// transport (see docs/architecture/extensions.md, "Command configuration").
 type ClientDeps struct {
 	// HTTP is the pre-built HTTP client. Never construct a competing
 	// *http.Client or http.Transport in NewClient — reuse this one.

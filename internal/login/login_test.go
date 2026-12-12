@@ -17,6 +17,7 @@ import (
 	"github.com/grafana/gcx/internal/agent"
 	"github.com/grafana/gcx/internal/auth"
 	"github.com/grafana/gcx/internal/config"
+	"github.com/grafana/gcx/internal/gcxerrors"
 	"github.com/grafana/gcx/internal/login"
 	"github.com/grafana/gcx/internal/telemetry/capture"
 	"github.com/stretchr/testify/assert"
@@ -1840,16 +1841,22 @@ func TestRun_CloudTokenHintGuidance(t *testing.T) {
 }
 
 // TestRun_PersistsDiscoveredStackID verifies that the cloud stack ID discovered
-// while building the REST config (via /bootdata) is written to the saved
+// while building the REST config (via whoami) is written to the saved
 // context, so later commands skip the discovery round-trip.
 func TestRun_PersistsDiscoveredStackID(t *testing.T) {
 	usePlaintextCredentialStorage(t)
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/bootdata" {
+		switch r.URL.Path {
+		case "/apis/iam.grafana.app/v0alpha1/whoami":
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"settings": map[string]any{"namespace": "stacks-777"},
+				"identity":  map[string]any{"type": "user", "name": "u1"},
+				"namespace": "stacks-777",
 			})
+			return
+		case "/bootdata":
+			t.Errorf("whoami succeeded; /bootdata must not be called")
+			http.NotFound(w, r)
 			return
 		}
 		w.WriteHeader(http.StatusOK)
@@ -2033,4 +2040,123 @@ func TestRun_ManualOAuthWithoutReaderFails(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "reader")
 	assert.False(t, called, "the auth flow must not start without a reader")
+}
+
+func TestLooksLikeToken(t *testing.T) {
+	tests := []struct {
+		server string
+		want   bool
+	}{
+		{"glsa_FAKE_example", true},
+		{"glc_FAKE+example/=", true},
+		{"https://glsa_FAKE_example", true},
+		{"  http://GLSA_FAKE_example  ", true},
+		{"eyJrIjoiFAKEexample", true},
+		{"https://eyJrIjoiFAKE/example=", true},
+		{`"glsa_FAKE_example"`, true},
+		{`'glsa_FAKE_example'`, true},
+		{`https://"glsa_FAKE_example"`, true},
+		{"Bearer glsa_FAKE_example", true},
+		{"bearer  glc_FAKE_example", true},
+		{"https://Bearer glsa_FAKE_example", true},
+		{`"Bearer glsa_FAKE_example"`, true},
+		{"Bearer\tglsa_FAKE_example", true},
+		{"Authorization: Bearer glsa_FAKE_example", true},
+		{"authorization:bearer glsa_FAKE_example", true},
+		{"Token glsa_FAKE_example", true},
+		{"https://bearer.example.com", false},
+		{"https://token.example.com", false},
+		{"tokenglsa_example.com", false},
+		{"https://my-stack.grafana.net", false},
+		{"https://my_host.internal", false},
+		{"localhost:3000", false},
+		{"https://example.com/glsa_path", false},
+		{"", false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.server, func(t *testing.T) {
+			assert.Equal(t, tc.want, login.LooksLikeToken(tc.server))
+		})
+	}
+}
+
+func TestRun_NewContextDoesNotOverwriteAnotherContextsStack(t *testing.T) {
+	usePlaintextCredentialStorage(t)
+	src := configSource(t.TempDir())
+	configPath, err := src()
+	require.NoError(t, err)
+	original := []byte(`version: 1
+stacks:
+  fresh:
+    grafana:
+      server: https://old.example.invalid
+      token: old-token
+      auth-method: token
+      org-id: 1
+contexts:
+  old:
+    stack: fresh
+current-context: old
+`)
+	require.NoError(t, os.WriteFile(configPath, original, 0o600))
+	_, err = login.Run(t.Context(), &login.Options{
+		Inputs: login.Inputs{ContextName: "fresh", Server: "https://new.example.invalid", GrafanaToken: "new-token", Target: login.TargetOnPrem, Yes: true},
+		Hooks:  login.Hooks{ConfigSource: src, ValidateFn: noopValidate, PathfinderFn: func(context.Context, config.NamespacedRESTConfig) bool { return false }},
+	})
+	var det gcxerrors.DetailedError
+	require.ErrorAs(t, err, &det)
+	assert.Contains(t, det.Details, `The stack entry "fresh" is already used by context "old"`)
+	assert.Contains(t, det.Suggestions, "To refresh the existing connection, run gcx login old")
+	persisted, readErr := os.ReadFile(configPath)
+	require.NoError(t, readErr)
+	assert.Equal(t, original, persisted)
+}
+
+func TestRun_ExistingContextDoesNotAdoptAnotherContextsStack(t *testing.T) {
+	original := []byte(`version: 1
+stacks:
+  fresh:
+    grafana:
+      server: https://old.example.invalid
+      token: old-token
+      auth-method: token
+      org-id: 1
+cloud:
+  acct:
+    token: cloud-token
+contexts:
+  fresh:
+    cloud: acct
+  old:
+    stack: fresh
+current-context: old
+`)
+	for _, tc := range []struct {
+		name          string
+		server        string
+		allowOverride bool
+	}{
+		{"different server", "https://new.example.invalid", false},
+		{"different server with override", "https://new.example.invalid", true},
+		{"same server", "https://old.example.invalid", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			usePlaintextCredentialStorage(t)
+			src := configSource(t.TempDir())
+			configPath, err := src()
+			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(configPath, original, 0o600))
+			_, err = login.Run(t.Context(), &login.Options{
+				Inputs:     login.Inputs{ContextName: "fresh", Server: tc.server, GrafanaToken: "new-token", Target: login.TargetOnPrem, Yes: true},
+				Hooks:      login.Hooks{ConfigSource: src, ValidateFn: noopValidate, PathfinderFn: func(context.Context, config.NamespacedRESTConfig) bool { return false }},
+				RetryState: login.RetryState{AllowOverride: tc.allowOverride},
+			})
+			var det gcxerrors.DetailedError
+			require.ErrorAs(t, err, &det)
+			assert.Contains(t, det.Details, `already used by context "old"`)
+			persisted, readErr := os.ReadFile(configPath)
+			require.NoError(t, readErr)
+			assert.Equal(t, string(original), string(persisted))
+		})
+	}
 }

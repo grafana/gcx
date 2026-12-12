@@ -61,6 +61,10 @@ type DirectProviderPolicy struct {
 
 	// RequireGrafana validates and materializes Grafana auth before returning.
 	RequireGrafana bool
+
+	// SkipGrafanaTransport lets Cloud-only consumers resolve Cloud credentials
+	// without depending on the Grafana credential. RequireGrafana takes precedence.
+	SkipGrafanaTransport bool
 }
 
 // DirectProviderSnapshot is a coherent, trust-checked view used by providers
@@ -268,16 +272,31 @@ func envOverride(cfg *config.Config) error {
 // env var overrides and context flags. It mirrors the logic in
 // cmd/gcx/config.Options.LoadGrafanaConfig.
 func (l *ConfigLoader) LoadGrafanaConfig(ctx context.Context) (config.NamespacedRESTConfig, error) {
+	return l.loadGrafanaConfig(ctx, true)
+}
+
+// LoadStoredGrafanaConfig loads the REST config of the selected context as
+// the configuration stores it, without the process's GRAFANA_* environment
+// overrides. Those describe the active context only, so a command that also
+// reaches a second, named context loads that one with this, which keeps
+// GRAFANA_TOKEN or GRAFANA_SERVER meant for the active stack from reaching it.
+func (l *ConfigLoader) LoadStoredGrafanaConfig(ctx context.Context) (config.NamespacedRESTConfig, error) {
+	return l.loadGrafanaConfig(ctx, false)
+}
+
+func (l *ConfigLoader) loadGrafanaConfig(ctx context.Context, applyEnv bool) (config.NamespacedRESTConfig, error) {
 	ctxName := l.resolvedContextName(ctx)
 	configFile := l.resolvedConfigFile(ctx)
-	overrides := []config.Override{
-		contextSelectionOverride(ctxName),
-		envOverride,
+	overrides := []config.Override{contextSelectionOverride(ctxName)}
+	if applyEnv {
+		overrides = append(overrides, envOverride)
+	}
+	overrides = append(overrides,
 		contextMustExist,
 		func(cfg *config.Config) error {
 			return cfg.GetCurrentContext().Validate(ctx)
 		},
-	}
+	)
 
 	loaded, err := config.LoadLayered(ctx, configFile, overrides...)
 	if err != nil {
@@ -328,7 +347,7 @@ func (l *ConfigLoader) loadCloudBase(ctx context.Context) (cloudBase, error) {
 	}
 	apiURL := curCtx.ResolveCloudAPIURL()
 
-	client, err := cloud.NewGCOMClient(apiURL, token)
+	client, err := cloud.NewGCOMClient(ctx, apiURL, token)
 	if err != nil {
 		return cloudBase{}, fmt.Errorf("failed to create GCOM client: %w", err)
 	}
@@ -340,6 +359,19 @@ func (l *ConfigLoader) loadCloudBase(ctx context.Context) (cloudBase, error) {
 		curCtx: curCtx,
 	}, nil
 }
+
+// StackLookupError reports that the Grafana Cloud stack with the given slug
+// could not be looked up; Err is the underlying cause.
+type StackLookupError struct {
+	Slug string
+	Err  error
+}
+
+func (e *StackLookupError) Error() string {
+	return fmt.Sprintf("failed to get stack info for %q: %v", e.Slug, e.Err)
+}
+
+func (e *StackLookupError) Unwrap() error { return e.Err }
 
 // missingCloudAuthError explains how to get cloud auth onto the current
 // context: bind an existing entry (named when exactly one exists) or run
@@ -396,7 +428,7 @@ func (l *ConfigLoader) LoadCloudConfig(ctx context.Context) (CloudRESTConfig, er
 
 	stack, err := base.client.GetStack(ctx, slug)
 	if err != nil {
-		return CloudRESTConfig{}, fmt.Errorf("failed to get stack info for %q: %w", slug, err)
+		return CloudRESTConfig{}, &StackLookupError{Slug: slug, Err: err}
 	}
 
 	namespace := "default"
@@ -460,6 +492,28 @@ func (l *ConfigLoader) LoadProviderConfig(ctx context.Context, providerName stri
 
 	providerCfg := curCtx.Providers[providerName]
 	return providerCfg, namespace, nil
+}
+
+// LoadFileProviderConfig loads the provider-specific config map as saved in the
+// config file, without GRAFANA_PROVIDER_<NAME>_<KEY> env var overrides. Like
+// SaveProviderConfig, it falls back to the "default" context when none is
+// current. It returns an empty map when no config file or context holds one.
+// Use it to read back what SaveProviderConfig wrote; use LoadProviderConfig
+// for the effective values.
+func (l *ConfigLoader) LoadFileProviderConfig(ctx context.Context, providerName string) (map[string]string, error) {
+	loaded, err := config.LoadLayered(ctx, l.resolvedConfigFile(ctx), contextSelectionOverride(l.resolvedContextName(ctx)))
+	if err != nil {
+		return nil, err
+	}
+	ctxName := loaded.CurrentContext
+	if ctxName == "" && loaded.HasContext(config.DefaultContextName) {
+		ctxName = config.DefaultContextName
+	}
+	curCtx := loaded.Contexts[ctxName]
+	if curCtx == nil || curCtx.Providers[providerName] == nil {
+		return map[string]string{}, nil
+	}
+	return curCtx.Providers[providerName], nil
 }
 
 // LoadDirectProviderSnapshot loads one provider's direct-API destination and
@@ -526,7 +580,7 @@ func (l *ConfigLoader) LoadDirectProviderSnapshot(ctx context.Context, policy Di
 
 	namespace := "default"
 	var grafanaCfg *config.NamespacedRESTConfig
-	if curCtx.Grafana != nil && !curCtx.Grafana.IsEmpty() {
+	if (policy.RequireGrafana || !policy.SkipGrafanaTransport) && curCtx.Grafana != nil && !curCtx.Grafana.IsEmpty() {
 		nrc, err := curCtx.ToRESTConfig(ctx)
 		if err != nil {
 			return DirectProviderSnapshot{}, err
@@ -597,7 +651,7 @@ func (l *ConfigLoader) resolveSnapshotCloudConfig(
 	if token == "" {
 		return CloudRESTConfig{}, missingCloudAuthError(&loaded, curCtx)
 	}
-	client, err := cloud.NewGCOMClient(curCtx.ResolveCloudAPIURL(), token)
+	client, err := cloud.NewGCOMClient(ctx, curCtx.ResolveCloudAPIURL(), token)
 	if err != nil {
 		return CloudRESTConfig{}, fmt.Errorf("failed to create GCOM client: %w", err)
 	}
@@ -608,7 +662,7 @@ func (l *ConfigLoader) resolveSnapshotCloudConfig(
 	}
 	stack, err := client.GetStack(ctx, slug)
 	if err != nil {
-		return CloudRESTConfig{}, fmt.Errorf("failed to get stack info for %q: %w", slug, err)
+		return CloudRESTConfig{}, &StackLookupError{Slug: slug, Err: err}
 	}
 
 	result := CloudRESTConfig{

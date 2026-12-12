@@ -29,7 +29,8 @@ func init() { //nolint:gochecknoinits // Natural key registration for cross-stac
 // ---------------------------------------------------------------------------
 // Per-resource CRUD wiring, shared between the resource adapters (push/pull)
 // and the noun-command verbs (create/update/delete). A single source of truth
-// keeps both access paths identical (dual-CRUD invariant in CONSTITUTION.md).
+// keeps both access paths identical (ARCHITECTURE.md § Rules, "Route dedicated
+// provider CRUD through the adapter's TypedCRUD[T]").
 // ---------------------------------------------------------------------------
 
 func integrationCRUDOpts() []crudOption[Integration] {
@@ -63,9 +64,18 @@ func escalationChainCRUDOpts() []crudOption[EscalationChain] {
 func escalationPolicyCRUDOpts() []crudOption[EscalationPolicy] {
 	return []crudOption[EscalationPolicy]{
 		adapter.WithCreate(func(ctx context.Context, c OnCallAPI, item *EscalationPolicy) (*EscalationPolicy, error) {
+			if err := validateEscalationPolicy(item); err != nil {
+				return nil, err
+			}
+			if err := checkEscalationPolicyTeam(ctx, c, item); err != nil {
+				return nil, err
+			}
 			return c.CreateEscalationPolicy(ctx, *item)
 		}),
 		adapter.WithUpdate(func(ctx context.Context, c OnCallAPI, name string, item *EscalationPolicy) (*EscalationPolicy, error) {
+			if err := validateEscalationPolicyUpdate(ctx, c, name, item); err != nil {
+				return nil, err
+			}
 			return c.UpdateEscalationPolicy(ctx, name, *item)
 		}),
 		adapter.WithDelete[EscalationPolicy](func(ctx context.Context, c OnCallAPI, name string) error {

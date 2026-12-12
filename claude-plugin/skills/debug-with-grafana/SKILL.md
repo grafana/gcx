@@ -4,7 +4,8 @@ description: >-
   Investigates application problems and incidents with Grafana metrics, logs,
   and traces via gcx: errors, latency, regressions, blast radius, trace
   comparison with baselines. Accepts alert payloads, dashboard links, and trace
-  IDs. For alert rule semantics use investigate-alert.
+  IDs. For alert rules use investigate-alert; for Error Tracking errors use
+  error-tracking.
 ---
 
 # Debug with Grafana

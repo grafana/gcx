@@ -15,6 +15,7 @@ import (
 	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/grafana/gcx/internal/providers"
 	"github.com/grafana/gcx/internal/query/prometheus"
+	"github.com/grafana/gcx/internal/shared"
 	"github.com/grafana/gcx/internal/style"
 	"github.com/grafana/promql-builder/go/promql"
 	"github.com/spf13/cobra"
@@ -112,6 +113,13 @@ grafana_slo_sli_window metrics.`,
 				opts.To = "now"
 			}
 
+			// Resolve and validate the time range before any config load or
+			// API call, so invalid input never reaches the network.
+			start, end, step, err := ResolveTimelineRange(opts.From, opts.To, opts.Step, time.Now())
+			if err != nil {
+				return err
+			}
+
 			ctx := cmd.Context()
 
 			crud, cfg, err := resource.Load(ctx)
@@ -138,34 +146,11 @@ grafana_slo_sli_window metrics.`,
 				}
 			}
 
-			if len(slos) == 0 && (opts.IO.OutputFormat == "graph" || opts.IO.OutputFormat == "table") {
-				// Prose formats keep the historical notice; structured
-				// formats (json/yaml/agents) fall through and encode the
-				// (empty) payload so stdout still carries one document.
-				cmdio.Info(cmd.OutOrStdout(), "No SLO definitions found.")
-				return nil
-			}
-
-			// Parse time range.
-			now := time.Now()
-			start, err := parseTimelineTime(opts.From, now)
-			if err != nil {
-				return fmt.Errorf("invalid --from: %w", err)
-			}
-			end, err := parseTimelineTime(opts.To, now)
-			if err != nil {
-				return fmt.Errorf("invalid --to: %w", err)
-			}
-
-			// Compute step.
-			var step time.Duration
-			if opts.Step != "" {
-				step, err = time.ParseDuration(opts.Step)
-				if err != nil {
-					return fmt.Errorf("invalid --step: %w", err)
-				}
-			} else {
-				step = AutoStep(start, end)
+			if len(slos) == 0 {
+				// The hint is diagnostic: every format still encodes the
+				// (empty) payload so stdout carries only the result. It comes
+				// after the time range checks so a bad range only reports the error.
+				cmdio.EmitHint(cmd.ErrOrStderr(), "no SLO definitions found", "")
 			}
 
 			// Create Prometheus client for range queries.
@@ -186,6 +171,20 @@ grafana_slo_sli_window metrics.`,
 	}
 	opts.setup(cmd.Flags())
 	return cmd
+}
+
+// ValidateTimelineRange rejects a range Prometheus cannot serve: a step that is
+// not positive, or an end before the start. FetchMetricsRange drops failed
+// queries, so without this check either one renders as "no data".
+// This is exported so that the reports package can reuse the same validation logic.
+func ValidateTimelineRange(start, end time.Time, step time.Duration) error {
+	if step <= 0 {
+		return fmt.Errorf("invalid --step: %s must be greater than zero", step)
+	}
+	if end.Before(start) {
+		return errors.New("invalid time range: --to must not be before --from")
+	}
+	return nil
 }
 
 // AutoStep calculates a reasonable query step for the given time range,
@@ -381,98 +380,41 @@ func ParseTimelineTime(s string, now time.Time) (time.Time, error) {
 	return parseTimelineTime(s, now)
 }
 
-// parseTimelineTime parses a time string for the timeline command.
-// Supports "now", "now-Xd", "now-Xh", RFC3339, and Unix timestamps.
-func parseTimelineTime(s string, now time.Time) (time.Time, error) {
-	if s == "" {
-		return now, nil
+// ResolveTimelineRange parses --from, --to and --step and validates the
+// resulting range. An empty step is derived with AutoStep. It performs no I/O,
+// so callers can run it before loading config or querying any API.
+func ResolveTimelineRange(from, to, stepStr string, now time.Time) (time.Time, time.Time, time.Duration, error) {
+	start, err := parseTimelineTime(from, now)
+	if err != nil {
+		return time.Time{}, time.Time{}, 0, fmt.Errorf("invalid --from: %w", err)
 	}
-
-	s = strings.TrimSpace(s)
-
-	// Relative time: now, now-1h, now-7d, now+1h, etc.
-	if strings.HasPrefix(s, "now") {
-		return parseRelativeTimelineTime(s, now)
+	end, err := parseTimelineTime(to, now)
+	if err != nil {
+		return time.Time{}, time.Time{}, 0, fmt.Errorf("invalid --to: %w", err)
 	}
-
-	// RFC3339
-	if t, err := time.Parse(time.RFC3339, s); err == nil {
-		return t, nil
+	var step time.Duration
+	if stepStr != "" {
+		step, err = time.ParseDuration(stepStr)
+		if err != nil {
+			return time.Time{}, time.Time{}, 0, fmt.Errorf("invalid --step: %w", err)
+		}
+	} else {
+		step = AutoStep(start, end)
 	}
-
-	// Unix timestamp (integer or float)
-	if ts, err := strconv.ParseFloat(s, 64); err == nil {
-		sec := int64(ts)
-		nsec := int64((ts - float64(sec)) * 1e9)
-		return time.Unix(sec, nsec), nil
+	if err := ValidateTimelineRange(start, end, step); err != nil {
+		return time.Time{}, time.Time{}, 0, err
 	}
-
-	return time.Time{}, fmt.Errorf("unable to parse time: %q", s)
+	return start, end, step, nil
 }
 
-// parseRelativeTimelineTime handles "now", "now-1h", "now+7d", etc.
-func parseRelativeTimelineTime(s string, now time.Time) (time.Time, error) {
-	if s == "now" {
+// parseTimelineTime parses a time string for the timeline command.
+// Supports "now", "now-Xd", "now-Xh", RFC3339, and Unix timestamps. An empty
+// string means now.
+func parseTimelineTime(s string, now time.Time) (time.Time, error) {
+	if strings.TrimSpace(s) == "" {
 		return now, nil
 	}
-
-	// Strip "now" prefix and parse sign + value + unit.
-	rest := s[3:] // characters after "now"
-	if len(rest) == 0 {
-		return now, nil
-	}
-
-	sign := 1
-	switch rest[0] {
-	case '-':
-		sign = -1
-		rest = rest[1:]
-	case '+':
-		rest = rest[1:]
-	default:
-		return time.Time{}, fmt.Errorf("invalid relative time format: %q", s)
-	}
-
-	if len(rest) == 0 {
-		return time.Time{}, fmt.Errorf("invalid relative time format: %q", s)
-	}
-
-	// Extract numeric part.
-	i := 0
-	for i < len(rest) && rest[i] >= '0' && rest[i] <= '9' {
-		i++
-	}
-	if i == 0 {
-		return time.Time{}, fmt.Errorf("invalid relative time format: %q", s)
-	}
-
-	value, err := strconv.Atoi(rest[:i])
-	if err != nil {
-		return time.Time{}, fmt.Errorf("invalid relative time format: %q", s)
-	}
-	unit := rest[i:]
-
-	var dur time.Duration
-	switch unit {
-	case "s":
-		dur = time.Duration(value) * time.Second
-	case "m":
-		dur = time.Duration(value) * time.Minute
-	case "h":
-		dur = time.Duration(value) * time.Hour
-	case "d":
-		dur = time.Duration(value) * 24 * time.Hour
-	case "w":
-		dur = time.Duration(value) * 7 * 24 * time.Hour
-	case "M":
-		dur = time.Duration(value) * 30 * 24 * time.Hour
-	case "y":
-		dur = time.Duration(value) * 365 * 24 * time.Hour
-	default:
-		return time.Time{}, fmt.Errorf("unknown time unit %q in %q", unit, s)
-	}
-
-	return now.Add(time.Duration(sign) * dur), nil
+	return shared.ParseTime(s, now)
 }
 
 // ---------------------------------------------------------------------------
@@ -490,6 +432,10 @@ func (c *TimelineGraphCodec) Encode(w io.Writer, v any) error {
 	payload, ok := v.(SLITrendPayload)
 	if !ok {
 		return fmt.Errorf("timelineGraphCodec: expected SLITrendPayload, got %T", v)
+	}
+	if len(payload.SLOs) == 0 {
+		// The command reports the empty result on stderr.
+		return nil
 	}
 
 	if len(payload.Points) == 0 {

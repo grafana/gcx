@@ -13,6 +13,8 @@ import (
 
 	"github.com/grafana/gcx/internal/agent"
 	"github.com/grafana/gcx/internal/providers"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // fakeCRUDAPI stubs the route CRUD surface used by the verb-command tests.
@@ -49,14 +51,21 @@ func writeManifest(t *testing.T, content string) string {
 
 func runRoutesCmd(t *testing.T, fake *fakeCRUDAPI, stdin string, args ...string) (string, error) {
 	t.Helper()
+	stdout, stderr, err := runRoutesCmdStreams(t, fake, stdin, args...)
+	return stdout + stderr, err
+}
+
+func runRoutesCmdStreams(t *testing.T, fake *fakeCRUDAPI, stdin string, args ...string) (string, string, error) {
+	t.Helper()
 	cmd := newRoutesCmd(&fakeLoader{client: fake})
-	out := &bytes.Buffer{}
-	cmd.SetOut(out)
-	cmd.SetErr(out)
+	stdout := &bytes.Buffer{}
+	stderr := &bytes.Buffer{}
+	cmd.SetOut(stdout)
+	cmd.SetErr(stderr)
 	cmd.SetIn(strings.NewReader(stdin))
 	cmd.SetArgs(args)
 	err := cmd.ExecuteContext(context.Background())
-	return out.String(), err
+	return stdout.String(), stderr.String(), err
 }
 
 func TestRouteCreateCommand(t *testing.T) {
@@ -88,6 +97,30 @@ func TestRouteCreateCommand(t *testing.T) {
 	if result.ID != "RNEW" {
 		t.Errorf("expected created ID in output, got %+v", result)
 	}
+}
+
+// TestRouteCreateInvalidJSONFieldWarnsAfterMutation reproduces the review
+// case: output selection runs after CreateRoute, so an invalid --json path
+// must not turn the successfully applied mutation into a command failure.
+func TestRouteCreateInvalidJSONFieldWarnsAfterMutation(t *testing.T) {
+	resetAgentMode(t)
+
+	created := false
+	fake := &fakeCRUDAPI{
+		createRouteFn: func(_ context.Context, r Route) (*Route, error) {
+			created = true
+			r.ID = "RNEW"
+			return &r, nil
+		},
+	}
+	manifest := writeManifest(t, `{"alert_receive_channel":"C1","filtering_term":".*","filtering_term_type":0}`)
+
+	stdout, stderr, err := runRoutesCmdStreams(t, fake, "", "create", "-f", manifest, "--json", "bogus")
+
+	require.NoError(t, err)
+	assert.True(t, created, "route mutation must have been applied")
+	assert.JSONEq(t, `{"bogus":null}`, stdout)
+	assert.Contains(t, stderr, "warn: unknown field(s) in --json: bogus")
 }
 
 func TestRouteCreateCommandRequiresFilename(t *testing.T) {
@@ -424,4 +457,119 @@ func TestOptionalOnCallNumericFieldsMarshal(t *testing.T) {
 			}
 		})
 	}
+}
+
+type fakeResolutionNotesAPI struct {
+	OnCallAPI
+
+	items         []ResolutionNote
+	gotAlertGroup string
+	gotLimit      int
+}
+
+func (f *fakeResolutionNotesAPI) ListResolutionNotes(_ context.Context, alertGroupID string, opts ...ListOption) ([]ResolutionNote, error) {
+	f.gotAlertGroup = alertGroupID
+	f.gotLimit = ApplyListOpts(opts).Limit
+	if f.items != nil {
+		if f.gotLimit > 0 && len(f.items) > f.gotLimit {
+			return f.items[:f.gotLimit], nil
+		}
+		return f.items, nil
+	}
+	return []ResolutionNote{{ID: "M1", AlertGroup: alertGroupID, Text: "done"}}, nil
+}
+
+func TestResolutionNotesListCommandFlags(t *testing.T) {
+	resetAgentMode(t)
+
+	for _, tc := range []struct {
+		name           string
+		args           []string
+		wantAlertGroup string
+		wantLimit      int
+		wantErr        bool
+	}{
+		{"defaults", []string{"list", "-o", "json"}, "", resolutionNoteListDefaultLimit + 1, false},
+		{"alert-group and limit", []string{"list", "--alert-group", "I123", "--limit", "10", "-o", "json"}, "I123", 11, false},
+		{"alert-group trimmed", []string{"list", "--alert-group", " I123 ", "--limit", "10", "-o", "json"}, "I123", 11, false},
+		{"unlimited", []string{"list", "--limit", "0", "-o", "json"}, "", 0, false},
+		{"negative limit rejected", []string{"list", "--limit", "-1"}, "", 0, true},
+		{"empty alert-group rejected", []string{"list", "--alert-group", ""}, "", 0, true},
+		{"whitespace alert-group rejected", []string{"list", "--alert-group", "   "}, "", 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := &fakeResolutionNotesAPI{}
+			cmd := newResolutionNotesCmd(&fakeLoader{client: fake})
+			stdout := &bytes.Buffer{}
+			stderr := &bytes.Buffer{}
+			cmd.SetOut(stdout)
+			cmd.SetErr(stderr)
+			cmd.SetArgs(tc.args)
+			err := cmd.ExecuteContext(context.Background())
+			if tc.wantErr {
+				if err == nil {
+					t.Fatal("expected error, got nil")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v\n%s", err, stderr.String())
+			}
+			if fake.gotAlertGroup != tc.wantAlertGroup {
+				t.Errorf("alertGroup = %q, want %q", fake.gotAlertGroup, tc.wantAlertGroup)
+			}
+			if fake.gotLimit != tc.wantLimit {
+				t.Errorf("limit = %d, want %d", fake.gotLimit, tc.wantLimit)
+			}
+		})
+	}
+}
+
+func TestResolutionNotesListTruncationHint(t *testing.T) {
+	resetAgentMode(t)
+
+	notes := []ResolutionNote{
+		{ID: "M1", AlertGroup: "I1", Text: "one"},
+		{ID: "M2", AlertGroup: "I1", Text: "two"},
+		{ID: "M3", AlertGroup: "I1", Text: "three"},
+	}
+
+	t.Run("emits truncation hint when more items exist", func(t *testing.T) {
+		fake := &fakeResolutionNotesAPI{items: notes}
+		cmd := newResolutionNotesCmd(&fakeLoader{client: fake})
+		stdout := &bytes.Buffer{}
+		stderr := &bytes.Buffer{}
+		cmd.SetOut(stdout)
+		cmd.SetErr(stderr)
+		cmd.SetArgs([]string{"list", "--limit", "2", "-o", "json"})
+		if err := cmd.ExecuteContext(context.Background()); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		var got []map[string]any
+		if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
+			t.Fatalf("invalid JSON: %v\n%s", err, stdout.String())
+		}
+		if len(got) != 2 {
+			t.Fatalf("expected 2 items, got %d", len(got))
+		}
+		if !strings.Contains(stderr.String(), "showing first 2") {
+			t.Errorf("expected truncation hint on stderr, got %q", stderr.String())
+		}
+	})
+
+	t.Run("no truncation hint when all items fit", func(t *testing.T) {
+		fake := &fakeResolutionNotesAPI{items: notes[:2]}
+		cmd := newResolutionNotesCmd(&fakeLoader{client: fake})
+		stdout := &bytes.Buffer{}
+		stderr := &bytes.Buffer{}
+		cmd.SetOut(stdout)
+		cmd.SetErr(stderr)
+		cmd.SetArgs([]string{"list", "--limit", "2", "-o", "json"})
+		if err := cmd.ExecuteContext(context.Background()); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if strings.Contains(stderr.String(), "showing first") {
+			t.Errorf("unexpected truncation hint on stderr: %q", stderr.String())
+		}
+	})
 }

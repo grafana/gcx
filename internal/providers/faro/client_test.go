@@ -1,12 +1,15 @@
 package faro_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/grafana/gcx/internal/config"
 	"github.com/grafana/gcx/internal/providers/faro"
@@ -363,6 +366,8 @@ func TestClient_ListSourcemaps(t *testing.T) {
 		handler http.HandlerFunc
 		wantLen int
 		wantErr bool
+		// wantErrContains narrows wantErr to a specific failure.
+		wantErrContains string
 	}{
 		{
 			name:  "default limit 100 with single page",
@@ -453,6 +458,52 @@ func TestClient_ListSourcemaps(t *testing.T) {
 			wantLen: 2,
 		},
 		{
+			name:  "stops when hasNext is set without a next token",
+			appID: "42",
+			limit: 0,
+			handler: func(w http.ResponseWriter, _ *http.Request) {
+				writeJSON(w, map[string]any{
+					"bundles": []map[string]any{
+						{"ID": "bundle-1", "Created": "2024-01-01T00:00:00Z", "Updated": "2024-01-02T00:00:00Z"},
+					},
+					"page": map[string]any{"hasNext": true, "next": "", "limit": 100, "totalItems": 2},
+				})
+			},
+			wantErr:         true,
+			wantErrContains: "no new page token",
+		},
+		{
+			name:  "stops when the server repeats the same next token",
+			appID: "42",
+			limit: 0,
+			handler: func(w http.ResponseWriter, _ *http.Request) {
+				writeJSON(w, map[string]any{
+					"bundles": []map[string]any{
+						{"ID": "bundle-1", "Created": "2024-01-01T00:00:00Z", "Updated": "2024-01-02T00:00:00Z"},
+					},
+					"page": map[string]any{"hasNext": true, "next": "page2", "limit": 100, "totalItems": 2},
+				})
+			},
+			wantErr:         true,
+			wantErrContains: "no new page token",
+		},
+		{
+			name:  "stops when the server cycles through earlier next tokens",
+			appID: "42",
+			limit: 0,
+			handler: func(w http.ResponseWriter, r *http.Request) {
+				next := map[string]string{"": "A", "A": "B", "B": "A"}[r.URL.Query().Get("page")]
+				writeJSON(w, map[string]any{
+					"bundles": []map[string]any{
+						{"ID": "bundle-1", "Created": "2024-01-01T00:00:00Z", "Updated": "2024-01-02T00:00:00Z"},
+					},
+					"page": map[string]any{"hasNext": true, "next": next, "limit": 100, "totalItems": 99},
+				})
+			},
+			wantErr:         true,
+			wantErrContains: "no new page token",
+		},
+		{
 			name:  "propagates server error",
 			appID: "42",
 			limit: 0,
@@ -470,10 +521,16 @@ func TestClient_ListSourcemaps(t *testing.T) {
 			defer server.Close()
 
 			c := newTestClient(t, server)
-			result, err := c.ListSourcemaps(t.Context(), tt.appID, tt.limit)
+			// Bound the call so a regression to the endless loop fails instead of hanging.
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			result, err := c.ListSourcemaps(ctx, tt.appID, tt.limit)
 
 			if tt.wantErr {
 				require.Error(t, err)
+				if tt.wantErrContains != "" {
+					assert.Contains(t, err.Error(), tt.wantErrContains)
+				}
 				return
 			}
 
@@ -512,6 +569,16 @@ func TestClient_DeleteSourcemaps(t *testing.T) {
 			},
 		},
 		{
+			name:      "escapes each bundle ID and keeps the comma separator",
+			appID:     "42",
+			bundleIDs: []string{"v1/rc 2", "a,b", "c?d"},
+			handler: func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, "/api/plugin-proxy/grafana-kowalski-app/api-proxy/api/v1/app/42/sourcemaps/batch/v1%2Frc%202,a%2Cb,c%3Fd", r.URL.EscapedPath())
+				assert.Empty(t, r.URL.RawQuery)
+				w.WriteHeader(http.StatusNoContent)
+			},
+		},
+		{
 			name:      "server error",
 			appID:     "42",
 			bundleIDs: []string{"bundle-1"},
@@ -539,6 +606,188 @@ func TestClient_DeleteSourcemaps(t *testing.T) {
 			require.NoError(t, err)
 		})
 	}
+}
+
+func TestListRecordingsAutoPagination(t *testing.T) {
+	callCount := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		callCount++
+		assert.Equal(t, "app-42", r.URL.Query().Get("app_id"))
+		assert.Equal(t, "50", r.URL.Query().Get("limit"))
+
+		switch pageParam := r.URL.Query().Get("page"); pageParam {
+		case "":
+			writeJSON(w, faro.SessionRecordingsListResponse{
+				Items: []faro.RecordingListItem{
+					{ID: "rec-1"},
+				},
+				Page: faro.SessionPage{
+					HasNext: true,
+					Next:    "cursor-page2",
+				},
+			})
+		case "cursor-page2":
+			writeJSON(w, faro.SessionRecordingsListResponse{
+				Items: []faro.RecordingListItem{
+					{ID: "rec-2"},
+					{ID: "rec-3"},
+				},
+				Page: faro.SessionPage{
+					HasNext: false,
+				},
+			})
+		default:
+			http.Error(w, "unexpected page param: "+pageParam, http.StatusBadRequest)
+		}
+	}))
+	defer server.Close()
+
+	c := newTestClient(t, server)
+	resp, err := c.ListRecordings(t.Context(), "app-42", "sess-abc")
+
+	require.NoError(t, err)
+	assert.Equal(t, 2, callCount)
+	assert.Len(t, resp, 3)
+	assert.Equal(t, "rec-1", resp[0].ID)
+	assert.Equal(t, "rec-2", resp[1].ID)
+	assert.Equal(t, "rec-3", resp[2].ID)
+}
+
+func TestListRecordingsAutoPaginationRequiresNextCursor(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Empty(t, r.URL.Query().Get("page"))
+		writeJSON(w, faro.SessionRecordingsListResponse{
+			Items: []faro.RecordingListItem{
+				{ID: "rec-1"},
+			},
+			Page: faro.SessionPage{
+				HasNext: true,
+			},
+		})
+	}))
+	defer server.Close()
+
+	c := newTestClient(t, server)
+	_, err := c.ListRecordings(t.Context(), "app-42", "sess-abc")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "missing next pagination cursor")
+}
+
+func TestListRecordingsAutoPaginationRejectsRepeatedCursor(t *testing.T) {
+	callCount := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		callCount++
+
+		switch pageParam := r.URL.Query().Get("page"); pageParam {
+		case "":
+			writeJSON(w, faro.SessionRecordingsListResponse{
+				Items: []faro.RecordingListItem{
+					{ID: "rec-1"},
+				},
+				Page: faro.SessionPage{
+					HasNext: true,
+					Next:    "cursor-page2",
+				},
+			})
+		case "cursor-page2":
+			writeJSON(w, faro.SessionRecordingsListResponse{
+				Items: []faro.RecordingListItem{
+					{ID: "rec-2"},
+				},
+				Page: faro.SessionPage{
+					HasNext: true,
+					Next:    "cursor-page2",
+				},
+			})
+		default:
+			http.Error(w, "unexpected page param: "+pageParam, http.StatusBadRequest)
+		}
+	}))
+	defer server.Close()
+
+	c := newTestClient(t, server)
+	_, err := c.ListRecordings(t.Context(), "app-42", "sess-abc")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "repeated pagination cursor")
+	assert.Equal(t, 2, callCount)
+}
+
+func TestListRecordingsPaginationHasSafetyCap(t *testing.T) {
+	callCount := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		callCount++
+		assert.Equal(t, "50", r.URL.Query().Get("limit"))
+		writeJSON(w, faro.SessionRecordingsListResponse{
+			Items: []faro.RecordingListItem{{ID: "rec-1"}},
+			Page: faro.SessionPage{
+				HasNext: true,
+				Next:    fmt.Sprintf("cursor-%d", callCount),
+			},
+		})
+	}))
+	defer server.Close()
+
+	c := newTestClient(t, server)
+	items, err := c.ListRecordings(t.Context(), "app-42", "sess-abc")
+	require.Error(t, err)
+	assert.Nil(t, items, "an incomplete recording list must not be returned as complete")
+	assert.Contains(t, err.Error(), "safety cap")
+	assert.Equal(t, 100, callCount)
+}
+
+func TestGetManifest(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, http.MethodGet, r.Method)
+		assert.Equal(t, "/api/plugin-proxy/grafana-sessionreplay-app/faro-api-proxy/api/v1/sessions/sess-abc/recordings/rec-1/manifest", r.URL.Path)
+		assert.Equal(t, "app-42", r.URL.Query().Get("app_id"))
+
+		writeJSON(w, faro.RecordingManifestResponse{
+			ID:        "rec-1",
+			SessionID: "sess-abc",
+			Segments: []faro.ManifestSegment{
+				{ID: 0},
+				{ID: 1},
+			},
+		})
+	}))
+	defer server.Close()
+
+	c := newTestClient(t, server)
+	resp, err := c.GetManifest(t.Context(), "app-42", "sess-abc", "rec-1")
+
+	require.NoError(t, err)
+	assert.Equal(t, "rec-1", resp.ID)
+	assert.Equal(t, "sess-abc", resp.SessionID)
+	require.Len(t, resp.Segments, 2)
+	assert.Equal(t, int64(0), resp.Segments[0].ID)
+	assert.Equal(t, int64(1), resp.Segments[1].ID)
+}
+
+func TestGetSegment(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, http.MethodGet, r.Method)
+		assert.Equal(t, "/api/plugin-proxy/grafana-sessionreplay-app/faro-api-proxy/api/v1/sessions/sess-abc/recordings/rec-1/segments/seg-0", r.URL.Path)
+		assert.Equal(t, "app-42", r.URL.Query().Get("app_id"))
+
+		writeJSON(w, faro.RecordingSegmentResponse{
+			RecordingID: "rec-1",
+			Events: []faro.RRWebEvent{
+				json.RawMessage(`{"type":4,"timestamp":1700000000000,"data":{"source":0}}`),
+				json.RawMessage(`{"type":3,"timestamp":"1700000001000","data":{"source":1}}`),
+			},
+		})
+	}))
+	defer server.Close()
+
+	c := newTestClient(t, server)
+	resp, err := c.GetSegment(t.Context(), "app-42", "sess-abc", "rec-1", "seg-0")
+
+	require.NoError(t, err)
+	assert.Equal(t, "rec-1", resp.RecordingID)
+
+	require.Len(t, resp.Events, 2)
+	assert.JSONEq(t, `{"type":4,"timestamp":1700000000000,"data":{"source":0}}`, string(resp.Events[0]))
+	assert.JSONEq(t, `{"type":3,"timestamp":"1700000001000","data":{"source":1}}`, string(resp.Events[1]))
 }
 
 func writeJSON(w http.ResponseWriter, v any) {

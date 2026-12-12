@@ -30,6 +30,32 @@ func BuildListLimitCommand(argv []string, limit int) string {
 	return shellJoin(args)
 }
 
+// RewriteCommand returns a shell command derived from argv with valueFlags
+// (each consuming its next argument unless written --flag=value) and
+// boolFlags removed, then appendArgs added.
+func RewriteCommand(argv, valueFlags, boolFlags, appendArgs []string) string {
+	args := append([]string(nil), argv...)
+	for _, flag := range valueFlags {
+		args = stripFlag(args, flag)
+	}
+	for _, flag := range boolFlags {
+		args = stripBoolFlag(args, flag)
+	}
+	args = append(args, appendArgs...)
+	return shellJoin(args)
+}
+
+func stripBoolFlag(argv []string, flag string) []string {
+	out := make([]string, 0, len(argv))
+	for _, arg := range argv {
+		if arg == flag || strings.HasPrefix(arg, flag+"=") {
+			continue
+		}
+		out = append(out, arg)
+	}
+	return out
+}
+
 func stripFlag(argv []string, flag string) []string {
 	out := make([]string, 0, len(argv))
 	for i := 0; i < len(argv); i++ {
@@ -98,8 +124,20 @@ func shellJoinForOS(argv []string, goos string) string {
 	return strings.Join(parts, " ")
 }
 
+// powerShellQuote doubles every character PowerShell treats as a single quote,
+// including the typographic ones (U+2018 to U+201B), so none of them can end
+// the quoted string.
 func powerShellQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
+	var b strings.Builder
+	b.WriteByte('\'')
+	for _, r := range s {
+		b.WriteRune(r)
+		if strings.ContainsRune("'\u2018\u2019\u201a\u201b", r) {
+			b.WriteRune(r)
+		}
+	}
+	b.WriteByte('\'')
+	return b.String()
 }
 
 // windowsCommandLineQuote preserves an argument when Legacy mode joins native

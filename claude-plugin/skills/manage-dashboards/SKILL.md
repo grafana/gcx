@@ -71,9 +71,13 @@ Use JSON/YAML for programmatic work and table/wide output for human summaries.
 | Pyroscope label values | `gcx datasources pyroscope labels -d <uid> --label service_name` |
 | Other datasource types | Check `gcx datasources <type> --help` for dedicated subcommands before using `gcx api` |
 | List dashboards | `gcx dashboards list -o wide` |
-| Search by text/tag/folder | `gcx dashboards search "<query>" --tag <tag> --folder <folder-name> -o json` |
+| List including drafts | `gcx dashboards list --include-drafts -o wide` |
+| Find dashboards by topic | `gcx resources search "<topic>" --resource dashboards.dashboard.grafana.app --limit 10 -o json` |
+| Filter dashboards by tag | `gcx dashboards search --tag <tag> -o json` |
+| Filter dashboards by folder UID | `gcx dashboards search --folder <folder-uid> -o json` |
 | Get one dashboard | `gcx dashboards get <dashboard-name> -o json` |
 | Create from finished file | `gcx dashboards create -f <dashboard.yaml>` |
+| Create as a draft | `gcx dashboards create -f <dashboard.yaml> --draft` |
 | Update from finished file | `gcx dashboards update <dashboard-name> -f <dashboard.yaml>` |
 | Delete with confirmation | `gcx dashboards delete <dashboard-name>` |
 | Delete non-interactively | `gcx dashboards delete <dashboard-name> --force` |
@@ -99,6 +103,34 @@ also the value accepted by `gcx dashboards snapshot`.
 - Use `--on-error abort` when later resources depend on earlier ones and partial
   progress would be confusing.
 - Dry-run before writing to production unless the user explicitly opts out.
+
+## Draft Mode
+
+Drafts stay out of dashboard lists until they are published. They need the
+org's draft mode, which only Grafana Cloud and Enterprise stacks have.
+
+- Before `gcx dashboards create`, check draft mode:
+
+  ```bash
+  gcx resources get lifecyclesettings.dashboardlifecycle.grafana.app/default --jq .spec.draftMode
+  ```
+
+  If it prints `true`, create with `--draft` unless the user asks for a
+  published dashboard. If it fails or prints anything else, create without
+  `--draft`.
+- `--draft` adds the `grafana.app/lifecycle=draft` label. It fails, and
+  creates nothing, when draft mode is off or its setting cannot be read.
+  Without `--draft` the manifest is sent as is.
+- List drafts with `gcx dashboards list --include-drafts`. It warns on stderr
+  when draft mode is off or unavailable, and then lists as usual.
+- To publish a draft, run `gcx dashboards get <dashboard-name> -o yaml`,
+  delete the `grafana.app/lifecycle` label, and apply the file with
+  `gcx dashboards update <dashboard-name> -f <dashboard.yaml>`.
+- `--draft` adds the label only to what it sends, not to the local file.
+  Updating or pushing a manifest without the label publishes the draft, so
+  edit a draft from `gcx dashboards get <dashboard-name> -o yaml`, or keep
+  the label in the file until the user means to publish.
+- `gcx resources push` does not add the draft label.
 
 ## Snapshots
 
@@ -134,8 +166,9 @@ review the newest version, and retry only if the restore is still correct.
 |---------|--------|
 | `gcx config check` fails | Use `setup-gcx` before dashboard operations |
 | `gcx resources get datasources` selector error | Use `gcx datasources list` instead — `datasource.grafana.app` is not registered on all instances |
-| Dashboard not found | Search first; confirm `metadata.name`, not just title |
-| Folder filter does not work with list | Use `gcx dashboards search --folder <folder-name>` |
+| Dashboard not found | Search by topic and pass the hit’s `resource.name` to `gcx dashboards get` |
+| Global search endpoint unavailable | Use `gcx dashboards search "<keywords>" --limit 10 -o json` and pass `items[].metadata.name` to `gcx dashboards get` |
+| Folder filter does not work with list | Use `gcx dashboards search --folder <folder-uid>` with the folder’s `metadata.name` |
 | Push blocked by manager metadata | Ask before `--include-managed` |
 | Validation fails | Fix local file; do not push invalid resources |
 | Snapshot returns wrong variables | Inspect templating and pass `--var name=value` |

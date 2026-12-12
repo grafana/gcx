@@ -323,7 +323,7 @@ The --rubric list replaces the whole rubric, it is not merged with the current o
 
 // scoresEnvelope wraps the exported answers in the list envelope so stdout is
 // `{"items": [...]}` and the backend's row cap can ride in-band in list_meta
-// (output.md §15.2). The table/wide codec reads the items.
+// (docs/design/output.md#shape-and-bound-structured-results). The table/wide codec reads the items.
 type scoresEnvelope struct {
 	Items    []ScoreRow      `json:"items" yaml:"items"`
 	ListMeta *cmdio.ListMeta `json:"list_meta,omitempty" yaml:"list_meta,omitempty"`

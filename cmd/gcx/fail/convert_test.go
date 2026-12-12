@@ -119,7 +119,7 @@ func TestErrorToDetailedError_ContextNotFoundListsAvailable(t *testing.T) {
 	require.NotNil(t, got)
 	assert.Equal(t, "Invalid configuration", got.Summary)
 	require.NotEmpty(t, got.Suggestions)
-	// The first suggestion is a runnable command (docs/design/errors.md 4.2).
+	// The first suggestion is a runnable command (docs/design/errors.md#write-an-actionable-diagnostic).
 	assert.Equal(t,
 		"Use one of the configured contexts (auth, default, dev), for example: gcx config use-context auth",
 		got.Suggestions[0])
@@ -758,12 +758,15 @@ func TestErrorToDetailedError_AdaptiveMetricsScopeError(t *testing.T) {
 	}{
 		{"list rules", errors.New(`adaptive-metrics: list rules: status 401: authentication error: invalid scope requested`), "adaptive-metrics-rules:read"},
 		{"get rule", errors.New(`adaptive-metrics: get rule: status 401: authentication error: invalid scope requested`), "adaptive-metrics-rules:read"},
-		{"list recommended rules", errors.New(`adaptive-metrics: list recommended rules: status 401: authentication error: invalid scope requested`), "adaptive-metrics-rules:read"},
+		{"list metrics", errors.New(`adaptive-metrics: list metrics: request failed with status 401: invalid scope requested`), "adaptive-metrics-rules:read"},
+		{"get metric", errors.New(`adaptive-metrics: get metric: request failed with status 401: invalid scope requested`), "adaptive-metrics-rules:read"},
+		{"get recommendation", errors.New(`adaptive-metrics: get recommendation: request failed with status 401: invalid scope requested`), "adaptive-metrics-rules:read"},
+		{"summarize recommendations", errors.New(`adaptive-metrics: summarize recommendations: request failed with status 401: invalid scope requested`), "adaptive-metrics-rules:read"},
 		{"create rule", errors.New(`adaptive-metrics: create rule: status 401: authentication error: invalid scope requested`), "adaptive-metrics-rules:write"},
 		{"update rule", errors.New(`adaptive-metrics: update rule: status 401: authentication error: invalid scope requested`), "adaptive-metrics-rules:write"},
-		{"sync rules", errors.New(`adaptive-metrics: sync rules: status 401: authentication error: invalid scope requested`), "adaptive-metrics-rules:write"},
-		{"validate rules", errors.New(`adaptive-metrics: validate rules: status 401: authentication error: invalid scope requested`), "adaptive-metrics-rules:write"},
-		{"delete rule", errors.New(`adaptive-metrics: delete rule: status 401: authentication error: invalid scope requested`), "adaptive-metrics-rules:delete"},
+		{"apply recommendations", errors.New(`adaptive-metrics: apply recommendations: request failed with status 401: invalid scope requested`), "adaptive-metrics-rules:write"},
+		{"delete rule", errors.New(`adaptive-metrics: delete rule: status 401: authentication error: invalid scope requested`), "adaptive-metrics-rules:write"},
+		{"delete preflight", errors.New(`delete rule foo: adaptive-metrics: get rule: request failed with status 401: invalid scope requested`), "adaptive-metrics-rules:read"},
 		{"list recommendations", errors.New(`adaptive-metrics: list recommendations: status 401: authentication error: invalid scope requested`), "adaptive-metrics-recommendations:read"},
 		{"list segments", errors.New(`adaptive-metrics: list segments: status 401: authentication error: invalid scope requested`), "adaptive-metrics-segments:read"},
 		{"create segment", errors.New(`adaptive-metrics: create segment: status 401: authentication error: invalid scope requested`), "adaptive-metrics-segments:write"},
@@ -1344,60 +1347,6 @@ func TestErrorToDetailedError_MutuallyExclusiveFlagsSentinel(t *testing.T) {
 	require.NotNil(t, bareGot)
 	assert.NotEqual(t, "Invalid command usage", bareGot.Summary,
 		"converter must only match the typed sentinel, not arbitrary strings")
-}
-
-// TestErrorToDetailedError_UnknownFieldSelectionError verifies that
-// UnknownFieldSelectionError is converted to a DetailedError with:
-//   - Summary: "Invalid command usage"
-//   - ExitCode: 2 (ExitUsageError)
-//   - Details containing the offending field names
-//   - A suggestion to run --json list
-func TestErrorToDetailedError_UnknownFieldSelectionError(t *testing.T) {
-	tests := []struct {
-		name           string
-		fields         []string
-		wantInDetails  string
-		wantExitCode   int
-		wantSuggestion string
-	}{
-		{
-			name:           "single unknown field",
-			fields:         []string{"bogus"},
-			wantInDetails:  "bogus",
-			wantExitCode:   gcxerrors.ExitUsageError,
-			wantSuggestion: "--json list",
-		},
-		{
-			name:          "multiple unknown fields",
-			fields:        []string{"foo", "bar"},
-			wantInDetails: "foo",
-			wantExitCode:  gcxerrors.ExitUsageError,
-		},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			err := cmdoutput.UnknownFieldSelectionError{Fields: tc.fields}
-
-			got := toDetailedError(t, err)
-
-			require.NotNil(t, got)
-			assert.Equal(t, "Invalid command usage", got.Summary)
-			require.NotNil(t, got.ExitCode)
-			assert.Equal(t, tc.wantExitCode, *got.ExitCode)
-			assert.Contains(t, got.Details, tc.wantInDetails)
-			if tc.wantSuggestion != "" {
-				found := false
-				for _, s := range got.Suggestions {
-					if strings.Contains(s, tc.wantSuggestion) {
-						found = true
-						break
-					}
-				}
-				assert.True(t, found, "expected suggestion containing %q in %v", tc.wantSuggestion, got.Suggestions)
-			}
-		})
-	}
 }
 
 // TestErrorToDetailedError_JQRuntimeError verifies that JQRuntimeError (a --jq

@@ -7,6 +7,7 @@ labels:
     - cloud
     - enterprise
     - oss
+description: Sign in with browser OAuth, a service account token, or basic authentication.
 weight: 4
 ---
 
@@ -31,7 +32,7 @@ gcx signup
 
 `gcx` opens the Grafana Cloud sign-up page. After you create the account, verify your email, create your first stack, and approve "Connect gcx", the browser returns to gcx, which saves the connection.
 
-If you already have an account but no stack URL at hand, run `gcx login` and leave the server empty, or `gcx login --cloud --oauth` from a script or agent. Refer to [First-time Grafana Cloud login](https://github.com/grafana/gcx/blob/main/docs/reference/login.md#first-time-grafana-cloud-login) for more details.
+If you already have an account but no stack URL at hand, run `gcx login` and leave the server empty, or `gcx login --cloud --oauth` from a script or agent. Refer to [First-time Grafana Cloud login](../login/#first-time-grafana-cloud-login) for more details.
 
 ## Browser-based OAuth (Cloud-only, recommended)
 
@@ -133,7 +134,7 @@ gcx login my-grafana --server https://grafana.example.com --basic-auth --user ad
 
 For automation, supply `GRAFANA_PASSWORD` and add `--yes`.
 
-Refer to [Basic authentication](/docs/reference/login#basic-authentication) for credential storage, auth switching, and validation behaviour.
+Refer to [Basic authentication](../login/#basic-authentication) for credential storage, auth switching, and validation behaviour.
 
 ## Environment variables
 
@@ -166,7 +167,7 @@ Refer to [Credentials in auto-discovered repositories](../configuration#credenti
 
 Run `gcx config check` to check your configuration.
 
-Refer to the [login reference](https://github.com/grafana/gcx/blob/main/docs/reference/login.md) for the full guide, including re-authentication, environment-variable setup, and troubleshooting for common errors.
+Refer to the [login reference](../login/) for the full guide, including re-authentication, environment-variable setup, and troubleshooting for common errors.
 
 ## Troubleshooting
 

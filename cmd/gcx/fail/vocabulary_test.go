@@ -404,7 +404,7 @@ func vocabularyConstantNames(t *testing.T) map[string]bool {
 }
 
 // designDocSummaries returns the first-column values of the table under the
-// "## Summary vocabulary" heading in docs/design/errors.md, in order.
+// "Summary vocabulary" heading in docs/design/errors.md, in order.
 func designDocSummaries(t *testing.T) []string {
 	t.Helper()
 
@@ -417,11 +417,11 @@ func designDocSummaries(t *testing.T) []string {
 	scanner := bufio.NewScanner(f)
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
-		if strings.HasPrefix(line, "## ") {
+		if strings.HasPrefix(line, "#") {
 			if inSection {
 				break
 			}
-			inSection = line == "## Summary vocabulary"
+			inSection = strings.TrimLeft(line, "# ") == "Summary vocabulary"
 			continue
 		}
 		if !inSection {

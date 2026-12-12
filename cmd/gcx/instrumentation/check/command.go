@@ -174,11 +174,11 @@ Powered by github.com/grafana/otel-checker.`,
 			// clearly asked for a fix plan; without this guard the command
 			// runs to completion with no plan and no error.
 			if cmd.Flags().Changed("fix-plan") && opts.FixPlan == "" {
-				return fmt.Errorf("instrumentation check: --fix-plan requires a value: %q or %q",
-					fixplan.ModeLocal, fixplan.ModeAssistant)
+				return gcxerrors.NewCommandUsageError(cmd, fmt.Sprintf("instrumentation check: --fix-plan requires a value: %q or %q",
+					fixplan.ModeLocal, fixplan.ModeAssistant), nil)
 			}
 			if err := opts.Validate(); err != nil {
-				return fmt.Errorf("instrumentation check: %w", err)
+				return gcxerrors.NewCommandUsageError(cmd, "instrumentation check: "+err.Error(), err)
 			}
 
 			results := runWith(cmd.Context(), opts.toCommands(), c, cmd.ErrOrStderr())

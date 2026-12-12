@@ -59,16 +59,7 @@ BOUNDARIES
 
 ## 2. Field guidance
 
-**Routing metadata.** `Short` states what the command does in one line, in the
-imperative and period-terminated (`help-text.md` §8.1); `Long` adds when to use
-it and when not to; `Example` carries 3-5 invocations progressing from simple to
-complex (§8.2), the first being the most common real one. Follow
-`docs/design/help-text.md` — and if the surrounding family disagrees with it,
-see T11 rather than silently picking a side. Check sibling vocabulary before
-naming flags — if the family says `--name` for substring matching, do not
-introduce `--filter` for the same idea; if siblings document
-"case-insensitive", match it or differ explicitly. Enum values and JSON field
-names match siblings for the same concepts.
+**Routing metadata.** Follow the [command help and metadata rules](../../../../docs/design/command-naming.md#expose-the-operation-in-help-and-command-metadata). Check sibling vocabulary before naming flags, enum values, or JSON fields. Record an intentional difference when a name or matching behavior needs to change.
 
 **Routing by request.** Route by what the user asked for, not by what the agent
 doesn't know yet. `Long`, `llm_hint`, and `Example` must not present a command
@@ -92,7 +83,7 @@ bound.
 
 ## 3. Output is per protocol class
 
-The eight classes in `docs/design/agent-mode.md` §6.4 do **not** share one
+The eight classes in `docs/design/output.md#declare-the-output-protocol` do **not** share one
 JSON-document contract. Register the class in
 `cmd/gcx/root/testdata/output_classes.json` — CI enforces the entry — then use
 the row that applies:
@@ -135,7 +126,7 @@ in §3 above. Exemplar to copy:
 - No MCP-style qualified naming — gcx command paths are the namespace.
 - No invented `concise|detailed` response modes — `-o`, `--json`, `--jq` and the
   agents codec already cover output shaping.
-- No blind CRUD consolidation — CONSTITUTION dual-path and naming rules govern
+- No blind CRUD consolidation — the dual-path belief in VISION.md and the naming rules in DESIGN.md govern
   what merges. Consolidating *your own* overlapping proposal is placement's job.
 - Restate nothing from the governing docs in your PR — link them. This file
   restates only rules that are otherwise unwritten.

@@ -9,8 +9,10 @@ import (
 	"os"
 
 	"github.com/grafana/gcx/internal/config"
+	coredashboards "github.com/grafana/gcx/internal/dashboards"
 	"github.com/grafana/gcx/internal/format"
 	"github.com/grafana/gcx/internal/gcxerrors"
+	"github.com/grafana/gcx/internal/grafanameta"
 	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/grafana/gcx/internal/providers"
 	"github.com/grafana/gcx/internal/providers/dashboards/descriptor"
@@ -49,7 +51,31 @@ type mutationDeps struct {
 	// and loader is never called.
 	client DashboardMutationClient
 	desc   resources.Descriptor
+
+	// draftMode, when set, replaces reading the org's draft mode setting.
+	draftMode func(ctx context.Context) (coredashboards.DraftMode, error)
 }
+
+// errNoSettingAccess reports a client that cannot read the draft mode
+// setting.
+var errNoSettingAccess = coredashboards.SettingUnavailable(errors.New("this client cannot read the draft mode setting"))
+
+// readDraftMode reads the org's draft mode through client. A client that
+// cannot read the setting reports it unavailable.
+func (d *mutationDeps) readDraftMode(ctx context.Context, client DashboardMutationClient) (coredashboards.DraftMode, error) {
+	if d.draftMode != nil {
+		return d.draftMode(ctx)
+	}
+	getter, ok := client.(coredashboards.LifecycleSettingGetter)
+	if !ok {
+		return coredashboards.DraftModeUnavailable, errNoSettingAccess
+	}
+	return coredashboards.ReadDraftMode(ctx, getter)
+}
+
+// draftModeCheck is how an agent or user checks the org's draft mode before
+// passing --draft.
+const draftModeCheck = "gcx resources get lifecyclesettings.dashboardlifecycle.grafana.app/default --jq .spec.draftMode"
 
 // resolve returns a client and descriptor, either from the pre-built test
 // overrides or by calling descriptor.Resolve + dynamic.NewDefaultNamespacedClient.
@@ -133,6 +159,7 @@ type listOpts struct {
 	APIVersion    string
 	Limit         int64
 	ContinueToken string
+	IncludeDrafts bool
 }
 
 func (o *listOpts) setup(flags *pflag.FlagSet) {
@@ -144,6 +171,31 @@ func (o *listOpts) setup(flags *pflag.FlagSet) {
 	flags.StringVar(&o.APIVersion, "api-version", "", "API version to use (e.g. dashboard.grafana.app/v1); defaults to server preferred version")
 	flags.Int64Var(&o.Limit, "limit", defaultDashboardListLimit, "Maximum number of dashboards to return in one page (0 fetches all pages)")
 	flags.StringVar(&o.ContinueToken, "continue", "", "Continue token for the next page (requires --limit > 0; use the token shown by a previous limited response)")
+	flags.BoolVar(&o.IncludeDrafts, "include-drafts", false, "Include draft dashboards, which are hidden by default when the org's draft mode is on")
+}
+
+// listOptions builds the list request. --include-drafts adds Grafana's
+// include-drafts selector only when draft mode is on: when it is off nothing
+// is hidden, and a Grafana that predates draft mode would read the selector
+// as a real label filter and match no dashboards. The string is a warning to
+// print when --include-drafts was set but the selector was left out.
+func (o *listOpts) listOptions(draftMode func() (coredashboards.DraftMode, error)) (metav1.ListOptions, string) {
+	listOpts := metav1.ListOptions{Limit: o.Limit, Continue: o.ContinueToken}
+	if !o.IncludeDrafts {
+		return listOpts, ""
+	}
+	switch mode, err := draftMode(); mode {
+	case coredashboards.DraftModeOn:
+		listOpts.LabelSelector = grafanameta.LabelKeyIncludeDrafts + "=true"
+		return listOpts, ""
+	case coredashboards.DraftModeOff:
+		return listOpts, "--include-drafts had no effect: draft mode is off on this stack, so no dashboards are hidden"
+	default:
+		if err == nil {
+			err = coredashboards.ErrSettingUnavailable
+		}
+		return listOpts, fmt.Sprintf("--include-drafts had no effect: the draft mode setting could not be read (%v); Grafana hides drafts only when draft mode is on", err)
+	}
 }
 
 func (o *listOpts) Validate() error {
@@ -185,7 +237,11 @@ func newListCommand(loader GrafanaConfigLoader) *cobra.Command {
 				return err
 			}
 
-			list, err := client.List(ctx, desc, metav1.ListOptions{Limit: opts.Limit, Continue: opts.ContinueToken})
+			listOptions, draftsWarning := opts.listOptions(func() (coredashboards.DraftMode, error) {
+				return coredashboards.ReadDraftMode(ctx, client)
+			})
+
+			list, err := client.List(ctx, desc, listOptions)
 			if err != nil {
 				return err
 			}
@@ -200,6 +256,9 @@ func newListCommand(loader GrafanaConfigLoader) *cobra.Command {
 				return err
 			}
 
+			if draftsWarning != "" {
+				cmdio.EmitWarn(cmd.ErrOrStderr(), draftsWarning)
+			}
 			emitListPaginationHint(cmd.ErrOrStderr(), os.Args, list, opts)
 			return nil
 		},
@@ -311,6 +370,7 @@ type createOpts struct {
 	IO         cmdio.Options
 	APIVersion string
 	Filename   string
+	Draft      bool
 }
 
 func (o *createOpts) setup(flags *pflag.FlagSet) {
@@ -323,6 +383,7 @@ func (o *createOpts) setup(flags *pflag.FlagSet) {
 
 	flags.StringVarP(&o.Filename, "filename", "f", "", "Path to JSON/YAML manifest file ('-' reads from stdin)")
 	flags.StringVar(&o.APIVersion, "api-version", "", "API version to use (e.g. dashboard.grafana.app/v1); defaults to server preferred version")
+	flags.BoolVar(&o.Draft, "draft", false, "Create the dashboard as a draft (adds the grafana.app/lifecycle=draft label)")
 }
 
 func (o *createOpts) Validate() error {
@@ -344,6 +405,25 @@ func newCreateCommandWithDeps(deps *mutationDeps) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "create -f <file>",
 		Short: "Create a dashboard from a manifest",
+		Long: `Create a dashboard from a manifest.
+
+Pass --draft to create the dashboard as a draft: it gets the
+grafana.app/lifecycle=draft label and stays out of dashboard lists until it
+is published. --draft needs the org's draft mode to be on (Grafana Cloud and
+Enterprise). When draft mode is off or its setting cannot be read, create
+fails and nothing is created. Without --draft the manifest is sent as is,
+whatever the org's draft mode setting.
+
+To check draft mode before passing --draft, run:
+
+  ` + draftModeCheck + `
+
+Create with --draft only when it prints true. When it fails or prints
+anything else, create without --draft.
+
+To publish a draft later, fetch it with 'gcx dashboards get <name> -o yaml',
+delete the grafana.app/lifecycle label, and apply it with
+'gcx dashboards update <name> -f <file>'.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := opts.Validate(); err != nil {
 				return gcxerrors.NewCommandUsageError(cmd, "", err)
@@ -360,13 +440,45 @@ func newCreateCommandWithDeps(deps *mutationDeps) *cobra.Command {
 				return err
 			}
 
+			if opts.Draft {
+				if err := grafanameta.MarkDraft(obj); err != nil {
+					source := opts.Filename
+					if source == "-" {
+						source = "stdin"
+					}
+					return gcxerrors.NewCommandUsageError(cmd, "", fmt.Errorf("--draft cannot apply to %s: %w", source, err))
+				}
+			}
+
+			if opts.Draft {
+				if err := requireDraftMode(deps.readDraftMode(ctx, client)); err != nil {
+					return err
+				}
+			}
+
+			grafanameta.GrantCreatorPermissions(obj)
+
 			created, err := client.Create(ctx, desc, obj, metav1.CreateOptions{})
 			if err != nil {
 				return err
 			}
 
 			result := newDashboardMutation("created", desc, created.GetName(), created)
-			return opts.IO.Encode(cmd.OutOrStdout(), result)
+			if err := opts.IO.Encode(cmd.OutOrStdout(), result); err != nil {
+				return err
+			}
+
+			switch {
+			case opts.Draft && !grafanameta.IsDraft(created):
+				cmdio.EmitWarn(cmd.ErrOrStderr(), fmt.Sprintf(
+					"dashboard %q was created without the %s=%s label: Grafana did not keep it, so the dashboard is not a draft",
+					created.GetName(), grafanameta.LabelKeyLifecycle, grafanameta.LifecycleDraft))
+			case opts.Draft:
+				cmdio.EmitHint(cmd.ErrOrStderr(),
+					fmt.Sprintf("dashboard %q was created as a draft; dashboard lists leave drafts out by default", created.GetName()),
+					"gcx dashboards list --include-drafts")
+			}
+			return nil
 		},
 	}
 
@@ -374,6 +486,38 @@ func newCreateCommandWithDeps(deps *mutationDeps) *cobra.Command {
 	_ = cmd.MarkFlagRequired("filename")
 
 	return cmd
+}
+
+// requireDraftMode turns a draft mode read into the error create --draft
+// returns when it cannot make a draft, before anything is created. A read
+// that failed for another reason (auth, network, timeout, 5xx) is wrapped
+// and returned as is, so the CLI reports it with its own summary, exit code
+// and recovery.
+func requireDraftMode(mode coredashboards.DraftMode, readErr error) error {
+	switch mode {
+	case coredashboards.DraftModeOn:
+		return nil
+	case coredashboards.DraftModeOff:
+		return gcxerrors.DetailedError{
+			Summary:     "Draft mode is off",
+			Details:     "--draft needs the org's dashboard draft mode to be on. Nothing was created.",
+			Suggestions: []string{"Create the dashboard without --draft", "Ask an org admin to turn on draft mode"},
+		}
+	}
+	if readErr == nil {
+		readErr = coredashboards.ErrSettingUnavailable
+	}
+	if !errors.Is(readErr, coredashboards.ErrSettingUnavailable) {
+		return fmt.Errorf("checking dashboard draft mode (nothing was created): %w", readErr)
+	}
+	// The reason is the Parent only: Details must not repeat it.
+	return gcxerrors.DetailedError{
+		Summary: "Draft mode is unavailable",
+		Details: "--draft needs the org's dashboard draft mode, but its setting could not be read. " +
+			"The stack may not support drafts (they need Grafana Cloud or Enterprise), or draft dashboards may be turned off for the org. Nothing was created.",
+		Parent:      readErr,
+		Suggestions: []string{"Check draft mode with: " + draftModeCheck, "Create the dashboard without --draft"},
+	}
 }
 
 // ---------------------------------------------------------------------------

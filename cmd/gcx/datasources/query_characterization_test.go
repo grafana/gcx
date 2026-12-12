@@ -59,7 +59,7 @@ func (f *fakeGrafana) start() *httptest.Server {
 
 func (f *fakeGrafana) serve(w http.ResponseWriter, r *http.Request) {
 	switch {
-	case r.Method == http.MethodGet && r.URL.Path == "/bootdata":
+	case r.Method == http.MethodGet && (r.URL.Path == "/bootdata" || r.URL.Path == "/apis/iam.grafana.app/v0alpha1/whoami"):
 		http.NotFound(w, r)
 
 	case r.Method == http.MethodGet && r.URL.Path == "/api/datasources/uid/uid":
@@ -470,6 +470,45 @@ func TestGenericQueryCharacterization_PostgresLimitAndInterval(t *testing.T) {
 		"the generic path enforces the default postgres limit")
 	assert.InDelta(t, float64((45 * time.Second).Milliseconds()), q["intervalMs"], 0)
 	assert.Empty(t, stderr, "a query within the limit warns about nothing")
+}
+
+func TestGenericQueryCharacterization_SQLLimit(t *testing.T) {
+	kinds := []struct {
+		dsType      string
+		wantDefault string
+		wantLimit5  string
+	}{
+		{"grafana-clickhouse-datasource", "SELECT 1 LIMIT 100", "SELECT 1 LIMIT 5"},
+		{"grafana-postgresql-datasource", "SELECT 1 LIMIT 100", "SELECT 1 LIMIT 5"},
+		{"mysql", "SELECT 1 LIMIT 100", "SELECT 1 LIMIT 5"},
+		{"grafana-bigquery-datasource", "SELECT 1 LIMIT 100", "SELECT 1 LIMIT 5"},
+		{"mssql", "SELECT TOP (101) 1", "SELECT TOP (6) 1"},
+	}
+
+	for _, k := range kinds {
+		t.Run(k.dsType, func(t *testing.T) {
+			for _, tc := range []struct {
+				name string
+				args []string
+				want string
+			}{
+				{"omitted", nil, k.wantDefault},
+				{"explicit", []string{"--limit", "5"}, k.wantLimit5},
+				{"zero", []string{"--limit", "0"}, "SELECT 1"},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					f := &fakeGrafana{t: t, dsType: k.dsType}
+
+					args := append([]string{"query", "uid", "SELECT 1", "-o", "json"}, tc.args...)
+					_, err := runGeneric(t, f, args...)
+					require.NoError(t, err)
+
+					q := firstQuery(t, f.mustBody(t))
+					assert.Equal(t, tc.want, q["rawSql"])
+				})
+			}
+		})
+	}
 }
 
 // The capped-LIMIT notice is the only thing postgres writes outside the stdout

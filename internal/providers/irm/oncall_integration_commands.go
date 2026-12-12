@@ -17,7 +17,7 @@ import (
 // sub-resources that the Integration object itself cannot carry: the template
 // document lives behind its own collection, and maintenance starts through an
 // action endpoint. Both therefore appear as verbs on the integrations noun,
-// per the sub-resource rule in CONSTITUTION.md.
+// per the sub-resource rule in DESIGN.md#place-and-name-an-operation.
 
 // ---------------------------------------------------------------------------
 // integrations get-templates / update-templates
@@ -118,7 +118,7 @@ type startMaintenanceOpts struct {
 }
 
 func (o *startMaintenanceOpts) setup(flags *pflag.FlagSet) {
-	o.IO.RegisterCustomCodec("text", &singleMutationTextCodec{
+	o.IO.RegisterCustomCodec("text", &mutationResultTextCodec[cmdio.SingleMutation]{
 		render: func(w io.Writer, m cmdio.SingleMutation) {
 			cmdio.Success(w, "Started maintenance on integration %s", m.Target.ID)
 		},
@@ -208,7 +208,7 @@ type stopMaintenanceOpts struct {
 }
 
 func (o *stopMaintenanceOpts) setup(flags *pflag.FlagSet) {
-	o.IO.RegisterCustomCodec("text", &singleMutationTextCodec{
+	o.IO.RegisterCustomCodec("text", &mutationResultTextCodec[cmdio.SingleMutation]{
 		render: func(w io.Writer, m cmdio.SingleMutation) {
 			cmdio.Success(w, "Stopped maintenance on integration %s", m.Target.ID)
 		},

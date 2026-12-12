@@ -357,6 +357,11 @@ func TestParseWindow(t *testing.T) {
 		{name: "7d", input: "7d", want: 7 * 24 * time.Hour},
 		{name: "invalid", input: "abc", wantErr: true},
 		{name: "empty", input: "", wantErr: true},
+		{name: "negative hours", input: "-6h", wantErr: true},
+		{name: "negative days", input: "-2d", wantErr: true},
+		{name: "zero", input: "0", wantErr: true},
+		{name: "zero days", input: "0d", wantErr: true},
+		{name: "days overflow", input: "999999999d", wantErr: true},
 	}
 
 	for _, tt := range tests {
@@ -429,6 +434,11 @@ func TestParseCheckTimeRange(t *testing.T) {
 		{
 			name:    "invalid window",
 			window:  "abc",
+			wantErr: true,
+		},
+		{
+			name:    "negative window",
+			window:  "-6h",
 			wantErr: true,
 		},
 		{

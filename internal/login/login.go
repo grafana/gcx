@@ -8,13 +8,16 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/grafana/gcx/internal/agent"
 	"github.com/grafana/gcx/internal/auth"
 	"github.com/grafana/gcx/internal/config"
 	"github.com/grafana/gcx/internal/credentials"
 	"github.com/grafana/gcx/internal/docs"
+	"github.com/grafana/gcx/internal/gcxerrors"
 	"github.com/grafana/gcx/internal/httputils"
 	"github.com/grafana/gcx/internal/telemetry/capture"
 )
@@ -468,7 +471,7 @@ func Run(ctx context.Context, opts *Options) (Result, error) {
 	})
 
 	// Persist the cloud stack ID discovered while building the REST config so
-	// subsequent commands resolve the namespace locally and skip the /bootdata
+	// subsequent commands resolve the namespace locally and skip the discovery
 	// round-trip. On-prem (org) namespaces yield 0 and are left unset. Done
 	// before validation so it also applies on the --force save-anyway path.
 	if sid := restCfg.StackID(); sid != 0 {
@@ -659,6 +662,50 @@ func NormalizeServerURL(raw string) string {
 	return raw
 }
 
+// LooksLikeToken reports whether a server value is a Grafana credential,
+// usually pasted into the wrong prompt. Such a value must never be resolved or
+// printed: it would leak in a DNS query and in error output.
+func LooksLikeToken(server string) bool {
+	host := strings.ToLower(server)
+	// Pasted tokens often arrive quoted or as an Authorization header copied
+	// from a curl command, either bare or after a scheme, so peel those off in
+	// any order.
+	for {
+		prev := host
+		host = strings.TrimLeftFunc(host, func(r rune) bool {
+			return unicode.IsSpace(r) || r == '"' || r == '\''
+		})
+		host = strings.TrimPrefix(host, "https://")
+		host = strings.TrimPrefix(host, "http://")
+		host = strings.TrimPrefix(host, "authorization:")
+		for _, scheme := range []string{"bearer", "token"} {
+			if rest, ok := strings.CutPrefix(host, scheme); ok && rest != "" && unicode.IsSpace(rune(rest[0])) {
+				host = rest
+			}
+		}
+		if host == prev {
+			break
+		}
+	}
+	// Lowercased prefixes of service account tokens, Grafana Cloud access
+	// policy tokens and legacy API keys (base64 of `{"k":"`).
+	for _, prefix := range []string{"glsa_", "glc_", "eyjrijoi"} {
+		if strings.HasPrefix(host, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// DisplayServer returns server for use in messages, hiding a token saved as a
+// server.
+func DisplayServer(server string) string {
+	if LooksLikeToken(server) {
+		return "<token hidden>"
+	}
+	return server
+}
+
 // detectTarget calls DetectFn or falls back to the real DetectTarget.
 // When TLS settings are present, builds a TLS-aware HTTP client for the probe.
 //
@@ -713,7 +760,7 @@ func tlsAwareClient(ctx context.Context, tlsCfg *config.TLS) (*http.Client, erro
 //
 // For on-prem targets, OrgID defaults to 1 when unset. This keeps fresh
 // on-prem logins from tripping over config.GrafanaConfig.validateNamespace
-// (which attempts DiscoverStackID against /bootdata and hard-fails on OSS).
+// (which attempts stack discovery and hard-fails on OSS).
 func resolveGrafanaAuth(ctx context.Context, opts Options, target Target) (string, *config.GrafanaConfig, error) {
 	// Cache hit: StagedContext already has Grafana resolved (previous
 	// retry), reuse without re-running OAuth/token auth.
@@ -822,7 +869,7 @@ func resolveGrafanaAuth(ctx context.Context, opts Options, target Target) (strin
 	}
 
 	// Default OrgID=1 for fresh on-prem logins. Without this, validateNamespace
-	// calls DiscoverStackID (hits /bootdata) which fails on OSS Grafana and
+	// runs stack discovery (whoami, then /bootdata), which fails on OSS Grafana and
 	// produces a confusing hard error on an otherwise valid setup. Cloud
 	// logins leave OrgID=0 so StackID discovery runs normally.
 	if target == TargetOnPrem && grafanaCfg.OrgID == 0 {
@@ -1049,6 +1096,13 @@ func persistContext(ctx context.Context, opts Options, contextName string, tempC
 	cfg.ResolveContext(contextName)
 
 	existing := cfg.Contexts[contextName]
+	// A context without a stack of its own is saved to the stack entry named
+	// after it, so a context already bound to that entry would move with it.
+	if existing == nil || existing.Stack == "" {
+		if sharing := ContextsSharingStack(cfg, contextName); len(sharing) > 0 {
+			return StackSharedError(contextName, sharing)
+		}
+	}
 	// An unbound context may already have a same-named raw stack containing
 	// provider/resource settings. Bind and reuse that owned entry before the
 	// destination guard; replacing it with an empty stack would lose unrelated
@@ -1073,7 +1127,7 @@ func persistContext(ctx context.Context, opts Options, contextName string, tempC
 				Field: "allow-override",
 				Question: fmt.Sprintf(
 					"Context %q already exists with server %s.\nOverride with %s?",
-					contextName, oldServer, newServer,
+					contextName, DisplayServer(oldServer), newServer,
 				),
 				Choices: []string{"yes", "no"},
 			}
@@ -1126,6 +1180,39 @@ func mergeAuthIntoExisting(
 
 	cfg.Resolve()
 	return nil
+}
+
+// ContextsSharingStack returns, sorted, the contexts other than contextName
+// that are bound to the stack entry named contextName. A login of contextName
+// without a stack of its own saves to that entry (see mergeGrafanaAuthIntoStack),
+// so it would change their connection too.
+func ContextsSharingStack(cfg config.Config, contextName string) []string {
+	var sharing []string
+	for name, other := range cfg.Contexts {
+		if name != contextName && other != nil && other.Stack == contextName {
+			sharing = append(sharing, name)
+		}
+	}
+	sort.Strings(sharing)
+	return sharing
+}
+
+// StackSharedError refuses a login of contextName whose save would rewrite
+// the stack entry the sharing contexts use.
+func StackSharedError(contextName string, sharing []string) error {
+	quoted := make([]string, len(sharing))
+	suggestions := make([]string, 0, 1+len(sharing))
+	suggestions = append(suggestions, "Choose a context name that is not in use: gcx login <new-name>")
+	for i, name := range sharing {
+		quoted[i] = fmt.Sprintf("context %q", name)
+		suggestions = append(suggestions, "To refresh the existing connection, run gcx login "+name)
+	}
+	return gcxerrors.DetailedError{
+		Summary: "Invalid command usage",
+		Details: fmt.Sprintf("The stack entry %q is already used by %s. Saving context %q there would change that connection too.",
+			contextName, strings.Join(quoted, ", "), contextName),
+		Suggestions: suggestions,
+	}
 }
 
 // mergeGrafanaAuthIntoStack writes the incoming grafana auth onto the

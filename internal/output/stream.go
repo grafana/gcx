@@ -1,7 +1,7 @@
 package output
 
 // Discriminators for the agent-mode stream envelope shared by every
-// stream-class command (docs/design/agent-mode.md §6.4). In agent mode each
+// stream-class command (docs/design/output.md#declare-the-output-protocol). In agent mode each
 // JSONL line a stream-class command writes carries one of these `type` tags
 // plus StreamSchemaVersion, and the stream terminates with exactly one
 // StreamEndType line reporting the outcome.

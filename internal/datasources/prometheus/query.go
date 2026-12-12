@@ -37,6 +37,12 @@ Datasource is resolved from -d flag or datasources.prometheus in your context.
 CSV preserves original cell values. Spreadsheet apps may interpret values as
 formulas; import untrusted CSV columns as text.
 
+For range queries, --step must be at least 1ms and is sent in whole milliseconds;
+--step 0s, like omitting it, uses the default interval. An explicit step sets
+the point budget to floor(range / step) + 1.
+The datasource may still impose a coarser interval. JSON output reports observed
+timestamp spacing in resolution; gaps in data can also increase that spacing.
+
 Use --share-link to print the equivalent Grafana Explore URL, or --open to
 open it in your browser after the query succeeds. Use --drilldown-link or
 --open-drilldown for the equivalent Grafana Metrics Drilldown URL (only
@@ -78,24 +84,6 @@ Explore URL).`,
 				return err
 			}
 
-			ctx := cmd.Context()
-
-			// Resolve datasource UID from -d flag, config, or Grafana auto-discovery.
-			cfgCtx, cfg, err := dsquery.LoadContextAndConfig(ctx, loader)
-			if err != nil {
-				return err
-			}
-
-			effectiveDS := datasource
-			if effectiveDS == "" {
-				effectiveDS = defaultDS
-			}
-
-			datasourceUID, dsType, err := dsquery.ResolveValidateAndSaveDatasource(ctx, loader, effectiveDS, cfgCtx, cfg, "prometheus")
-			if err != nil {
-				return err
-			}
-
 			now := time.Now()
 			start, end, step, err := shared.ParseTimes(now)
 			if err != nil {
@@ -113,11 +101,6 @@ Explore URL).`,
 				end = t
 			}
 
-			client, err := prometheus.NewClient(cfg)
-			if err != nil {
-				return fmt.Errorf("failed to create client: %w", err)
-			}
-
 			req := prometheus.QueryRequest{
 				Query:   expr,
 				Start:   start,
@@ -125,10 +108,39 @@ Explore URL).`,
 				Step:    step,
 				Instant: instant,
 			}
+			if err := req.Validate(); err != nil {
+				return err
+			}
+
+			ctx := cmd.Context()
+			cfgCtx, cfg, err := dsquery.LoadContextAndConfig(ctx, loader)
+			if err != nil {
+				return err
+			}
+			effectiveDS := datasource
+			if effectiveDS == "" {
+				effectiveDS = defaultDS
+			}
+			datasourceUID, dsType, err := dsquery.ResolveValidateAndSaveDatasource(ctx, loader, effectiveDS, cfgCtx, cfg, "prometheus")
+			if err != nil {
+				return err
+			}
+			client, err := prometheus.NewClient(cfg)
+			if err != nil {
+				return fmt.Errorf("failed to create client: %w", err)
+			}
 
 			resp, err := client.Query(ctx, datasourceUID, req)
 			if err != nil {
 				return fmt.Errorf("query failed: %w", err)
+			}
+			if resolution := resp.Resolution; resolution != nil {
+				for _, observed := range resolution.ObservedStepMs {
+					if observed != resolution.RequestedStepMs {
+						cmdio.EmitWarn(cmd.ErrOrStderr(), fmt.Sprintf("returned timestamp spacing %v ms differs from requested --step %s; datasource limits or gaps in data may affect resolution", resolution.ObservedStepMs, step))
+						break
+					}
+				}
 			}
 			exploreURL := QueryExploreURL(cfg.GrafanaURL, dsquery.ExploreQuery{
 				DatasourceUID:  datasourceUID,
