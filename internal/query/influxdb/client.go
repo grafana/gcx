@@ -252,6 +252,9 @@ func BuildQueryModel(dsType, datasourceUID, queryText string, mode Mode) map[str
 
 func (c *Client) buildQueryBody(datasourceUID string, req QueryRequest) ([]byte, error) {
 	query := BuildQueryModel("influxdb", datasourceUID, req.Query, req.Mode)
+	if req.Step > 0 {
+		query["intervalMs"] = req.Step.Milliseconds()
+	}
 
 	var from, to string
 	if req.IsRange() {

@@ -195,6 +195,9 @@ type QueryRequest struct {
 	RawSQL string
 	Start  time.Time
 	End    time.Time
+	// IntervalMs sets the query interval the plugin uses to resolve the
+	// $__interval macro. Zero omits intervalMs from the request.
+	IntervalMs int64
 }
 
 // StringList is a single-column discovery result (e.g. dataset names) with a

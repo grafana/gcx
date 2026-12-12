@@ -213,6 +213,7 @@ optional: a positive duration (e.g., 30s, 1d) or a positive number of seconds
 	}
 
 	shared.Setup(cmd.Flags(), false)
+	shared.SetupStepFlag(cmd.Flags())
 	cmd.Flags().StringVarP(&datasource, "datasource", "d", "", "Datasource UID (required unless datasources.loki is configured)")
 	cmd.Flags().StringArrayVar(&levels, "level", nil, "Only show patterns with these levels, e.g. error,warn (case-insensitive; repeatable or comma-separated)")
 

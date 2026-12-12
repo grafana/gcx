@@ -22,6 +22,7 @@ type SQLQueryOpts struct {
 
 func (opts *SQLQueryOpts) Setup(flags *pflag.FlagSet, enableGraph bool) {
 	opts.SharedOpts.Setup(flags, enableGraph)
+	opts.SetupStepFlag(flags)
 	flags.StringVarP(&opts.Filename, "filename", "f", "", "Read SQL verbatim from FILE (- for stdin); disables the default row limit and cannot be combined with --limit")
 }
 
