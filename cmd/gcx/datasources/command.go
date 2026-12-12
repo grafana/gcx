@@ -1,6 +1,7 @@
 package datasources
 
 import (
+	"github.com/grafana/gcx/cmd/gcx/datasources/onboard"
 	"github.com/grafana/gcx/internal/datasources"
 	"github.com/grafana/gcx/internal/providers"
 	"github.com/spf13/cobra"
@@ -22,6 +23,7 @@ func Command() *cobra.Command {
 	cmd.AddCommand(deleteCmd())
 	cmd.AddCommand(healthCmd())
 	cmd.AddCommand(schemasCmd())
+	cmd.AddCommand(onboard.Command())
 
 	for _, dp := range datasources.AllProviders() {
 		loader := &providers.ConfigLoader{}
