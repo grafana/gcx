@@ -365,6 +365,7 @@ type testRunMetricsQueryOpts struct {
 
 func (o *testRunMetricsQueryOpts) setup(flags *pflag.FlagSet) {
 	o.Shared.Setup(flags, false)
+	o.Shared.SetupStepFlag(flags)
 	flags.StringVar(&o.Metric, "metric", "", "Metric name with optional label selectors (required)")
 	flags.BoolVar(&o.Aggregate, "aggregate", false, "Return one value for the selected run duration")
 }
