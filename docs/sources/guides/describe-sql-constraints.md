@@ -11,22 +11,35 @@ weight: 8
 
 # Inspect SQL table constraints
 
-Use `describe-constraints` to inspect declared MySQL and PostgreSQL primary, unique, check, and foreign-key constraints. For PostgreSQL only, it also shows exclusion (`EXCLUDE`) constraints:
+Use the `describe-constraints` command to list the declared primary key, unique, check, and foreign key constraints of a MySQL or PostgreSQL table. For PostgreSQL, it also shows exclusion (`EXCLUDE`) constraints:
 
 ```shell
 gcx datasources mysql describe-constraints mydb.orders -d UID
 gcx datasources postgres describe-constraints public.orders -d UID -o json
 ```
 
-Select the database or schema explicitly, either in the table argument or with `--database` (MySQL) or `--schema` (PostgreSQL). The SQL datasource identity must have permission to read the table's catalog metadata.
+You must name the database (MySQL) or schema (PostgreSQL), either in the table argument, such as `mydb.orders`, or with `--database` or `--schema`:
 
 ```shell
 gcx datasources mysql describe-constraints orders --database mydb -d UID -o yaml
 gcx datasources postgres describe-constraints orders --schema public -d UID -o wide
 ```
 
-The command fetches the same metadata in every output format. Table and wide output show one row per constraint, including ordered local and referenced columns and foreign-key actions. JSON, YAML, and agent output return a `table` identity and a `constraints` array. An existing table without declared constraints returns `"constraints": []`; a missing table returns an error.
+The database user that the data source connects as needs permission to read the table's catalog metadata.
 
-Only declared metadata is returned. The command does not infer relationships from matching column names or sampled values. MySQL CHECK constraints do not expose key-column metadata, so their `columns` array is empty. Other SQL dialects are not supported by this command yet.
+## Output
 
-Use the existing `describe-table` command to inspect columns. Its output and behavior are unchanged.
+Every output format contains the same metadata:
+
+- Table and wide output show one row per constraint, with its columns and referenced columns in declared order, and its foreign key actions.
+- JSON, YAML, and agent mode output contain a `table` object, with the table's namespace and name, and a `constraints` array.
+
+If the table exists but has no declared constraints, `constraints` is an empty array (`[]`). If the table doesn't exist, the command returns an error.
+
+## Limitations
+
+- The command returns only constraints declared in the database. It doesn't infer relationships from matching column names or sample values.
+- MySQL doesn't expose the columns of `CHECK` constraints, so their `columns` array is empty.
+- The command supports only MySQL and PostgreSQL.
+
+To inspect a table's columns, use the `describe-table` command.

@@ -204,3 +204,9 @@ Each `-v` lowers the threshold by four slog points, to a maximum of three flags;
 `--insecure-log-http-payload -vvv` additionally dumps complete request and response headers and bodies, including OAuth refresh exchanges and headers added by outer transports. The labels are `http request dump` and `http response dump`. This applies to provider and Kubernetes resource transports. Use it only when request summaries are insufficient; transport-specific framing and refresh behavior belong with the implementation.
 
 Payload dumps contain credentials, including `Authorization` headers. Treat them as sensitive and do not paste them into public issues or logs.
+
+Requests with signed download URLs must mark their sensitive query strings with
+[`secrets.WithRedactedURLQuery`](../../internal/secrets/url.go). HTTP logging and
+retry transports render those query strings as `?REDACTED` in URL fields, payload
+dumps, and errors at every verbosity. The request sent to the server keeps its
+signed query. Redacted errors retain their cause for cancellation handling.

@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/fatih/color"
@@ -472,6 +473,30 @@ func TestReportsEmptyContract(t *testing.T) {
 			} else {
 				assert.Equal(t, "hint: no SLO reports found\n", stderr)
 			}
+		})
+	}
+}
+
+func TestReportsTimelineInvalidRangeMakesNoRequests(t *testing.T) {
+	for _, args := range [][]string{
+		{"--step", "-1m"},
+		{"--step", "0s"},
+		{"--step", "bogus"},
+		{"--from", "garbage"},
+		{"--to", "garbage"},
+		{"--from", "now", "--to", "now-1h"},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			var hits atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				hits.Add(1)
+				_, _ = w.Write([]byte(`{}`))
+			}))
+			defer srv.Close()
+
+			_, _, err := runReports(t, srv.URL, false, "", append([]string{"timeline"}, args...)...)
+			require.Error(t, err)
+			assert.Zero(t, hits.Load(), "invalid input must fail before any HTTP call")
 		})
 	}
 }

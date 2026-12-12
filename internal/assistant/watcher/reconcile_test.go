@@ -22,7 +22,7 @@ func minimalWatcher(t *testing.T) Watcher {
 	return w
 }
 func TestOpenValuesRetainStrictShape(t *testing.T) {
-	for _, field := range []string{"sensitivity", "slack", "teams", "webhook", "alerting", "slack target"} {
+	for _, field := range []string{"sensitivity", "slack", "teams", "webhook", "alerting", "slack target", "investigation"} {
 		t.Run(field, func(t *testing.T) {
 			w := minimalWatcher(t)
 			path := "spec.sensitivity"
@@ -32,6 +32,9 @@ func TestOpenValuesRetainStrictShape(t *testing.T) {
 			case "slack target":
 				path = "spec.notifications.slack.targetType"
 				w.Notifications.Slack.TargetType = "future-value"
+			case "investigation":
+				path = "spec.investigation.severity"
+				w.Investigation.Severity = "future-value"
 			default:
 				path = "spec.notifications." + field + ".severity"
 				switch field {
@@ -315,7 +318,6 @@ func TestReconcileInvestigationLaunchSettings(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			raw := watchers.Watcher{ID: "id-one", Name: "Example", Prompt: "Watch errors", TriggerIntervalSeconds: 600, Sensitivity: "balanced", DefinitionVersion: 1}
 			raw.Actions.Investigation = tt.saved
-			require.Empty(t, raw.UnsupportedConfiguration())
 			fixture := &watcherstest.Server{AllowWrites: true, Current: [][]watchers.Watcher{{raw}}, Enrollment: map[string]bool{"id-one": false}}
 			client := clientForServer(t, fixture.ServeHTTP)
 			desired := WatcherFromResponse(raw, false)

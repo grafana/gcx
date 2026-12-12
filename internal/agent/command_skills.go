@@ -41,8 +41,10 @@ var commandSkills = map[string][]string{
 	"gcx signup":           {"setup-gcx"},
 	// No bundled skill covers these areas; the empty lists record that decision.
 	// create-dashboard only mentions dashboard annotation settings, not the
-	// annotations API, and no skill covers ML, organization access or SCIM.
+	// annotations API, and no skill covers extensions, ML, organization access
+	// or SCIM.
 	"gcx annotations": {},
+	"gcx ext":         {},
 	"gcx ml":          {},
 	"gcx org":         {},
 	"gcx scim":        {},

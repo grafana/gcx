@@ -107,6 +107,9 @@ func TestSnapshotAndListFlagValidation(t *testing.T) {
 	require.ErrorContains(t, (&listOpts{Section: "all", Limit: 30}).Validate(), "--section")
 	require.ErrorContains(t, (&listOpts{Limit: -1}).Validate(), "--limit")
 	require.NoError(t, bound(&listOpts{}, func(o *listOpts) { o.Section = "mine" }).Validate())
+	require.ErrorContains(t, (&listVersionsOpts{Page: "pub-1", Limit: -1}).Validate(), "--limit")
+	require.ErrorContains(t, (&listVersionsOpts{Page: " "}).Validate(), "PAGE must be")
+	require.NoError(t, bound(&listVersionsOpts{}, func(o *listVersionsOpts) { o.Page, o.Limit = "pub-1", 0 }).Validate())
 
 	require.ErrorContains(t, (&createOpts{Title: "  "}).Validate(), "--title is required")
 }
@@ -143,6 +146,9 @@ func TestInvalidFlagsAreUsageErrors(t *testing.T) {
 	for _, args := range [][]string{
 		{"drafts", "snapshot", "--width", "100"},
 		{"catalog", "list", "--limit", "-1"},
+		{"catalog", "list-versions", "page-1", "--limit", "-1"},
+		{"catalog", "list-versions", ""},
+		{"catalog", "list-versions", "  "},
 		{"drafts", "create", "--title", ""},
 		{"drafts", "publish", "--folder", "ops", "--unlisted"},
 		{"drafts", "pull", "page-1", "--force"},
@@ -226,6 +232,20 @@ func TestMutationsRenderForPeople(t *testing.T) {
 			render: renderPush,
 			result: newPushResult(&clientpages.PushResult{Status: clientpages.StatusSaved, URL: "https://example.grafana.net/draft", Ignored: []string{"pages.speaker-notes.json"}}, "draft-1", "Q4 review"),
 			want:   []string{notesCommand("Q4 review", "Q4 review/pages.speaker-notes.json")},
+		},
+		"first push to another stack": {
+			render: renderPush,
+			result: newPushResult(&clientpages.PushResult{Status: clientpages.StatusBuilt, URL: "https://staging.grafana.net/draft", Written: []string{"src/App.tsx"}, DraftCreated: true, Copied: true}, "draft-1", "Q4 review"),
+			want:   []string{"Copied the page to this stack as a new draft", cmdio.ShellCommand([]string{"gcx", "pages", "drafts", "speaker-notes", "update", "--dir", "Q4 review", "--from-context", "SOURCE_CONTEXT"}) + ",", "Draft: https://staging.grafana.net/draft"},
+		},
+		"first push to another stack with --context": {
+			render: renderPush,
+			result: func() pushResult {
+				r := newPushResult(&clientpages.PushResult{Status: clientpages.StatusBuilt, URL: "https://staging.grafana.net/draft", DraftCreated: true, Copied: true}, "draft-1", "deck")
+				r.context = "staging"
+				return r
+			}(),
+			want: []string{cmdio.ShellCommand([]string{"gcx", "pages", "drafts", "speaker-notes", "update", "--dir", "deck", "--from-context", "SOURCE_CONTEXT", "--context", "staging"})},
 		},
 		"publish": {
 			render: renderPublished,
@@ -336,8 +356,8 @@ func TestNotesCommandsNeedADraft(t *testing.T) {
 	link, err := json.Marshal(clientpages.Link{Grafana: "https://example.grafana.net", Title: "Q3", Files: map[string]string{}, Publication: &clientpages.Publication{ID: "pub-1", Version: 1}})
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, clientpages.LinkFile), link, 0o600))
-	_, err = draftLink(dir)
-	require.ErrorContains(t, err, "has no draft yet")
+	_, err = draftLink(clientpages.NewClient(nil, "https://example.grafana.net"), dir)
+	require.ErrorContains(t, err, "has no draft on https://example.grafana.net yet")
 }
 
 func TestNotesUpdateRefusesNullsBeforeAnyRequest(t *testing.T) {
@@ -443,4 +463,109 @@ func TestNoDraftPushDoesNotSuggestSpeakerNotesUpdate(t *testing.T) {
 	require.NoError(t, renderPush(&out, result))
 	assert.Contains(t, out.String(), "pages.speaker-notes.json")
 	assert.NotContains(t, out.String(), "speaker-notes update", "with no draft the command would fail")
+}
+
+// fakeHistory serves batches of a page's history by their before cursor.
+type fakeHistory struct {
+	batches map[int]clientpages.HistoryBatch
+	befores []int
+}
+
+func (f *fakeHistory) History(_ context.Context, _ string, before int) (*clientpages.HistoryBatch, error) {
+	f.befores = append(f.befores, before)
+	batch := f.batches[before]
+	return &batch, nil
+}
+
+func versions(from, to int) []clientpages.Version {
+	var out []clientpages.Version
+	for v := from; v >= to; v-- {
+		out = append(out, clientpages.Version{Version: v})
+	}
+	return out
+}
+
+func TestListVersionsFollowsTheCursorUpToTheLimit(t *testing.T) {
+	for name, tt := range map[string]struct {
+		limit       int
+		wantItems   int
+		wantBefores []int
+		truncated   bool
+	}{
+		"one batch covers the limit":   {limit: 20, wantItems: 20, wantBefores: []int{0}, truncated: true},
+		"the limit spans two batches":  {limit: 60, wantItems: 60, wantBefores: []int{0, 51}, truncated: true},
+		"zero reads the whole history": {limit: 0, wantItems: 70, wantBefores: []int{0, 51}},
+		"a limit above the history":    {limit: 100, wantItems: 70, wantBefores: []int{0, 51}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			history := &fakeHistory{batches: map[int]clientpages.HistoryBatch{
+				0:  {Versions: versions(100, 51), NextBefore: 51},
+				51: {Versions: versions(50, 31)},
+			}}
+			result, err := listVersions(context.Background(), history, "pub-1", tt.limit, []string{"gcx", "pages", "catalog", "list-versions", "pub-1"})
+			require.NoError(t, err)
+			assert.Len(t, result.Items, tt.wantItems)
+			assert.Equal(t, 100, result.Items[0].Version, "newest first")
+			assert.Equal(t, tt.wantBefores, history.befores)
+			assert.Equal(t, tt.truncated, result.ListMeta != nil && result.ListMeta.Truncated)
+		})
+	}
+}
+
+func TestListVersionsStopsAtTheCap(t *testing.T) {
+	batches := map[int]clientpages.HistoryBatch{}
+	for top := 1200; top > 0; top -= 50 {
+		batches[top+1] = clientpages.HistoryBatch{Versions: versions(top, top-49), NextBefore: top - 49}
+	}
+	batches[0] = batches[1201]
+	result, err := listVersions(context.Background(), &fakeHistory{batches: batches}, "pub-1", 0, []string{"gcx", "pages", "catalog", "list-versions", "pub-1", "--limit", "0"})
+	require.NoError(t, err)
+	assert.Len(t, result.Items, maxListed)
+	require.NotNil(t, result.ListMeta)
+	assert.Equal(t, maxListed, result.ListMeta.Cap, "--limit 0 hit the cap")
+	assert.Empty(t, result.ListMeta.Continue, "no larger --limit can read more")
+
+	result, err = listVersions(context.Background(), &fakeHistory{batches: batches}, "pub-1", 20, []string{"gcx", "pages", "catalog", "list-versions", "pub-1"})
+	require.NoError(t, err)
+	require.NotNil(t, result.ListMeta)
+	assert.Zero(t, result.ListMeta.Cap)
+	assert.Contains(t, result.ListMeta.Continue, "--limit", "the user's limit was the bound, so a larger one reads more")
+}
+
+func TestListVersionsRefusesACursorThatDoesNotAdvance(t *testing.T) {
+	for name, batches := range map[string]map[int]clientpages.HistoryBatch{
+		"the same cursor again": {0: {Versions: versions(100, 51), NextBefore: 51}, 51: {Versions: versions(50, 41), NextBefore: 51}},
+		"an empty batch":        {0: {Versions: []clientpages.Version{}, NextBefore: 51}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			history := &fakeHistory{batches: batches}
+			_, err := listVersions(context.Background(), history, "pub-1", 0, nil)
+			require.ErrorContains(t, err, "did not advance")
+			assert.LessOrEqual(t, len(history.befores), 2, "no loop")
+		})
+	}
+}
+
+func TestListVersionsOfAPageWithoutHistoryIsEmpty(t *testing.T) {
+	result, err := listVersions(context.Background(), &fakeHistory{batches: map[int]clientpages.HistoryBatch{0: {Versions: []clientpages.Version{}}}}, "pub-1", 20, nil)
+	require.NoError(t, err)
+	assert.NotNil(t, result.Items, "an empty list is [] in JSON")
+	assert.Nil(t, result.ListMeta)
+
+	var out bytes.Buffer
+	require.NoError(t, renderVersions(&out, result))
+	assert.Equal(t, "No versions found.\n", out.String())
+}
+
+func TestRenderVersions(t *testing.T) {
+	result := versionsResult{PageID: "pub-1", Items: []clientpages.Version{
+		{Version: 3, Title: "Checkout health", PublishedBy: "ana", Summary: "Added the latency panel."},
+		{Version: 2, Title: "Checkout health", SummaryPending: true},
+		{Version: 1, Title: "Checkout", RestoredFrom: 0},
+	}}
+	var out bytes.Buffer
+	require.NoError(t, renderVersions(&out, result))
+	for _, want := range []string{"VERSION", "Added the latency panel.", "(summary pending)", "ana", "Checkout"} {
+		assert.Contains(t, out.String(), want)
+	}
 }

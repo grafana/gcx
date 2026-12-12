@@ -8,6 +8,7 @@ package grafanameta
 
 import (
 	"errors"
+	"fmt"
 	"strconv"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -34,6 +35,17 @@ const (
 	AnnoGrantPermissionsDefault = "default"
 
 	LabelKeyDeprecatedInternalID = "grafana.app/deprecatedInternalID"
+
+	// LabelKeyLifecycle marks a dashboard as a draft. No label means
+	// published, and "draft" is the only value Grafana accepts. Clients set
+	// it on create; Grafana never adds it.
+	LabelKeyLifecycle = "grafana.app/lifecycle"
+	LifecycleDraft    = "draft"
+
+	// LabelKeyIncludeDrafts is a request-only list selector key: set to
+	// "true", it asks Grafana to include the drafts it hides by default.
+	// Grafana strips it before filtering and never stores it.
+	LabelKeyIncludeDrafts = "grafana.app/include-drafts"
 
 	// annoKeyRepoName is the manager identity's older key, which implies a
 	// repo manager. Grafana still reads it, and drops it when the manager is
@@ -222,4 +234,32 @@ func GrantCreatorPermissions(obj *unstructured.Unstructured) {
 	}
 	annotations[AnnoKeyGrantPermissions] = AnnoGrantPermissionsDefault
 	obj.SetAnnotations(annotations)
+}
+
+// IsDraft reports whether obj is labelled as a draft.
+func IsDraft(obj *unstructured.Unstructured) bool {
+	return obj.GetLabels()[LabelKeyLifecycle] == LifecycleDraft
+}
+
+// MarkDraft labels a Dashboard about to be created as a draft. Grafana
+// rejects the label when it would turn an existing published dashboard back
+// into a draft, so call it on create only.
+//
+// It fails for kinds other than Dashboard and when obj already carries a
+// lifecycle label with another value. A draft label already present is kept.
+func MarkDraft(obj *unstructured.Unstructured) error {
+	if gk := obj.GroupVersionKind().GroupKind(); gk != (schema.GroupKind{Group: "dashboard.grafana.app", Kind: "Dashboard"}) {
+		return fmt.Errorf("only dashboard.grafana.app Dashboard objects can be drafts; the manifest has kind %q and apiVersion %q",
+			obj.GetKind(), obj.GetAPIVersion())
+	}
+	labels := obj.GetLabels()
+	if v, ok := labels[LabelKeyLifecycle]; ok && v != LifecycleDraft {
+		return fmt.Errorf("the manifest already sets %s=%q", LabelKeyLifecycle, v)
+	}
+	if labels == nil {
+		labels = map[string]string{}
+	}
+	labels[LabelKeyLifecycle] = LifecycleDraft
+	obj.SetLabels(labels)
+	return nil
 }

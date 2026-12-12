@@ -161,6 +161,8 @@ read them with `gcx pages drafts speaker-notes get --dir ./q3-review`, and read
 a published page's with `gcx pages catalog get <page-id-or-url> --speaker-notes`.
 The draft and its published page share the notes, so a change shows in the
 presenter view without a publish. Limits: 200 slides, 4,000 characters each.
+A first push with another stack's context copies the files without the notes:
+bring them with `speaker-notes update --dir <dir> --from-context <source-context> --context <target-context>`.
 Write notes only when asked: they replace what someone wrote in Grafana.
 
 `publish` returns the page's `url`, the link to share. A new page needs

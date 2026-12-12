@@ -63,7 +63,7 @@ The SDK, its integrations and the app's code stay as they are.
 2. List every place that holds the old DSN or its variable, in every environment (local, test, CI, staging, production): env files, settings, constants, build config, manifests, secret stores, CI variables, docs. A missed one keeps sending to Sentry.
 3. Replace each value with the project's DSN, as in [Write the DSN](#write-the-dsn).
 4. Check that `release` and `environment` are set; add them if not.
-5. Replace the source map upload (below) if the app uploads them to Sentry.
+5. Replace the source map upload (below) if the app uploads them to Sentry, and check that the bundle carries the release first, as in [Source maps](../SKILL.md#source-maps).
 6. Tell the person about everything else that still points at Sentry, instead of silently keeping or dropping it: `sentry-cli` release or deploy notifications and their auth tokens, a tunnel or proxy URL, and alerts, dashboards and ownership rules that live in Sentry.
 7. For a browser app, allow the new DSN's host wherever the app limits where it can send requests (CSP `connect-src`, egress rules, a service worker). Otherwise events leave the SDK and never arrive.
 8. Prove it arrived.
@@ -76,7 +76,7 @@ Replace the Sentry bundler plugin or `sentry-cli sourcemaps upload` step with:
 ```bash
 gcx et sourcemaps upsert --project checkout-api --release "$RELEASE" -f dist/
 gcx et sourcemaps list --project checkout-api --release "$RELEASE" --limit 0
-gcx et sourcemaps status --project checkout-api --release "$RELEASE"
+gcx et sourcemaps status --project checkout-api --release "$RELEASE" --wait 10m
 ```
 
 `$RELEASE` must be the exact `release` the SDK sends. The build must still emit `.map` files; keep the bundler's source map setting and drop only Sentry's upload plugin. Point `-f` at the bundles and their maps: gcx sends `main.js` along with `main.js.map` (and the same for `.mjs`, `.cjs` and the React Native `.jsbundle` and `.bundle`), and with the bundle, frames show method names such as `Checkout.pay` instead of the minified `t.pay`. For each map, gcx takes the bundle whose `//# sourceMappingURL=` comment names the map, else the bundle next to the map, else a bundle of that name from another `-f` file or directory, so a build that writes maps and bundles to different directories takes both (`-f build/maps/ -f build/js/`). Two bundles of the same name from other directories are both left out with a warning, and the map still goes up. With only the map, the file, line and column are still mapped and the names stay as the map alone gives them; gcx prints one warning that counts those maps and gives the `sourcemaps status` command that lists them, and the maps still go up. A bundle without a map is not sent. Names are built after the upload: `sourcemaps status` shows each map's names as `waiting`, `ready`, `failed` (with the reason, such as a bundle that doesn't parse) or `none` (no names, usually because no bundle went up with it). The upload needs two credentials: the gcx login to the stack, which reads the project (`GRAFANA_SERVER` and `GRAFANA_TOKEN` in CI), and a Grafana Cloud access policy token with the `sourcemaps:write` and `stacks:read` scopes (`GRAFANA_CLOUD_TOKEN` in CI). The person creates that token; never ask for its value in chat. Run the upload through a context whose Grafana server is the stack's own address: gcx refuses to send the Cloud token to an upload host outside the server's domain, which a custom domain usually is.

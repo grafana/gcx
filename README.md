@@ -306,6 +306,11 @@ gcx logs series --match '{app="nginx"}'
 
 > `gcx` also supports Pyroscope (profiling) and Tempo (traces) data sources.
 
+### Session replay
+
+`frontend sessions list-recordings` lists the recordings in a session.
+`frontend sessions get-replay` saves one selected recording to a JSON file.
+
 ### Check what's firing
 
 To check alerts:
