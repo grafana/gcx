@@ -18,7 +18,7 @@ func listTestRuns(
 	const defaultPageSize = 100
 
 	var (
-		all         []TestRunStatus
+		all         = []TestRunStatus{}
 		prevFirstID int
 		havePrev    bool
 	)

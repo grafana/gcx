@@ -413,6 +413,16 @@ func TestProxyClient_ListTestRuns_Paginates(t *testing.T) {
 	assert.Len(t, requests, 3)
 }
 
+func TestProxyClient_ListTestRuns_Empty(t *testing.T) {
+	var requests []string
+	client := newAuthenticatedProxyClient(t, testRunsPager(t, 0, &requests))
+
+	runs, err := client.ListTestRuns(t.Context(), 6)
+	require.NoError(t, err)
+	assert.NotNil(t, runs, "no runs must stay an empty slice so JSON output is [] not null")
+	assert.Empty(t, runs)
+}
+
 func TestProxyClient_ListTestRunsWithLimit(t *testing.T) {
 	var requests []string
 	client := newAuthenticatedProxyClient(t, testRunsPager(t, 250, &requests))
