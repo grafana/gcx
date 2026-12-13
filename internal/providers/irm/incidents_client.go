@@ -878,6 +878,11 @@ func (c *IncidentClient) doRequest(ctx context.Context, path string, body io.Rea
 	if err != nil {
 		return nil, fmt.Errorf("failed to create request: %w", err)
 	}
+	if path == incCreatePath {
+		// A create may already have succeeded. Neither the retry transport nor
+		// a 307/308 redirect should replay its body.
+		req.GetBody = nil
+	}
 	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := c.httpClient.Do(req)

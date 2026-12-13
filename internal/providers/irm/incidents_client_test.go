@@ -12,6 +12,7 @@ import (
 
 	"github.com/grafana/gcx/internal/config"
 	"github.com/grafana/gcx/internal/providers/irm"
+	"github.com/grafana/gcx/internal/retry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"k8s.io/client-go/rest"
@@ -767,6 +768,38 @@ func TestClient_Create(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "new-123", inc.IncidentID)
 	assert.Equal(t, "DB Outage", inc.Title)
+}
+
+func TestClient_CreateDoesNotReplay(t *testing.T) {
+	for _, status := range []int{http.StatusTooManyRequests, http.StatusTemporaryRedirect, http.StatusPermanentRedirect} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			calls := 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls++
+				if calls > 1 {
+					t.Errorf("unexpected replay: %s %s", r.Method, r.URL.Path)
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				if status != http.StatusTooManyRequests {
+					w.Header().Set("Location", "/redirected")
+				}
+				w.WriteHeader(status)
+			}))
+			defer server.Close()
+
+			cfg := config.NamespacedRESTConfig{Config: rest.Config{Host: server.URL}}
+			cfg.WrapTransport = func(base http.RoundTripper) http.RoundTripper {
+				return &retry.Transport{Base: base, MaxRetries: 1, MinBackoff: time.Millisecond}
+			}
+			c, err := irm.NewIncidentClient(cfg)
+			require.NoError(t, err)
+			inc, err := c.Create(t.Context(), &irm.Incident{Title: "DB Outage"})
+			require.ErrorContains(t, err, fmt.Sprintf("status %d", status))
+			assert.Nil(t, inc)
+			assert.Equal(t, 1, calls)
+		})
+	}
 }
 
 func TestClient_CreateRejectsDescriptionBeforeAnyRequest(t *testing.T) {

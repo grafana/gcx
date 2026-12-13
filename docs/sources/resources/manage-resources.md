@@ -266,6 +266,11 @@ Whether `gcx` can see a type depends on the app manifest of the app that serves 
 If the IRM API returns an incomplete page or indicates more results without a usable cursor, `gcx irm incidents list` returns an error instead of a partial list.
 An empty final page is valid.
 
+## Retrying incident creation
+
+`gcx` doesn't automatically retry an incident creation request or resend it after an HTTP 307 or 308 redirect.
+If the connection drops before you receive a response, check `gcx irm incidents list` before trying again. IRM might have already created the incident.
+
 ## Incident descriptions
 
 Incident descriptions remain visible in `gcx resources get` and
