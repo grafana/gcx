@@ -261,6 +261,11 @@ Only `gcx resources get` reads cluster-scoped types:
 
 Whether `gcx` can see a type depends on the app manifest of the app that serves it.
 
+## Listing incidents
+
+If the IRM API returns an incomplete page or indicates more results without a usable cursor, `gcx irm incidents list` returns an error instead of a partial list.
+An empty final page is valid.
+
 ## Incident descriptions
 
 Incident descriptions remain visible in `gcx resources get` and

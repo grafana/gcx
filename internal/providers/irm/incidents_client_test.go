@@ -202,20 +202,6 @@ func TestClient_List(t *testing.T) {
 			wantCalls: 1,
 		},
 		{
-			name:  "stops on hasMore with empty cursor value",
-			query: irm.IncidentQuery{Limit: 50},
-			handler: func(t *testing.T, _ *[]listRequest) http.HandlerFunc {
-				t.Helper()
-				return func(w http.ResponseWriter, _ *http.Request) {
-					// A misbehaving server claims more pages but provides no
-					// cursor to fetch them; the client must not loop forever.
-					writeJSON(w, previewsPage("p1", 1, true, ""))
-				}
-			},
-			wantLen:   1,
-			wantCalls: 1,
-		},
-		{
 			name:  "limit zero defaults to one full page",
 			query: irm.IncidentQuery{},
 			handler: func(t *testing.T, calls *[]listRequest) http.HandlerFunc {
@@ -245,6 +231,45 @@ func TestClient_List(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) { runClientListCase(t, tt) })
+	}
+}
+
+func TestClient_ListRejectsIncompletePage(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		page    string
+		wantErr string
+	}{
+		{"missing previews", `{"cursor":{"hasMore":false}}`, "incidentPreviews"},
+		{"null previews", `{"incidentPreviews":null,"cursor":{"hasMore":false}}`, "incidentPreviews"},
+		{"missing cursor", `{"incidentPreviews":[]}`, "cursor.hasMore"},
+		{"missing hasMore", `{"incidentPreviews":[],"cursor":{}}`, "cursor.hasMore"},
+		{"null hasMore", `{"incidentPreviews":[],"cursor":{"hasMore":null}}`, "cursor.hasMore"},
+		{"empty cursor", `{"incidentPreviews":[{}],"cursor":{"hasMore":true,"nextValue":""}}`, "cursor.nextValue"},
+		{"blank cursor", `{"incidentPreviews":[{}],"cursor":{"hasMore":true,"nextValue":"  "}}`, "cursor.nextValue"},
+		{"empty non-final page", `{"incidentPreviews":[],"cursor":{"hasMore":true,"nextValue":"next"}}`, "incidentPreviews"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				calls++
+				switch calls {
+				case 1:
+					writeJSON(w, previewsPage("first", 1, true, "cursor-1"))
+				case 2:
+					_, _ = w.Write([]byte(tc.page))
+				default:
+					t.Error("continued after an incomplete page")
+					w.WriteHeader(http.StatusBadRequest)
+				}
+			}))
+			defer server.Close()
+
+			result, err := newTestClient(t, server).List(t.Context(), irm.IncidentQuery{Limit: 50})
+			require.ErrorContains(t, err, tc.wantErr)
+			assert.Nil(t, result, "must not return a partial list")
+			assert.Equal(t, 2, calls)
+		})
 	}
 }
 
