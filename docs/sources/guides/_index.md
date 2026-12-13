@@ -20,6 +20,7 @@ weight: 8
 # `gcx` user guides
 
 Refer to the following documents to learn about specific workflows to use `gcx`:
+- [JSON output](json-output/)
 
 {{< section withDescriptions="true" depth="5" >}}
 
