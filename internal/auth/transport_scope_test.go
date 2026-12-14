@@ -1,6 +1,7 @@
 package auth_test
 
 import (
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -23,34 +24,40 @@ func TestRefreshTransportScopesRedirects(t *testing.T) {
 		{"subdomain", "https://sub.proxy.invalid/next", false},
 		{"scheme downgrade", "http://proxy.invalid/next", false},
 		{"different port", "https://proxy.invalid:8443/next", false},
+		{"explicit default port", "https://proxy.invalid:443/next", true},
 	}
 	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			calls := 0
-			base := testRoundTripFunc(func(req *http.Request) (*http.Response, error) {
-				calls++
-				require.Equal(t, "Bearer dummy-token", req.Header.Get("Authorization"))
-				response := &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("")), Request: req}
-				if calls == 1 {
-					response.StatusCode = http.StatusFound
-					response.Header.Set("Location", tt.destination)
-				}
-				return response, nil
-			})
-			transport := &auth.RefreshTransport{ProxyEndpoint: "https://proxy.invalid", Token: "dummy-token", Base: base}
-			client := &http.Client{Transport: transport}
-			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://proxy.invalid/start", nil)
-			require.NoError(t, err)
-			resp, err := client.Do(req)
-			if tt.allowed {
+		for _, callerSetsBearer := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/caller sets bearer=%t", tt.name, callerSetsBearer), func(t *testing.T) {
+				calls := 0
+				base := testRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+					calls++
+					require.Equal(t, "Bearer dummy-token", req.Header.Get("Authorization"))
+					response := &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("")), Request: req}
+					if calls == 1 {
+						response.StatusCode = http.StatusFound
+						response.Header.Set("Location", tt.destination)
+					}
+					return response, nil
+				})
+				transport := &auth.RefreshTransport{ProxyEndpoint: "https://proxy.invalid", Token: "dummy-token", Base: base}
+				client := &http.Client{Transport: transport}
+				req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://proxy.invalid/start", nil)
 				require.NoError(t, err)
-				resp.Body.Close()
-				require.Equal(t, 2, calls)
-			} else {
-				require.Error(t, err)
-				require.Equal(t, 1, calls)
-			}
-		})
+				if callerSetsBearer {
+					req.Header.Set("Authorization", "Bearer dummy-token")
+				}
+				resp, err := client.Do(req)
+				if tt.allowed {
+					require.NoError(t, err)
+					resp.Body.Close()
+					require.Equal(t, 2, calls)
+				} else {
+					require.Error(t, err)
+					require.Equal(t, 1, calls)
+				}
+			})
+		}
 	}
 }
 
@@ -61,7 +68,7 @@ func TestRefreshTransportPreservesCloudProviderAuth(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 	t.Cleanup(sink.Close)
-	cfg, err := config.NewNamespacedRESTConfig(t.Context(), config.Context{Name: "audit", Grafana: &config.GrafanaConfig{Server: "https://stack.grafana.net", StackID: 12345, AuthMethod: "oauth", ProxyEndpoint: "https://proxy.grafana.net", OAuthToken: "dummy-oauth-token", OAuthTokenExpiresAt: "2099-01-01T00:00:00Z"}})
+	cfg, err := config.NewNamespacedRESTConfig(t.Context(), config.Context{Name: "oauth", Grafana: &config.GrafanaConfig{Server: "https://stack.grafana.net", StackID: 12345, AuthMethod: "oauth", ProxyEndpoint: "https://proxy.grafana.net", OAuthToken: "dummy-oauth-token", OAuthTokenExpiresAt: "2099-01-01T00:00:00Z"}})
 	require.NoError(t, err)
 	cloudCfg := providers.CloudRESTConfig{RESTConfig: &cfg.Config}
 	client, err := cloudCfg.HTTPClient(t.Context())

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	authlib "github.com/grafana/authlib/types"
+	"github.com/grafana/gcx/internal/auth"
 	"github.com/grafana/gcx/internal/httputils"
 )
 
@@ -323,10 +324,23 @@ func buildBootdataURL(server string) (*url.URL, error) {
 	return parsed, nil
 }
 
+// sameOriginRedirect refuses redirects that leave the original origin: whoami
+// sets credentials itself, and Go keeps them on subdomain, scheme and port
+// changes.
+func sameOriginRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 redirects")
+	}
+	if !auth.SameOrigin(req.URL, via[0].URL) {
+		return fmt.Errorf("refusing redirect to %s", req.URL.Redacted())
+	}
+	return nil
+}
+
 func newDiscoveryHTTPClient(ctx context.Context, cfg GrafanaConfig) (*http.Client, error) {
 	// No retry: discovery is optional (callers fall back to the org
 	// namespace) and runs on most commands, so it must fail fast.
-	opts := httputils.ClientOpts{Timeout: 5 * time.Second, DisableRetry: true}
+	opts := httputils.ClientOpts{Timeout: 5 * time.Second, DisableRetry: true, CheckRedirect: sameOriginRedirect}
 	if cfg.TLS != nil {
 		tlsCfg, err := cfg.TLS.ToStdTLSConfig()
 		if err != nil {

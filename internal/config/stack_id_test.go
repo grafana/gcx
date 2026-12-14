@@ -409,3 +409,27 @@ func TestNamespaceDiscovery_NotCloudStackCache(t *testing.T) {
 		})
 	}
 }
+
+// Go keeps Authorization on a redirect to the same host on another port, so
+// discovery must refuse to follow it.
+func TestNamespaceDiscovery_RefusesCrossOriginRedirect(t *testing.T) {
+	var otherAuth []string
+	var mu sync.Mutex
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		otherAuth = append(otherAuth, r.Header.Get("Authorization"))
+		mu.Unlock()
+		whoamiNamespace("stacks-1")(w, r)
+	}))
+	t.Cleanup(other.Close)
+	srv, _ := newDiscoveryServer(t, func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL+whoamiTestPath, http.StatusFound)
+	}, nil)
+
+	cfg := config.GrafanaConfig{Server: srv.URL, APIToken: "dummy-token"}
+	_, _ = config.NewNamespacedRESTConfig(t.Context(), config.Context{Name: "test", Grafana: &cfg})
+
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Empty(t, otherAuth)
+}

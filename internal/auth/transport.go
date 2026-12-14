@@ -110,16 +110,27 @@ type pendingRefresh struct {
 }
 
 func (t *RefreshTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	t.mu.Lock()
+	ownBearer := t.Token != "" && req.Header.Get("Authorization") == "Bearer "+t.Token
+	t.mu.Unlock()
+
 	// Provider requests may carry their own BasicAuth credentials.
-	if req.Header.Get("Authorization") != "" {
+	if req.Header.Get("Authorization") != "" && !ownBearer {
 		return t.base().RoundTrip(req)
 	}
 
+	// Go keeps Authorization on redirects to subdomains and across schemes and
+	// ports, so callers that set this transport's bearer themselves need the
+	// same origin check as injected requests.
 	if t.ProxyEndpoint != "" {
 		endpoint, err := url.Parse(t.ProxyEndpoint)
-		if err != nil || !strings.EqualFold(req.URL.Scheme, endpoint.Scheme) || !strings.EqualFold(req.URL.Host, endpoint.Host) {
+		if err != nil || !SameOrigin(req.URL, endpoint) {
 			return nil, errors.New("oauth request destination differs from configured proxy endpoint")
 		}
+	}
+
+	if ownBearer {
+		return t.base().RoundTrip(req)
 	}
 
 	if err := t.maybeRefresh(req); err != nil {
@@ -541,4 +552,25 @@ type RefreshResult struct {
 func ProxyRefresh(ctx context.Context, proxyEndpoint, refreshTok string) (RefreshResult, error) {
 	t := &RefreshTransport{ProxyEndpoint: proxyEndpoint}
 	return t.doProxyRefresh(ctx, refreshTok)
+}
+
+// SameOrigin reports whether a and b share scheme, host and port, treating an
+// omitted port as the scheme's default.
+func SameOrigin(a, b *url.URL) bool {
+	return strings.EqualFold(a.Scheme, b.Scheme) &&
+		strings.EqualFold(a.Hostname(), b.Hostname()) &&
+		effectivePort(a) == effectivePort(b)
+}
+
+func effectivePort(u *url.URL) string {
+	if port := u.Port(); port != "" {
+		return port
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "https":
+		return "443"
+	case "http":
+		return "80"
+	}
+	return ""
 }
