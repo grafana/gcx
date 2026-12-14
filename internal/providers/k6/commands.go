@@ -2300,66 +2300,87 @@ func injectCloudOptions(script string, projectID int, name string) string {
 // testrunK8sManifests generates Kubernetes YAML for a k6 TestRun and its script ConfigMap.
 func testrunK8sManifests(namespace, secretName, testName, script string, parallelism, projectID int, emitSecret bool) (string, error) {
 	k8sName := slugifyK8sName(testName)
-	// Marshal the script rather than templating it: YAML parsers also break
-	// lines on \r, U+0085, U+2028 and U+2029, so a templated block scalar
-	// can end early and let script content add keys to the ConfigMap.
+	// Encode every document rather than templating it: values like "123" or
+	// "null" must stay strings, and YAML parsers also break lines on \r,
+	// U+0085, U+2028 and U+2029, so templated script content could end the
+	// block early and add keys to the ConfigMap. CRLF endings are normalised
+	// so ordinary scripts keep the readable block style.
+	script = strings.ReplaceAll(script, "\r\n", "\n")
 	type metadata struct {
 		Name        string            `yaml:"name"`
 		Namespace   string            `yaml:"namespace"`
-		Annotations map[string]string `yaml:"annotations"`
+		Annotations map[string]string `yaml:"annotations,omitempty"`
 	}
-	var configMap bytes.Buffer
-	enc := yaml.NewEncoder(&configMap)
-	enc.SetIndent(2)
-	err := enc.Encode(struct {
-		APIVersion string            `yaml:"apiVersion"`
-		Kind       string            `yaml:"kind"`
-		Metadata   metadata          `yaml:"metadata"`
-		Data       map[string]string `yaml:"data"`
-	}{
-		APIVersion: "v1",
-		Kind:       "ConfigMap",
-		Metadata:   metadata{Name: k8sName + "-script", Namespace: namespace, Annotations: map[string]string{"k6.io/test-name": testName}},
-		Data:       map[string]string{"test.js": injectCloudOptions(script, projectID, testName)},
-	})
-	if err == nil {
-		err = enc.Close()
+	type configMapRef struct {
+		Name string `yaml:"name"`
+		File string `yaml:"file"`
 	}
-	if err != nil {
-		return "", fmt.Errorf("encoding script ConfigMap: %w", err)
+	type testRunScript struct {
+		ConfigMap configMapRef `yaml:"configMap"`
 	}
-	var result strings.Builder
+	type testRunSpec struct {
+		Parallelism int           `yaml:"parallelism"`
+		Script      testRunScript `yaml:"script"`
+		Arguments   string        `yaml:"arguments"`
+		Token       string        `yaml:"token"`
+	}
+	annotations := map[string]string{"k6.io/test-name": testName}
+	docs := []any{
+		struct {
+			APIVersion string            `yaml:"apiVersion"`
+			Kind       string            `yaml:"kind"`
+			Metadata   metadata          `yaml:"metadata"`
+			Data       map[string]string `yaml:"data"`
+		}{
+			APIVersion: "v1",
+			Kind:       "ConfigMap",
+			Metadata:   metadata{Name: k8sName + "-script", Namespace: namespace, Annotations: annotations},
+			Data:       map[string]string{"test.js": injectCloudOptions(script, projectID, testName)},
+		},
+		struct {
+			APIVersion string      `yaml:"apiVersion"`
+			Kind       string      `yaml:"kind"`
+			Metadata   metadata    `yaml:"metadata"`
+			Spec       testRunSpec `yaml:"spec"`
+		}{
+			APIVersion: "k6.io/v1alpha1",
+			Kind:       "TestRun",
+			Metadata:   metadata{Name: k8sName, Namespace: namespace, Annotations: annotations},
+			Spec: testRunSpec{
+				Parallelism: parallelism,
+				Script:      testRunScript{ConfigMap: configMapRef{Name: k8sName + "-script", File: "test.js"}},
+				Arguments:   "--out cloud",
+				Token:       secretName,
+			},
+		},
+	}
+	var result bytes.Buffer
 	if emitSecret {
-		fmt.Fprintf(&result, `---
-apiVersion: v1
-kind: Secret
-metadata:
-  name: %s
-  namespace: %s
-stringData:
-  token: "<YOUR_GRAFANA_STACK_SERVICE_ACCOUNT_TOKEN>"
-`, secretName, namespace)
+		docs = append([]any{struct {
+			APIVersion string            `yaml:"apiVersion"`
+			Kind       string            `yaml:"kind"`
+			Metadata   metadata          `yaml:"metadata"`
+			StringData map[string]string `yaml:"stringData"`
+		}{
+			APIVersion: "v1",
+			Kind:       "Secret",
+			Metadata:   metadata{Name: secretName, Namespace: namespace},
+			StringData: map[string]string{"token": "<YOUR_GRAFANA_STACK_SERVICE_ACCOUNT_TOKEN>"},
+		}}, docs...)
 	} else {
 		fmt.Fprintf(&result, "# NOTE: ensure Secret %q exists in namespace %q with key \"token\"\n", secretName, namespace)
 	}
-	result.WriteString("---\n")
-	result.Write(configMap.Bytes())
-	fmt.Fprintf(&result, `---
-apiVersion: k6.io/v1alpha1
-kind: TestRun
-metadata:
-  name: %s
-  namespace: %s
-  annotations:
-    k6.io/test-name: %q
-spec:
-  parallelism: %d
-  script:
-    configMap:
-      name: %s-script
-      file: test.js
-  arguments: --out cloud
-  token: %s
-`, k8sName, namespace, testName, parallelism, k8sName, secretName)
+	for _, doc := range docs {
+		result.WriteString("---\n")
+		enc := yaml.NewEncoder(&result)
+		enc.SetIndent(2)
+		err := enc.Encode(doc)
+		if err == nil {
+			err = enc.Close()
+		}
+		if err != nil {
+			return "", fmt.Errorf("encoding k6 manifests: %w", err)
+		}
+	}
 	return result.String(), nil
 }
