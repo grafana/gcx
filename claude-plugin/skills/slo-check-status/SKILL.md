@@ -1,6 +1,10 @@
 ---
 name: slo-check-status
-description: Checks Grafana SLO health, error budget, and burn rate via gcx, with timeline graphs for trends. Use when the user asks about SLO health, wants an overview of all SLOs, or needs status of a specific SLO. Trigger on phrases like "how are my SLOs doing", "SLO status", "check my SLOs", "is my SLO healthy", "SLO budget", "SLO burn rate". For investigating breaching SLOs use slo-investigate. For optimization suggestions use slo-optimize. For creating or modifying SLO definitions use slo-manage.
+description: >-
+  Checks Grafana SLO health, error budget, and burn rate via gcx, with timeline
+  graphs. Use for "how are my SLOs doing" or the status of one SLO. For a
+  breaching SLO use slo-investigate. For tuning use slo-optimize. For SLO
+  definitions use slo-manage.
 allowed-tools: Bash
 ---
 
@@ -41,7 +45,9 @@ This shows SLI, error budget, and health status for all SLOs in a table.
 gcx slo definitions status <UUID> -o wide
 ```
 
-The `-o wide` output includes additional columns: BURN_RATE, SLI_1H, and SLI_1D, which give a richer picture of recent performance.
+The `-o wide` output includes additional columns: BURN_RATE, SLI_1H, SLI_1D, and BREACHING_GROUPS, which give a richer picture of recent performance.
+
+For SLOs whose SLI has more than one series (from `groupByLabels`, or a freeform query split by label), SLI, SLI_1H and SLI_1D combine every group (total success over total events), matching the SLO app, and budget and status follow that combined SLI. BREACHING_GROUPS (JSON `groups` and `breachingGroups`) shows how many groups are below the objective on their own, so an SLO can be OK with some groups breaching. SLOs without `_rate_5m` recording rules can't be combined and show their worst group instead.
 
 ### Step 2: Interpret Status Values
 

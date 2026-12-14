@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/grafana/gcx/internal/format"
+	"github.com/grafana/gcx/internal/gcxerrors"
 	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/grafana/mcp-doc-server/pkg/grafanadocs"
 	"github.com/spf13/cobra"
@@ -39,17 +40,17 @@ func (o *getOpts) setup(flags *pflag.FlagSet) {
 
 func (o *getOpts) Validate() error {
 	if strings.TrimSpace(o.url) == "" {
-		return errors.New("url is required")
+		return &gcxerrors.UsageError{Message: "url is required"}
 	}
 	if o.offset < 0 {
-		return fmt.Errorf("--offset must be non-negative, got %d", o.offset)
+		return &gcxerrors.UsageError{Message: fmt.Sprintf("--offset must be non-negative, got %d", o.offset)}
 	}
 	return o.IO.Validate()
 }
 
 func (o *getOpts) validateExplicitFlags(cmd *cobra.Command) error {
 	if cmd.Flags().Changed("section") && strings.TrimSpace(o.section) == "" {
-		return errors.New("--section must not be empty")
+		return &gcxerrors.UsageError{Message: "--section must not be empty"}
 	}
 	return nil
 }

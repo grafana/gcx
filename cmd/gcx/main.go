@@ -9,12 +9,14 @@ import (
 	"runtime/debug"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/grafana/gcx/cmd/gcx/fail"
 	"github.com/grafana/gcx/cmd/gcx/root"
 	"github.com/grafana/gcx/internal/agent"
 	"github.com/grafana/gcx/internal/agentlog"
 	"github.com/grafana/gcx/internal/gcxerrors"
+	"github.com/grafana/gcx/internal/output"
 	"github.com/grafana/gcx/internal/resources/adapter"
 	appversion "github.com/grafana/gcx/internal/version"
 	"github.com/spf13/cobra"
@@ -69,16 +71,17 @@ func main() {
 	appversion.SetBuildInfo(commit, date)
 
 	cmd := root.Command(formattedVersion)
-	boolFlags := collectBoolFlags(cmd)
-	subCmds := collectSubCmds(cmd)
 
 	// prefer sticking to err != nil format, than optimizing for calling exitWith
 	// once
 	// Validation parses flags in root trimming, Cobra traversal, and group
 	// validation. Use a separate tree so none of those paths can append
 	// repeatable values or change custom flag state on the execution tree.
-	if err := root.ValidateArgs(root.Command(formattedVersion), os.Args[1:]); err != nil {
-		exitWith(cmd, gate, start, reportError(err, boolFlags, subCmds))
+	// Building the tree is costly, so only do it when validation can apply.
+	if root.NeedsArgValidation(cmd, os.Args[1:]) {
+		if err := root.ValidateArgs(root.Command(formattedVersion), os.Args[1:]); err != nil {
+			exitWith(cmd, gate, start, err, reportError(err, cmd))
+		}
 	}
 
 	err := cmd.ExecuteContext(ctx)
@@ -87,10 +90,10 @@ func main() {
 	// contradict a command interrupted before it wrote its result. It still
 	// exits through exitWith, so the event is emitted like any other outcome.
 	if isSilentCancellation(ctx, err) {
-		exitWith(cmd, gate, start, gcxerrors.ExitCancelled)
+		exitWith(cmd, gate, start, err, gcxerrors.ExitCancelled)
 	}
 
-	exitWith(cmd, gate, start, reportError(err, boolFlags, subCmds))
+	exitWith(cmd, gate, start, err, reportError(err, cmd))
 }
 
 // interruptGate hands the SIGINT disposition from the watcher main installs to
@@ -166,11 +169,11 @@ func isSilentCancellation(ctx context.Context, err error) bool {
 // The invocation context is deliberately not passed in. The export must not
 // inherit it: for the case this whole path exists to report it is already
 // cancelled, so passing it would abort the very event being sent.
-func exitWith(cmd *cobra.Command, gate interruptGate, start time.Time, exitCode int) {
+func exitWith(cmd *cobra.Command, gate interruptGate, start time.Time, err error, exitCode int) {
 	if !abandonsExport(gate.settle(), exitCode) {
 		signal.Ignore(os.Interrupt)
 	}
-	emitUsageEvent(cmd, start, exitCode)
+	emitUsageEvent(cmd, start, err, exitCode)
 	os.Exit(exitCode)
 }
 
@@ -213,7 +216,13 @@ func preParseAgentFlag() {
 // appends the agent invocation log entry, and returns the process exit code.
 // It never exits; context cancellation is already handled in main before this
 // is called.
-func reportError(err error, boolFlags map[string]struct{}, subCmds map[string]bool) int {
+//
+// cmd is the command tree the invocation ran against; the agent invocation log
+// uses it to strip argument values. Walking the tree is costly, so it is only
+// walked when an entry is logged. That is after execution, so the tree also has
+// what Cobra adds while executing: the __complete commands and the --help and
+// --version flags. Tests without a tree pass nil.
+func reportError(err error, cmd *cobra.Command) int {
 	// On the raw error, before every short-circuit below: the AlreadyReported
 	// and EmittedError paths return without converting anything, and an
 	// EmittedError's cause chain is where an agent-mode in-band failure
@@ -232,13 +241,12 @@ func reportError(err error, boolFlags map[string]struct{}, subCmds map[string]bo
 	// carried exit code and write nothing more: a second document on stdout
 	// would corrupt the exactly-one-JSON-value contract machine consumers
 	// rely on, and a stderr rendering would duplicate the in-band error.
-	var emitted *gcxerrors.EmittedError
-	if errors.As(err, &emitted) {
+	if emitted, ok := errors.AsType[*gcxerrors.EmittedError](err); ok {
 		if agent.IsAgentMode() && agentlog.IsEnabled() {
 			_ = agentlog.Append(agentlog.Entry{
 				Timestamp: time.Now(),
 				Version:   appversion.Get(),
-				Args:      agentlog.StripArgValues(os.Args[1:], boolFlags, subCmds),
+				Args:      strippedArgs(cmd),
 				ErrorKind: agentlog.KindFromExitCode(emitted.Code),
 				Error:     truncate(emitted.Error(), 200),
 				ExitCode:  emitted.Code,
@@ -261,16 +269,18 @@ func reportError(err error, boolFlags map[string]struct{}, subCmds map[string]bo
 		_ = agentlog.Append(agentlog.Entry{
 			Timestamp: time.Now(),
 			Version:   appversion.Get(),
-			Args:      agentlog.StripArgValues(os.Args[1:], boolFlags, subCmds),
+			Args:      strippedArgs(cmd),
 			ErrorKind: agentlog.KindFromExitCode(exitCode),
 			Error:     truncate(detailedErr.Summary, 200),
 			ExitCode:  exitCode,
 		})
 	}
 
-	if agent.IsAgentMode() || root.IsJSONFlagActive() {
+	if output.ErrorInBand(root.IsHumanOutputFlagActive(), root.IsJSONFlagActive()) {
 		// Machine consumers get JSON on stdout only — the human-formatted
-		// stderr error is noise for agents and scripts.
+		// stderr error is noise for agents and scripts. An explicit
+		// human-format -o (text, wide, yaml, ...) overrides agent mode, as it
+		// does for results, and falls through to the stderr rendering.
 		if writeErr := detailedErr.WriteJSON(os.Stdout, exitCode); writeErr != nil {
 			fmt.Fprintln(os.Stderr, detailedErr.Error())
 		}
@@ -280,6 +290,16 @@ func reportError(err error, boolFlags map[string]struct{}, subCmds map[string]bo
 	}
 
 	return exitCode
+}
+
+// strippedArgs returns this invocation's arguments without their values, for
+// the agent invocation log. Without a tree it can't tell subcommands from
+// values, so it redacts every positional.
+func strippedArgs(cmd *cobra.Command) []string {
+	if cmd == nil {
+		return agentlog.StripArgValues(os.Args[1:], nil, map[string]bool{})
+	}
+	return agentlog.StripArgValues(os.Args[1:], collectBoolFlags(cmd), collectSubCmds(cmd))
 }
 
 // collectBoolFlags walks the full command tree and returns a set of all boolean
@@ -340,6 +360,11 @@ func loadDiagnosticsConfig() agentlog.Config {
 func truncate(s string, n int) string {
 	if len(s) <= n {
 		return s
+	}
+	// Back up to a rune boundary so a multi-byte character is dropped whole
+	// instead of being cut into invalid UTF-8.
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
 	}
 	return s[:n]
 }

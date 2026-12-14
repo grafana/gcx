@@ -257,6 +257,16 @@ Auth sources (for non-interactive use):
 
 //nolint:gocyclo,maintidx // Login deliberately keeps trust preflight, auth selection, and retry setup in one auditable flow.
 func runLogin(cmd *cobra.Command, flags *loginOpts, args []string) error {
+	capture.SetLoginStage("preflight")
+	// Checked before anything else because later gates and context-name
+	// inference echo the server value in their errors.
+	if login.LooksLikeToken(requestedLoginServer(flags.Server, nil)) {
+		source := "The --server value"
+		if flags.Server == "" {
+			source = "The GRAFANA_SERVER value"
+		}
+		return tokenAsServerError(source)
+	}
 	ctx := cmd.Context()
 	// The auto-discovered-config credential rejection below is the earliest gate
 	// that can end a login, and it runs before any config is read — so there is
@@ -310,6 +320,12 @@ func runLogin(cmd *cobra.Command, flags *loginOpts, args []string) error {
 		if err := signupTargetConflict(cfg, contextName); err != nil {
 			return err
 		}
+	} else if existing := cfg.Contexts[contextName]; contextName != "" && (existing == nil || existing.Stack == "") {
+		// Refuse before the browser opens. persistContext repeats the check for
+		// a name derived from the server after authentication.
+		if sharing := login.ContextsSharingStack(cfg, contextName); len(sharing) > 0 {
+			return login.StackSharedError(contextName, sharing)
+		}
 	}
 	// Every gate between here and login.Run — mutation planning, auto-local
 	// credential policy, binding verification, the server-override preflight —
@@ -331,6 +347,9 @@ func runLogin(cmd *cobra.Command, flags *loginOpts, args []string) error {
 		}
 	}
 	flags.Server = requestedLoginServer(flags.Server, sourceCtx)
+	if login.LooksLikeToken(flags.Server) {
+		return tokenAsServerError(fmt.Sprintf("The server saved in context %q", login.DisplayServer(contextName)))
+	}
 	mutationSource := config.ExplicitConfigFile(mutationTarget.Path)
 	ctx = flags.Config.LoginMutationContext(ctx, mutationTarget)
 	cmd.SetContext(ctx)
@@ -449,7 +468,7 @@ func runLogin(cmd *cobra.Command, flags *loginOpts, args []string) error {
 			persistedSourceCtx.Grafana.Server != "" &&
 			flags.Server != persistedSourceCtx.Grafana.Server {
 			logging.FromContext(cmd.Context()).Warn("reusing existing TLS client certificate for a different server",
-				"previous_server", persistedSourceCtx.Grafana.Server,
+				"previous_server", login.DisplayServer(persistedSourceCtx.Grafana.Server),
 				"new_server", flags.Server,
 			)
 		}
@@ -595,8 +614,7 @@ func runLogin(cmd *cobra.Command, flags *loginOpts, args []string) error {
 	if errors.Is(err, errLoginAborted) {
 		return nil
 	}
-	var runtimeOnlyDestination *login.RuntimeOnlyBearerDestinationError
-	if errors.As(err, &runtimeOnlyDestination) {
+	if runtimeOnlyDestination, ok := errors.AsType[*login.RuntimeOnlyBearerDestinationError](err); ok {
 		err = runtimeOnlyBearerDestinationError(mutationTarget, persistedSourceCtx, &opts, runtimeOnlyDestination)
 	}
 	if err != nil {
@@ -795,12 +813,7 @@ func (command destinationRecoveryCommand) args() []string {
 }
 
 func (command destinationRecoveryCommand) String() string {
-	return "gcx config set --config " + shellQuote(command.ConfigFile) + " " +
-		shellQuote(command.Path) + " " + shellQuote(command.Value)
-}
-
-func shellQuote(value string) string {
-	return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'"
+	return cmdio.ShellCommand([]string{"gcx", "config", "set", "--config", command.ConfigFile, command.Path, command.Value})
 }
 
 func runtimeOnlyBearerDestinationError(
@@ -967,12 +980,20 @@ func runtimeOnlyDestinationEditorRecoveryError(
 		),
 		Parent: cause,
 		Suggestions: []string{
-			"If the explicit config does not exist yet, initialize it: gcx config set --config " + shellQuote(configFile) + " version '1'",
-			"Open the selected config: gcx config edit --config " + shellQuote(configFile),
+			"If the explicit config does not exist yet, initialize it: " + editorRecoveryInitCommand(configFile),
+			"Open the selected config: " + editorRecoveryEditCommand(configFile),
 			"Then rerun the same gcx login command",
 			"Or unset the listed GRAFANA_* overrides and retry if they were not intended for this context",
 		},
 	}
+}
+
+func editorRecoveryInitCommand(configFile string) string {
+	return cmdio.ShellCommand([]string{"gcx", "config", "set", "--config", configFile, "version", "1"})
+}
+
+func editorRecoveryEditCommand(configFile string) string {
+	return cmdio.ShellCommand([]string{"gcx", "config", "edit", "--config", configFile})
 }
 
 func loadLoginSourceContext(ctx context.Context, flags *loginOpts, contextName string) (config.Config, *config.Context, string, error) {
@@ -1112,7 +1133,7 @@ func preflightServerOverride(opts *login.Options, sourceCtx *config.Context, int
 		Field: "allow-override",
 		Question: fmt.Sprintf(
 			"Context %q already exists with server %s.\nOverride with %s?",
-			opts.ContextName, sourceCtx.Grafana.Server, requestedServer,
+			opts.ContextName, login.DisplayServer(sourceCtx.Grafana.Server), requestedServer,
 		),
 		Choices: []string{"yes", "no"},
 	}
@@ -1137,11 +1158,24 @@ func grafanaDestinationChangeAuthError(previousServer, requestedServer string) e
 		Summary: "Stored Grafana token cannot be reused for a different destination",
 		Details: fmt.Sprintf(
 			"The selected context's token is bound to server %s and its persisted proxy/TLS identity, but this login targets server %s with a different destination binding. Validation would disclose the stored token outside its credential binding.",
-			previousServer, requestedServer,
+			login.DisplayServer(previousServer), requestedServer,
 		),
 		Suggestions: []string{
 			"Supply a new credential explicitly with --token",
 			"Or use --oauth to authenticate to the new server",
+		},
+	}
+}
+
+func tokenAsServerError(source string) error {
+	return gcxerrors.DetailedError{
+		Summary:  "Server URL looks like a Grafana token",
+		Details:  source + " starts with a Grafana token prefix, so it is a token rather than a URL. gcx did not contact it or print it.",
+		ExitCode: new(gcxerrors.ExitUsageError),
+		Suggestions: []string{
+			"Pass the Grafana URL with --server, for example --server https://my-stack.grafana.net",
+			"Pass the token with --token instead",
+			"If the token was shared or saved anywhere, revoke it and create a new one",
 		},
 	}
 }
@@ -1257,6 +1291,9 @@ func askForInput(
 					Validate(func(s string) error {
 						if (opts.GrafanaToken != "" || opts.UseBasicAuth) && strings.TrimSpace(s) == "" {
 							return errors.New("server URL is required")
+						}
+						if login.LooksLikeToken(s) {
+							return errors.New("this looks like a Grafana token, not a server URL")
 						}
 						return nil
 					}).
@@ -1451,6 +1488,12 @@ func runCloudOAuth(ctx context.Context, opts *login.Options) error {
 	}
 	result, err := flow.Run(ctx)
 	if err != nil {
+		// A Cancel on the consent page is not a failure. Return it unwrapped so
+		// the error converter maps it to "Operation cancelled" (exit 5); a
+		// DetailedError here would be returned as-is and exit 1.
+		if errors.Is(err, internalauth.ErrBrowserCancelled) {
+			return err
+		}
 		return gcxerrors.DetailedError{
 			Summary: "Grafana Cloud authentication failed",
 			Parent:  err,
@@ -1936,10 +1979,10 @@ func printModeHeader(cmd *cobra.Command, cfg config.Config, contextName string, 
 			name = cfg.CurrentContext
 		}
 		fmt.Fprintf(w, "Refreshing context %q (server: %s)\n\n",
-			name, sourceCtx.Grafana.Server)
+			login.DisplayServer(name), login.DisplayServer(sourceCtx.Grafana.Server))
 	case contextName != "":
 		// Creating a new named context.
-		fmt.Fprintf(w, "Creating new context %q\n", contextName)
+		fmt.Fprintf(w, "Creating new context %q\n", login.DisplayServer(contextName))
 		if names := existingContextNames(cfg); len(names) > 0 {
 			fmt.Fprintf(w, "Existing contexts: %s\n", strings.Join(names, ", "))
 		}
@@ -1955,7 +1998,7 @@ func printModeHeader(cmd *cobra.Command, cfg config.Config, contextName string, 
 func existingContextNames(cfg config.Config) []string {
 	names := make([]string, 0, len(cfg.Contexts))
 	for name := range cfg.Contexts {
-		names = append(names, name)
+		names = append(names, login.DisplayServer(name))
 	}
 	sort.Strings(names)
 	return names
@@ -1994,7 +2037,7 @@ func printResult(cmd *cobra.Command, ioOpts *cmdio.Options, server string, resul
 		fmt.Fprintln(ew, "You're authenticated for the Grafana API (dashboards, datasources, queries, alerts, folders).")
 		fmt.Fprintln(ew, "Grafana Cloud product management (SLOs, Synthetic Monitoring, Fleet, k6, IRM, Adaptive telemetry)")
 		fmt.Fprintln(ew, "additionally requires a Cloud Access Policy (CAP) token.")
-		fmt.Fprintln(ew, "See: https://grafana.com/docs/grafana-cloud/security-and-account-management/authentication-and-permissions/access-policies/")
+		fmt.Fprintln(ew, "See: "+docs.HumanURL(docs.AccessPolicies))
 		fmt.Fprintf(ew, "Add one with: gcx login --context %s --cloud-token <token>\n", result.ContextName)
 	}
 	// The probe only runs for an interactive human and only once per context, so

@@ -35,6 +35,7 @@ func newKeychainPolicyFixture(t *testing.T) keychainPolicyFixture {
 	require.NoError(t, os.MkdirAll(home, 0o700))
 	require.NoError(t, os.MkdirAll(work, 0o700))
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	t.Setenv("XDG_CONFIG_DIRS", systemRoot)
 	t.Setenv(config.ConfigFileEnvVar, "")
@@ -449,7 +450,9 @@ func TestLoad_standardLocation_noExistingConfig(t *testing.T) {
 	fakeConfigDir := t.TempDir()
 
 	// Isolate from the real $HOME/.config so StandardLocation doesn't find it.
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", fakeConfigDir)
 
 	cfg, err := config.Load(t.Context(), config.StandardLocation())
@@ -466,7 +469,9 @@ func TestLoad_standardLocation_withExistingConfig(t *testing.T) {
 	fakeConfigDir := t.TempDir()
 
 	// Isolate from the real $HOME/.config so StandardLocation doesn't find it.
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", fakeConfigDir)
 
 	// create a barebones config file at the standard location
@@ -726,6 +731,7 @@ func TestDiscoverSources_DotConfigPreferredOverXDG(t *testing.T) {
 	require.NoError(t, os.WriteFile(dotConfigFile, []byte("contexts:\n  dot: {}\ncurrent-context: dot\n"), 0o600))
 
 	t.Setenv("HOME", homeDir)
+	t.Setenv("USERPROFILE", homeDir)
 	t.Setenv("XDG_CONFIG_HOME", xdgDir) // empty, no config
 
 	sources, err := config.DiscoverSources(
@@ -750,6 +756,7 @@ func TestDiscoverSources_FallsBackToXDGWhenDotConfigMissing(t *testing.T) {
 	// HOME points to a dir with no .config/gcx/ at all.
 	homeDir := t.TempDir()
 	t.Setenv("HOME", homeDir)
+	t.Setenv("USERPROFILE", homeDir)
 	t.Setenv("XDG_CONFIG_HOME", xdgDir)
 
 	sources, err := config.DiscoverSources(
@@ -777,6 +784,7 @@ func TestCheckDuplicateUserConfig_BothExist(t *testing.T) {
 	require.NoError(t, os.WriteFile(xdgFile, []byte("contexts:\n  x: {}\n"), 0o600))
 
 	t.Setenv("HOME", homeDir)
+	t.Setenv("USERPROFILE", homeDir)
 	t.Setenv("XDG_CONFIG_HOME", xdgDir)
 
 	dup := config.CheckDuplicateUserConfig()
@@ -791,7 +799,9 @@ func isolatedLoaderEnv(t *testing.T) (string, string) {
 	t.Helper()
 	userDir := t.TempDir()
 	workDir := t.TempDir()
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", userDir)
 	t.Setenv("GCX_CONFIG", "")
 
@@ -919,6 +929,34 @@ func TestLoadDiagnostics_LayersLocalOverUser(t *testing.T) {
 	assert.Equal(t, "/local/logs", d.LogDir, "local layer overrides log-dir")
 }
 
+func TestLoadContextNames_CollectsNamesFromCurrentAndLegacyLayers(t *testing.T) {
+	userDir, workDir := isolatedLoaderEnv(t)
+	writeLoaderConfig(t, filepath.Join(userDir, "gcx", "config.yaml"),
+		"version: 1\nstacks:\n  Prod-Stack:\n    slug: prodslug\n  derived:\n    grafana:\n      server: https://serverslug.grafana.net\ncloud:\n  my-cloud: {}\ncurrent-context: work\ncontexts:\n  work:\n    stack: Prod-Stack\n    cloud: my-cloud\n")
+	writeLoaderConfig(t, filepath.Join(workDir, ".gcx.yaml"),
+		"current-context: old\ncontexts:\n  old:\n    grafana:\n      server: https://legacyserver.grafana.net\n    cloud:\n      stack: legacyslug\n")
+	extra := filepath.Join(t.TempDir(), "extra.yaml")
+	writeLoaderConfig(t, extra, "version: 1\ncontexts:\n  explicit: {}\n")
+	t.Setenv("GRAFANA_CLOUD_STACK", "envslug")
+	t.Setenv("GRAFANA_SERVER", "https://envserver.grafana.net")
+
+	names, ok := config.LoadContextNames(t.Context(), extra, filepath.Join(t.TempDir(), "missing.yaml"))
+	require.True(t, ok, "a missing file holds no names, so it doesn't fail the lookup")
+	assert.ElementsMatch(t, []string{
+		"work", "prod-stack", "prodslug", "derived", "serverslug", "my-cloud",
+		"old", "legacyslug", "legacyserver", "explicit", "envslug", "envserver",
+	}, names)
+}
+
+func TestLoadContextNames_FailsClosedOnUndecodableLayer(t *testing.T) {
+	userDir, _ := isolatedLoaderEnv(t)
+	writeLoaderConfig(t, filepath.Join(userDir, "gcx", "config.yaml"),
+		"version: 1\nstacks:\n  example:\n    unknown-field: x\n")
+
+	_, ok := config.LoadContextNames(t.Context())
+	assert.False(t, ok)
+}
+
 func TestLoadForWrite_multipleSources_errors(t *testing.T) {
 	userDir, workDir := isolatedLoaderEnv(t)
 	writeLoaderConfig(t, filepath.Join(userDir, "gcx", "config.yaml"),
@@ -941,6 +979,7 @@ func TestCheckDuplicateUserConfig_NoDuplicate(t *testing.T) {
 	require.NoError(t, os.WriteFile(dotConfigFile, []byte("contexts:\n  x: {}\n"), 0o600))
 
 	t.Setenv("HOME", homeDir)
+	t.Setenv("USERPROFILE", homeDir)
 	t.Setenv("XDG_CONFIG_HOME", xdgDir) // empty, no config
 
 	dup := config.CheckDuplicateUserConfig()

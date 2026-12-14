@@ -1,6 +1,7 @@
 package resources
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -57,7 +58,7 @@ func schemaToFieldPaths(specSchema map[string]any) []string {
 // OpenAPI v3 schema endpoint. Returns an error if the schema is unavailable
 // (e.g. provider-backed resources), in which case the caller should fall back
 // to sample-fetch introspection.
-func discoverFieldsViaOpenAPI(ctx context.Context, cfg config.NamespacedRESTConfig, args []string) ([]string, error) {
+func discoverFieldsViaOpenAPI(ctx context.Context, cfg config.NamespacedRESTConfig, args []string, warn io.Writer) ([]string, error) {
 	sels, err := resources.ParseSelectors(args)
 	if err != nil {
 		return nil, err
@@ -70,6 +71,7 @@ func discoverFieldsViaOpenAPI(ctx context.Context, cfg config.NamespacedRESTConf
 
 	filters, err := reg.MakeFilters(discovery.MakeFiltersOptions{
 		Selectors:            sels,
+		Warn:                 warn,
 		PreferredVersionOnly: true,
 	})
 	if err != nil {
@@ -134,7 +136,7 @@ func (opts *getOpts) Validate() error {
 	}
 
 	if opts.Limit < 0 {
-		return errors.New("--limit must be a non-negative integer")
+		return &gcxerrors.UsageError{Message: "--limit must be a non-negative integer"}
 	}
 
 	return opts.OnError.Validate()
@@ -228,8 +230,10 @@ func getCmd(configOpts *cmdconfig.Options) *cobra.Command {
 			// --json ? discovery: try OpenAPI schema first (no instances needed),
 			// fall back to fetching a sample resource if OpenAPI is unavailable.
 			if opts.IO.JSONDiscovery {
-				fields, schemaErr := discoverFieldsViaOpenAPI(ctx, cfg, args)
+				var warnings bytes.Buffer
+				fields, schemaErr := discoverFieldsViaOpenAPI(ctx, cfg, args, &warnings)
 				if schemaErr == nil {
+					_, _ = cmd.ErrOrStderr().Write(warnings.Bytes())
 					for _, f := range fields {
 						fmt.Fprintln(cmd.OutOrStdout(), f)
 					}
@@ -240,6 +244,7 @@ func getCmd(configOpts *cmdconfig.Options) *cobra.Command {
 
 			fetchReq := FetchRequest{
 				Config:      cfg,
+				Warn:        cmd.ErrOrStderr(),
 				StopOnError: opts.OnError.StopOnError(),
 				Limit:       opts.Limit,
 			}
@@ -295,7 +300,7 @@ func getCmd(configOpts *cmdconfig.Options) *cobra.Command {
 // table) and surfaces the truncation hint on stderr. Split from RunE so the
 // output path is testable without a live server.
 func writeGetOutput(stdout, stderr io.Writer, opts *getOpts, res *FetchResponse, output unstructured.UnstructuredList) error {
-	// --json field1,field2: use FieldSelectCodec for output. The truncation
+	// --json <path>,<path>: use FieldSelectCodec for output. The truncation
 	// hint must fire on this path too — field-selected output is truncated by
 	// the same per-resource-type limit as every other mode — but, as on the
 	// path below, only after a successful encode.
@@ -436,11 +441,12 @@ func emitGetTruncationHint(stderr io.Writer, opts *getOpts, res *FetchResponse) 
 		"")
 }
 
-// writeFieldSelect handles --json field1,field2 output for the get command.
+// writeFieldSelect handles --json <path>,<path> output for the get command.
 // It uses FieldSelectCodec to emit only selected fields, and emits a combined
 // {"items": [...], "error": {...}} envelope (FR-012) on partial failure in agent mode.
 func writeFieldSelect(out, stderr io.Writer, opts *getOpts, res *FetchResponse, output unstructured.UnstructuredList) error {
 	codec := cmdio.NewFieldSelectCodec(opts.IO.JSONFields)
+	codec.SetWarningWriter(stderr)
 	hasPartialFailure := opts.OnError.FailOnErrors() && res.PullSummary.FailedCount() > 0
 
 	// FR-012: when agent mode is active and there are partial failures,
@@ -450,6 +456,8 @@ func writeFieldSelect(out, stderr io.Writer, opts *getOpts, res *FetchResponse, 
 	// path returned nil and the process exited 0 despite the embedded
 	// exitCode 4.
 	if hasPartialFailure && agent.IsAgentMode() {
+		// The resources are unstructured, so they declare no type and gcx
+		// rejects no path here — the success path rejects none either.
 		itemMaps := make([]map[string]any, len(output.Items))
 		for i, item := range output.Items {
 			itemMaps[i] = cmdio.ExtractFields(item.Object, codec.Fields())

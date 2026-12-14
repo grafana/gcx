@@ -7,7 +7,8 @@ labels:
     - cloud
     - enterprise
     - oss
-weight: 5
+description: How `gcx` stores credentials in your operating system's keychain, and when it falls back to plaintext.
+weight: 50
 ---
 
 # Keychain credential storage
@@ -175,7 +176,8 @@ busctl --user get-property org.freedesktop.secrets \
   org.freedesktop.Secret.Collection Locked
 ```
 
-`b true` means that the collection is locked.
+`b true` means that the collection is locked. If the login collection is absent,
+query `/org/freedesktop/secrets/aliases/default` instead.
 
 `gnome-keyring-daemon --unlock` reads the password from standard input. It does
 not show a prompt. The `--daemonize` option creates a child process, so a

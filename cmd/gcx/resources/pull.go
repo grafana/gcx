@@ -1,15 +1,16 @@
 package resources
 
 import (
-	"errors"
 	"io"
 	"path/filepath"
 	"sort"
 
 	cmdconfig "github.com/grafana/gcx/cmd/gcx/config"
 	"github.com/grafana/gcx/cmd/gcx/fail"
+	"github.com/grafana/gcx/internal/config"
 	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/grafana/gcx/internal/resources"
+	"github.com/grafana/gcx/internal/resources/adapter"
 	"github.com/grafana/gcx/internal/resources/local"
 	"github.com/grafana/gcx/internal/resources/process"
 	"github.com/grafana/gcx/internal/resources/remote"
@@ -27,6 +28,7 @@ type pullOpts struct {
 	IncludeManaged bool
 	SkipReadOnly   bool
 	Path           string
+	FilenameBy     FilenameByMode
 
 	// flags is the bound flag set, kept so Validate can reject flags that
 	// cannot round-trip as on-disk resource files (--json, --jq).
@@ -57,6 +59,7 @@ func (opts *pullOpts) setup(flags *pflag.FlagSet) {
 
 	bindOnErrorFlag(flags, &opts.OnError)
 	flags.StringVarP(&opts.Path, "path", "p", defaultResourcesPath, "Path on disk in which the resources will be written")
+	flags.StringVar((*string)(&opts.FilenameBy), "filename-by", string(FilenameByName), "Name files by 'name' (metadata.name) or 'title' (slug of spec.title, falling back to metadata.name)")
 	flags.BoolVar(&opts.SkipReadOnly, "skip-read-only", false, "Skip read-only native alerting resources; include them by default for backup, audit, and diffing")
 	flags.BoolVar(
 		&opts.IncludeManaged,
@@ -67,6 +70,10 @@ func (opts *pullOpts) setup(flags *pflag.FlagSet) {
 }
 
 func (opts *pullOpts) Validate() error {
+	if err := opts.FilenameBy.Validate(); err != nil {
+		return &fail.UsageError{Message: err.Error()}
+	}
+
 	// The pull-specific typed rejections run BEFORE the shared IO.Validate:
 	// the shared errors are untyped (exit 1 today, repo-wide), so a mixed
 	// invocation like `pull -o yaml --json x` must hit the typed exit-2
@@ -100,7 +107,7 @@ func (opts *pullOpts) Validate() error {
 	}
 
 	if opts.Path == "" {
-		return errors.New("--path is required")
+		return &fail.UsageError{Message: "--path is required"}
 	}
 
 	return opts.OnError.Validate()
@@ -123,6 +130,10 @@ func pullCmd(configOpts *cmdconfig.Options) *cobra.Command {
 
 	gcx resources pull dashboards
 	gcx resources pull dashboards folders
+
+	# Name dashboard files by title:
+
+	gcx resources pull dashboards --filename-by=title
 
 	# Single resource kind, one or more resource instances:
 
@@ -178,17 +189,7 @@ func pullCmd(configOpts *cmdconfig.Options) *cobra.Command {
 				return err
 			}
 
-			res, err := FetchResources(ctx, FetchRequest{
-				ExcludeReadOnly: opts.SkipReadOnly,
-				Config:          cfg,
-				// Strip server fields from the resources.
-				// This includes fields like `resourceVersion`, `uid`, etc.
-				Processors: []remote.Processor{
-					&process.ServerFieldsStripper{},
-				},
-				ExcludeManaged: !opts.IncludeManaged,
-				StopOnError:    opts.OnError.StopOnError(),
-			}, args)
+			res, err := fetchResources(ctx, opts.fetchRequest(cfg, cmd.ErrOrStderr()), args, rejectClusterScoped("pull"))
 			if err != nil {
 				return err
 			}
@@ -202,9 +203,17 @@ func pullCmd(configOpts *cmdconfig.Options) *cobra.Command {
 			}
 			written := map[string]*dirGroup{}
 			var writeFailures []cmdio.MutationFailure
+			plurals := local.PluralsFromFilters(res.Filters)
+			namer := local.GroupResourcesByKind(opts.IO.OutputFormat, plurals)
+			if opts.FilenameBy == FilenameByTitle {
+				namer, err = local.GroupResourcesByKindTitle(opts.Path, opts.IO.OutputFormat, plurals, res.Resources.AsList(), cmd.ErrOrStderr())
+				if err != nil {
+					return err
+				}
+			}
 			writer := local.FSWriter{
 				Path:        opts.Path,
-				Namer:       local.GroupResourcesByKind(opts.IO.OutputFormat, local.PluralsFromFilters(res.Filters)),
+				Namer:       namer,
 				Encoder:     codec,
 				StopOnError: opts.OnError.StopOnError(),
 				OnWritten: func(path string, resource *resources.Resource) {
@@ -316,4 +325,25 @@ func pullCmd(configOpts *cmdconfig.Options) *cobra.Command {
 	opts.setup(cmd.Flags())
 
 	return cmd
+}
+
+// fetchRequest builds the fetch for a pull. Only a pull needs datasources in
+// full; get, delete and edit keep the cheap listing. Cluster-scoped kinds are
+// not part of a stack backup, so a pull without a selector skips them.
+func (opts *pullOpts) fetchRequest(cfg config.NamespacedRESTConfig, warn io.Writer) FetchRequest {
+	return FetchRequest{
+		ExcludeReadOnly:      opts.SkipReadOnly,
+		ExcludeClusterScoped: true,
+		Config:               cfg,
+		Warn:                 warn,
+		// Strip server fields from the resources.
+		// This includes fields like `resourceVersion`, `uid`, etc.
+		Processors: []remote.Processor{
+			&process.ServerFieldsStripper{},
+			adapter.PullFieldsStripper{},
+		},
+		ExcludeManaged:  !opts.IncludeManaged,
+		StopOnError:     opts.OnError.StopOnError(),
+		CompleteListing: true,
+	}
 }

@@ -139,7 +139,7 @@ func newListCommand(loader smcfg.Loader) *cobra.Command {
 			}
 
 			// For yaml/json output, marshal typed objects that pass the filter.
-			var objs []unstructured.Unstructured
+			objs := make([]unstructured.Unstructured, 0, len(typedObjs))
 			for _, typedObj := range typedObjs {
 				cr := typedObj.Spec
 				c := Check{
@@ -449,7 +449,7 @@ and logs usage. See ` + docs.SyntheticMonitoringInvoice + `.`,
 
 			// Optional HTTP target pre-flight.
 			if opts.ValidateTargets {
-				if err := ValidateHTTPTarget(spec.Settings.CheckType(), spec.Target, 5*time.Second); err != nil {
+				if err := ValidateHTTPTarget(ctx, spec.Settings.CheckType(), spec.Target, 5*time.Second); err != nil {
 					cmdio.Warning(cmd.ErrOrStderr(), "target validation: %v", err)
 				}
 			}
@@ -671,7 +671,7 @@ toward your metrics and logs usage. See ` + docs.SyntheticMonitoringInvoice + `.
 
 			// Optional HTTP target pre-flight.
 			if opts.ValidateTargets {
-				if err := ValidateHTTPTarget(spec.Settings.CheckType(), spec.Target, 5*time.Second); err != nil {
+				if err := ValidateHTTPTarget(ctx, spec.Settings.CheckType(), spec.Target, 5*time.Second); err != nil {
 					cmdio.Warning(cmd.ErrOrStderr(), "target validation: %v", err)
 				}
 			}
@@ -809,11 +809,39 @@ func (o *testOpts) setup(flags *pflag.FlagSet) {
 	o.IO.BindFlags(flags)
 }
 
-func (o *testOpts) Validate() error {
-	if o.File == "" {
-		return errors.New("--filename/-f is required")
+// Validate requires exactly one check source: a saved check NAME or --filename.
+// Source mistakes are usage errors (exit 2), matching cobra's own argument
+// errors on this command.
+func (o *testOpts) Validate(cmd *cobra.Command, args []string) error {
+	switch {
+	case len(args) > 0 && o.File != "":
+		return gcxerrors.NewCommandUsageError(cmd, "NAME and --filename/-f are mutually exclusive", nil)
+	case len(args) == 0 && o.File == "":
+		return gcxerrors.NewCommandUsageError(cmd, "a saved check NAME or --filename/-f is required", nil)
 	}
 	return o.IO.Validate()
+}
+
+// loadTestSpec returns the check to run: the manifest in file, or, when file is
+// empty, the saved check called name (a resource name or numeric ID).
+func loadTestSpec(ctx context.Context, loader smcfg.Loader, file, name string) (*CheckSpec, error) {
+	if file != "" {
+		return readCheckSpec(file)
+	}
+
+	if id, ok := extractIDFromSlug(name); !ok || id == 0 {
+		return nil, fmt.Errorf("invalid check name %q: must be a resource name (e.g. grafana-instance-health-5594) or numeric ID", name)
+	}
+
+	crud, _, err := NewTypedCRUD(ctx, loader)
+	if err != nil {
+		return nil, err
+	}
+	typedObj, err := crud.Get(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	return &typedObj.Spec.CheckSpec, nil
 }
 
 // checkTestResult is the finite result document for `checks test`.
@@ -867,10 +895,13 @@ func (c *checkTestCodec) Encode(w io.Writer, v any) error {
 func newTestCommand(loader smcfg.AdHocLoader) *cobra.Command {
 	opts := &testOpts{}
 	cmd := &cobra.Command{
-		Use:   "test",
+		Use:   "test [NAME]",
 		Short: "Run a Synthetic Monitoring check once, without saving it.",
 		Long: `Run a Synthetic Monitoring check once against its probes without persisting
-it — the check is never saved, and no schedule is created.
+it — the check is never saved or modified, and no schedule is created.
+
+The check comes from either a saved check, named by NAME, or a YAML manifest
+passed with --filename. Exactly one of the two is required.
 
 Results are recovered by polling Loki for the log lines the probes emit for
 this execution (tagged type="adhoc"), the same mechanism the Synthetic
@@ -879,13 +910,18 @@ ad-hoc logs, and read access to it.
 
 Note: ad-hoc test executions are billed the same as scheduled check
 executions. See ` + docs.SyntheticMonitoringInvoice + `.`,
-		Example: `  # Run a check once from a YAML file.
+		Example: `  # Run a saved check once (resource name from 'checks list', or numeric ID).
+  gcx synthetic-monitoring checks test grafana-instance-health-5594
+  gcx synthetic-monitoring checks test 5594
+
+  # Run a check once from a YAML file.
   gcx synthetic-monitoring checks test -f check.yaml
 
   # Specify the Loki datasource to poll for results.
-  gcx synthetic-monitoring checks test -f check.yaml --logs-datasource-uid my-loki`,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := opts.Validate(); err != nil {
+  gcx synthetic-monitoring checks test 5594 --logs-datasource-uid my-loki`,
+		Args: cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := opts.Validate(cmd, args); err != nil {
 				return err
 			}
 
@@ -896,7 +932,11 @@ executions. See ` + docs.SyntheticMonitoringInvoice + `.`,
 				return err
 			}
 
-			spec, err := readCheckSpec(opts.File)
+			var name string
+			if len(args) > 0 {
+				name = args[0]
+			}
+			spec, err := loadTestSpec(ctx, loader, opts.File, name)
 			if err != nil {
 				return err
 			}
@@ -1219,19 +1259,30 @@ func updateNameInFile(filePath, newName string) error {
 
 	lines := strings.Split(string(data), "\n")
 	inMetadata := false
+	// childIndent is the indentation of the keys directly under metadata. Only
+	// a name at that depth is metadata.name; deeper ones belong to labels,
+	// annotations and the like.
+	childIndent := -1
 	for i, line := range lines {
 		trimmed := strings.TrimSpace(line)
-		if trimmed == "metadata:" {
+		if trimmed == "metadata:" && !strings.HasPrefix(line, " ") && !strings.HasPrefix(line, "\t") {
 			inMetadata = true
 			continue
 		}
 		if inMetadata {
-			if strings.HasPrefix(trimmed, "name:") {
-				lines[i] = strings.Replace(line, trimmed, "name: "+strconv.Quote(newName), 1)
-				break
+			if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+				continue
 			}
 			// Stop searching if we leave the metadata block (new top-level key).
-			if len(trimmed) > 0 && !strings.HasPrefix(line, " ") && !strings.HasPrefix(line, "\t") {
+			if !strings.HasPrefix(line, " ") && !strings.HasPrefix(line, "\t") {
+				break
+			}
+			indent := len(line) - len(strings.TrimLeft(line, " \t"))
+			if childIndent < 0 {
+				childIndent = indent
+			}
+			if indent == childIndent && strings.HasPrefix(trimmed, "name:") {
+				lines[i] = strings.Replace(line, trimmed, "name: "+strconv.Quote(newName), 1)
 				break
 			}
 		}

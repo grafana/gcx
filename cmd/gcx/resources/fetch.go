@@ -2,6 +2,7 @@ package resources
 
 import (
 	"context"
+	"io"
 
 	"github.com/grafana/gcx/internal/config"
 	"github.com/grafana/gcx/internal/gcxerrors"
@@ -11,16 +12,23 @@ import (
 )
 
 type FetchRequest struct {
-	Config             config.NamespacedRESTConfig
-	StopOnError        bool
-	ExcludeManaged     bool
-	ExcludeReadOnly    bool
-	ExpectSingleTarget bool
-	Processors         []remote.Processor
+	Config          config.NamespacedRESTConfig
+	Warn            io.Writer
+	StopOnError     bool
+	ExcludeManaged  bool
+	ExcludeReadOnly bool
+	// ExcludeClusterScoped leaves cluster-scoped kinds out when no selector
+	// is given. See remote.PullRequest.ExcludeClusterScoped.
+	ExcludeClusterScoped bool
+	ExpectSingleTarget   bool
+	Processors           []remote.Processor
 	// Limit caps the number of items per resource type. Zero means no limit.
 	// Set to 1 for field discovery (--json ?) to avoid full list operations.
 	Limit              int64
 	IdentityOnlyDelete bool
+	// CompleteListing makes whole-type fetches read objects in full. Only
+	// `resources pull` sets it.
+	CompleteListing bool
 }
 
 type FetchResponse struct {
@@ -56,6 +64,7 @@ func fetchResources(ctx context.Context, opts FetchRequest, args []string, valid
 
 	filters, err := reg.MakeFilters(discovery.MakeFiltersOptions{
 		Selectors:            sels,
+		Warn:                 opts.Warn,
 		PreferredVersionOnly: true,
 	})
 	if err != nil {
@@ -79,14 +88,16 @@ func fetchResources(ctx context.Context, opts FetchRequest, args []string, valid
 	}
 
 	req := remote.PullRequest{
-		Filters:            filters,
-		Resources:          &res.Resources,
-		Processors:         opts.Processors,
-		ExcludeManaged:     opts.ExcludeManaged,
-		StopOnError:        opts.StopOnError || sels.IsSingleTarget(),
-		Limit:              opts.Limit,
-		IdentityOnlyDelete: opts.IdentityOnlyDelete,
-		ExcludeReadOnly:    opts.ExcludeReadOnly,
+		Filters:              filters,
+		Resources:            &res.Resources,
+		Processors:           opts.Processors,
+		ExcludeManaged:       opts.ExcludeManaged,
+		StopOnError:          opts.StopOnError || sels.IsSingleTarget(),
+		Limit:                opts.Limit,
+		IdentityOnlyDelete:   opts.IdentityOnlyDelete,
+		ExcludeReadOnly:      opts.ExcludeReadOnly,
+		ExcludeClusterScoped: opts.ExcludeClusterScoped,
+		CompleteListing:      opts.CompleteListing,
 	}
 
 	summary, err := pull.Pull(ctx, req)

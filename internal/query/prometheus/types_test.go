@@ -1,6 +1,9 @@
 package prometheus_test
 
 import (
+	"encoding/json"
+	"fmt"
+	"strconv"
 	"testing"
 
 	"github.com/grafana/gcx/internal/query/prometheus"
@@ -109,6 +112,75 @@ func TestConvertGrafanaResponse_ResultTypeReflectsIntent(t *testing.T) {
 			require.Len(t, got.Data.Result, tt.wantSamples)
 			if tt.wantSamples > 0 && tt.assertSample != nil {
 				tt.assertSample(t, got.Data.Result[0])
+			}
+		})
+	}
+}
+
+func TestConvertGrafanaResponse_PreservesSampleValues(t *testing.T) {
+	for _, isRange := range []bool{false, true} {
+		for _, tc := range []struct {
+			name  string
+			value any
+			want  string
+		}{
+			{"null", nil, "NaN"}, {"nan", "NaN", "NaN"}, {"invalid", "invalid", "invalid"},
+			{"zero", float64(0), "0"}, {"infinity", "+Inf", "+Inf"}, {"negative", -3.5, "-3.5"},
+		} {
+			t.Run(fmt.Sprintf("%s/range=%t", tc.name, isRange), func(t *testing.T) {
+				resp := prometheus.ConvertGrafanaResponse(grafanaResp(frameWith([]any{1250.0}, []any{tc.value})), isRange)
+				_, rows, err := resp.CSVRecords()
+				require.NoError(t, err)
+				require.Equal(t, [][]string{{"1.25", tc.want, "up"}}, rows)
+				encoded, err := json.Marshal(resp)
+				require.NoError(t, err)
+				assert.Contains(t, string(encoded), strconv.Quote(tc.want))
+			})
+		}
+	}
+}
+
+func TestConvertGrafanaResponse_EntitiesNonFinite(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name      string
+		isRange   bool
+		entityKey string
+		want      string
+	}{
+		{name: "instant +Inf", isRange: false, entityKey: "Inf", want: "+Inf"},
+		{name: "instant -Inf", isRange: false, entityKey: "NegInf", want: "-Inf"},
+		{name: "instant NaN", isRange: false, entityKey: "NaN", want: "NaN"},
+		{name: "range +Inf", isRange: true, entityKey: "Inf", want: "+Inf"},
+		{name: "range -Inf", isRange: true, entityKey: "NegInf", want: "-Inf"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			raw := fmt.Sprintf(`{
+				"results": {
+					"A": {
+						"frames": [{
+							"schema": {"fields": [{"name": "Time", "type": "time"}, {"name": "Value", "type": "number", "labels": {"job": "api"}}]},
+							"data": {
+								"values": [[1700000000000], [null]],
+								"entities": [null, {%q: [0]}]
+							}
+						}]
+					}
+				}
+			}`, tc.entityKey)
+			var resp prometheus.GrafanaQueryResponse
+			require.NoError(t, json.Unmarshal([]byte(raw), &resp))
+
+			got := prometheus.ConvertGrafanaResponse(&resp, tc.isRange)
+			require.Len(t, got.Data.Result, 1)
+			if tc.isRange {
+				require.Len(t, got.Data.Result[0].Values, 1)
+				assert.Equal(t, tc.want, got.Data.Result[0].Values[0][1])
+			} else {
+				require.Len(t, got.Data.Result[0].Value, 2)
+				assert.Equal(t, tc.want, got.Data.Result[0].Value[1])
 			}
 		})
 	}

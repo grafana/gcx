@@ -30,12 +30,20 @@ type Query struct {
 	Ratio            *RatioQuery     `json:"ratio,omitempty"`
 	Threshold        *ThresholdQuery `json:"threshold,omitempty"`
 	FailureThreshold *ThresholdQuery `json:"failureThreshold,omitempty"`
-	GrafanaQueries   []any           `json:"grafanaQueries,omitempty"`
+	GrafanaQueries   *GrafanaQueries `json:"grafanaQueries,omitempty"`
+}
+
+// GrafanaQueries defines an SLO using datasource queries. The API wraps the
+// list in an object; each query is kept as is, since its shape depends on
+// the datasource.
+type GrafanaQueries struct {
+	GrafanaQueries []any `json:"grafanaQueries"`
 }
 
 // FreeformQuery is a freeform PromQL query.
 type FreeformQuery struct {
-	Query string `json:"query"`
+	Query               string `json:"query"`
+	SourceDatasourceUID string `json:"sourceDatasourceUid,omitempty"`
 }
 
 // RatioQuery defines an SLO using success/total metric ratio.
@@ -43,6 +51,8 @@ type RatioQuery struct {
 	SuccessMetric MetricDef `json:"successMetric"`
 	TotalMetric   MetricDef `json:"totalMetric"`
 	GroupByLabels []string  `json:"groupByLabels,omitempty"`
+
+	SourceDatasourceUID string `json:"sourceDatasourceUid,omitempty"`
 }
 
 // ThresholdQuery defines an SLO using a threshold expression.
@@ -51,6 +61,7 @@ type ThresholdQuery struct {
 	FailureThresholdExpression string    `json:"failureThresholdExpression,omitempty"`
 	Threshold                  Threshold `json:"threshold"`
 	GroupByLabels              []string  `json:"groupByLabels,omitempty"`
+	SourceDatasourceUID        string    `json:"sourceDatasourceUid,omitempty"`
 }
 
 // MetricDef defines a metric used in ratio queries.

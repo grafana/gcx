@@ -1,6 +1,10 @@
 ---
 name: slo-investigate
-description: Diagnoses breaching Grafana SLOs via gcx - root cause analysis, dimensional breakdown, alert rule correlation, runbook access. Use when a specific SLO is breaching or alerting and the user needs to understand why. Trigger on phrases like "investigate SLO", "why is my SLO breaching", "SLO error budget burning", "SLO alerting". For SLO status overview use slo-check-status. For creating or modifying SLOs use slo-manage. For optimization suggestions use slo-optimize.
+description: >-
+  Diagnoses a breaching Grafana SLO via gcx: root cause, dimensional breakdown,
+  alert rule correlation, runbooks. Use when an SLO is breaching or burning its
+  error budget. For a status overview use slo-check-status. For tuning use
+  slo-optimize.
 allowed-tools: Bash
 ---
 
@@ -45,7 +49,9 @@ gcx slo definitions list
 gcx slo definitions status <UUID> -o wide
 ```
 
-This shows SLI, ERROR_BUDGET, BURN_RATE, SLI_1H, SLI_1D, and STATUS.
+This shows SLI, ERROR_BUDGET, BURN_RATE, SLI_1H, SLI_1D, BREACHING_GROUPS, and STATUS.
+
+If BREACHING_GROUPS is set, the SLO has more than one SLI series (one per group). The SLI columns combine every group, as the SLO app does, and BREACHING_GROUPS says how many groups are below the objective on their own. An OK SLO with breaching groups is worth a per-group look on the SLO dashboard.
 
 **Early exit — OK status:** If STATUS is OK, report health metrics and stop:
 ```

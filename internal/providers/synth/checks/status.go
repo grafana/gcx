@@ -84,8 +84,7 @@ type statusOpts struct {
 }
 
 func (o *statusOpts) setup(flags *pflag.FlagSet) {
-	o.IO.RegisterCustomCodec("table", &StatusTableCodec{})
-	o.IO.RegisterCustomCodec("wide", &StatusTableCodec{Wide: true})
+	cmdio.RegisterTable(&o.IO, StatusTable())
 	o.IO.RegisterCustomCodec("graph", &StatusGraphCodec{})
 	o.IO.DefaultFormat("table")
 	o.IO.BindFlags(flags)
@@ -221,13 +220,8 @@ Prometheus datasource, the values here come only from the app.`,
 			}
 
 			if len(filtered) == 0 {
-				// Prose formats keep the historical notice; structured
-				// formats (json/yaml/agents) must still emit exactly one
-				// document, so the empty result set goes through the codec.
-				if opts.IO.OutputFormat == "table" || opts.IO.OutputFormat == "wide" || opts.IO.OutputFormat == "graph" {
-					cmdio.Info(cmd.OutOrStdout(), "No checks found.")
-					return nil
-				}
+				// The hint is diagnostic: stdout carries only the empty result.
+				cmdio.EmitHint(cmd.ErrOrStderr(), "no checks found", "")
 				return opts.IO.Encode(cmd.OutOrStdout(), []CheckStatusResult{})
 			}
 
@@ -415,13 +409,9 @@ Requires a Prometheus datasource containing SM metrics.`,
 			series := buildTimelineSeries(resp)
 
 			if len(series) == 0 {
-				// Prose formats keep the historical notice; structured
-				// formats (json/yaml/agents) fall through and encode the
-				// (empty) payload so stdout still carries one document.
-				if opts.IO.OutputFormat == "graph" || opts.IO.OutputFormat == "table" {
-					cmdio.Info(cmd.OutOrStdout(), "No time-series data available for check %d.", id)
-					return nil
-				}
+				// The hint is diagnostic: every format still encodes the
+				// (empty) payload so stdout carries only the result.
+				cmdio.EmitHint(cmd.ErrOrStderr(), fmt.Sprintf("no time-series data available for check %d", id), "")
 				series = []TimelineSeries{}
 			}
 
@@ -885,7 +875,7 @@ func ParseCheckTimelineTime(s string, now time.Time) (time.Time, error) {
 	return time.Time{}, fmt.Errorf("unable to parse time: %q", s)
 }
 
-// ParseWindow parses a duration string like "6h", "24h", "7d", "30m".
+// ParseWindow parses a positive duration string like "6h", "24h", "7d", "30m".
 func ParseWindow(s string) (time.Duration, error) {
 	if s == "" {
 		return 0, errors.New("window must not be empty")
@@ -893,6 +883,9 @@ func ParseWindow(s string) (time.Duration, error) {
 
 	// Try standard Go duration first (handles "6h", "30m", "1h30m", etc.).
 	if d, err := time.ParseDuration(s); err == nil {
+		if d <= 0 {
+			return 0, fmt.Errorf("invalid window %q: must be greater than zero", s)
+		}
 		return d, nil
 	}
 
@@ -902,6 +895,12 @@ func ParseWindow(s string) (time.Duration, error) {
 		n, err := strconv.Atoi(numStr)
 		if err != nil {
 			return 0, fmt.Errorf("invalid window %q: %w", s, err)
+		}
+		if n <= 0 {
+			return 0, fmt.Errorf("invalid window %q: must be greater than zero", s)
+		}
+		if int64(n) > int64(math.MaxInt64/(24*time.Hour)) {
+			return 0, fmt.Errorf("invalid window %q: too large", s)
 		}
 		return time.Duration(n) * 24 * time.Hour, nil
 	}
@@ -969,56 +968,32 @@ func statusDisplayName(r CheckStatusResult) string {
 	return name
 }
 
-type StatusTableCodec struct {
-	Wide bool
-}
-
-func (c *StatusTableCodec) Format() format.Format {
-	if c.Wide {
-		return "wide"
+// StatusTable declares the narrow and wide columns for check status output.
+func StatusTable() cmdio.Table[CheckStatusResult] {
+	return cmdio.Table[CheckStatusResult]{
+		Columns: []cmdio.Column[CheckStatusResult]{
+			{Header: "NAME", Content: statusDisplayName},
+			{Header: "JOB", Content: func(r CheckStatusResult) string { return r.Job }},
+			{Header: "TARGET", Content: func(r CheckStatusResult) string { return r.Target }},
+			{Header: "TYPE", Visible: cmdio.WideOnly, Content: func(r CheckStatusResult) string { return r.Type }},
+			{Header: "SUCCESS", Content: func(r CheckStatusResult) string {
+				if r.Success == nil {
+					return "--"
+				}
+				return fmt.Sprintf("%.2f%%", *r.Success*100)
+			}},
+			{Header: "LATENCY", Content: func(r CheckStatusResult) string {
+				if r.LatencyMs == nil {
+					return "--"
+				}
+				return fmt.Sprintf("%.0fms", *r.LatencyMs)
+			}},
+			{Header: "PROBES_UP", Visible: cmdio.WideOnly, Content: func(r CheckStatusResult) string { return strconv.Itoa(r.ProbesUp) }},
+			{Header: "PROBES_TOTAL", Visible: cmdio.WideOnly, Content: func(r CheckStatusResult) string { return strconv.Itoa(r.ProbesTotal) }},
+			{Header: "PROBES", Visible: cmdio.WideOnly, Content: func(r CheckStatusResult) string { return strings.Join(r.ProbeNames, ", ") }},
+			{Header: "STATUS", Content: func(r CheckStatusResult) string { return r.Status }},
+		},
 	}
-	return "table"
-}
-
-func (c *StatusTableCodec) Encode(w io.Writer, v any) error {
-	results, ok := v.([]CheckStatusResult)
-	if !ok {
-		return errors.New("invalid data type for status table codec: expected []CheckStatusResult")
-	}
-
-	var t *style.TableBuilder
-	if c.Wide {
-		t = style.NewTable("NAME", "JOB", "TARGET", "TYPE", "SUCCESS", "LATENCY", "PROBES_UP", "PROBES_TOTAL", "PROBES", "STATUS")
-	} else {
-		t = style.NewTable("NAME", "JOB", "TARGET", "SUCCESS", "LATENCY", "STATUS")
-	}
-
-	for _, r := range results {
-		successStr := "--"
-		if r.Success != nil {
-			successStr = fmt.Sprintf("%.2f%%", *r.Success*100)
-		}
-
-		latencyStr := "--"
-		if r.LatencyMs != nil {
-			latencyStr = fmt.Sprintf("%.0fms", *r.LatencyMs)
-		}
-
-		name := statusDisplayName(r)
-		if c.Wide {
-			probesStr := strings.Join(r.ProbeNames, ", ")
-			t.Row(name, r.Job, r.Target, r.Type, successStr, latencyStr,
-				strconv.Itoa(r.ProbesUp), strconv.Itoa(r.ProbesTotal), probesStr, r.Status)
-		} else {
-			t.Row(name, r.Job, r.Target, successStr, latencyStr, r.Status)
-		}
-	}
-
-	return t.Render(w)
-}
-
-func (c *StatusTableCodec) Decode(_ io.Reader, _ any) error {
-	return errors.New("status table codec does not support decoding")
 }
 
 // ---------------------------------------------------------------------------
@@ -1036,7 +1011,7 @@ func (c *TimelineGraphCodec) Encode(w io.Writer, v any) error {
 	}
 
 	if len(payload.Series) == 0 {
-		fmt.Fprintln(w, "No time-series data available.")
+		// The command reports the empty result on stderr.
 		return nil
 	}
 
@@ -1115,7 +1090,7 @@ func (c *StatusGraphCodec) Encode(w io.Writer, v any) error {
 	}
 
 	if len(results) == 0 {
-		fmt.Fprintln(w, "No checks found.")
+		// The command reports the empty result on stderr.
 		return nil
 	}
 

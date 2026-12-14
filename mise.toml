@@ -1,17 +1,18 @@
 min_version = "2024.1.0"
 
 [tools]
-go = "1.26"
-golangci-lint = "2.12.2"
+go = "1.27"
+golangci-lint = "2.15.0"
 goreleaser = "2.13.3"
+svu = "3.4.1"
 
 # =============================================================================
 # GENERAL
 # =============================================================================
 
 [tasks.all]
-description = "Validate skills, lint, test, build, and validate docs"
-depends = ["validate-skills", "lint", "tests", "build", "docs"]
+description = "Validate skills, lint, test, build, build the Docker image, and validate docs"
+depends = ["validate-skills", "lint", "tests", "build", "docker:build", "docs"]
 
 [tasks.gate]
 description = "Fast pre-push gate for code changes: lint + tests + build (no docs)"
@@ -23,15 +24,18 @@ depends = ["lint", "vet:wasip1", "tests", "build"]
 
 [tasks.lint]
 description = "Lint the codebase with golangci-lint"
-run = "golangci-lint run -c .golangci.yaml"
+run = [
+  "golangci-lint run -c .golangci.yaml",
+  "cd extsdk && golangci-lint run -c ../.golangci.yaml",
+]
 
 [tasks."validate-skills"]
-description = "Validate skill front matter (claude-plugin/skills + .claude/skills)"
+description = "Validate skill front matter (claude-plugin/skills + .agents/skills)"
 run = "go run ./scripts/validate-skills"
 
 [tasks.tests]
 description = "Run all tests (CLI + linter rules + install and release scripts)"
-depends = ["tests:cli", "tests:linter", "tests:install", "tests:tag"]
+depends = ["tests:cli", "tests:extsdk", "tests:linter", "tests:install", "tests:tag"]
 
 # GCX_AGENT_MODE is pinned on the leaf tasks (mise env does not propagate
 # through `depends`). Without it, agent-mode auto-detection picks up CLAUDECODE
@@ -42,6 +46,16 @@ depends = ["tests:cli", "tests:linter", "tests:install", "tests:tag"]
 description = "Run CLI tests"
 env = { GCX_AGENT_MODE = "false" }
 run = "go test ./..."
+
+[tasks."tests:extsdk"]
+description = "Run extension SDK tests (a separate Go module)"
+dir = "extsdk"
+run = "go test ./..."
+
+[tasks."generate:extsdk"]
+description = "Regenerate the extension protocol for the SDK and the gcx host"
+tools = { protoc = "36.2", protoc-gen-go = "1.36.12", protoc-gen-go-grpc = "1.6.0" }
+run = "extsdk/generate.sh"
 
 [tasks."tests:linter"]
 description = "Run linter rules tests"
@@ -111,6 +125,36 @@ git config commit.template .gitmessage
 echo "Git commit template configured"
 """
 
+[tasks."docker:build"]
+description = "Build the gcx image from source and check it runs (requires Docker)"
+# Builds the Dockerfile's `local` stage, then the default `release` stage
+# from that binary in a GoReleaser-style context.
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+IMAGE="${IMAGE:-gcx:local}"
+docker build \
+    --target local \
+    --tag "$IMAGE" \
+    --build-arg GIT_REVISION="$(git rev-parse --short HEAD)" \
+    --build-arg GIT_VERSION="$(git describe --tags --exact-match 2>/dev/null || echo "")" \
+    --build-arg BUILD_DATE="$(date -u +"%Y-%m-%dT%H:%M:%SZ")" \
+    .
+docker run --rm "$IMAGE" --version
+
+# Also build the default (release) stage from a context laid out like
+# GoReleaser's dockers_v2 one: the binary at <os>/<arch>/gcx, no sources.
+PLATFORM="$(docker image inspect --format '{{ "{{.Os}}/{{.Architecture}}" }}' "$IMAGE")"
+CONTEXT="$(mktemp -d)"
+trap 'rm -rf "$CONTEXT"' EXIT
+mkdir -p "$CONTEXT/$PLATFORM"
+CID="$(docker create "$IMAGE")"
+docker cp "$CID:/usr/local/bin/gcx" "$CONTEXT/$PLATFORM/gcx"
+docker rm "$CID" >/dev/null
+docker build --platform "$PLATFORM" --file Dockerfile --tag "$IMAGE-release" "$CONTEXT"
+docker run --rm "$IMAGE-release" --version
+"""
+
 [tasks.tag]
 description = "Bump version, generate changelog, tag, and push. Usage: mise run tag -- <major|minor|patch>"
 run = "./scripts/tag.sh"
@@ -122,7 +166,7 @@ run = "./scripts/tag.sh"
 [tasks.docs]
 description = "Build the Grafana website documentation (requires Docker)"
 run = """
-docker run --rm -v "$PWD/docs/sources:/hugo/content/docs/grafana/next/as-code/observability-as-code/grafana-cli/gcx:ro" grafana/docs-base:latest /bin/bash -c 'make hugo'
+docker run --rm -v "$PWD/docs/sources:/hugo/content/docs/grafana/next/ai-tools/grafana-cli/gcx:ro" grafana/docs-base:latest /bin/bash -c 'make hugo'
 """
 
 [tasks."docs:refresh"]
@@ -130,9 +174,9 @@ description = "Refresh references from the latest stable release, or the current
 run = "bash scripts/generate-cli-reference.sh"
 
 [tasks."serve-docs"]
-description = "Preview Grafana website docs at http://localhost:3002/docs/grafana/next/as-code/observability-as-code/grafana-cli/gcx/"
+description = "Preview Grafana website docs at http://localhost:3002/docs/grafana/next/ai-tools/grafana-cli/gcx/"
 run = """
-docker run --rm -p 3002:3002 -v "$PWD/docs/sources:/hugo/content/docs/grafana/next/as-code/observability-as-code/grafana-cli/gcx:ro" grafana/docs-base:latest hugo server --bind 0.0.0.0 --port 3002 --environment docs
+docker run --rm -p 3002:3002 -v "$PWD/docs/sources:/hugo/content/docs/grafana/next/ai-tools/grafana-cli/gcx:ro" grafana/docs-base:latest hugo server --bind 0.0.0.0 --port 3002 --environment docs
 """
 
 # =============================================================================

@@ -15,9 +15,9 @@ import (
 const (
 	envMode          = "GCX_AGENT_MODE"
 	envName          = "GCX_AGENT_NAME"
-	envAIIdentity    = "AI_AGENT"
-	envGooseIdentity = "AGENT"
-	envOpenClawShell = "OPENCLAW_SHELL"
+	envAIIdentity    = "AI_AGENT"       // https://github.com/vercel/detect-agent#the-ai_agent-standard
+	envGooseIdentity = "AGENT"          // https://github.com/aaif-goose/goose/blob/main/crates/goose/src/agents/retry.rs (AGENT=goose)
+	envOpenClawShell = "OPENCLAW_SHELL" // https://github.com/openclaw/openclaw/blob/main/docs/tools/exec.md ("exec" only; "tui-local" is user TUI: docs/web/tui.md)
 )
 
 // Env documents the explicit agent controls for the environment reference.
@@ -27,8 +27,12 @@ type Env struct {
 	// no disable it. The --agent flag takes precedence.
 	Mode string `env:"GCX_AGENT_MODE"`
 	// Name identifies the calling agent and enables agent mode unless disabled
-	// explicitly. Use a supported name from the agent detection reference.
-	// Unknown names are ignored and are never sent in usage telemetry.
+	// explicitly. Supported names are `aider`, `amazon-q`, `amp`, `augment`,
+	// `claude-code`, `cline`, `codex`, `crush`, `cursor`, `devin`,
+	// `factory-droid`, `gemini-cli`, `github-copilot`, `goose`, `hermes`,
+	// `junie`, `kilo-code`, `kiro`, `openclaw`, `opencode`, `openhands`, `pi`,
+	// and `qwen-code`. Unknown names are ignored and are never sent in usage
+	// telemetry.
 	Name string `env:"GCX_AGENT_NAME"`
 	// AIIdentity follows the AI_AGENT convention. A supported name or
 	// name@version enables agent mode. Unknown names and versions are not sent.
@@ -44,17 +48,17 @@ var harnessEnvVars = []struct{ envVar, name string }{ //nolint:gochecknoglobals
 	{"CLAUDE_CODE", "claude-code"},
 	{"CURSOR_AGENT", "cursor"},
 	{"GITHUB_COPILOT", "github-copilot"},
-	{"COPILOT_CLI", "github-copilot"},
+	{"COPILOT_CLI", "github-copilot"}, // https://github.com/github/copilot-cli/blob/main/changelog.md
 	{"AMAZON_Q", "amazon-q"},
-	{"KILO", "kilo-code"},
-	{"QWEN_CODE", "qwen-code"},
-	{"GEMINI_CLI", "gemini-cli"},
+	{"KILO", "kilo-code"},        // https://github.com/Kilo-Org/kilocode/blob/main/packages/opencode/src/kilocode/cli/setup.ts
+	{"QWEN_CODE", "qwen-code"},   // https://github.com/QwenLM/qwen-code/blob/main/packages/core/src/services/shellExecutionService.ts
+	{"GEMINI_CLI", "gemini-cli"}, // https://github.com/google-gemini/gemini-cli/blob/main/docs/tools/shell.md
 	{"CODEX_SHELL", "codex"},
-	{"CLINE_ACTIVE", "cline"},
-	{"GOOSE_TERMINAL", "goose"},
+	{"CLINE_ACTIVE", "cline"},   // https://github.com/cline/cline/blob/main/apps/vscode/src/hosts/vscode/terminal/VscodeTerminalRegistry.ts
+	{"GOOSE_TERMINAL", "goose"}, // https://github.com/aaif-goose/goose/blob/main/crates/goose/src/agents/retry.rs
 	{"OPENCODE", "opencode"},
 	{"PI_CODING_AGENT", "pi"},
-	{"HERMES_AGENT", "hermes"},
+	{"HERMES_AGENT", "hermes"}, // https://github.com/NousResearch/hermes-agent/blob/main/tools/environments/base_session_env.py
 }
 
 // Session markers contain an identifier, not a boolean. Read only presence;
@@ -62,7 +66,7 @@ var harnessEnvVars = []struct{ envVar, name string }{ //nolint:gochecknoglobals
 var harnessSessionVars = []struct{ envVar, name string }{ //nolint:gochecknoglobals
 	{"CODEX_THREAD_ID", "codex"},
 	{"CODEX_SESSION_ID", "codex"},
-	{"COPILOT_AGENT_SESSION_ID", "github-copilot"},
+	{"COPILOT_AGENT_SESSION_ID", "github-copilot"}, // https://github.com/github/copilot-cli/blob/main/changelog.md
 }
 
 // EnvironmentVariables returns the detection inputs. Test helpers use this
@@ -91,6 +95,13 @@ func init() { //nolint:gochecknoinits
 // ResetForTesting re-runs environment detection from current env vars.
 // Exported for use in tests only.
 func ResetForTesting() {
+	Redetect()
+}
+
+// Redetect re-runs environment detection from current env vars. A
+// pre-initialized wasm module calls it for each command, because its init
+// ran before the command's environment existed.
+func Redetect() {
 	detectFromEnv()
 }
 

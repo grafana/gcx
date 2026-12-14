@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/grafana/gcx/internal/secrets"
 	"github.com/grafana/grafana-app-sdk/logging"
 )
 
@@ -129,7 +130,7 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 		logger := logging.FromContext(req.Context())
 		attrs := []any{
 			"method", req.Method,
-			"url", req.URL.String(),
+			"url", secrets.URLString(req.Context(), req.URL),
 			"attempt", attempt + 1,
 			"max_retries", maxRetries,
 			"backoff", backoff.String(),
@@ -138,7 +139,7 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 			attrs = append(attrs, "status", resp.StatusCode)
 		}
 		if err != nil {
-			attrs = append(attrs, "error", err.Error())
+			attrs = append(attrs, "error", secrets.Error(req.Context(), req.URL, err))
 		}
 		logger.Warn("retrying HTTP request", attrs...)
 
@@ -218,6 +219,12 @@ func parseRetryAfter(val string) time.Duration {
 
 	// Try integer seconds first.
 	if secs, err := strconv.ParseInt(val, 10, 64); err == nil && secs > 0 {
+		// Saturate instead of overflowing: a huge value must still read as a
+		// long wait (and get capped by the caller), not wrap to a negative
+		// duration that is treated as "no Retry-After".
+		if secs > int64(math.MaxInt64/time.Second) {
+			return time.Duration(math.MaxInt64)
+		}
 		return time.Duration(secs) * time.Second
 	}
 
@@ -258,14 +265,12 @@ func isTransientConnectionError(err error) bool {
 
 	// Check for net.OpError wrapping syscall-level connection errors
 	// (ECONNREFUSED, ECONNRESET, etc.).
-	var opErr *net.OpError
-	if errors.As(err, &opErr) {
+	if _, ok := errors.AsType[*net.OpError](err); ok {
 		return true
 	}
 
 	// Check for net.DNSError with IsTemporary.
-	var dnsErr *net.DNSError
-	if errors.As(err, &dnsErr) {
+	if dnsErr, ok := errors.AsType[*net.DNSError](err); ok {
 		return dnsErr.IsTemporary
 	}
 
@@ -277,8 +282,7 @@ func isTransientConnectionError(err error) bool {
 	}
 
 	// Fallback: check for net.Error interface (timeout, temporary).
-	var netErr net.Error
-	if errors.As(err, &netErr) {
+	if netErr, ok := errors.AsType[net.Error](err); ok {
 		return netErr.Timeout()
 	}
 

@@ -1,7 +1,8 @@
 // Package services provides the "gcx instrumentation services" command tree
 // for managing workload-level observed state and per-workload overrides.
 //
-// The command tree implements ADR-018 action-verb design:
+// The command tree implements the action-verb design in
+// docs/rfcs/2026-05-08-instrumentation-cli-redesign.md:
 //
 //	gcx instrumentation services
 //	├── list     — fleet-wide RunK8sDiscovery with client-side filters

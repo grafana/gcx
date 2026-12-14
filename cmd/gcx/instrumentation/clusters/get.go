@@ -88,7 +88,7 @@ func runGet(
 	// Backend returns HTTP 200 with zero-valued proto for unknown clusters.
 	// Detect client-side via the empty-default shape and exit 1 (ExitGeneralError)
 	// for not-found — exit 4 is reserved for ExitPartialFailure per
-	// docs/design/exit-codes.md.
+	// docs/design/errors.md#map-the-outcome-to-an-exit-code.
 	if instrumentation.IsEmptyDefaultCluster(cl) {
 		exitCode := gcxerrors.ExitGeneralError
 		return &gcxerrors.DetailedError{

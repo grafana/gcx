@@ -34,9 +34,22 @@ func TestStateHome_DefaultsToHomeLocalState(t *testing.T) {
 	assert.Equal(t, filepath.Join(home, ".local", "state"), xdg.StateHome())
 }
 
+func TestDataHome_EnvOverride(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", "/custom/data")
+	assert.Equal(t, "/custom/data", xdg.DataHome())
+}
+
+func TestDataHome_DefaultsToHomeLocalShare(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", "")
+	home, err := os.UserHomeDir()
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(home, ".local", "share"), xdg.DataHome())
+}
+
 func TestConfigDirs_EnvOverride(t *testing.T) {
-	t.Setenv("XDG_CONFIG_DIRS", "/a:/b")
-	assert.Equal(t, []string{"/a", "/b"}, xdg.ConfigDirs())
+	dirs := []string{filepath.Join(t.TempDir(), "a"), filepath.Join(t.TempDir(), "b")}
+	t.Setenv("XDG_CONFIG_DIRS", dirs[0]+string(os.PathListSeparator)+dirs[1])
+	assert.Equal(t, dirs, xdg.ConfigDirs())
 }
 
 func TestConfigDirs_Default(t *testing.T) {

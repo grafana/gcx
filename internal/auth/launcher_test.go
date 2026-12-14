@@ -17,6 +17,7 @@ import (
 
 	"github.com/grafana/gcx/internal/agent"
 	"github.com/grafana/gcx/internal/auth"
+	"github.com/grafana/gcx/internal/telemetry/capture"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -162,6 +163,8 @@ func sendCallback(t *testing.T, method, rawURL string) (int, string) {
 // picks it again, and before the gate its callback aborted the new login.
 func TestCallbackServerIgnoresCallbacksFromOtherAttempts(t *testing.T) {
 	localSessionForTest(t)
+	capture.Reset()
+	t.Cleanup(capture.Reset)
 	browser := recordBrowser(t)
 	var calls atomic.Int32
 	exchange := newExchangeServer(t, &calls)
@@ -195,6 +198,7 @@ func TestCallbackServerIgnoresCallbacksFromOtherAttempts(t *testing.T) {
 
 	assertStillWaiting(t, done)
 	assert.Zero(t, calls.Load(), "no ignored callback may spend a code")
+	assert.Empty(t, capture.CurrentLoginStage(), "a callback from another attempt is not this login's progress")
 
 	status, body = sendCallback(t, http.MethodGet, callbackURL(port, ours))
 	assert.Equal(t, http.StatusOK, status)
@@ -217,6 +221,8 @@ func TestCallbackServerIgnoresCallbacksFromOtherAttempts(t *testing.T) {
 // neutral page instead of a failure.
 func TestCallbackServerStopsOnBrowserCancel(t *testing.T) {
 	localSessionForTest(t)
+	capture.Reset()
+	t.Cleanup(capture.Reset)
 	browser := recordBrowser(t)
 	var calls atomic.Int32
 	newExchangeServer(t, &calls)
@@ -236,6 +242,8 @@ func TestCallbackServerStopsOnBrowserCancel(t *testing.T) {
 	outcome := waitForOutcome(t, done)
 	require.ErrorIs(t, outcome.err, auth.ErrBrowserCancelled)
 	assert.Zero(t, calls.Load())
+	assert.Equal(t, "callback", capture.CurrentLoginStage(),
+		"a consent-page Cancel is the browser's answer, unlike an interrupt while waiting")
 }
 
 // TestFlowRun_ManualStopsOnBrowserCancel covers the manual paste route: a
@@ -259,6 +267,8 @@ func TestFlowRun_ManualStopsOnBrowserCancel(t *testing.T) {
 // alongside the callback server.
 func TestPasteRouteStopsOnBrowserCancel(t *testing.T) {
 	remoteSessionForTest(t)
+	capture.Reset()
+	t.Cleanup(capture.Reset)
 	browser := recordBrowser(t)
 	reader, writerEnd, err := os.Pipe()
 	require.NoError(t, err)
@@ -279,6 +289,46 @@ func TestPasteRouteStopsOnBrowserCancel(t *testing.T) {
 	outcome := waitForOutcome(t, done)
 	require.ErrorIs(t, outcome.err, auth.ErrBrowserCancelled)
 	assert.NotContains(t, out.String(), "That URL did not work")
+	assert.Equal(t, "callback", capture.CurrentLoginStage(), "a pasted Cancel ends the wait")
+}
+
+// TestPasteRouteEndsOnExchangeFailure covers a pasted redirect URL whose token
+// exchange fails. The paste route has taken the exchange guard and the code is
+// spent, so no later paste or browser callback can finish the login. The flow
+// must end with the error instead of asking for another URL.
+func TestPasteRouteEndsOnExchangeFailure(t *testing.T) {
+	remoteSessionForTest(t)
+	browser := recordBrowser(t)
+	writerEnd := pasteTerminal(t)
+	exchange := newGatedExchange(t)
+
+	var out syncBuffer
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	done := startFlow(ctx, auth.NewFlow("https://mystack.grafana.net", auth.Options{Writer: &out}))
+
+	params := consentParams(t, browser.next(t))
+	waitForOutput(t, &out, "Redirect URL")
+	port := params.Get("callback_port")
+	pasted := stackPaste(params.Get("state"), exchange.URL)
+	_, err := writerEnd.WriteString(callbackURL(port, pasted) + "\n")
+	require.NoError(t, err)
+	exchange.waitEntered(t)
+
+	// The guard is claimed while the exchange is in flight: the browser route
+	// answers without a second exchange and does not end the login.
+	status, _ := sendCallback(t, http.MethodGet, callbackURL(port, pasted))
+	assert.Equal(t, http.StatusOK, status)
+	assertNotEnded(t, done)
+	exchange.open()
+
+	outcome := waitForOutcome(t, done)
+	require.ErrorContains(t, outcome.err, "token exchange failed")
+	var statusErr *auth.ExchangeStatusError
+	require.ErrorAs(t, outcome.err, &statusErr)
+	assert.Equal(t, http.StatusInternalServerError, statusErr.StatusCode)
+	assert.NotContains(t, out.String(), "That URL did not work")
+	assert.Equal(t, int32(1), exchange.hits.Load(), "the spent code is exchanged once")
 }
 
 // TestLauncherAndSignupURLs pins where the browser goes. Without a stack the
@@ -776,6 +826,8 @@ func TestTerminalDeviceCandidates(t *testing.T) {
 // consent page's own answer and still ends the login.
 func TestCallbackServerKeepsWaitingAfterAnIncompleteCallback(t *testing.T) {
 	localSessionForTest(t)
+	capture.Reset()
+	t.Cleanup(capture.Reset)
 	browser := recordBrowser(t)
 	var calls atomic.Int32
 	exchange := newExchangeServer(t, &calls)
@@ -809,6 +861,7 @@ func TestCallbackServerKeepsWaitingAfterAnIncompleteCallback(t *testing.T) {
 	assertStillWaiting(t, done)
 	assert.Zero(t, calls.Load(), "an incomplete callback may not spend a code")
 	assert.Contains(t, out.String(), "gcx ignored it and is still waiting", "the terminal says why nothing happened")
+	assert.Empty(t, capture.CurrentLoginStage(), "the login is still waiting for the browser")
 
 	status, body := sendCallback(t, http.MethodGet, callbackURL(port, ours))
 	assert.Equal(t, http.StatusOK, status)
@@ -817,10 +870,13 @@ func TestCallbackServerKeepsWaitingAfterAnIncompleteCallback(t *testing.T) {
 	require.NoError(t, outcome.err)
 	assert.Equal(t, "gat_token", outcome.result.Token)
 	assert.Equal(t, int32(1), calls.Load())
+	assert.Equal(t, "callback", capture.CurrentLoginStage())
 }
 
 func TestCallbackServerEndsOnProviderErrorAfterAnIncompleteCallback(t *testing.T) {
 	localSessionForTest(t)
+	capture.Reset()
+	t.Cleanup(capture.Reset)
 	browser := recordBrowser(t)
 
 	var out syncBuffer
@@ -835,12 +891,15 @@ func TestCallbackServerEndsOnProviderErrorAfterAnIncompleteCallback(t *testing.T
 	status, _ := sendCallback(t, http.MethodGet, callbackURL(port, url.Values{"state": {state}}))
 	assert.Equal(t, http.StatusBadRequest, status)
 	assertStillWaiting(t, done)
+	assert.Empty(t, capture.CurrentLoginStage(), "an incomplete callback leaves the login waiting")
 
 	status, _ = sendCallback(t, http.MethodGet, callbackURL(port, url.Values{"state": {state}, "error": {"access_denied"}}))
 	assert.Equal(t, http.StatusBadRequest, status)
 	outcome := waitForOutcome(t, done)
 	require.Error(t, outcome.err)
 	assert.Contains(t, outcome.err.Error(), "access_denied")
+	assert.Equal(t, "callback", capture.CurrentLoginStage(),
+		"the browser came back with this login's answer, unlike a person who never returned")
 }
 
 // TestGCOMCallbackServerKeepsWaitingAfterACallbackWithoutACode is the

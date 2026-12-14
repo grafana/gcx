@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/grafana/gcx/cmd/gcx/instrumentation/check/fixplan"
+	"github.com/grafana/gcx/internal/gcxerrors"
 	cmdio "github.com/grafana/gcx/internal/output"
 	otelutils "github.com/grafana/otel-checker/checks/utils"
 	"github.com/stretchr/testify/assert"
@@ -165,12 +166,10 @@ func classify(err error) error {
 	case errors.Is(err, otelutils.ErrManualInstrumentationFile):
 		return errors.New("--instrumentation-file is required when --language=js and --manual-instrumentation are set")
 	}
-	var ule *otelutils.UnsupportedLanguageError
-	if errors.As(err, &ule) {
+	if ule, ok := errors.AsType[*otelutils.UnsupportedLanguageError](err); ok {
 		return errors.New("language \"" + ule.Language + "\" is not supported")
 	}
-	var uce *otelutils.UnsupportedComponentError
-	if errors.As(err, &uce) {
+	if uce, ok := errors.AsType[*otelutils.UnsupportedComponentError](err); ok {
 		return errors.New("component \"" + uce.Component + "\" is not supported")
 	}
 	return err
@@ -330,4 +329,25 @@ func TestCommand_RejectsExplicitEmptyFixPlan(t *testing.T) {
 	assert.Contains(t, err.Error(), "--fix-plan requires a value")
 	assert.Contains(t, err.Error(), "local")
 	assert.Contains(t, err.Error(), "assistant")
+}
+
+// Flag validation failures are usage errors (exit 2), not generic failures.
+func TestCommand_ValidationErrorsAreUsageErrors(t *testing.T) {
+	for _, args := range [][]string{
+		{"sdk", "--language=rust"},
+		{"sdk"},
+		{"sidecar"},
+		{"collector", "--fix-plan=bogus"},
+		{"collector", "--fix-plan="},
+	} {
+		cmd := Command(nil)
+		cmd.SetArgs(args)
+		cmd.SetOut(&bytes.Buffer{})
+		cmd.SetErr(&bytes.Buffer{})
+
+		err := cmd.Execute()
+		require.Error(t, err, "%v", args)
+		var usageErr *gcxerrors.UsageError
+		assert.ErrorAs(t, err, &usageErr, "%v: %v", args, err)
+	}
 }

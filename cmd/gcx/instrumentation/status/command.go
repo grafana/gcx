@@ -93,8 +93,7 @@ workload-level status for a specific namespace, powered by RunK8sDiscovery.`,
 			}
 
 			// EncodeList hands the rows to a table codec and the canonical
-			// list envelope to JSON (docs/design/output.md §101: list
-			// endpoints emit {"items":[...]}). The switch is needed because
+			// list envelope to JSON (docs/design/output.md#shape-and-bound-structured-results). The switch is needed because
 			// each branch instantiates EncodeList for a different row type.
 			switch v := result.(type) {
 			case []instroutput.ClusterView:

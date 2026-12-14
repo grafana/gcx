@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,11 +13,11 @@ import (
 	"time"
 
 	"github.com/grafana/gcx/internal/config"
+	"github.com/grafana/gcx/internal/output"
 	"github.com/grafana/gcx/internal/resources"
 	"github.com/grafana/gcx/internal/resources/adapter"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
-	diskcached "k8s.io/client-go/discovery/cached/disk"
 )
 
 // ignoredResourceGroups is a list of resource groups that are supported by Grafana API.
@@ -76,7 +77,7 @@ func NewDefaultRegistry(ctx context.Context, cfg config.NamespacedRESTConfig) (*
 // NewDefaultRegistryWithCacheDir creates a new discovery registry using a disk-cached
 // discovery client with the specified cache directory.
 func NewDefaultRegistryWithCacheDir(ctx context.Context, cfg config.NamespacedRESTConfig, cacheDir string) (*Registry, error) {
-	client, err := diskcached.NewCachedDiscoveryClientForConfig(&cfg.Config, cacheDir, "", defaultDiscoveryCacheTTL)
+	client, err := newCachedClient(&cfg.Config, cacheDir)
 	if err != nil {
 		return nil, err
 	}
@@ -156,11 +157,15 @@ type MakeFiltersOptions struct {
 
 	// Whether to only return the preferred version of the resource.
 	PreferredVersionOnly bool
+
+	// Warn receives deprecation diagnostics; nil suppresses them.
+	Warn io.Writer
 }
 
 // MakeFilters creates filters from selectors with the given options.
 func (r *Registry) MakeFilters(opts MakeFiltersOptions) (resources.Filters, error) {
 	var filters resources.Filters
+	warned := make(map[string]bool)
 
 	for _, selector := range opts.Selectors {
 		selectorFilters, err := r.makeFiltersForSelector(selector, opts.PreferredVersionOnly)
@@ -168,6 +173,14 @@ func (r *Registry) MakeFilters(opts MakeFiltersOptions) (resources.Filters, erro
 			return nil, err
 		}
 
+		group := selector.GroupVersionKind.Group
+		for _, filter := range selectorFilters {
+			canonicalGroup := filter.Descriptor.GroupVersion.Group
+			if opts.Warn != nil && !warned[canonicalGroup] && resources.MatchesGroupAlias(filter.Descriptor.GroupVersionKind(), group) {
+				output.EmitWarn(opts.Warn, fmt.Sprintf("resource group %q is deprecated; use %q instead", group, filter.Descriptor.GroupVersion.Group))
+				warned[canonicalGroup] = true
+			}
+		}
 		filters = append(filters, selectorFilters...)
 	}
 
@@ -265,6 +278,7 @@ func (r *Registry) makeFiltersForSelector(selector resources.Selector, preferred
 
 // FilterDiscoveryResults filters the discovery results to exclude ignored resource groups.
 // For groups in partial, only the listed resources are kept.
+// Cluster-scoped resources are kept; their descriptors carry ClusterScoped.
 func FilterDiscoveryResults(
 	ignored []string, partial map[string][]string, apiGroups []*metav1.APIGroup, apiResources []*metav1.APIResourceList,
 ) ([]*metav1.APIGroup, []*metav1.APIResourceList, error) {
@@ -293,10 +307,6 @@ func FilterDiscoveryResults(
 
 		filteredAPIResources := make([]metav1.APIResource, 0, len(resource.APIResources))
 		for _, r := range resource.APIResources {
-			if !r.Namespaced {
-				continue
-			}
-
 			if isPartial && !slices.Contains(allowed, r.Name) {
 				continue
 			}

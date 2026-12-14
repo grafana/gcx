@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -55,7 +56,7 @@ func TestReportError_EmittedError(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := reportError(tc.err, nil, nil)
+			got := reportError(tc.err, nil)
 			if got != tc.want {
 				t.Fatalf("reportError() = %d, want %d", got, tc.want)
 			}
@@ -160,7 +161,7 @@ func TestReportErrorEmittedCancellationKeepsExitFive(t *testing.T) {
 	t.Cleanup(func() { agent.SetFlag(false) })
 
 	err := fmt.Errorf("push: %w", gcxerrors.NewEmittedError(gcxerrors.ExitCancelled, context.Canceled))
-	if got := reportError(err, nil, nil); got != gcxerrors.ExitCancelled {
+	if got := reportError(err, nil); got != gcxerrors.ExitCancelled {
 		t.Fatalf("reportError() = %d, want %d", got, gcxerrors.ExitCancelled)
 	}
 }
@@ -218,6 +219,7 @@ func TestConfigSetUnavailableKeychainFailsClosedProcess(t *testing.T) {
 
 	for _, agentMode := range []string{"false", "true"} {
 		t.Run("agent-mode="+agentMode, func(t *testing.T) {
+			userHome := t.TempDir()
 			configPath := filepath.Join(t.TempDir(), "config.yaml")
 			contents := []byte(`version: 1
 stacks:
@@ -247,7 +249,8 @@ current-context: smoke
 				"GCX_TELEMETRY=disabled",
 				"GCX_NO_UPDATE_NOTIFIER=1",
 				"NO_COLOR=1",
-				"HOME="+t.TempDir(),
+				"HOME="+userHome,
+				"USERPROFILE="+userHome,
 				"XDG_CONFIG_HOME="+t.TempDir(),
 				"XDG_CONFIG_DIRS="+t.TempDir(),
 				"XDG_CACHE_HOME="+t.TempDir(),
@@ -299,8 +302,10 @@ current-context: smoke
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := info.Mode().Perm(); got != 0o600 {
-				t.Fatalf("config permissions = %o, want 600", got)
+			if runtime.GOOS != "windows" {
+				if got := info.Mode().Perm(); got != 0o600 {
+					t.Fatalf("config permissions = %o, want 600", got)
+				}
 			}
 		})
 	}
@@ -320,7 +325,7 @@ func TestConfigSetPlaintextFallbackProcessHelper(_ *testing.T) {
 	preParseAgentFlag()
 	cmd := root.Command("test")
 	err := cmd.ExecuteContext(context.Background())
-	os.Exit(reportError(err, collectBoolFlags(cmd), collectSubCmds(cmd)))
+	os.Exit(reportError(err, cmd))
 }
 
 func TestConfigCheckProcessExit(t *testing.T) {
@@ -376,6 +381,7 @@ current-context: old
 		{name: "agent incompatible version", agentMode: "true", configPath: versionConfigPath, grafanaServer: versionServer.URL, grafanaToken: "test-token", wantExitCode: 6, wantOutput: "gcx requires Grafana 12.0.0 or later"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			userHome := t.TempDir()
 			var stdout bytes.Buffer
 			var stderr bytes.Buffer
 			// Re-exec the trusted current test binary to verify the actual process exit path.
@@ -388,7 +394,8 @@ current-context: old
 				"GCX_AGENT_MODE="+tc.agentMode,
 				"GCX_TELEMETRY=disabled",
 				"NO_COLOR=1",
-				"HOME="+t.TempDir(),
+				"HOME="+userHome,
+				"USERPROFILE="+userHome,
 				"XDG_CONFIG_HOME="+t.TempDir(),
 				"XDG_CONFIG_DIRS="+t.TempDir(),
 				"XDG_CACHE_HOME="+t.TempDir(),
@@ -454,7 +461,7 @@ func TestConfigCheckProcessHelper(_ *testing.T) {
 	preParseAgentFlag()
 	cmd := root.Command("test")
 	err := cmd.ExecuteContext(context.Background())
-	os.Exit(reportError(err, collectBoolFlags(cmd), collectSubCmds(cmd)))
+	os.Exit(reportError(err, cmd))
 }
 
 func TestParsePseudoVersion(t *testing.T) {

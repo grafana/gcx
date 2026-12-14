@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"sync"
 
 	"github.com/grafana/gcx/internal/format"
 	"github.com/grafana/gcx/internal/linter/builtins"
 	"github.com/grafana/gcx/internal/resources"
 	"github.com/grafana/gcx/internal/resources/local"
+	"github.com/grafana/gcx/internal/shared"
 	"github.com/open-policy-agent/opa/v1/ast"
 	"github.com/open-policy-agent/opa/v1/bundle"
 	"github.com/open-policy-agent/opa/v1/rego"
@@ -120,6 +122,13 @@ func ResourceReader(reader resourceReader) Option {
 	}
 }
 
+func ExternalRules(rules []Rule) Option {
+	return func(l *Linter) error {
+		l.externalRules = append(l.externalRules, rules...)
+		return nil
+	}
+}
+
 type resourceReader interface {
 	Read(ctx context.Context, dst *resources.Resources, filters resources.Filters, paths []string) error
 }
@@ -131,6 +140,10 @@ type Linter struct {
 	ruleBundles      []*bundle.Bundle
 	customRulesPaths []string
 	maxConcurrency   int
+
+	externalRules           []Rule
+	externalViolations      []Violation
+	externalViolationsMutex sync.RWMutex
 
 	disableAll         bool
 	disabledResources  []string
@@ -148,7 +161,7 @@ func New(opts ...Option) (*Linter, error) {
 			Decoders:    format.Codecs(),
 			StopOnError: true,
 		},
-		maxConcurrency: 1,
+		maxConcurrency: shared.DefaultMaxConcurrency,
 		ruleBundles: []*bundle.Bundle{
 			&BuiltinBundle,
 		},
@@ -171,8 +184,15 @@ func New(opts ...Option) (*Linter, error) {
 	return linter, nil
 }
 
+func (linter *Linter) RecordViolation(violation Violation) {
+	linter.externalViolationsMutex.Lock()
+	defer linter.externalViolationsMutex.Unlock()
+
+	linter.externalViolations = append(linter.externalViolations, violation)
+}
+
 func (linter *Linter) Rules(ctx context.Context) ([]Rule, error) {
-	preparedQuery, err := linter.prepare(ctx)
+	preparedQuery, err := linter.prepare(ctx, "lint := data")
 	if err != nil {
 		return nil, err
 	}
@@ -180,17 +200,22 @@ func (linter *Linter) Rules(ctx context.Context) ([]Rule, error) {
 	mods := preparedQuery.Modules()
 	rules := make([]Rule, 0, len(mods))
 
-	updateFromAnnotations := func(r *Rule, annotations []*ast.Annotations) {
+	updateFromAnnotations := func(r *Rule, annotations []*ast.Annotations) error {
 		if len(annotations) == 0 {
-			return
+			return nil
 		}
 
 		annotation := annotations[0]
 		r.Description = annotation.Description
 
-		if severity, ok := annotation.Custom["severity"]; ok {
-			//nolint:forcetypeassert
-			r.Severity = severity.(string)
+		if raw, present := annotation.Custom["severity"]; present {
+			severity, ok := raw.(string)
+			if !ok || (severity != "warning" && severity != "error") {
+				return fmt.Errorf("rule %s/%s/%s: custom.severity must be \"warning\" or \"error\", got %v",
+					r.Resource, r.Category, r.Name, raw)
+			}
+
+			r.Severity = severity
 		}
 
 		for _, related := range annotation.RelatedResources {
@@ -199,6 +224,8 @@ func (linter *Linter) Rules(ctx context.Context) ([]Rule, error) {
 				Description: related.Description,
 			})
 		}
+
+		return nil
 	}
 
 	// Builtin rules
@@ -224,7 +251,9 @@ func (linter *Linter) Rules(ctx context.Context) ([]Rule, error) {
 			Severity: "error",
 		}
 
-		updateFromAnnotations(&rule, module.Annotations)
+		if err := updateFromAnnotations(&rule, module.Annotations); err != nil {
+			return nil, err
+		}
 
 		rules = append(rules, rule)
 	}
@@ -252,12 +281,14 @@ func (linter *Linter) Rules(ctx context.Context) ([]Rule, error) {
 			Severity: "error",
 		}
 
-		updateFromAnnotations(&rule, module.Annotations)
+		if err := updateFromAnnotations(&rule, module.Annotations); err != nil {
+			return nil, err
+		}
 
 		rules = append(rules, rule)
 	}
 
-	return rules, nil
+	return append(rules, linter.externalRules...), nil
 }
 
 // restrictedCapabilities returns an OPA capabilities set with network-access
@@ -288,11 +319,10 @@ func restrictedCapabilities() *ast.Capabilities {
 	}
 }
 
-func (linter *Linter) prepare(ctx context.Context) (rego.PreparedEvalQuery, error) {
+func (linter *Linter) prepare(ctx context.Context, query string) (rego.PreparedEvalQuery, error) {
 	regoOpts := []func(*rego.Rego){
 		rego.Capabilities(restrictedCapabilities()),
-		// Matches the report-generation statement in `./bundle/gcx/main/main.rego`
-		rego.Query("lint := data.gcx.main.lint"),
+		rego.Query(query),
 		rego.ParsedBundle("internal", linter.createDataBundle()),
 	}
 
@@ -345,7 +375,14 @@ func (linter *Linter) createDataBundle() *bundle.Bundle {
 }
 
 func (linter *Linter) Lint(ctx context.Context) (Report, error) {
-	preparedQuery, err := linter.prepare(ctx)
+	// Matches the report-generation statement in `./bundle/gcx/main/main.rego`
+	violationsQuery, err := linter.prepare(ctx, "lint := data.gcx.main.lint")
+	if err != nil {
+		return Report{}, err
+	}
+
+	// Matches the report-generation statement in `./bundle/gcx/external/external.rego`
+	externalViolationsQuery, err := linter.prepare(ctx, "lint := data.gcx.external.lint")
 	if err != nil {
 		return Report{}, err
 	}
@@ -355,13 +392,30 @@ func (linter *Linter) Lint(ctx context.Context) (Report, error) {
 		return Report{}, err
 	}
 
+	reports := make([]Report, len(inputs.AsList())+1)
+
 	g, ctx := errgroup.WithContext(ctx)
 	g.SetLimit(linter.maxConcurrency)
 
-	reports := make([]Report, len(inputs.AsList()))
+	// Add external violations
+	linter.externalViolationsMutex.RLock()
+	resultSet, err := externalViolationsQuery.Eval(ctx, rego.EvalInput(map[string]any{
+		"externalViolations": linter.externalViolations,
+	}))
+	linter.externalViolationsMutex.RUnlock()
+	if err != nil {
+		return Report{}, fmt.Errorf("could not evaluate external violations: %w", err)
+	}
+
+	reports[len(inputs.AsList())], err = resultSetToReport("", resultSet)
+	if err != nil {
+		return Report{}, err
+	}
+
+	// Run linting rules
 	for i, input := range inputs.AsList() {
 		g.Go(func() error {
-			resultSet, err := preparedQuery.Eval(ctx, rego.EvalInput(input.ToUnstructured().Object))
+			resultSet, err := violationsQuery.Eval(ctx, rego.EvalInput(input.ToUnstructured().Object))
 			if err != nil {
 				return fmt.Errorf("could not lint %s: %w", input.SourcePath(), err)
 			}
@@ -387,12 +441,34 @@ func (linter *Linter) Lint(ctx context.Context) (Report, error) {
 	}
 
 	finalReport.Summary = Summary{
-		FilesScanned:  inputs.Len(),
+		FilesScanned:  countUniqueFiles(inputs, finalReport.Violations),
 		FilesFailed:   len(finalReport.ViolationsFileCount()),
 		NumViolations: len(finalReport.Violations),
 	}
 
 	return finalReport, nil
+}
+
+func countUniqueFiles(inputs *resources.Resources, violations []Violation) int {
+	count := 0
+	seen := map[string]struct{}{}
+
+	_ = inputs.ForEach(func(r *resources.Resource) error {
+		if _, ok := seen[r.Source.Path]; !ok {
+			seen[r.Source.Path] = struct{}{}
+			count += 1
+		}
+		return nil
+	})
+
+	for _, violation := range violations {
+		if _, ok := seen[violation.Location.File]; !ok {
+			seen[violation.Location.File] = struct{}{}
+			count += 1
+		}
+	}
+
+	return count
 }
 
 func (linter *Linter) parseInputs(ctx context.Context) (*resources.Resources, error) {
@@ -419,6 +495,10 @@ func resultSetToReport(filename string, resultSet rego.ResultSet) (Report, error
 		if err := jsonRoundTrip(binding, &r); err != nil {
 			return Report{}, fmt.Errorf("failed generating report from bindings: %v %w", binding, err)
 		}
+	}
+
+	if filename == "" {
+		return r, nil
 	}
 
 	for i := range r.Violations {

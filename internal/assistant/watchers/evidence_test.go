@@ -21,12 +21,12 @@ func TestConfigurationEvidence(t *testing.T) {
 		{"implicit defaults", `{"actions":{"slack":{"enabled":false,"target":{"type":"channel"}},"msteams":{"enabled":false,"target":{"type":"channel"}},"webhook":{"authorizationScheme":"Bearer"},"alerting":{"minSeverity":"warning","routingTree":""}}}`, false},
 		{"default route alias", `{"actions":{"alerting":{"routingTree":"default"}}}`, false},
 		{"future modeled values", `{"sensitivity":"future","actions":{"slack":{"minSeverity":"future"},"msteams":{"minSeverity":"future"},"webhook":{"minSeverity":"future"}}}`, false},
-		{"disabled slack dm", `{"actions":{"slack":{"enabled":false,"target":{"type":"dm","userId":"user"}}}}`, true},
-		{"slack workspace", `{"actions":{"slack":{"target":{"type":"channel","teamId":"team"}}}}`, true},
+		{"disabled slack dm", `{"actions":{"slack":{"enabled":false,"target":{"type":"dm","userId":"user"}}}}`, false},
+		{"slack workspace", `{"actions":{"slack":{"target":{"type":"channel","teamId":"team"}}}}`, false},
 		{"target future", `{"actions":{"msteams":{"target":{"future":"SENTINEL"}}}}`, true},
-		{"disabled alerting severity", `{"actions":{"alerting":{"enabled":false,"minSeverity":"critical"}}}`, true},
-		{"alerting routing", `{"actions":{"alerting":{"routingTree":"custom"}}}`, true},
-		{"legacy routing", `{"actions":{"alerting":{"labels":{"__grafana_managed_route__":"custom"}}}}`, true},
+		{"disabled alerting severity", `{"actions":{"alerting":{"enabled":false,"minSeverity":"critical"}}}`, false},
+		{"alerting routing", `{"actions":{"alerting":{"routingTree":"custom"}}}`, false},
+		{"legacy routing", `{"actions":{"alerting":{"labels":{"__grafana_managed_route__":"custom"}}}}`, false},
 		{"webhook scheme", `{"actions":{"webhook":{"authorizationScheme":"future"}}}`, true},
 		{"future webhook credential", `{"actions":{"webhook":{"secureFields":{"futureCredential":true}}}}`, true},
 		{"unknown action", `{"actions":{"future":{"enabled":true,"value":"SENTINEL"}}}`, true},
@@ -97,4 +97,23 @@ func TestEnrollmentEvidenceSurvivesReads(t *testing.T) {
 	encoded, err := json.Marshal(item)
 	require.NoError(t, err)
 	assert.NotContains(t, string(encoded), "SENTINEL")
+}
+
+func TestEnrollmentEvidenceIgnoresDisabledScheduleAndRunHistory(t *testing.T) {
+	client := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		writeData(t, w, map[string]any{
+			"enabled":          false,
+			"watcherId":        "id",
+			"scheduleCron":     "0 8 * * *",
+			"scheduleTimezone": "America/Chicago",
+			"lastRunAt":        "2026-11-16T14:00:00Z",
+			"lastRunStatus":    "completed",
+			"lastRun":          map[string]any{"id": "run", "trigger": "schedule", "status": "completed", "chatId": "chat", "startedAt": "2026-11-16T14:00:00Z"},
+		})
+	})
+	item, err := client.Enrollment(t.Context(), "id")
+	require.NoError(t, err)
+	assert.Empty(t, item.UnsupportedConfiguration())
+	item.Enabled = true
+	assert.Equal(t, []string{"automatic recalibration scheduling"}, item.UnsupportedConfiguration())
 }

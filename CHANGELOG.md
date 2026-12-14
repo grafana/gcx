@@ -1,6 +1,253 @@
-## Unreleased
+## v1.10.0 (2026-12-07)
 
-- Classify CLI failures with consistent category summaries and preserve operation context, server messages, codes, and trace IDs without repeated diagnostics. HTTP 401/403 errors carried by shared provider transports, Assistant helpers, and `gcx api`, missing Cloud credentials, and missing SM credentials/stack prerequisites now exit 3 instead of 1; the instrumentation mutual-exclusion error converter now assigns exit 2 instead of 1 (the current setup command does not emit its sentinel). HTML error pages are replaced with generic API-response details while retaining auth classification; `gcx api` continues to show the full body. Fleet 404s mean `Resource not found` only for Connect `code: "not_found"`; other 404s mean `Endpoint not available`.
+### Breaking changes
+
+- `gcx kg stats` no longer prints the top-level `insights.byName` map. It
+  repeated the per-name counts that are already under each category. Read them
+  from `insights.byCategory.<category>.byName` instead, for example
+  `gcx kg stats --jq '.insights.byCategory[].byName'`. (#1941)
+- `gcx kg suppressions upsert` now rejects unknown or mis-cased field names,
+  such as `matchlabels` instead of `matchLabels`, and input with more than one
+  YAML document. It used to drop those fields and upload the suppression
+  without them. It also rejects a suppression with an empty `name` before it
+  sends any request, including with `--dry-run`. Correct the field names
+  (they are case-sensitive), split multi-document files, and give every
+  suppression a `name`. (#1835)
+
+### New commands and improvements
+
+- **New:** `gcx org` commands to manage users, service accounts, and roles
+- **New:** Error Tracking area (experimental) with an `error-tracking` skill
+- **New:** `gcx assistant github-account` (experimental) links a GitHub account
+- **New:** Pages (experimental): read/write speaker notes and copy a page across stacks
+- **New:** `kg-tune-insights` skill for tuning Knowledge Graph insights
+- **New:** Traces exceptions table for the Drilldown Exceptions tab
+- **New:** SQL datasource query results render with `-o graph`
+- **New:** `kg suppressions upsert` accepts `kg suppressions list -o yaml` output
+- **Knowledge Graph fixes:**
+  - `kg entities list` follows pages and suggests the right type
+  - `kg stats` excludes catalog records from entity totals and breaks down insights by category
+  - Empty drill-down config answers read as no configs
+  - `suppressions upsert --dry-run` compares `managedBy`
+  - `kg graph query` help states the 5-hop maximum
+- **Pages fixes:**
+  - Pulling a published page fetches its whole project
+  - A draft that fails to start now archives its conversation
+- **Other fixes:**
+  - `login` refuses a Grafana token passed as the server URL
+  - Database Observability reads native Alloy database identities
+  - k6 keeps v6 run identities and results
+  - Faro `create`/`update` accept the one-element list from `apps get`
+  - Linter expands v2 dashboard variables in PromQL rules
+- **Docs:** rebuilt architecture and CLI design guides, new guides for org users and service accounts, adaptive telemetry, and AI agent usage; user reference docs moved under `docs/sources`
+- **Skills:** Packslip discovery metadata published for skills
+
+
+## v1.9.1 (2026-11-26)
+
+- `gcx api` can now stream server-sent event (SSE) responses.
+- Sandbox: ship a pre-initialized gcx WebAssembly module for faster startup.
+- Sandbox: each instance now gets its own random source.
+- Smaller binary and faster startup: gcx no longer links the generated Grafana API client.
+
+
+## v1.9.0 (2026-11-26)
+
+### Breaking changes
+
+- `gcx metrics adaptive rules delete` (and rule deletes through `gcx resources` for these kinds) now need the `adaptive-metrics-rules:write` scope. They used to need
+  `adaptive-metrics-rules:delete`, which is no longer used. Grant `:write` to tokens that delete rules. `:write`
+  also allows creating and updating rules. Custom Grafana roles that use the
+  plugin proxy need `grafana-adaptive-metrics-app.rules:write`. (#1908)
+
+### New commands and improvements
+
+- **Adaptive Metrics:** rules and recommendations now use the v2 API
+- **Adaptive Metrics:** new `gcx metrics adaptive metrics get` and `list` commands
+- **Pages (experimental):** new `gcx pages` commands to build and publish Grafana Pages
+- **Assistant:** new change-review `checks` and `stats` commands
+- **Assistant:** investigation `pause`, `resume` and `mode` are deprecated
+- **Assistant:** fix watcher updates when automatic recalibration is disabled
+- **Agent Observability:** add human review queues, human evaluators, manual fixtures
+- **IRM:** add team working hours for OnCall
+- **IRM:** associate an OnCall page with an existing incident via `--incident-id`
+- **SCIM:** manage sync settings, endpoint and users
+- **Traces:** open the Traces Drilldown Exceptions tab from a query
+- **Knowledge Graph:** accept `tenant/<name>` domains in entity and relationship writes
+- **Config:** prefer `whoami` over `/bootdata` for stack namespace discovery
+- **Config:** fail fast on unreachable `whoami` and cache non-cloud servers
+- **Skills:** new `map-source-code` skill links services to their repositories
+- **Skills:** new `grafana-pages` skill; updated `agento11y-instrument` guidance
+- **Performance:** faster startup: leaner command tree build, no duplicate validation tree
+- **Performance:** replace client-go's disk-cached discovery client with a smaller one
+- **Licensing:** drop the AGPL-3.0 `grafana/grafana` apimachinery dependency
+- **Docs:** new "Use gcx with agents" guide and permissions consistency sweep
+- **Docs:** reorganised resource guides; "Assistant Watchers" renamed to "Watchers"
+
+
+## v1.8.0 (2026-11-17)
+
+### Breaking changes
+
+- `gcx setup status` now reports a failed instrumentation check as unknown
+  (`enabled: null`) instead of disabled. It exits 3 on authentication failures
+  and 1 on other probe failures. It used to exit 4. The JSON document gains an
+  optional `error` object. Update scripts that branch on exit 4 or on
+  `enabled: false`. (#1699)
+- `gcx logs metrics` with no time flags now runs an instant query. It returns
+  one value per series. It used to run a range query over the last minute and
+  return two points per series. Callers that sum the points now get the
+  correct count, so their totals change. The `--share-link` URL now opens an
+  instant query in Explore. (#1786)
+- `gcx logs query` and `gcx datasources loki query` now reject a negative
+  `--limit`. A negative value used to run with the Loki default line limit and
+  exit 0. Remove the negative value from scripts. `--limit 0` still sends no
+  limit. (#1404)
+- `gcx api` now rejects an absolute URL as the path and exits 2. It used to
+  join the URL to the configured Grafana host, which sent the request to a
+  wrong address. Pass a path that is relative to the stack. (#1735)
+- On Grafana Cloud targets, `gcx logs query`, `gcx logs metrics`, and the
+  `gcx datasources loki` commands now estimate the cost of a Loki query before
+  they run it. A query that is too expensive fails with a `Query blocked`
+  error and exit 1. Narrow the selector or the time range, or pass `--force`.
+  gcx enforces only a budget that your stack policy serves. Without a served
+  policy, gcx logs what it would block and runs the query. Self-managed
+  targets are not checked. (#1759)
+- `gcx frontend apps create` and `update` now reject an unknown or misspelled
+  field in a manifest, such as `allowedOrigins` instead of `corsOrigins`. They
+  used to drop the field and report success. (#1758)
+- `gcx irm` incident create now rejects a non-empty `spec.description`, and
+  incident delete previews now fail with exit 4. The IRM API supports neither
+  action. Both used to report success. (#1737, #1736)
+- An explicit human-format `-o`, such as `-o yaml`, now overrides agent mode
+  for errors. gcx prints the error on stderr. It no longer writes a
+  `gcx.error` JSON document to stdout. (#1655)
+
+### New commands and improvements
+
+- Add `gcx annotations` commands to manage Grafana annotations.
+- Add `gcx logs archive` commands (experimental).
+- Add `gcx ml` commands for forecasts, holidays, and outlier detectors.
+- Add `gcx profiles diff` to compare two profiles.
+- Add `gcx resources search` for hybrid search (experimental).
+- Add `--filename-by=title` to `gcx resources pull`.
+- Add `--drilldown-link` to the Loki, Prometheus, Tempo, and Pyroscope queries.
+- Add `gcx help exit-codes` help topic.
+- Add Assistant usage views.
+- Add native Windows installation and runtime support.
+- Add `thresholds` upsert, delete, and update commands to the Knowledge Graph (KG).
+- Add `--skip-promql-eval` to KG `prom-rules upsert`.
+- Show write API availability in `gcx kg status`.
+- Add Agent Observability model cards and `model-rates resolve`.
+- Add rule actions to evaluators and `experiments list-filter-values`.
+- Let `gcx synth checks test` target existing checks.
+- Add OnCall personal notification rules, and align OnCall schemas.
+- Fix Loki: send `queryType` instant for metric queries without a time range.
+- Fix Loki: send `supportingQueryType` on `/api/ds/query` requests.
+- Fix Loki: include total count in `query-patterns` JSON and YAML output.
+- Fix Pyroscope: keep profile selection in pprof exports.
+- Fix profiles: stop double-counting recursive CPU time.
+- Fix profiles: report unsupported adaptive management.
+- Fix Assistant: read investigation chats by engine.
+- Fix Assistant: explain missing permissions on 403 errors.
+- Fix Assistant: keep legacy conversation tool fields.
+- Fix Agent Observability: always request a bounded page size.
+- Fix Agent Observability: keep `execution_mode` and `filterable_tag_keys` on rules.
+- Fix Agent Observability: explain a missing plugin.
+- Fix Faro: resolve app arguments safely.
+- Fix IRM: restore personal notification rules with user authentication.
+- Fix SLO: update pushes without a UUID by resource name.
+- Fix resources: skip unsupported provider list operations.
+- Fix resources: keep dashboard schemas that convert successfully.
+- Fix resources: show returned push identities on request.
+- Fix dashboards: report actual snapshot image dimensions.
+- Fix k6: keep configured run threshold options.
+- Fix synthetic monitoring: keep `basicMetricsOnly` false on checks.
+- Fix lint: resolve datasource variables before PromQL validation.
+- Fix BigQuery: filterable metadata lists and clearer permission errors.
+- Classify datasource proxy authentication failures.
+- Record the last `gcx signup` step as `signup_stage` in anonymous usage statistics.
+  gcx shows the one-time telemetry notice again to disclose the new field.
+  A failed OAuth token exchange in `gcx login` or `gcx signup` now reports its HTTP status.
+- Show API server warnings at the default verbosity.
+- Keep angle-bracket placeholders in terminal `--help` output.
+- Let `GCX_AUTO_APPROVE` unlock `thresholds update -f -`.
+- Unify table output with shared adapters across many commands.
+- Shorten plugin skill descriptions.
+- Add the `Invocation.HomeFS` read-only home to the sandbox.
+- Update to Go 1.27, and update Go dependencies and `golangci-lint`.
+- Update Kubernetes dependencies, and the Docker base image digest.
+- Add the Authentication and Permissions pages, and rewrite the README and guides.
+- Add the installation docs for `asdf` and Windows.
+- Propose organization access and SCIM commands in an RFC.
+
+
+## v1.7.1 (2026-10-21)
+
+- Build release binaries with Go 1.26.10 and update `golang.org/x/net` to
+  v0.60.0, picking up standard library security fixes and five HTTP/2
+  fixes (GO-2026-6603, -6610, -6611, -6612, -6617) (#1625)
+- Fix the container image build, which stopped the v1.7.0 release before
+  it published binaries or images (#1623)
+
+
+## v1.7.0 (2026-10-20)
+
+### Breaking changes
+
+- Some failures now exit with different codes. HTTP 401/403 from product
+  commands, Assistant helpers and `gcx api`, and missing Cloud or Synthetic
+  Monitoring credentials exit 3 instead of 1. Unknown flags and missing or
+  extra positional arguments exit 2 instead of 1. Error summaries use a fixed
+  vocabulary (`Authentication failed`, `Authorization failed`,
+  `Resource not found`, `Resource conflict`, `Invalid command usage`).
+  Update scripts that branch on exit 1 or match the old error text. (#1483)
+- Contact points, notification policies, templates and mute timings that gcx
+  writes now stay editable in the Grafana UI by default. Pass
+  `--allow-ui-updates=false` to keep them provisioned. Updating a contact
+  point that is already provisioned requires `--allow-ui-updates=false`;
+  without it Grafana rejects the update. Alert rules are unchanged. (#1553)
+- `gcx synthetic-monitoring checks status` and `checks get --show-status` now
+  read from the Synthetic Monitoring datasource and require Synthetic
+  Monitoring app v1.64.0 or later. `SUCCESS` (JSON `success`) is now
+  reachability over 3 hours instead of a 5-minute `probe_success` average, so
+  some checks may change between `OK` and `FAILING`. `--datasource-uid` is
+  hidden and ignored; it is still accepted, with a warning. (#1489)
+- `gcx logs query` and `gcx datasources loki query` (including generic
+  `datasources query` against Loki) now reject metric queries such as
+  `rate(...)` in every output format, instead of printing metric values as
+  log lines. Run metric queries with `gcx logs metrics`. (#1580)
+- `gcx kg notifications upsert` now rejects unknown or misspelled fields, and
+  input containing more than one YAML document. Both previously succeeded,
+  dropping the unknown key or the extra documents. It now also accepts the
+  output of `notifications get` and `list` directly. Correct field names in
+  saved notification files before you upgrade. (#1571)
+
+### New commands and improvements
+
+- Add Assistant Watchers: inspect, export, create, update and lifecycle commands
+- Watchers: run history, version restore, calibration and notification routing
+- Add alerting time interval and template group workflows
+- Add `kg` graph queries and threshold commands; deprecate legacy entity queries
+- Improve `kg` graph query and meta schema help, with `--jq` examples
+- Add `synthetic-monitoring suggestions list`
+- Add CSV output (`-o csv`) for Prometheus, Loki, SQL, tabular, Cloud,
+  search-metrics, Tempo and Pyroscope queries
+- Add `datasources loki query-patterns` and `logs query-patterns`
+- Render `-o graph` for Loki log queries as a log-volume histogram
+- Describe the profiling workflow in `profiles` help
+- Select the active context with the `GCX_CONTEXT` environment variable
+- Detect Hermes Agent and OpenClaw to turn on agent mode
+- Publish a container image to ghcr.io and Docker Hub, signed with keyless cosign
+- Make SLO, Synthetic, Alerting, k6, Fleet, stack and telemetry tables consistent
+- Fix decoding of SLOs that use grafanaQueries
+- Fix `irm oncall schedules list-final-shifts` ignoring `--start`
+- Fix OAuth login callback by using an OS-assigned port
+- Fix config validation errors and legacy mTLS with env-only auth or tokens
+- Fix Linux keychain prompting for unlock in headless sessions
+- Fix instrumentation sending a Pyroscope URL ending in `/ingest`
+- Sandbox recovers from a broken compilation cache and reports why
+- Docs: CLI reference now ships with releases; added Grafana MCP comparison
 
 ## v1.6.0 (2026-10-13)
 

@@ -31,14 +31,17 @@ import (
 	"github.com/grafana/gcx/internal/httputils"
 	"github.com/grafana/gcx/internal/logs"
 	"github.com/grafana/gcx/internal/notifier"
+	"github.com/grafana/gcx/internal/output"
 	"github.com/grafana/gcx/internal/providers"
 	_ "github.com/grafana/gcx/internal/providers/agento11y"       // Provider registrations — blank imports trigger init() self-registration.
 	_ "github.com/grafana/gcx/internal/providers/alert"           // Provider registrations — blank imports trigger init() self-registration.
+	_ "github.com/grafana/gcx/internal/providers/annotations"     // Provider registrations — blank imports trigger init() self-registration.
 	_ "github.com/grafana/gcx/internal/providers/appo11y"         // Provider registrations — blank imports trigger init() self-registration.
 	_ "github.com/grafana/gcx/internal/providers/assistant"       // Provider registrations — blank imports trigger init() self-registration.
 	_ "github.com/grafana/gcx/internal/providers/dashboards"      // Provider registrations — blank imports trigger init() self-registration.
 	_ "github.com/grafana/gcx/internal/providers/datasources"     // Provider registrations — blank imports trigger init() self-registration.
 	_ "github.com/grafana/gcx/internal/providers/dbo11y"          // Provider registrations — blank imports trigger init() self-registration.
+	_ "github.com/grafana/gcx/internal/providers/errortracking"   // Provider registrations — blank imports trigger init() self-registration.
 	_ "github.com/grafana/gcx/internal/providers/faro"            // Provider registrations — blank imports trigger init() self-registration.
 	_ "github.com/grafana/gcx/internal/providers/fleet"           // Provider registrations — blank imports trigger init() self-registration.
 	_ "github.com/grafana/gcx/internal/providers/instrumentation" // Provider registrations — blank imports trigger init() self-registration.
@@ -47,7 +50,11 @@ import (
 	_ "github.com/grafana/gcx/internal/providers/kg"              // Provider registrations — blank imports trigger init() self-registration.
 	_ "github.com/grafana/gcx/internal/providers/logs"            // Provider registrations — blank imports trigger init() self-registration.
 	_ "github.com/grafana/gcx/internal/providers/metrics"         // Provider registrations — blank imports trigger init() self-registration.
+	_ "github.com/grafana/gcx/internal/providers/ml"              // Provider registrations — blank imports trigger init() self-registration.
+	_ "github.com/grafana/gcx/internal/providers/org"             // Organization user commands.
+	_ "github.com/grafana/gcx/internal/providers/pages"           // Provider registrations — blank imports trigger init() self-registration.
 	_ "github.com/grafana/gcx/internal/providers/profiles"        // Provider registrations — blank imports trigger init() self-registration.
+	_ "github.com/grafana/gcx/internal/providers/scim"            // Provider registrations — blank imports trigger init() self-registration.
 	_ "github.com/grafana/gcx/internal/providers/slo"             // Provider registrations — blank imports trigger init() self-registration.
 	_ "github.com/grafana/gcx/internal/providers/stacks"          // Provider registrations — blank imports trigger init() self-registration.
 	_ "github.com/grafana/gcx/internal/providers/synth"           // Provider registrations — blank imports trigger init() self-registration.
@@ -72,6 +79,22 @@ var jsonFlagActive atomic.Bool
 // on the command that was actually executed. Safe for concurrent use.
 func IsJSONFlagActive() bool {
 	return jsonFlagActive.Load()
+}
+
+// humanOutputFlagActive is set to true in PersistentPreRun when the user
+// explicitly asked for a human-oriented output format (-o text, wide, yaml, ...)
+// on the resolved command. reportError() in main.go uses it to let the explicit
+// format override agent mode for errors, as it already does for results.
+//
+//nolint:gochecknoglobals
+var humanOutputFlagActive atomic.Bool
+
+// IsHumanOutputFlagActive reports whether the user explicitly selected a
+// non-JSON output format with -o on the command that was actually executed.
+// Always false when --json or --jq is set: those keep JSON error documents.
+// Safe for concurrent use.
+func IsHumanOutputFlagActive() bool {
+	return humanOutputFlagActive.Load()
 }
 
 func shouldNotifySkills(cmd *cobra.Command) bool {
@@ -151,13 +174,8 @@ func newCommand(version string, pp []providers.Provider) *cobra.Command {
 		SilenceErrors: true, // We want to print errors ourselves
 		Version:       version,
 		PersistentPreRun: func(cmd *cobra.Command, args []string) {
-			jsonFlagActive.Store(false)
-			// Track whether --json was explicitly set on the resolved command.
-			// Only mark active when the command actually declares a --json flag,
-			// preventing false positives for subcommands that don't support it.
-			if f := cmd.Flags().Lookup("json"); f != nil && f.Changed {
-				jsonFlagActive.Store(true)
-			}
+			jsonFlagActive.Store(output.IsJSONFlagActive(cmd))
+			humanOutputFlagActive.Store(output.IsHumanOutputFlagActive(cmd))
 
 			// Detect TTY state first so all downstream decisions can use it.
 			terminal.Detect()
@@ -236,11 +254,10 @@ func newCommand(version string, pp []providers.Provider) *cobra.Command {
 		if strings.Contains(err.Error(), "--log-http-payload") && strings.Contains(err.Error(), "flag has been renamed") {
 			err = errors.New("--log-http-payload has been renamed; use --insecure-log-http-payload instead")
 		}
-		return commandUsageError(cmd, err)
+		// Carry the failing command out with the error so the exit path can
+		// classify the parse_error usage event.
+		return commandUsageError(cmd, &flagParseError{cmd: cmd, err: err})
 	})
-
-	defaultHelp := rootCmd.HelpFunc()
-	rootCmd.SetHelpFunc(style.HelpFunc(defaultHelp))
 
 	rootCmd.SetOut(os.Stdout)
 	rootCmd.SetErr(os.Stderr)
@@ -253,6 +270,7 @@ func newCommand(version string, pp []providers.Provider) *cobra.Command {
 	rootCmd.AddCommand(logincmd.SignupCommand())
 	rootCmd.AddCommand(config.Command())
 	addDevCommand(rootCmd)
+	addExtCommand(rootCmd)
 	rootCmd.AddCommand(setup.Command())
 	rootCmd.AddCommand(versioncmd.Command())
 	rootCmd.AddCommand(docscmd.Command())
@@ -282,7 +300,7 @@ func newCommand(version string, pp []providers.Provider) *cobra.Command {
 	// Note: Provider adapter factories are registered by providers.Register()
 	// in each provider's init(), which consumes Provider.TypedRegistrations()
 	// (no separate adapter.Register() calls exist outside it — see
-	// CONSTITUTION.md § Architecture Invariants). The discovery.Registry picks
+	// ARCHITECTURE.md § Rules, "Register each provider atomically through providers.Register()"). The discovery.Registry picks
 	// them up via adapter.RegisterAll() when resource commands create a
 	// registry instance.
 
@@ -303,6 +321,8 @@ func newCommand(version string, pp []providers.Provider) *cobra.Command {
 	// traversing the command tree before ExecuteContext() sees the same shape
 	// that Cobra will execute.
 	rootCmd.InitDefaultHelpCmd()
+	topics := registerHelpTopics(rootCmd)
+	rootCmd.SetHelpFunc(style.HelpFunc(rootCmd.HelpFunc(), topics...))
 	rootCmd.InitDefaultCompletionCmd()
 
 	wrapArgumentErrors(rootCmd)

@@ -11,7 +11,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/grafana/gcx/internal/gcxerrors"
 	"github.com/grafana/gcx/internal/telemetry"
 	"github.com/grafana/gcx/internal/testutils"
 	"github.com/spf13/cobra"
@@ -231,6 +233,25 @@ func TestOutputResponse_ErrorWithBody(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, carrier.HTTPStatusCode())
 }
 
+func TestOutputResponse_EventStreamErrorStatus(t *testing.T) {
+	resp := &http.Response{
+		StatusCode: http.StatusForbidden,
+		Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+		Body:       io.NopCloser(strings.NewReader("data: denied\n\n")),
+	}
+
+	var stdout bytes.Buffer
+	cmd := &cobra.Command{}
+	cmd.SetOut(&stdout)
+	opts := &apiOpts{}
+
+	err := outputResponse(cmd, opts, resp)
+	var statusErr *gcxerrors.HTTPStatusError
+	require.ErrorAs(t, err, &statusErr)
+	assert.Equal(t, http.StatusForbidden, statusErr.Status)
+	assert.Empty(t, stdout.String())
+}
+
 func TestOutputResponse_ErrorWithoutBody(t *testing.T) {
 	resp := &http.Response{
 		StatusCode: http.StatusNotFound,
@@ -320,6 +341,46 @@ func TestCommand_RecordsAPIRequestBeforeConfigLoad(t *testing.T) {
 	assert.Equal(t, "/api/dashboards/uid/{uid}", got.Route)
 }
 
+func TestCommand_RejectsInvalidPathBeforeConfigLoad(t *testing.T) {
+	t.Setenv("GCX_CONFIG", filepath.Join(t.TempDir(), "missing.yaml"))
+	for _, tt := range []struct {
+		path    string
+		message string
+		irmHint bool
+	}{
+		{path: "https://example.invalid/api/health", message: "URL is not relative", irmHint: true},
+		{path: "http:/api/health", message: "URL is not relative", irmHint: true},
+		{path: "//example.invalid/api/health", message: "URL is not relative", irmHint: true},
+		{path: "///api/health", message: "URL is not relative", irmHint: true},
+		{path: "https://", message: "URL is not relative", irmHint: true},
+		{path: " ", message: "PATH is empty"},
+		{path: "/api/%zz", message: "malformed path"},
+	} {
+		t.Run(tt.path, func(t *testing.T) {
+			cmd := Command()
+			cmd.SetArgs([]string{tt.path})
+			cmd.SetOut(io.Discard)
+			cmd.SetErr(io.Discard)
+			err := cmd.Execute()
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "invalid PATH")
+			assert.Contains(t, err.Error(), tt.path)
+			assert.Contains(t, err.Error(), tt.message)
+			assert.Equal(t, tt.irmHint, strings.Contains(err.Error(), "gcx irm"))
+			var usageErr *gcxerrors.UsageError
+			require.ErrorAs(t, err, &usageErr)
+			assert.Contains(t, usageErr.Suggestions, "Use a stack-relative path: gcx api /api/health")
+			assert.NotContains(t, err.Error(), "missing.yaml")
+		})
+	}
+}
+
+func TestValidateAPIPath_RelativePaths(t *testing.T) {
+	for _, path := range []string{"/api/health", "api/health", "/api/dashboards?limit=1"} {
+		require.NoError(t, validateAPIPath(path))
+	}
+}
+
 func TestApiOpts_EffectiveMethod(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -403,4 +464,47 @@ func TestApiOpts_Validate(t *testing.T) {
 			}
 		})
 	}
+}
+
+// chanWriter signals each write, so a test can see output before EOF.
+type chanWriter chan string
+
+func (c chanWriter) Write(p []byte) (int, error) { c <- string(p); return len(p), nil }
+
+func TestOutputResponse_EventStreamWrittenAsItArrives(t *testing.T) {
+	setAgentMode(t, false)
+	opts := boundAPIOpts(t)
+	body, w := io.Pipe()
+	t.Cleanup(func() { _ = w.Close() })
+	resp := &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": []string{"text/event-stream; charset=utf-8"}},
+		Body:       body,
+	}
+	out := make(chanWriter, 4)
+	cmd := &cobra.Command{}
+	cmd.SetOut(out)
+	done := make(chan error, 1)
+	go func() { done <- outputResponse(cmd, opts, resp) }()
+
+	// Write from a goroutine, so a body nobody reads fails at the deadline
+	// instead of blocking the test.
+	go func() { _, _ = w.Write([]byte("data: {\"sequence\":1}\n\n")) }()
+	select {
+	case got := <-out:
+		require.Equal(t, "data: {\"sequence\":1}\n\n", got)
+	case <-time.After(2 * time.Second):
+		t.Fatal("event not written before the stream ended")
+	}
+	require.NoError(t, w.Close())
+	require.NoError(t, <-done)
+}
+
+func TestApiOpts_Validate_InvalidMethodIsUsageError(t *testing.T) {
+	opts := &apiOpts{Method: "INVALID"}
+	opts.IO.DefaultFormat("json")
+	opts.IO.OutputFormat = "json"
+
+	var usageErr *gcxerrors.UsageError
+	require.ErrorAs(t, opts.Validate(), &usageErr)
 }

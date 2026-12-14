@@ -45,6 +45,7 @@ than replacing the old one, so history stays readable.`,
 		newCreateCommand(loader),
 		newListCommand(loader),
 		newDeleteCommand(loader),
+		newResolveCommand(loader),
 	)
 	return cmd
 }
@@ -251,6 +252,9 @@ generations that arrived while they applied.`,
   gcx agento11y model-rates list -o wide`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := opts.IO.Validate(); err != nil {
+				return err
+			}
+			if err := agento11yhttp.ValidateLimit(cmd, opts.Limit); err != nil {
 				return err
 			}
 			client, err := newClient(cmd, loader)

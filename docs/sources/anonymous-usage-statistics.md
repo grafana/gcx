@@ -7,7 +7,8 @@ labels:
     - cloud
     - enterprise
     - oss
-weight: 4
+description: What `gcx` reports to Grafana Labs, and how to opt out.
+weight: 30
 ---
 
 # Understand gcx usage statistics
@@ -20,7 +21,7 @@ The one place an argument value is used at all is the `api` command, where the r
 
 For the resource commands that operate on batches, the size of the operation is sent as one of seven fixed categories rather than as a number. Two of those categories, `0` and `1`, cover a single value each, so those two sizes are exact; every larger category is a range. See [How to read the batch fields](#how-to-read-the-batch-fields).
 
-Further fields describe how the command ran rather than naming a flag: `output_format` records the output format used, from a fixed list of known formats; `dry_run` records whether the operation executed in dry-run mode; and `grafana_auth_method` records the authentication category selected for the Grafana connection, from a fixed vocabulary and never the credential itself. `output_format` is read from `--output`, which means a command that renders JSON because you passed `--json` is still recorded with `--output`'s value; that mismatch is a known bug rather than intended behaviour. `dry_run` is derived from the operation and is set even for commands that have no `--dry-run` flag; `grafana_auth_method` is described in [Failure and authentication fields](#failure-and-authentication-fields). Some server-side enrichment is also performed on the usage statistics exported - see [Server-side enrichment](#server-side-enrichment) for details.
+Further fields describe how the command ran rather than naming a flag: `output_format` records the output format used, from a fixed list of known formats; `dry_run` records whether the operation executed in dry-run mode; `grafana_auth_method` records the authentication category selected for the Grafana connection, from a fixed vocabulary and never the credential itself; and `signup_stage` records the last step `gcx signup` reached, also from a fixed vocabulary. `output_format` is read from `--output`, which means a command that renders JSON because you passed `--json` is still recorded with `--output`'s value; that mismatch is a known bug rather than intended behaviour. `dry_run` is derived from the operation and is set even for commands that have no `--dry-run` flag; `grafana_auth_method` is described in [Failure and authentication fields](#failure-and-authentication-fields), and `signup_stage` in [Signup fields](#signup-fields). Some server-side enrichment is also performed on the usage statistics exported - see [Server-side enrichment](#server-side-enrichment) for details.
 
 {{< admonition type="note" >}} Usage statistics reporting is **enabled by default**. See the [Opt out](#opt-out) section below for guidance on how to turn off usage reporting.{{< /admonition >}}
 
@@ -43,7 +44,7 @@ Each `gcx` event contains the following properties:
 | `command` | The resolved command path only, no arguments are sent. | `dashboards push` |
 | `flags` | The **names** of the flags you set, sorted. No flag values are sent in this field. | `dry-run,folder` |
 | `provider` | The resource provider the command belongs to. | `dashboards` |
-| `outcome` | How the invocation ended: `ok`, `runtime_error`, `canceled`, or `help`. (`parse_error` is reserved and not sent yet — see below.) | `ok` |
+| `outcome` | How the invocation ended: `ok`, `runtime_error`, `canceled`, `help`, or `parse_error` when the command line was rejected before any command ran. | `ok` |
 | `exit_code` | The process exit code. | `0` |
 | `error_kind` | A coarse error category when the command failed: `usage_error`, `auth_failure`, `partial_failure`, `version_incompatible`, or `error`. Never an error message. Empty when the command did not fail, including when it was canceled. | `auth_failure` |
 | `duration_ms` | Total invocation duration in milliseconds. | `1234` |
@@ -83,7 +84,7 @@ These fields are easy to misread, so the following constraints are part of the c
 
 ### Canceled invocations
 
-An invocation that stopped before it finished reports `outcome: canceled` with `exit_code: 5`, and `error_kind` present but empty, because a stop is not a kind of failure. No property is collected specifically for cancellation — and the failure fields described in [Failure and authentication fields](#failure-and-authentication-fields) are never attached to one, for the same reason. Like every other event it is sent on a best-effort basis. For an invocation you interrupted, pressing Ctrl-C a second time ends the process immediately, before the report is sent; an invocation that stopped for another reason waits out the report like any other run, because there is no interrupt for the second Ctrl-C to follow.
+An invocation that stopped before it finished reports `outcome: canceled` with `exit_code: 5`, and `error_kind` present but empty, because a stop is not a kind of failure. No property records cancellation directly; for `gcx signup`, `signup_stage` shows how far it got. The failure fields described in [Failure and authentication fields](#failure-and-authentication-fields) are never attached to a cancellation, for the same reason. Like every other event it is sent on a best-effort basis. For an invocation you interrupted, pressing Ctrl-C a second time ends the process immediately, before the report is sent; an invocation that stopped for another reason waits out the report like any other run, because there is no interrupt for the second Ctrl-C to follow.
 
 Three things this value does *not* tell you:
 
@@ -114,23 +115,47 @@ These fields are easy to misread, so the following constraints are part of the c
 
 - **`http_status` is a transport status, never a body status.** Datasource queries can fail inside an HTTP 200 response, with the real error and its status embedded in the body. Such a failure sets no `http_status` at all. In exactly that case `error_kind` may still say `auth_failure`, because the command classifies and explains errors on the embedded status; the divergence is deliberate and must not be "fixed" by aligning either side.
 - **Only failure statuses travel.** A status outside `400`–`599` — a success, a redirect, anything malformed — is omitted, never coerced into the range.
-- **Coverage is partial, so absence proves nothing.** `http_status` is recorded where the failing client surfaces a machine-readable status: provider APIs that use the shared error helper, datasource query endpoints, datasource management commands, Knowledge Graph, Adaptive Logs, and `gcx api`. Clients that report failures as plain text — GCOM, Fleet, k6, Faro, Adaptive Metrics, and the assistant among them — are not instrumented, so the absence of `http_status` must never be read as "no HTTP failure occurred".
+- **Coverage is partial, so absence proves nothing.** `http_status` is recorded where the failing client surfaces a machine-readable status: provider APIs that use the shared error helper, datasource query endpoints, datasource management commands, Knowledge Graph, Adaptive Logs, `gcx api`, and the OAuth token exchange of `gcx login` and `gcx signup`. Clients that report failures as plain text — GCOM, Fleet, k6, Faro, Adaptive Metrics, and the assistant among them — are not instrumented, so the absence of `http_status` must never be read as "no HTTP failure occurred".
 - **Kubernetes failures report a reason, never a status.** A Kubernetes API error sets `k8s_reason` and leaves `http_status` empty; the status code inside a Kubernetes error never feeds `http_status`.
 - **Both failure fields are omitted for exit codes `4` and `5`.** A partial failure has no single causal status — the one that surfaced would stand in for many — and a canceled run is not a failure.
 - **`grafana_auth_method` describes Grafana connection authentication only**, never Grafana Cloud/GCOM authentication. Absent means the invocation never resolved a Grafana connection, or that it resolved several different methods (`gcx config check` examines every context, so it reports no single method when they differ). `anonymous` means a valid selection with no credential material — requests went out unauthenticated. `unknown` means the configured method could not be classified. A selected method whose credential is invalid or rejected reports the method: which authentication category fails is precisely what this field exists to show.
 - **`grafana_auth_method` is present on every outcome** — success, failure, partial failure, and cancellation — whenever the invocation resolved a Grafana connection. It follows that resolution rather than the configuration, so here too absence proves nothing: a command that never builds a Grafana connection, as Grafana Cloud–only commands do not, reports no method even under a fully configured context. `gcx login` reports the method it actually resolved by probing, even when the login fails after authentication was resolved.
 
+### Signup fields
+
+`gcx signup` records the last step of its login it reached, so an unfinished signup can be told apart from a saved one. Other commands, `gcx login` included, omit the field.
+
+| Field | Description | Example |
+| :---- | :---- | :---- |
+| `signup_stage` | The last login step reached. Exactly one of `preflight`, `credentials`, `browser`, `callback`, `validate`, `persist`, `complete`, or `unknown`. | `browser` |
+
+The steps, in order:
+
+- `preflight`: checking the flags, the config, and the destination.
+- `credentials`: checking that OAuth credentials can be stored, before the browser opens.
+- `browser`: waiting for the browser login, then exchanging its code for a token. This covers everything a person does in the browser, such as creating an account, choosing a stack, or approving access, and gcx cannot tell those pages apart.
+- `callback`: the browser's answer for this login ended the wait: an approval, a Cancel from the consent page, or an error that the browser or the token exchange reported. A pasted URL that gcx rejects does not count.
+- `validate`: credentials were obtained and gcx is checking the connection.
+- `persist`: gcx is saving the connection.
+- `complete`: the connection was saved. A later failure to print the result does not undo it.
+- `unknown`: a recorded step outside this vocabulary.
+
+These constraints are part of the contract:
+
+- **`canceled` at `callback` means the consent page's Cancel.** An interrupt while gcx waits for the browser or exchanges the token reports `browser`.
+- **Absence means signup never started its login**, for example because the arguments were invalid, or that the event came from a version without this field.
+
 ### Parse-failure fields
 
-When the invocation fails to parse, these additional fields are set. They capture what was attempted so the team can understand the differences between what users expect and what exists. They are not populated yet: a parse failure currently reports no event at all (see [Invocations that report nothing](#invocations-that-report-nothing)), and `outcome` is never `parse_error` today.
+When the invocation fails to parse, these additional fields are set. They capture what was attempted so the team can understand the differences between what users expect and what exists.
 
 | Field | Description | Example |
 | :---- | :---- | :---- |
 | `parse_error_kind` | The kind of parse failure: `unknown_command`, `unknown_flag`, or `invalid_args`. | `unknown_command` |
 | `parse_error_parent` | The deepest valid command reached before the failure. | `dashboards` |
-| `parse_error_token` | The first unknown toke. It's only sent if it looks like a command name (short, lowercase, no digits, not a URL, IP address, or UUID); otherwise it's replaced with `<redacted>`. | `serch` |
+| `parse_error_token` | The first unknown token. It's only sent if it's close to a real command name (a likely typo), looks like a command name (short, lowercase, no digits, not a URL, IP address, or UUID), and isn't the name of one of your configured contexts, stacks, or Cloud entries; otherwise it's replaced with `<redacted>`. If a config file can't be read, every token is redacted. | `serch` |
 | `attempted_command` | The parent command plus the unknown token, truncated at the unknown token so no later arguments are included. | `dashboards serch` |
-| `parse_error_flags` | The **names** of unknown flags. No flag values are sent. | `verbsoe` |
+| `parse_error_flags` | The **name** of the unknown flag, without its value. A shorthand keeps its leading `-`, for example `-q`. The name is redacted by the same rules as `parse_error_token`, except that it doesn't need to be close to a real flag. | `verbsoe` |
 | `parse_error_nearest` | The nearest real command or flag name, if one is close. | `search` |
 | `parse_error_distance` | The edit distance to the nearest real name, or `-1` if there is no near match. | `2` |
 
@@ -151,8 +176,7 @@ You can verify all of this for any invocation with `GCX_TELEMETRY=log` (see [Ins
 Some invocations never emit an event:
 
 - **Shell completion** — the completion machinery runs on every tab-press and carries no usage signal.  
-- **`gcx version`**  
-- **Invocations that failed to parse** — an unknown command or flag reports nothing today, which is why the `parse_error_*` properties above are not yet populated.
+- **`gcx version`**
 
 ## How the report is sent
 
@@ -224,7 +248,7 @@ Two limits are worth stating plainly:
 ### Agent identity
 
 Agent identity uses the fixed labels in the
-[agent environment reference](https://github.com/grafana/gcx/blob/main/docs/design/environment-variables.md#supported-harness-names).
+[agent environment reference](../use-gcx-with-agents/#override-agent-mode-detection).
 The `GCX_AGENT_NAME` override supports harnesses without a native marker.
 The shared `AI_AGENT` variable also accepts supported names.
 The bare `AGENT` variable is accepted only when its value is `goose`.

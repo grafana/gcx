@@ -3,9 +3,11 @@
 package snapshot
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"image/png"
 	"io"
 	"log/slog"
 	"os"
@@ -20,6 +22,7 @@ import (
 	"github.com/grafana/gcx/internal/format"
 	"github.com/grafana/gcx/internal/gcxerrors"
 	cmdio "github.com/grafana/gcx/internal/output"
+	"github.com/grafana/gcx/internal/shared"
 	"github.com/grafana/gcx/internal/style"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -62,17 +65,17 @@ func (opts *snapshotOpts) setup(flags *pflag.FlagSet) {
 	opts.IO.DefaultFormat("table")
 	opts.IO.BindFlags(flags)
 
-	flags.IntVar(&opts.Width, "width", 0, "Width of the rendered image in pixels (default: 1920 for dashboard, 800 for panel)")
-	flags.IntVar(&opts.Height, "height", 0, "Height of the rendered image in pixels (default: -1/full-page for dashboard, 600 for panel)")
+	flags.IntVar(&opts.Width, "width", 0, "Requested image width in pixels; renderer may adjust (default: 1920 for dashboard, 800 for panel)")
+	flags.IntVar(&opts.Height, "height", 0, "Requested image height in pixels; renderer may adjust (default: -1/full-page for dashboard, 600 for panel)")
 	flags.StringVar(&opts.Theme, "theme", "dark", "Grafana theme (light or dark)")
 	flags.StringVar(&opts.From, "from", "", "Start time (relative like 'now-1h', RFC3339, Unix seconds, or Unix milliseconds)")
 	flags.StringVar(&opts.To, "to", "", "End time (relative like 'now', RFC3339, Unix seconds, or Unix milliseconds)")
 	flags.StringVar(&opts.Since, "since", "", "Duration before now (e.g. '1h', '7d'); expands to --from now-{since} --to now; mutually exclusive with --from/--to")
 	flags.StringVar(&opts.Tz, "tz", "", "Timezone (e.g. 'UTC', 'America/New_York')")
 	flags.IntVar(&opts.PanelID, "panel", 0, "Panel number to render a single panel instead of the full dashboard")
-	flags.IntVar(&opts.OrgID, "org-id", 1, "Grafana organization number")
+	flags.IntVar(&opts.OrgID, "org-id", 0, "Grafana organization number (default: configured org-id, or 1)")
 	flags.StringVar(&opts.OutputDir, "output-dir", ".", "Directory to write PNG files to (created if it does not exist)")
-	flags.IntVar(&opts.Concurrency, "concurrency", 10, "Maximum number of concurrent render requests")
+	flags.IntVar(&opts.Concurrency, "concurrency", shared.DefaultMaxConcurrency, "Maximum number of concurrent render requests")
 	flags.DurationVar(&opts.Timeout, "timeout", 0, "Maximum time for each render as a positive whole-second duration (e.g. 30s, 3m)")
 	flags.StringToStringVar(&opts.Vars, "var", nil, "Dashboard template variable overrides (e.g. --var cluster=prod --var datasource=prometheus)")
 }
@@ -89,6 +92,9 @@ func (opts *snapshotOpts) Validate() error {
 
 	if opts.Theme != "light" && opts.Theme != "dark" {
 		return fmt.Errorf("--theme must be \"light\" or \"dark\", got %q", opts.Theme)
+	}
+	if opts.Concurrency < 1 {
+		return &gcxerrors.UsageError{Message: "--concurrency must be at least 1"}
 	}
 	if opts.timeoutSet {
 		if opts.Timeout <= 0 {
@@ -189,7 +195,7 @@ func Commands(loader GrafanaConfigLoader) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "snapshot <name> [name...]",
 		Short: "Render dashboard snapshots as PNG images",
-		Long:  "Render one or more Grafana dashboards or individual panels as PNG images using the Grafana Image Renderer.",
+		Long:  "Render one or more Grafana dashboards or individual panels as PNG images using the Grafana Image Renderer. JSON and YAML receipts report the actual PNG dimensions, which may differ from the requested dimensions.",
 		Annotations: map[string]string{
 			agent.AnnotationTokenCost: "small",
 			agent.AnnotationLLMHint:   "my-dashboard-name --width 1920",
@@ -271,9 +277,15 @@ func Commands(loader GrafanaConfigLoader) *cobra.Command {
 						Vars:    opts.Vars,
 					}
 
-					png, err := client.Render(ctx, req)
+					pngBytes, err := client.Render(ctx, req)
 					if err != nil {
 						errs[i] = fmt.Errorf("failed to render %q: %w", name, err)
+						return nil
+					}
+
+					imageConfig, err := png.DecodeConfig(bytes.NewReader(pngBytes))
+					if err != nil {
+						errs[i] = fmt.Errorf("failed to read PNG dimensions from render response for %q: %w", name, err)
 						return nil
 					}
 
@@ -294,7 +306,7 @@ func Commands(loader GrafanaConfigLoader) *cobra.Command {
 						slog.Debug("overwriting existing snapshot", "path", filePath)
 					}
 
-					if err := os.WriteFile(filePath, png, 0o600); err != nil {
+					if err := os.WriteFile(filePath, pngBytes, 0o600); err != nil {
 						errs[i] = fmt.Errorf("failed to write %q: %w", filePath, err)
 						return nil
 					}
@@ -309,11 +321,11 @@ func Commands(loader GrafanaConfigLoader) *cobra.Command {
 						UID:        name,
 						PanelID:    panelID,
 						FilePath:   filePath,
-						Width:      opts.Width,
-						Height:     opts.Height,
+						Width:      imageConfig.Width,
+						Height:     imageConfig.Height,
 						Theme:      opts.Theme,
 						RenderedAt: time.Now(),
-						FileSize:   int64(len(png)),
+						FileSize:   int64(len(pngBytes)),
 					}
 					return nil
 				})

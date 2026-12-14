@@ -3,6 +3,7 @@ package athena
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 
 	"github.com/grafana/gcx/internal/agent"
 	dsquery "github.com/grafana/gcx/internal/datasources/query"
@@ -17,13 +18,18 @@ type listCatalogsOpts struct {
 	IO         cmdio.Options
 	Datasource string
 	Region     string
+	Filter     string
+	Limit      int
 }
 
 func (opts *listCatalogsOpts) setup(flags *pflag.FlagSet) {
+	cmdio.RegisterCSV(&opts.IO)
 	dsquery.RegisterCodecs(&opts.IO, false)
 	opts.IO.BindFlags(flags)
 	flags.StringVarP(&opts.Datasource, "datasource", "d", "", "Datasource UID (required unless datasources.athena is configured)")
 	flags.StringVar(&opts.Region, "region", "", "AWS region override")
+	flags.StringVar(&opts.Filter, "filter", "", "Only show catalogs whose name contains this text (case-insensitive)")
+	opts.IO.BindListLimit(flags, &opts.Limit, "catalogs", athena.DiscoveryRowLimit)
 }
 
 func (opts *listCatalogsOpts) Validate() error {
@@ -37,9 +43,19 @@ func ListCatalogsCmd(loader *providers.ConfigLoader) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "list-catalogs",
 		Short: "List available Athena data catalogs",
+		Long: `List the Athena data catalogs available to the datasource.
+
+--filter keeps only catalogs whose name contains the given text, matched literally
+and case-insensitively. The Athena resource API has no name filter, so the
+filter and --limit are applied by gcx after the full list is fetched. By
+default every match is returned; with --limit N at most N are, and a list_meta
+field (and a stderr hint) says when more matched.`,
 		Example: `
   # List all catalogs
   gcx datasources athena list-catalogs
+
+  # Find catalogs by name
+  gcx datasources athena list-catalogs --filter prod
 
   # With explicit datasource and region
   gcx datasources athena list-catalogs -d UID --region us-east-1`,
@@ -81,13 +97,15 @@ func ListCatalogsCmd(loader *providers.ConfigLoader) *cobra.Command {
 				return fmt.Errorf("failed to parse response: %w", err)
 			}
 
-			return opts.IO.Encode(cmd.OutOrStdout(), athena.StringList{Items: catalogs, Header: "CATALOG"})
+			catalogs, meta := filterAndLimit(catalogs, opts.Filter, opts.Limit, os.Args)
+
+			return encodeStringList(cmd.OutOrStdout(), cmd.ErrOrStderr(), opts.IO.Encode, catalogs, "CATALOG", meta)
 		},
 	}
 
 	cmd.Annotations = map[string]string{
 		agent.AnnotationTokenCost: "small",
-		agent.AnnotationLLMHint:   `gcx datasources athena list-catalogs -d UID -o json`,
+		agent.AnnotationLLMHint:   `gcx datasources athena list-catalogs --filter SUBSTRING -d UID -o json`,
 	}
 
 	opts.setup(cmd.Flags())

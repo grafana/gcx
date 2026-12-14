@@ -221,8 +221,7 @@ verify_checksum() {
     elif command -v shasum >/dev/null 2>&1; then
         actual=$(shasum -a 256 "$archive_path" | cut -d' ' -f1)
     else
-        warn "Neither sha256sum nor shasum found. Skipping checksum verification."
-        return 0
+        err "Neither sha256sum nor shasum found. Install a SHA-256 tool before installing gcx."
     fi
 
     if [ "$actual" != "$expected" ]; then

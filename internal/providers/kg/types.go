@@ -374,6 +374,12 @@ type LLMSummaryRequest struct {
 	HideAssertionsPresentMoreThanPercentageOfTime int         `json:"hideAssertionsPresentMoreThanPercentageOfTime"`
 	IncludeSuggestions                            bool        `json:"includeSuggestions"`
 	IncludeRcaPatterns                            bool        `json:"includeRcaPatterns"`
+	// IncludeHealthStates asks for each insight timeline's healthStates, and
+	// IncludeTimelineFields for its onset, until, peakSeverity and presence;
+	// the two are independent. A server that predates them ignores both and
+	// returns healthStates only.
+	IncludeHealthStates   bool `json:"includeHealthStates"`
+	IncludeTimelineFields bool `json:"includeTimelineFields"`
 }
 
 // CypherInsight is a single insight on a Cypher search entity.
@@ -497,6 +503,11 @@ type KGMetadataOutput struct {
 	// "failed to load" from "empty". Never set by the single-section
 	// commands, which fail outright instead.
 	Errors map[string]string `json:"errors,omitempty"`
+
+	// Notes explains an empty drill-down section, keyed by section name
+	// (logs, traces, profiles): set when the server returned no configs for
+	// it, so an empty result is not mistaken for a failed read.
+	Notes map[string]string `json:"notes,omitempty"`
 }
 
 // ModelRuleNames is the response shape for GET /v1/config/model-rules (ModelRuleNamesDto).

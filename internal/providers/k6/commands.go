@@ -11,13 +11,14 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/grafana/gcx/internal/docs"
 	"github.com/grafana/gcx/internal/format"
+	"github.com/grafana/gcx/internal/gcxerrors"
 	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/grafana/gcx/internal/resources"
 	"github.com/grafana/gcx/internal/resources/adapter"
-	"github.com/grafana/gcx/internal/style"
 	"github.com/grafana/gcx/internal/terminal"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -167,6 +168,10 @@ func newProjectsCommand(loader CloudConfigLoader) *cobra.Command {
 		newProjectsDeleteCommand(loader),
 		newListAllowedLoadZonesCommand(loader),
 		newUpdateAllowedLoadZonesCommand(loader),
+		newProjectsGetLimitsCommand(loader),
+		newProjectsUpdateLimitsCommand(loader),
+		newProjectsListLabelsCommand(loader),
+		newProjectsUpdateLabelsCommand(loader),
 	)
 	return cmd
 }
@@ -177,8 +182,7 @@ type projectsListOpts struct {
 }
 
 func (o *projectsListOpts) setup(flags *pflag.FlagSet) {
-	o.IO.RegisterCustomCodec("table", &ProjectTableCodec{})
-	o.IO.RegisterCustomCodec("wide", &ProjectTableCodec{Wide: true})
+	cmdio.RegisterTable(&o.IO, ProjectTable())
 	o.IO.DefaultFormat("table")
 	o.IO.BindFlags(flags)
 	flags.Int64Var(&o.Limit, "limit", 50, "Maximum number of items to return (0 for all)")
@@ -227,67 +231,20 @@ func newProjectsListCommand(loader CloudConfigLoader) *cobra.Command {
 	return cmd
 }
 
-// ProjectTableCodec renders projects as a tabular table.
-type ProjectTableCodec struct {
-	Wide bool
-}
-
-func (c *ProjectTableCodec) Format() format.Format {
-	if c.Wide {
-		return "wide"
-	}
-	return "table"
-}
-
-func (c *ProjectTableCodec) Encode(w io.Writer, v any) error {
-	projects, ok := v.([]Project)
-	if !ok {
-		return errors.New("invalid data type for table codec: expected []Project")
-	}
-
-	var t *style.TableBuilder
-	if c.Wide {
-		t = style.NewTable("ID", "NAME", "DEFAULT", "FOLDER UID", "CREATED", "UPDATED")
-	} else {
-		t = style.NewTable("ID", "NAME", "DEFAULT", "CREATED")
-	}
-
-	for _, p := range projects {
-		created := p.Created
-		if len(created) > 16 {
-			created = created[:16]
-		}
-		if created == "" {
-			created = "-"
-		}
-
-		isDefault := "-"
-		if p.IsDefault {
-			isDefault = "yes"
-		}
-
-		if c.Wide {
-			updated := p.Updated
-			if len(updated) > 16 {
-				updated = updated[:16]
+func ProjectTable() cmdio.Table[Project] {
+	return cmdio.Table[Project]{Columns: []cmdio.Column[Project]{
+		{Header: "ID", Content: func(p Project) string { return strconv.Itoa(p.ID) }},
+		{Header: "NAME", Content: func(p Project) string { return p.Name }},
+		{Header: "DEFAULT", Content: func(p Project) string {
+			if p.IsDefault {
+				return "yes"
 			}
-			if updated == "" {
-				updated = "-"
-			}
-			folderUID := p.GrafanaFolderUID
-			if folderUID == "" {
-				folderUID = "-"
-			}
-			t.Row(strconv.Itoa(p.ID), p.Name, isDefault, folderUID, created, updated)
-		} else {
-			t.Row(strconv.Itoa(p.ID), p.Name, isDefault, created)
-		}
-	}
-	return t.Render(w)
-}
-
-func (c *ProjectTableCodec) Decode(_ io.Reader, _ any) error {
-	return errors.New("table format does not support decoding")
+			return "-"
+		}},
+		{Header: "FOLDER UID", Visible: cmdio.WideOnly, Content: func(p Project) string { return cmdio.OrDash(p.GrafanaFolderUID) }},
+		{Header: "CREATED", Content: func(p Project) string { return tableTimestamp(p.Created) }},
+		{Header: "UPDATED", Visible: cmdio.WideOnly, Content: func(p Project) string { return tableTimestamp(p.Updated) }},
+	}}
 }
 
 type projectsGetOpts struct {
@@ -552,6 +509,12 @@ func newTestsCommand(loader CloudConfigLoader) *cobra.Command {
 		newTestsUpdateScriptCommand(loader),
 		newTestsDeleteCommand(loader),
 		newTestsDeleteScheduleCommand(loader),
+		newLoadTestsMoveCommand(loader),
+		newLoadTestsStartCommand(loader),
+		newLoadTestsGetScheduleCommand(loader),
+		newLoadTestsGetScriptCommand(loader),
+		newTestsListMetricsCommand(loader),
+		newTestsMetricsQueryCommand(loader),
 	)
 	return cmd
 }
@@ -563,8 +526,7 @@ type testsListOpts struct {
 }
 
 func (o *testsListOpts) setup(flags *pflag.FlagSet) {
-	o.IO.RegisterCustomCodec("table", &LoadTestTableCodec{})
-	o.IO.RegisterCustomCodec("wide", &LoadTestTableCodec{Wide: true})
+	cmdio.RegisterTable(&o.IO, LoadTestTable())
 	o.IO.DefaultFormat("table")
 	o.IO.BindFlags(flags)
 	flags.IntVar(&o.ProjectID, "project-id", 0, "Filter by project ID")
@@ -608,58 +570,14 @@ func newTestsListCommand(loader CloudConfigLoader) *cobra.Command {
 	return cmd
 }
 
-// LoadTestTableCodec renders load tests as a tabular table.
-type LoadTestTableCodec struct {
-	Wide bool
-}
-
-func (c *LoadTestTableCodec) Format() format.Format {
-	if c.Wide {
-		return "wide"
-	}
-	return "table"
-}
-
-func (c *LoadTestTableCodec) Encode(w io.Writer, v any) error {
-	tests, ok := v.([]LoadTest)
-	if !ok {
-		return errors.New("invalid data type for table codec: expected []LoadTest")
-	}
-
-	var tbl *style.TableBuilder
-	if c.Wide {
-		tbl = style.NewTable("ID", "NAME", "PROJECT", "CREATED", "UPDATED")
-	} else {
-		tbl = style.NewTable("ID", "NAME", "PROJECT", "CREATED")
-	}
-
-	for _, t := range tests {
-		created := t.Created
-		if len(created) > 16 {
-			created = created[:16]
-		}
-		if created == "" {
-			created = "-"
-		}
-
-		if c.Wide {
-			updated := t.Updated
-			if len(updated) > 16 {
-				updated = updated[:16]
-			}
-			if updated == "" {
-				updated = "-"
-			}
-			tbl.Row(strconv.Itoa(t.ID), t.Name, strconv.Itoa(t.ProjectID), created, updated)
-		} else {
-			tbl.Row(strconv.Itoa(t.ID), t.Name, strconv.Itoa(t.ProjectID), created)
-		}
-	}
-	return tbl.Render(w)
-}
-
-func (c *LoadTestTableCodec) Decode(_ io.Reader, _ any) error {
-	return errors.New("table format does not support decoding")
+func LoadTestTable() cmdio.Table[LoadTest] {
+	return cmdio.Table[LoadTest]{Columns: []cmdio.Column[LoadTest]{
+		{Header: "ID", Content: func(t LoadTest) string { return strconv.Itoa(t.ID) }},
+		{Header: "NAME", Content: func(t LoadTest) string { return t.Name }},
+		{Header: "PROJECT", Content: func(t LoadTest) string { return strconv.Itoa(t.ProjectID) }},
+		{Header: "CREATED", Content: func(t LoadTest) string { return tableTimestamp(t.Created) }},
+		{Header: "UPDATED", Visible: cmdio.WideOnly, Content: func(t LoadTest) string { return tableTimestamp(t.Updated) }},
+	}}
 }
 
 type testsGetOpts struct {
@@ -960,7 +878,26 @@ func newRunsCommand(loader CloudConfigLoader) *cobra.Command {
 		Use:   "runs",
 		Short: "Manage k6 test runs.",
 	}
-	cmd.AddCommand(newRunsListCommand(loader))
+	cmd.AddCommand(
+		newRunsListCommand(loader),
+		newRunsGetCommand(loader),
+		newRunsUpdateCommand(loader),
+		newRunsDeleteCommand(loader),
+		newRunsAbortCommand(loader),
+		newRunsGetDistributionCommand(loader),
+		newRunsGetScriptCommand(loader),
+		newRunsStarCommand(loader),
+		newRunsUnstarCommand(loader),
+		newRunsListMetricsCommand(loader),
+		newRunsListSeriesCommand(loader),
+		newRunsListLabelsCommand(loader),
+		newRunsMetricsQueryCommand(loader),
+		newRunsListLogsCommand(loader),
+		newRunsTracesCommand(loader),
+		newRunsArtifactsCommand(loader),
+		newRunsWaitCommand(loader),
+		newRunsGetInsightsCommand(loader),
+	)
 	return cmd
 }
 
@@ -969,26 +906,63 @@ type runsListOpts struct {
 	ProjectID int
 	TestID    int
 	Limit     int64
+	After     string
+	Before    string
 }
 
 func (o *runsListOpts) setup(flags *pflag.FlagSet) {
-	o.IO.RegisterCustomCodec("table", &TestRunTableCodec{})
+	cmdio.RegisterTable(&o.IO, TestRunTable())
 	o.IO.DefaultFormat("table")
 	o.IO.BindFlags(flags)
 	flags.IntVar(&o.ProjectID, "project-id", 0, "Project ID (required when looking up by name)")
 	flags.IntVar(&o.TestID, "id", 0, "Load test ID (skip name lookup)")
-	flags.Int64Var(&o.Limit, "limit", 50, "Maximum number of items to return (0 for all)")
+	flags.Int64Var(&o.Limit, "limit", 50, "Maximum number of runs to return (0 for all)")
+	flags.StringVar(&o.After, "created-after", "", "Include runs created after this RFC3339 time")
+	flags.StringVar(&o.Before, "created-before", "", "Include runs created before this RFC3339 time")
 }
 
 func newRunsListCommand(loader CloudConfigLoader) *cobra.Command {
 	opts := &runsListOpts{}
 	cmd := &cobra.Command{
 		Use:   "list [id-or-name]",
-		Short: "List test runs for a load test.",
-		Args:  cobra.RangeArgs(0, 1),
+		Short: "List k6 Cloud test runs.",
+		Long: "List k6 Cloud test runs. With no argument, list runs across the stack. " +
+			"With an ID or name argument, or with --id, list runs for one load test. " +
+			"Both list forms use the same result fields. Table output uses result, then legacy result_status, or - when neither is present. " +
+			"JSON omits absent result and result_status keys. " +
+			"Use JSON or YAML to inspect options.thresholds as configuration, not evaluated results. " +
+			"The --created-after and --created-before flags apply only to the global list.",
+		Example: "  gcx k6 runs list\n" +
+			"  gcx k6 runs list --created-after 2026-09-01T00:00:00Z --limit 50\n" +
+			"  gcx k6 runs list 12345",
+		Args: cobra.RangeArgs(0, 1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := opts.IO.Validate(); err != nil {
 				return err
+			}
+			if opts.Limit < 0 {
+				return fmt.Errorf("invalid --limit %d: expected 0 or more", opts.Limit)
+			}
+			for name, value := range map[string]string{"created-after": opts.After, "created-before": opts.Before} {
+				if value != "" {
+					if _, err := time.Parse(time.RFC3339, value); err != nil {
+						return fmt.Errorf("invalid --%s %q: expected RFC3339", name, value)
+					}
+				}
+			}
+			if opts.After != "" && opts.Before != "" {
+				after, _ := time.Parse(time.RFC3339, opts.After)
+				before, _ := time.Parse(time.RFC3339, opts.Before)
+				if !after.Before(before) {
+					return errors.New("--created-after must be before --created-before")
+				}
+			}
+			global := opts.TestID == 0 && len(args) == 0
+			if global && opts.ProjectID != 0 {
+				return gcxerrors.NewCommandUsageError(cmd, "--project-id requires a load test name argument; use gcx k6 runs list <name> --project-id <id>", nil)
+			}
+			if !global && (opts.After != "" || opts.Before != "") {
+				return errors.New("--created-after and --created-before are only valid for the global run list")
 			}
 			ctx := cmd.Context()
 			client, _, err := authenticatedClient(ctx, loader)
@@ -996,6 +970,29 @@ func newRunsListCommand(loader CloudConfigLoader) *cobra.Command {
 				return err
 			}
 
+			if global {
+				runs, err := client.ListAllTestRuns(ctx, TestRunListParams{
+					Top:           int(opts.Limit),
+					CreatedAfter:  opts.After,
+					CreatedBefore: opts.Before,
+				})
+				if err != nil {
+					return err
+				}
+				if err := opts.IO.Encode(cmd.OutOrStdout(), runs.statusValues); err != nil {
+					return err
+				}
+				if runs.Count > len(runs.Value) {
+					total := runs.Count
+					meta := cmdio.AttachListMeta(&cmdio.ListMeta{
+						Truncated: true,
+						Returned:  len(runs.Value),
+						Total:     &total,
+					}, os.Args)
+					cmdio.EmitListTruncationHint(cmd.ErrOrStderr(), meta)
+				}
+				return nil
+			}
 			var loadTestID int
 			switch {
 			case opts.TestID != 0:
@@ -1027,42 +1024,22 @@ func newRunsListCommand(loader CloudConfigLoader) *cobra.Command {
 	return cmd
 }
 
-// TestRunTableCodec renders test runs as a tabular table.
-type TestRunTableCodec struct{}
-
-func (c *TestRunTableCodec) Format() format.Format { return "table" }
-
-func (c *TestRunTableCodec) Encode(w io.Writer, v any) error {
-	runs, ok := v.([]TestRunStatus)
-	if !ok {
-		return errors.New("invalid data type for table codec: expected []TestRunStatus")
-	}
-
-	t := style.NewTable("ID", "TEST ID", "STATUS", "RESULT", "CREATED", "ENDED")
-
-	for _, r := range runs {
-		created := r.Created
-		if len(created) > 16 {
-			created = created[:16]
-		}
-		if created == "" {
-			created = "-"
-		}
-		ended := r.Ended
-		if len(ended) > 16 {
-			ended = ended[:16]
-		}
-		if ended == "" {
-			ended = "-"
-		}
-		result := resultStatusString(r.ResultStatus)
-		t.Row(strconv.Itoa(r.ID), strconv.Itoa(r.LoadTestID), r.Status, result, created, ended)
-	}
-	return t.Render(w)
+func TestRunTable() cmdio.Table[TestRunStatus] {
+	return cmdio.Table[TestRunStatus]{Columns: []cmdio.Column[TestRunStatus]{
+		{Header: "ID", Content: func(r TestRunStatus) string { return strconv.Itoa(r.ID) }},
+		{Header: "TEST ID", Content: func(r TestRunStatus) string { return strconv.Itoa(r.TestID) }},
+		{Header: "STATUS", Content: func(r TestRunStatus) string { return r.Status }},
+		{Header: "RESULT", Content: func(r TestRunStatus) string { return r.resultString() }},
+		{Header: "CREATED", Content: func(r TestRunStatus) string { return tableTimestamp(r.Created) }},
+		{Header: "ENDED", Content: func(r TestRunStatus) string { return tableTimestamp(r.Ended) }},
+	}}
 }
 
-func (c *TestRunTableCodec) Decode(_ io.Reader, _ any) error {
-	return errors.New("table format does not support decoding")
+func tableTimestamp(value string) string {
+	if len(value) > 16 {
+		return value[:16]
+	}
+	return cmdio.OrDash(value)
 }
 
 func resultStatusString(status int) string {
@@ -1103,7 +1080,7 @@ type envVarsListOpts struct {
 }
 
 func (o *envVarsListOpts) setup(flags *pflag.FlagSet) {
-	o.IO.RegisterCustomCodec("table", &EnvVarTableCodec{})
+	cmdio.RegisterTable(&o.IO, EnvVarTable())
 	o.IO.DefaultFormat("table")
 	o.IO.BindFlags(flags)
 	flags.Int64Var(&o.Limit, "limit", 50, "Maximum number of items to return (0 for all)")
@@ -1135,35 +1112,18 @@ func newEnvVarsListCommand(loader CloudConfigLoader) *cobra.Command {
 	return cmd
 }
 
-// EnvVarTableCodec renders environment variables as a tabular table.
-type EnvVarTableCodec struct{}
-
-func (c *EnvVarTableCodec) Format() format.Format { return "table" }
-
-func (c *EnvVarTableCodec) Encode(w io.Writer, v any) error {
-	envVars, ok := v.([]EnvVar)
-	if !ok {
-		return errors.New("invalid data type for table codec: expected []EnvVar")
-	}
-
-	t := style.NewTable("ID", "NAME", "VALUE", "DESCRIPTION")
-
-	for _, e := range envVars {
-		desc := e.Description
-		if desc == "" {
-			desc = "-"
-		}
-		value := e.Value
-		if len(value) > 40 {
-			value = value[:37] + "..."
-		}
-		t.Row(strconv.Itoa(e.ID), e.Name, value, desc)
-	}
-	return t.Render(w)
-}
-
-func (c *EnvVarTableCodec) Decode(_ io.Reader, _ any) error {
-	return errors.New("table format does not support decoding")
+func EnvVarTable() cmdio.Table[EnvVar] {
+	return cmdio.Table[EnvVar]{Columns: []cmdio.Column[EnvVar]{
+		{Header: "ID", Content: func(e EnvVar) string { return strconv.Itoa(e.ID) }},
+		{Header: "NAME", Content: func(e EnvVar) string { return e.Name }},
+		{Header: "VALUE", Content: func(e EnvVar) string {
+			if r := []rune(e.Value); len(r) > 40 {
+				return string(r[:37]) + "..."
+			}
+			return e.Value
+		}},
+		{Header: "DESCRIPTION", Content: func(e EnvVar) string { return cmdio.OrDash(e.Description) }},
+	}}
 }
 
 type envVarsCreateOpts struct {
@@ -1325,7 +1285,10 @@ func newAuthCommand(loader CloudConfigLoader) *cobra.Command {
 		Use:   "auth",
 		Short: "k6 authentication commands.",
 	}
-	cmd.AddCommand(newTokenCommand(loader))
+	cmd.AddCommand(
+		newTokenCommand(loader),
+		newAuthValidateCommand(loader),
+	)
 	return cmd
 }
 
@@ -1370,49 +1333,31 @@ func newSchedulesCommand(loader CloudConfigLoader) *cobra.Command {
 		newSchedulesGetCommand(loader),
 		newSchedulesCreateCommand(loader),
 		newSchedulesUpdateCommand(loader),
+		newSchedulesDeleteCommand(loader),
+		newSchedulesActivateCommand(loader),
+		newSchedulesDeactivateCommand(loader),
 	)
 	return cmd
 }
 
-// ScheduleTableCodec renders schedules as a tabular table.
-type ScheduleTableCodec struct{}
-
-func (c *ScheduleTableCodec) Format() format.Format { return "table" }
-
-func (c *ScheduleTableCodec) Encode(w io.Writer, v any) error {
-	schedules, ok := v.([]Schedule)
-	if !ok {
-		return errors.New("invalid data type for table codec: expected []Schedule")
-	}
-
-	t := style.NewTable("ID", "LOAD TEST", "STARTS", "NEXT RUN", "DEACTIVATED")
-
-	for _, s := range schedules {
-		starts := s.Starts
-		if len(starts) > 16 {
-			starts = starts[:16]
-		}
-		if starts == "" {
-			starts = "-"
-		}
-		nextRun := s.NextRun
-		if len(nextRun) > 16 {
-			nextRun = nextRun[:16]
-		}
-		if nextRun == "" {
-			nextRun = "-"
-		}
-		deactivated := "-"
-		if s.Deactivated {
-			deactivated = "yes"
-		}
-		t.Row(strconv.Itoa(s.ID), strconv.Itoa(s.LoadTestID), starts, nextRun, deactivated)
-	}
-	return t.Render(w)
-}
-
-func (c *ScheduleTableCodec) Decode(_ io.Reader, _ any) error {
-	return errors.New("table format does not support decoding")
+func ScheduleTable() cmdio.Table[Schedule] {
+	return cmdio.Table[Schedule]{Columns: []cmdio.Column[Schedule]{
+		{Header: "ID", Content: func(s Schedule) string { return strconv.Itoa(s.ID) }},
+		{Header: "LOAD TEST", Content: func(s Schedule) string { return strconv.Itoa(s.LoadTestID) }},
+		{Header: "STARTS", Content: func(s Schedule) string { return tableTimestamp(s.Starts) }},
+		{Header: "NEXT RUN", Content: func(s Schedule) string {
+			if s.NextRun == nil {
+				return "-"
+			}
+			return tableTimestamp(*s.NextRun)
+		}},
+		{Header: "DEACTIVATED", Content: func(s Schedule) string {
+			if s.Deactivated {
+				return "yes"
+			}
+			return "-"
+		}},
+	}}
 }
 
 type schedulesListOpts struct {
@@ -1421,7 +1366,7 @@ type schedulesListOpts struct {
 }
 
 func (o *schedulesListOpts) setup(flags *pflag.FlagSet) {
-	o.IO.RegisterCustomCodec("table", &ScheduleTableCodec{})
+	cmdio.RegisterTable(&o.IO, ScheduleTable())
 	o.IO.DefaultFormat("table")
 	o.IO.BindFlags(flags)
 	flags.Int64Var(&o.Limit, "limit", 50, "Maximum number of items to return (0 for all)")
@@ -1432,9 +1377,13 @@ func newSchedulesListCommand(loader CloudConfigLoader) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "list",
 		Short: "List all k6 schedules.",
+		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := opts.IO.Validate(); err != nil {
 				return err
+			}
+			if opts.Limit < 0 {
+				return fmt.Errorf("invalid --limit %d: expected 0 or more", opts.Limit)
 			}
 			ctx := cmd.Context()
 			client, _, err := authenticatedClient(ctx, loader)
@@ -1462,7 +1411,7 @@ func (o *schedulesGetOpts) setup(flags *pflag.FlagSet) {
 	o.IO.BindFlags(flags)
 }
 
-func newSchedulesGetCommand(loader CloudConfigLoader) *cobra.Command { //nolint:dupl // Structurally similar to newListAllowedProjectsCommand but different API calls.
+func newSchedulesGetCommand(loader CloudConfigLoader) *cobra.Command {
 	opts := &schedulesGetOpts{}
 	cmd := &cobra.Command{
 		Use:   "get <id>",
@@ -1473,9 +1422,9 @@ func newSchedulesGetCommand(loader CloudConfigLoader) *cobra.Command { //nolint:
 				return err
 			}
 			ctx := cmd.Context()
-			id, err := strconv.Atoi(args[0])
+			id, err := parsePositiveID(args[0], "schedule")
 			if err != nil {
-				return fmt.Errorf("invalid schedule ID: %w", err)
+				return err
 			}
 			client, _, err := authenticatedClient(ctx, loader)
 			if err != nil {
@@ -1510,27 +1459,91 @@ func (o *schedulesCreateOpts) setup(flags *pflag.FlagSet) {
 	flags.StringVarP(&o.File, "filename", "f", "", "File containing the schedule request (JSON/YAML)")
 }
 
+func validateScheduleRequest(req ScheduleRequest) error {
+	if strings.TrimSpace(req.Starts) == "" {
+		return errors.New("schedule starts is required")
+	}
+	if _, err := time.Parse(time.RFC3339, req.Starts); err != nil {
+		return fmt.Errorf("invalid schedule starts %q: expected RFC3339", req.Starts)
+	}
+	if req.RecurrenceRule != nil && req.Cron != nil {
+		return errors.New("schedule must set only one of recurrence_rule or cron")
+	}
+	if err := validateRecurrenceRule(req.RecurrenceRule); err != nil {
+		return err
+	}
+	if cron := req.Cron; cron != nil {
+		if strings.TrimSpace(cron.Schedule) == "" {
+			return errors.New("cron schedule is required")
+		}
+		if strings.TrimSpace(cron.TimeZone) == "" {
+			return errors.New("cron time_zone is required")
+		}
+		if _, err := time.LoadLocation(cron.TimeZone); err != nil {
+			return fmt.Errorf("invalid cron time_zone %q", cron.TimeZone)
+		}
+	}
+	return nil
+}
+
+func validateRecurrenceRule(recurrence *RecurrenceRule) error {
+	if recurrence == nil {
+		return nil
+	}
+	switch recurrence.Frequency {
+	case "HOURLY", "DAILY", "WEEKLY", "MONTHLY":
+	default:
+		return fmt.Errorf("invalid recurrence frequency %q: expected HOURLY, DAILY, WEEKLY, or MONTHLY", recurrence.Frequency)
+	}
+	if recurrence.Interval < 0 {
+		return errors.New("recurrence interval must be 0 or a positive integer")
+	}
+	if recurrence.Count != nil && *recurrence.Count < 1 {
+		return errors.New("recurrence count must be a positive integer")
+	}
+	if recurrence.Until != nil {
+		if _, err := time.Parse(time.RFC3339, *recurrence.Until); err != nil {
+			return fmt.Errorf("invalid recurrence until %q: expected RFC3339", *recurrence.Until)
+		}
+	}
+	return validateRecurrenceWeekdays(recurrence.Frequency, recurrence.ByDay)
+}
+
+func validateRecurrenceWeekdays(frequency string, weekdays []string) error {
+	if len(weekdays) > 0 && frequency != "WEEKLY" {
+		return errors.New("recurrence byday is only valid with WEEKLY frequency")
+	}
+	seen := make(map[string]struct{}, len(weekdays))
+	for _, day := range weekdays {
+		switch day {
+		case "MO", "TU", "WE", "TH", "FR", "SA", "SU":
+		default:
+			return fmt.Errorf("invalid recurrence weekday %q", day)
+		}
+		if _, ok := seen[day]; ok {
+			return fmt.Errorf("recurrence weekday %q is duplicated", day)
+		}
+		seen[day] = struct{}{}
+	}
+	return nil
+}
+
 func newSchedulesCreateCommand(loader CloudConfigLoader) *cobra.Command {
 	opts := &schedulesCreateOpts{}
 	cmd := &cobra.Command{
 		Use:   "create",
 		Short: "Create a k6 schedule from a file.",
+		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := opts.IO.Validate(); err != nil {
 				return err
 			}
-			if opts.LoadTestID == 0 {
-				return errors.New("--load-test-id is required")
+			if opts.LoadTestID <= 0 {
+				return errors.New("--load-test-id must be a positive integer")
 			}
 			if opts.File == "" {
 				return errors.New("--filename/-f is required")
 			}
-			ctx := cmd.Context()
-			client, _, err := authenticatedClient(ctx, loader)
-			if err != nil {
-				return err
-			}
-
 			data, err := readFileOrStdin(cmd, opts.File)
 			if err != nil {
 				return fmt.Errorf("failed to read file: %w", err)
@@ -1538,6 +1551,15 @@ func newSchedulesCreateCommand(loader CloudConfigLoader) *cobra.Command {
 			var req ScheduleRequest
 			if err := decodeYAMLOrJSON(data, &req); err != nil {
 				return fmt.Errorf("failed to parse input: %w", err)
+			}
+			if err := validateScheduleRequest(req); err != nil {
+				return err
+			}
+
+			ctx := cmd.Context()
+			client, _, err := authenticatedClient(ctx, loader)
+			if err != nil {
+				return err
 			}
 
 			schedule, err := client.CreateSchedule(ctx, opts.LoadTestID, req)
@@ -1581,11 +1603,7 @@ func newSchedulesUpdateCommand(loader CloudConfigLoader) *cobra.Command {
 				return errors.New("--filename/-f is required")
 			}
 			ctx := cmd.Context()
-			id, err := strconv.Atoi(args[0])
-			if err != nil {
-				return fmt.Errorf("invalid schedule ID: %w", err)
-			}
-			client, _, err := authenticatedClient(ctx, loader)
+			id, err := parsePositiveID(args[0], "schedule")
 			if err != nil {
 				return err
 			}
@@ -1597,6 +1615,14 @@ func newSchedulesUpdateCommand(loader CloudConfigLoader) *cobra.Command {
 			var req ScheduleRequest
 			if err := decodeYAMLOrJSON(data, &req); err != nil {
 				return fmt.Errorf("failed to parse input: %w", err)
+			}
+			if err := validateScheduleRequest(req); err != nil {
+				return err
+			}
+
+			client, _, err := authenticatedClient(ctx, loader)
+			if err != nil {
+				return err
 			}
 
 			if _, err := client.UpdateScheduleByID(ctx, id, req); err != nil {
@@ -1631,31 +1657,12 @@ func newLoadZonesCommand(loader CloudConfigLoader) *cobra.Command {
 	return cmd
 }
 
-// LoadZoneTableCodec renders load zones as a tabular table.
-type LoadZoneTableCodec struct{}
-
-func (c *LoadZoneTableCodec) Format() format.Format { return "table" }
-
-func (c *LoadZoneTableCodec) Encode(w io.Writer, v any) error {
-	zones, ok := v.([]LoadZone)
-	if !ok {
-		return errors.New("invalid data type for table codec: expected []LoadZone")
-	}
-
-	t := style.NewTable("ID", "NAME", "k6 LOAD ZONE ID")
-
-	for _, z := range zones {
-		k6ID := z.K6LoadZoneID
-		if k6ID == "" {
-			k6ID = "-"
-		}
-		t.Row(strconv.Itoa(z.ID), z.Name, k6ID)
-	}
-	return t.Render(w)
-}
-
-func (c *LoadZoneTableCodec) Decode(_ io.Reader, _ any) error {
-	return errors.New("table format does not support decoding")
+func LoadZoneTable() cmdio.Table[LoadZone] {
+	return cmdio.Table[LoadZone]{Columns: []cmdio.Column[LoadZone]{
+		{Header: "ID", Content: func(z LoadZone) string { return strconv.Itoa(z.ID) }},
+		{Header: "NAME", Content: func(z LoadZone) string { return z.Name }},
+		{Header: "k6 LOAD ZONE ID", Content: func(z LoadZone) string { return cmdio.OrDash(z.K6LoadZoneID) }},
+	}}
 }
 
 type loadZonesListOpts struct {
@@ -1664,7 +1671,7 @@ type loadZonesListOpts struct {
 }
 
 func (o *loadZonesListOpts) setup(flags *pflag.FlagSet) {
-	o.IO.RegisterCustomCodec("table", &LoadZoneTableCodec{})
+	cmdio.RegisterTable(&o.IO, LoadZoneTable())
 	o.IO.DefaultFormat("table")
 	o.IO.BindFlags(flags)
 	flags.Int64Var(&o.Limit, "limit", 50, "Maximum number of items to return (0 for all)")
@@ -1805,30 +1812,11 @@ func newLoadZonesDeleteCommand(loader CloudConfigLoader) *cobra.Command {
 // update-allowed-projects) rather than a nested noun group.
 // ---------------------------------------------------------------------------
 
-// AllowedProjectTableCodec renders allowed projects as a tabular table.
-type AllowedProjectTableCodec struct{}
-
-func (c *AllowedProjectTableCodec) Format() format.Format { return "table" }
-
-func (c *AllowedProjectTableCodec) Encode(w io.Writer, v any) error {
-	projects, ok := v.([]AllowedProject)
-	if !ok {
-		return errors.New("invalid data type for table codec: expected []AllowedProject")
-	}
-
-	t := style.NewTable("ID", "NAME")
-	for _, p := range projects {
-		name := p.Name
-		if name == "" {
-			name = "-"
-		}
-		t.Row(strconv.Itoa(p.ID), name)
-	}
-	return t.Render(w)
-}
-
-func (c *AllowedProjectTableCodec) Decode(_ io.Reader, _ any) error {
-	return errors.New("table format does not support decoding")
+func AllowedProjectTable() cmdio.Table[AllowedProject] {
+	return cmdio.Table[AllowedProject]{Columns: []cmdio.Column[AllowedProject]{
+		{Header: "ID", Content: func(p AllowedProject) string { return strconv.Itoa(p.ID) }},
+		{Header: "NAME", Content: func(p AllowedProject) string { return cmdio.OrDash(p.Name) }},
+	}}
 }
 
 type allowedProjectsListOpts struct {
@@ -1836,12 +1824,12 @@ type allowedProjectsListOpts struct {
 }
 
 func (o *allowedProjectsListOpts) setup(flags *pflag.FlagSet) {
-	o.IO.RegisterCustomCodec("table", &AllowedProjectTableCodec{})
+	cmdio.RegisterTable(&o.IO, AllowedProjectTable())
 	o.IO.DefaultFormat("table")
 	o.IO.BindFlags(flags)
 }
 
-func newListAllowedProjectsCommand(loader CloudConfigLoader) *cobra.Command { //nolint:dupl // Structurally similar to newListAllowedLoadZonesCommand but different API calls.
+func newListAllowedProjectsCommand(loader CloudConfigLoader) *cobra.Command {
 	opts := &allowedProjectsListOpts{}
 	cmd := &cobra.Command{
 		Use:   "list-allowed-projects <load-zone-id>",
@@ -1939,30 +1927,11 @@ func newUpdateAllowedProjectsCommand(loader CloudConfigLoader) *cobra.Command { 
 // `load-zones`.
 // ---------------------------------------------------------------------------
 
-// AllowedLoadZoneTableCodec renders allowed load zones as a tabular table.
-type AllowedLoadZoneTableCodec struct{}
-
-func (c *AllowedLoadZoneTableCodec) Format() format.Format { return "table" }
-
-func (c *AllowedLoadZoneTableCodec) Encode(w io.Writer, v any) error {
-	zones, ok := v.([]AllowedLoadZone)
-	if !ok {
-		return errors.New("invalid data type for table codec: expected []AllowedLoadZone")
-	}
-
-	t := style.NewTable("ID", "NAME")
-	for _, z := range zones {
-		name := z.Name
-		if name == "" {
-			name = "-"
-		}
-		t.Row(strconv.Itoa(z.ID), name)
-	}
-	return t.Render(w)
-}
-
-func (c *AllowedLoadZoneTableCodec) Decode(_ io.Reader, _ any) error {
-	return errors.New("table format does not support decoding")
+func AllowedLoadZoneTable() cmdio.Table[AllowedLoadZone] {
+	return cmdio.Table[AllowedLoadZone]{Columns: []cmdio.Column[AllowedLoadZone]{
+		{Header: "ID", Content: func(z AllowedLoadZone) string { return strconv.Itoa(z.ID) }},
+		{Header: "NAME", Content: func(z AllowedLoadZone) string { return cmdio.OrDash(z.Name) }},
+	}}
 }
 
 type allowedLoadZonesListOpts struct {
@@ -1970,12 +1939,12 @@ type allowedLoadZonesListOpts struct {
 }
 
 func (o *allowedLoadZonesListOpts) setup(flags *pflag.FlagSet) {
-	o.IO.RegisterCustomCodec("table", &AllowedLoadZoneTableCodec{})
+	cmdio.RegisterTable(&o.IO, AllowedLoadZoneTable())
 	o.IO.DefaultFormat("table")
 	o.IO.BindFlags(flags)
 }
 
-func newListAllowedLoadZonesCommand(loader CloudConfigLoader) *cobra.Command { //nolint:dupl // Structurally similar to newListAllowedProjectsCommand but different API calls.
+func newListAllowedLoadZonesCommand(loader CloudConfigLoader) *cobra.Command {
 	opts := &allowedLoadZonesListOpts{}
 	cmd := &cobra.Command{
 		Use:   "list-allowed-load-zones <project-id>",
@@ -2170,7 +2139,10 @@ func newTestrunStatusCommand(loader CloudConfigLoader) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "status [test-name]",
 		Short: "Show the most recent test run status for a k6 load test.",
-		Args:  cobra.RangeArgs(0, 1),
+		Long:  "Show the most recent test run status for a k6 load test. Text output uses the current result, then legacy result_status, or - when neither is present. JSON omits absent result and result_status keys.\n\nJSON and YAML retain run configuration, including options.thresholds; threshold expressions are configuration, not evaluated results.",
+		Example: `  # Inspect configured run thresholds
+  gcx k6 test-run status --id 6 --json id,options.thresholds`,
+		Args: cobra.RangeArgs(0, 1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := opts.IO.Validate(); err != nil {
 				return err
@@ -2221,7 +2193,7 @@ type testrunRunsListOpts struct {
 }
 
 func (o *testrunRunsListOpts) setup(flags *pflag.FlagSet) {
-	o.IO.RegisterCustomCodec("table", &TestRunTableCodec{})
+	cmdio.RegisterTable(&o.IO, TestRunTable())
 	o.IO.DefaultFormat("table")
 	o.IO.BindFlags(flags)
 	flags.IntVar(&o.ProjectID, "project-id", 0, "k6 Cloud project ID (required when using name lookup)")
@@ -2234,7 +2206,10 @@ func newTestrunRunsListCommand(loader CloudConfigLoader) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "list [test-name]",
 		Short: "List all test runs for a k6 load test.",
-		Args:  cobra.RangeArgs(0, 1),
+		Long:  "List all test runs for a k6 load test. Table output uses the current result, then legacy result_status, or - when neither is present. JSON omits absent result and result_status keys.\n\nJSON and YAML retain run configuration, including options.thresholds; threshold expressions are configuration, not evaluated results.",
+		Example: `  # Inspect configured run thresholds
+  gcx k6 test-run runs list --id 6 --json id,options.thresholds`,
+		Args: cobra.RangeArgs(0, 1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := opts.IO.Validate(); err != nil {
 				return err
@@ -2286,6 +2261,11 @@ func slugifyK8sName(s string) string {
 	result := strings.Trim(b.String(), "-")
 	if len(result) > 63 {
 		result = strings.TrimRight(result[:63], "-")
+	}
+	if result == "" {
+		// A name with no ASCII letters or digits would otherwise yield an empty
+		// metadata.name, which Kubernetes rejects.
+		return "k6-test"
 	}
 	return result
 }

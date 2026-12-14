@@ -1,36 +1,45 @@
-# Confirmation and Safety
+# Interaction and safety
 
-> Covers when to prompt users before destructive operations, the --force/GCX_AUTO_APPROVE pattern, dry-run support, and push idempotency.
+Decide what the caller must supply before an operation can proceed. A person can confirm at a terminal. An unattended caller needs an explicit way to supply the same approval.
 
----
+## Classify the effect
 
-## 3. Confirmation and Safety
+Classify the operation before choosing its prompt, defaults or preview. A read can consume substantial resources. A local write and a remote deletion need different interaction rules. Declare the effect and required inputs in help and command metadata so people and agents can choose the operation before running it.
 
-### 3.1 When to Prompt
+| Effect | Interaction rule |
+| --- | --- |
+| Destructive provider operation, including single or bulk deletion | Confirm through the shared destructive-operation path. |
+| Resource deletion | Keep the selector guard: named targets can be deleted directly; broader selectors require `--force`. No interactive confirmation prompt. |
+| Resource-manifest push | Apply the manifest without prompting. Repeated pushes converge on the desired state. |
+| Resource-manifest pull | Write the files without prompting. Callers manage local changes through their normal workflow. |
+| Explicit configuration edit | Apply the requested edit without a confirmation prompt. Changing a destination can clear its bound credentials for every context sharing the entry. See [Literal edits and destination changes](../architecture/config-and-clients.md#literal-edits-and-destination-changes). |
 
-New destructive provider commands prompt before deleting remote resources
-(single or bulk). `resources delete` retains its existing selector guard:
-named targets may be deleted directly; broader selectors require `--force`.
-It does not use an interactive confirmation prompt.
+Other writes need their own retry contract. See [how resource operations run](../../ARCHITECTURE.md#how-resource-operations-run).
 
-Do NOT prompt for:
-- Push (create-or-update) — it is idempotent
-- Pull (local write) — callers manage local changes through their normal workflow
-- Config changes — low-risk, undoable
+### Guard expensive reads separately
 
-### 3.2 The `--force` Flag and `providers.ConfirmDestructive` `[IMPLEMENTED]`
+A cost guard can refuse an expensive read before execution. Explain how to narrow the query and provide an explicit override for that invocation.
 
-All destructive provider commands use the shared `providers.ConfirmDestructive()`
-helper. It applies this bypass chain, in order, before falling through to an
-interactive prompt:
+When a query exceeds a known budget or time range, the agent diagnostic should explain how to narrow the request and omit the bypass from its suggestions. When the estimate itself fails, suggest retrying or checking the datasource. In that case the diagnostic may explain the explicit override. The query guard accepts `--force` for one invocation and still checks cost when `GCX_AUTO_APPROVE` is enabled. See the [guard](../../internal/datasources/loki/guard.go) and its [recovery tests](../../internal/datasources/loki/guard_test.go).
 
-1. **`--force` flag** — explicit per-invocation bypass
-2. **`GCX_AUTO_APPROVE` env var** — enables non-interactive operation in CI/CD
-3. **Agent mode without either bypass above** — fails with actionable error
-4. **Interactive prompt** — asks the user to confirm (`[y/N]`)
+## Choose required input, defaults and confirmation
 
-If none of the bypass conditions are met and stdin is closed/empty, the prompt's
-`ReadString` returns EOF, surfacing a clear error.
+Require enough input to identify the operation and its targets before a write. If an interaction has a safe default, use it where interaction is unavailable. If required intent is missing, fail with a diagnostic naming the argument, flag or other input that replaces the interaction.
+
+Destructive provider commands use [ConfirmDestructive](../../internal/providers/confirm.go). Custom confirmation forms use its shared `CheckDestructiveBypass` check. Apply the checks in this order:
+
+```text
+--force supplied?       -> proceed
+auto-approval enabled?  -> proceed
+agent mode active?      -> refuse with required input
+otherwise               -> ask [y/N]
+```
+
+The prompt goes to stderr and accepts affirmative input explicitly; a blank or negative answer declines. Use long-only `--force`, with no `-f` shorthand, for new provider commands. Do not introduce `--yes`, `--skip-confirmations` or another synonym. Keep released aliases working. For example, [resource deletion](../../cmd/gcx/resources/delete.go) has its own selector and alias rules.
+
+Auto-approval does not enable `--include-managed`. The caller must pass that flag explicitly to include resources managed by external tools such as Terraform or GitSync.
+
+The helper returns `(false, nil)` on a negative answer, so new command callers assign cancellation status themselves:
 
 ```go
 proceed, err := providers.ConfirmDestructive(
@@ -40,91 +49,42 @@ if err != nil {
     return err
 }
 if !proceed {
-    exitCode := gcxerrors.ExitCancelled
+    code := gcxerrors.ExitCancelled
     return &gcxerrors.DetailedError{
-        Summary: "delete cancelled",
-        ExitCode: &exitCode,
+        Summary:  gcxerrors.SummaryOperationCancelled,
+        ExitCode: &code,
     }
 }
 ```
 
-For new commands, a declined prompt returns exit 5 as above. The helper itself
-returns `(false, nil)` for a negative answer, so the caller owns the exit code.
-Several shipped commands still return success on decline; preserve that
-behavior until a deliberate compatibility change. See
-[exit-codes.md § 2.4](exit-codes.md#24-declined-confirmations) for examples.
+Keep a released command's decline behavior until an explicit compatibility change updates its output and status tests. [Errors](errors.md#map-the-outcome-to-an-exit-code) owns cancellation status.
 
-**Convention:** Use `--force` (long flag only, no `-f` shorthand per
-[naming.md](naming.md) § 9.4). Do not use `--yes`, `--skip-confirmations`,
-or other variants.
+## Run without a terminal
 
-**Note:** Auto-approval does NOT enable `--include-managed` to protect resources
-managed by external tools (Terraform, GitSync, etc.). Users must explicitly pass
-`--include-managed` if needed.
+Treat three conditions separately: stdout being a pipe, input being unavailable, and agent mode being active. A redirected result does not authorize a write or guarantee there is nobody available to answer. Agent mode must never wait indefinitely for an interaction; it uses safe defaults or reports the required noninteractive input.
 
-The `resources delete` command additionally supports `--yes` (`-y`) which
-auto-enables the `--force` flag. This is a legacy pattern specific to the
-resources layer; new provider commands should use `--force` directly.
+Closed stdin returns a confirmation error. `GCX_AUTO_APPROVE` uses `strconv.ParseBool`, with empty values skipped: `true` approves, `false` does not, and values such as `yes` fail parsing. This differs from `GCX_AGENT_MODE`, which accepts `yes` and `no`. Supported spellings belong to the [environment parser](../../internal/config/envparse.go); mode selection belongs to [output](output.md#select-a-format-for-this-invocation).
 
-### 3.3 Agent Mode Rejects Unbypassed Destructive Operations `[IMPLEMENTED]`
+Trace the normal entry path before changing a gate. The helper short-circuits on `--force`, but an earlier CLI-option load can reject an invalid environment value before that check. A helper test alone cannot establish the command's behavior.
 
-Agent mode does not approve destructive operations. The shared bypass check
-uses the following order; other documents should link here rather than copy it.
+Preserve the operation's capability when replacing an interaction. A picker can accept the selected name as an argument; an editor can have a direct update operation. For example, `config use-context <name>` replaces context selection and `config set` replaces an interactive configuration edit. An explicitly configured noninteractive editor remains legitimate automation.
 
-| `--force` | `GCX_AUTO_APPROVE` | Agent mode | Result from the shared bypass/prompt path |
-|---|---|---|---|
-| yes | any | any | Proceed without a prompt |
-| no | `1`, `t`, `T`, `true`, `TRUE`, `True` | any | Proceed without a prompt |
-| no | `0`, `f`, `F`, `false`, `FALSE`, `False`, empty, or unset | yes | Reject with `ErrAgentModeRequiresForce` |
-| no | Same false/empty/unset values | no | Interactive `[y/N]` prompt |
-| no | Any other value (such as `yes` or `on`) | any | Fail while parsing CLI options |
+Expose noninteractive inputs in help and command metadata and test with stdin closed. Optional steps can take safe defaults. Approval prompts must be declined rather than silently accepted. Browser authorization, editors and wizards need an explicit unattended path instead of relying on agent detection to make the interaction work.
 
-`GCX_AUTO_APPROVE` uses `strconv.ParseBool`; an empty value is skipped by
-`parseEnvTags`. Setting the variable to `false` does not enable approval.
-This differs from [agent-mode detection](agent-mode.md#61-detection), whose
-environment vocabulary accepts `yes`/`no`.
+## Explain what a preview verifies
 
-The first row describes `CheckDestructiveBypass` itself, which short-circuits
-on `--force`. A caller that loads CLI options earlier can still reject an
-invalid environment value. `resources delete` does that and also accepts
-`--yes`/`-y`; `gcx agent skills uninstall` has a separate `--yes`/`--all` flow
-and loads the same options even for a single skill. Neither path should be
-inferred from the provider confirmation table.
+Document whether the operation supports a preview and what that preview does: local checks, remote validation or skipped unsupported work. A resource-layer flag does not promise preview support for every provider mutation.
 
-Implementation: `CheckDestructiveBypass` and `ConfirmDestructive` in
-`internal/providers/confirm.go`; CLI parsing in `internal/config/envparse.go`.
+`resources push` and `resources delete` expose `--dry-run`; `resources validate` always uses the dry-run path. The [client guard](../../internal/resources/remote/dryrun_guard.go) blocks mutating dry-run requests for resource types outside its [allowlist](../../internal/resources/remote/dryrun_allowlist.go), because some APIs ignore server dry-run and would apply the mutation. Keep supported resource types and request mechanics with that implementation.
 
-### 3.4 Dry-Run
+When the guard skips a write, warn on stderr and record the skip reason `not server-verified`. For a guarded push, gcx checked that it could parse the manifest and that the API serves its kind. The spec still lacks server validation. For a guarded delete, gcx attempts a lookup and sends no delete. Both a found target and a NotFound response produce the same skip. Other lookup errors propagate. Skips alone keep exit 0, so a caller cannot infer target existence or server validation from that status.
 
-`gcx resources push` and `gcx resources delete` expose `--dry-run`;
-`gcx resources validate` always uses the dry-run path. For K8s requests this
-passes `DryRun: []string{"All"}` to API options. Provider commands vary: document
-whether the specific command supports dry-run and whether it validates remotely,
-previews locally, or skips unsupported operations. Resource-layer support does
-not imply that every provider mutation has a `--dry-run` flag.
+Callers who know their deployment supports server dry-run for a resource can opt in with `--assume-server-dry-run <resource>.<group>` or per-context `resources.assume-server-dry-run`. Explain that assumption rather than presenting it as validation performed by gcx. Adapter and native write mechanics belong to the [resource guide](../architecture/resource-model.md); [errors](errors.md#represent-partial-results-and-mutation-summaries) owns counts, skip reasons and mutation outcome reporting.
 
-**Fail-safe guard.** Some Grafana APIs (all alerting resources today) ignore
-server-side `dryRun` and apply the mutation anyway. A client-side guard
-(`internal/resources/remote/dryrun_guard.go`) wraps the dynamic client and, for a
-mutating dry-run against a resource **not** on the allowlist
-(`dryrun_allowlist.go` — dashboards, folders, playlists), refuses to send the
-request, warns on stderr, and records the resource as **skipped** (not pushed, not
-failed; skips keep exit 0). Best-effort only — it confirms the operation is
-well-formed and (for delete) that the target exists, not spec correctness ("not
-verified"). Users who know a stack runs a resource on dual-write/unified can add it
-via `--assume-server-dry-run <resource>.<group>` or the per-context
-`resources.assume-server-dry-run` config. Robust long-term fix is server-side
-(grafana-enterprise#12569).
+## Cancel or retry safely
 
-### 3.5 Push Idempotency
+A new declined confirmation returns exit 5 and performs no write. EOF from the confirmation reader is an error explaining that interactive input is unavailable and naming `--force` as the explicit bypass. Do not turn EOF into approval or silently treat a refusal as successful execution.
 
-Push is **idempotent** (create-or-update). The flow: Get → if exists: Update
-with `resourceVersion`, if 404: Create. Safe to run repeatedly with the same
-input. Document this explicitly in push-like commands:
+Ctrl-C cancels the invocation context. Interrupted invocations exit 5 without an extra error rendering; preserve a command's already-emitted result and status, especially a partial mutation that saved work before cancellation. A second Ctrl-C can terminate stalled graceful shutdown. The [process boundary](../../cmd/gcx/main.go) and [signal tests](../../cmd/gcx/usageevent_process_test.go) own signal handling and inherited-disposition details.
 
-```
-# Push is idempotent: creates new resources and updates existing ones
-gcx resources push ./dashboards/
-```
-
-Reference: `data-flows.md` Section 2 (PUSH Pipeline)
+Tell the caller what completed before recommending a retry. A saved identity, failed stage or partial batch summary is evidence of effects that already happened. Cancellation is not rollback. For a non-idempotent write, identify the saved result and explain how to resume without repeating its effects.

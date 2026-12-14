@@ -6,13 +6,14 @@ import (
 	"fmt"
 
 	"github.com/grafana/gcx/internal/config"
+	"github.com/grafana/gcx/internal/grafanameta"
 	"github.com/grafana/gcx/internal/logs"
 	"github.com/grafana/gcx/internal/resources"
 	"github.com/grafana/gcx/internal/resources/adapter"
 	"github.com/grafana/gcx/internal/resources/discovery"
 	"github.com/grafana/gcx/internal/resources/dynamic"
+	"github.com/grafana/gcx/internal/shared"
 	"github.com/grafana/grafana-app-sdk/logging"
-	"github.com/grafana/grafana/pkg/apimachinery/utils"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -85,6 +86,10 @@ func NewPusher(client PushClient, registry PushRegistry) *Pusher {
 
 // PushRequest is a request for pushing resources to Grafana.
 type PushRequest struct {
+	// Include returned identities from successful writes.
+	// IncludeSuccesses bounds receipt storage to explicit requests.
+	IncludeSuccesses bool
+
 	// A list of resources to push.
 	Resources *resources.Resources
 
@@ -122,7 +127,7 @@ func (p *Pusher) Push(ctx context.Context, request PushRequest) (*OperationSumma
 	supported := p.supportedDescriptors()
 
 	if request.MaxConcurrency < 1 {
-		request.MaxConcurrency = 1
+		request.MaxConcurrency = shared.DefaultMaxConcurrency
 	}
 	var err error
 	request.preflight, err = p.newPushPreflight(ctx, request, supported)
@@ -290,7 +295,8 @@ func (p *Pusher) pushSingleResource(
 		return nil
 	}
 
-	if err := p.upsertResource(ctx, desc, name, res, request.DryRun, logger, nkCache); err != nil {
+	applied, action, err := p.upsertResource(ctx, desc, name, res, request.DryRun, logger, nkCache)
+	if err != nil {
 		var warnings adapter.OperationWarnings
 		if errors.As(err, &warnings) {
 			summary.RecordWarnings(warnings.OperationWarnings())
@@ -318,12 +324,15 @@ func (p *Pusher) pushSingleResource(
 
 	logger.Info("Resource pushed")
 	summary.RecordSuccess()
+	if request.IncludeSuccesses && !request.DryRun && applied != nil && applied.GetName() != "" {
+		summary.RecordApplied(OperationSuccess{RequestedName: name, SourcePath: res.SourcePath(), Action: action, Kind: desc.Kind, Name: applied.GetName(), UID: string(applied.GetUID()), Namespace: applied.GetNamespace()})
+	}
 	return nil
 }
 
 func (p *Pusher) upsertResource(
 	ctx context.Context, desc resources.Descriptor, name string, src *resources.Resource, dryRun bool, log logging.Logger, nkCache *naturalKeyCache,
-) error {
+) (*unstructured.Unstructured, string, error) {
 	var dryRunOpts []string
 	if dryRun {
 		dryRunOpts = []string{"All"}
@@ -333,7 +342,7 @@ func (p *Pusher) upsertResource(
 	}); ok {
 		obj := src.ToUnstructured()
 		if handled, err := client.PushEnvelope(ctx, desc, &obj, metav1.CreateOptions{DryRun: dryRunOpts}); handled {
-			return err
+			return nil, "", err
 		}
 	}
 
@@ -345,7 +354,7 @@ func (p *Pusher) upsertResource(
 		var identityErr error
 		desiredIdentity, _, identityErr = resources.NativeIdentity(&obj)
 		if identityErr != nil {
-			return identityErr
+			return nil, "", identityErr
 		}
 	}
 
@@ -364,26 +373,27 @@ func (p *Pusher) upsertResource(
 	}
 	if err == nil {
 		if nativePolicy && resources.IsReadOnlyNative(existing) {
-			return fmt.Errorf("cannot update the destination resource: %w; choose a different title for the local resource", resources.ReadOnlyNativeError(existing))
+			return nil, "", fmt.Errorf("cannot update the destination resource: %w; choose a different title for the local resource", resources.ReadOnlyNativeError(existing))
 		}
 		// Use the destination address and version on updates.
 		obj.SetName(existing.GetName())
 		obj.SetResourceVersion(existing.GetResourceVersion())
 		preserveManagerIdentity(&obj, existing)
 
-		if _, err := p.client.Update(ctx, desc, &obj, metav1.UpdateOptions{
+		applied, err := p.client.Update(ctx, desc, &obj, metav1.UpdateOptions{
 			DryRun: dryRunOpts,
-		}); err != nil {
-			return err
+		})
+		if err != nil {
+			return nil, "", err
 		}
 
 		log.Info("Resource updated")
-		return nil
+		return applied, "updated", nil
 	}
 
 	// If the error is not a NotFound, it's an unexpected API error — surface it.
 	if !apierrors.IsNotFound(err) {
-		return err
+		return nil, "", err
 	}
 
 	// Resource does not exist — try natural key matching for cross-stack push.
@@ -391,37 +401,40 @@ func (p *Pusher) upsertResource(
 	// Look for a resource with the same content identity.
 	matched, found, nkErr := findByNaturalKey(ctx, nkCache, desc, &obj, desiredIdentity)
 	if nkErr != nil {
-		return nkErr
+		return nil, "", nkErr
 	}
 	if found {
 		if nativePolicy && resources.IsReadOnlyNative(matched) {
-			return fmt.Errorf("cannot update the destination resource: %w; choose a different title for the local resource", resources.ReadOnlyNativeError(matched))
+			return nil, "", fmt.Errorf("cannot update the destination resource: %w; choose a different title for the local resource", resources.ReadOnlyNativeError(matched))
 		}
 		remoteName := matched.GetName()
 		obj.SetName(remoteName)
 		obj.SetResourceVersion(matched.GetResourceVersion())
 		preserveManagerIdentity(&obj, matched)
-		if _, err := p.client.Update(ctx, desc, &obj, metav1.UpdateOptions{
+		applied, err := p.client.Update(ctx, desc, &obj, metav1.UpdateOptions{
 			DryRun: dryRunOpts,
-		}); err != nil {
-			return err
+		})
+		if err != nil {
+			return nil, "", err
 		}
-		log.Info("Resource updated via natural key match", "remoteName", matched.GetName())
-		return nil
+		log.Info("Resource updated via natural key match", "remoteName", remoteName)
+		return applied, "updated", nil
 	}
 
 	// No natural key match — create as new resource.
 	if nativePolicy {
 		obj = *resources.PrepareNativeCreate(&obj)
 	}
-	if _, err := p.client.Create(ctx, desc, &obj, metav1.CreateOptions{
+	grafanameta.GrantCreatorPermissions(&obj)
+	applied, err := p.client.Create(ctx, desc, &obj, metav1.CreateOptions{
 		DryRun: dryRunOpts,
-	}); err != nil {
-		return err
+	})
+	if err != nil {
+		return nil, "", err
 	}
 
 	log.Info("Resource created")
-	return nil
+	return applied, "created", nil
 }
 
 // preserveManagerIdentity keeps the live kubectl identity on updates. Grafana
@@ -430,14 +443,14 @@ func (p *Pusher) upsertResource(
 func preserveManagerIdentity(outgoing, existing *unstructured.Unstructured) {
 	outgoingAnnotations := outgoing.GetAnnotations()
 	liveAnnotations := existing.GetAnnotations()
-	if outgoingAnnotations[utils.AnnoKeyManagerKind] != string(resources.ResourceManagerKind) ||
-		outgoingAnnotations[utils.AnnoKeyManagerIdentity] == "" ||
-		liveAnnotations[utils.AnnoKeyManagerKind] != string(resources.ResourceManagerKind) ||
-		liveAnnotations[utils.AnnoKeyManagerIdentity] == "" {
+	if outgoingAnnotations[grafanameta.AnnoKeyManagerKind] != string(resources.ResourceManagerKind) ||
+		outgoingAnnotations[grafanameta.AnnoKeyManagerIdentity] == "" ||
+		liveAnnotations[grafanameta.AnnoKeyManagerKind] != string(resources.ResourceManagerKind) ||
+		liveAnnotations[grafanameta.AnnoKeyManagerIdentity] == "" {
 		return
 	}
 
-	outgoingAnnotations[utils.AnnoKeyManagerIdentity] = liveAnnotations[utils.AnnoKeyManagerIdentity]
+	outgoingAnnotations[grafanameta.AnnoKeyManagerIdentity] = liveAnnotations[grafanameta.AnnoKeyManagerIdentity]
 	outgoing.SetAnnotations(outgoingAnnotations)
 }
 

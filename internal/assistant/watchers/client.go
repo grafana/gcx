@@ -121,6 +121,9 @@ func (c *Client) Get(ctx context.Context, id string) (*Watcher, error) {
 	if strings.TrimSpace(item.ID) == "" || strings.TrimSpace(item.Name) == "" {
 		return nil, errors.New("get Watcher: response has no resource identity")
 	}
+	if item.ID != id {
+		return nil, errors.New("get Watcher: response has an unexpected resource identity")
+	}
 	return &item, nil
 }
 
@@ -195,11 +198,18 @@ func (c *Client) read(ctx context.Context, path, operation string, collection bo
 	return nil
 }
 
+// webhookChangedReason is the API's details.reason for an update refused
+// because the webhook changed after the webhookVersion gcx sent was read.
+const webhookChangedReason = "webhook_changed"
+
 func readAPIError(resp *http.Response, operation string, collection bool) error {
 	var wire struct {
 		Name    string `json:"name"`
 		Message string `json:"message"`
 		Error   string `json:"error"`
+		Details struct {
+			Reason string `json:"reason"`
+		} `json:"details"`
 	}
 	body, readErr := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	_ = json.Unmarshal(body, &wire)
@@ -221,11 +231,16 @@ func readAPIError(resp *http.Response, operation string, collection bool) error 
 	if errors.Is(apiErr.kind, ErrConflict) { // Only fixed, recognized reasons can leave the client.
 		message := strings.ToLower(wire.Message + " " + wire.Error)
 		switch {
+		case wire.Details.Reason == webhookChangedReason:
+			apiErr.Reason = "the Watcher's webhook changed in Grafana after gcx read it; export the current configuration with `gcx assistant watchers get WATCHER -o yaml`, merge the changes you want to keep into your manifest, then reapply it"
 		case strings.Contains(message, "restore the archived watcher first"):
 			apiErr.Reason = "restore the archived Watcher before editing"
 		case strings.Contains(message, "finish or cancel calibration before updating"):
-			apiErr.Reason = "finish or cancel calibration before editing the Watcher"
+			apiErr.Reason = "wait for calibration to finish or cancel calibration in Grafana before editing the Watcher"
 		}
+	}
+	if reason := lifecycleAPIReason(operation, apiErr.kind, wire.Message+" "+wire.Error); reason != "" {
+		apiErr.Reason = reason
 	}
 	return apiErr
 }

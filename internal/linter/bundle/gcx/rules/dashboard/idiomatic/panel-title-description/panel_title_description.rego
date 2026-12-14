@@ -1,7 +1,7 @@
 # METADATA
 # description: Panels should have a title and description.
 # related_resources:
-#  - ref: https://github.com/grafana/gcx/blob/main/docs/reference/linter-rules/dashboard/panel-title-description.md
+#  - ref: https://github.com/grafana/gcx/blob/main/docs/sources/resources/linter-rules/dashboard/panel-title-description.md
 #    description: documentation
 # custom:
 #  severity: warning

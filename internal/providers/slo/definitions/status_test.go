@@ -3,10 +3,18 @@ package definitions_test
 
 import (
 	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/grafana/gcx/internal/config"
 	"github.com/grafana/gcx/internal/providers/slo/definitions"
+	"github.com/grafana/gcx/internal/query/prometheus"
+	"k8s.io/client-go/rest"
 )
 
 //nolint:modernize // ptr() creates pointer to value, not pointer to type like new()
@@ -145,124 +153,8 @@ func TestComputeBudget(t *testing.T) {
 	}
 }
 
-//nolint:modernize // ptr() creates pointer to value, not pointer to type
-func TestStatusTableCodec_Encode(t *testing.T) {
-	results := []definitions.StatusResult{
-		{
-			Name:      "payment-api-latency",
-			UUID:      "abc123def",
-			Objective: 0.995,
-			Window:    "28d",
-			SLI:       ptr(0.9972),
-			Budget:    ptr(0.44),
-			Status:    "OK",
-		},
-		{
-			Name:      "checkout-availability",
-			UUID:      "xyz789ghi",
-			Objective: 0.999,
-			Window:    "28d",
-			SLI:       ptr(0.9985),
-			Budget:    ptr(-0.50),
-			Status:    "BREACHING",
-		},
-		{
-			Name:      "new-feature-slo",
-			UUID:      "pqr012stu",
-			Objective: 0.995,
-			Window:    "28d",
-			SLI:       nil,
-			Budget:    nil,
-			Status:    "Creating",
-		},
-	}
-
-	t.Run("default table", func(t *testing.T) {
-		codec := &definitions.StatusTableCodec{}
-		var buf bytes.Buffer
-		err := codec.Encode(&buf, results)
-		if err != nil {
-			t.Fatalf("Encode() error = %v", err)
-		}
-
-		output := buf.String()
-
-		// Verify header.
-		if !strings.Contains(output, "NAME") || !strings.Contains(output, "UUID") ||
-			!strings.Contains(output, "OBJECTIVE") || !strings.Contains(output, "STATUS") {
-			t.Errorf("missing expected header columns in:\n%s", output)
-		}
-
-		// Verify data rows.
-		if !strings.Contains(output, "payment-api-latency") {
-			t.Errorf("missing payment-api-latency in:\n%s", output)
-		}
-		if !strings.Contains(output, "99.50%") {
-			t.Errorf("missing objective 99.50%% in:\n%s", output)
-		}
-		if !strings.Contains(output, "OK") {
-			t.Errorf("missing OK status in:\n%s", output)
-		}
-		if !strings.Contains(output, "BREACHING") {
-			t.Errorf("missing BREACHING status in:\n%s", output)
-		}
-		if !strings.Contains(output, "Creating") {
-			t.Errorf("missing Creating status in:\n%s", output)
-		}
-		if !strings.Contains(output, "--") {
-			t.Errorf("missing -- for NODATA values in:\n%s", output)
-		}
-
-		// Default table should NOT have wide columns.
-		if strings.Contains(output, "SLI_1H") {
-			t.Errorf("default table should not have SLI_1H column:\n%s", output)
-		}
-	})
-
-	t.Run("wide table", func(t *testing.T) {
-		burnRate := 1.5
-		wideResults := []definitions.StatusResult{
-			{
-				Name:      "payment-api-latency",
-				UUID:      "abc123def",
-				Objective: 0.995,
-				Window:    "28d",
-				SLI:       ptr(0.9972),
-				Budget:    ptr(0.44),
-				BurnRate:  &burnRate,
-				SLI1h:     ptr(0.9991),
-				SLI1d:     ptr(0.9980),
-				Status:    "OK",
-			},
-		}
-
-		codec := &definitions.StatusTableCodec{Wide: true}
-		var buf bytes.Buffer
-		err := codec.Encode(&buf, wideResults)
-		if err != nil {
-			t.Fatalf("Encode() error = %v", err)
-		}
-
-		output := buf.String()
-
-		// Verify wide-specific columns.
-		if !strings.Contains(output, "BURN_RATE") {
-			t.Errorf("wide table should have BURN_RATE column:\n%s", output)
-		}
-		if !strings.Contains(output, "SLI_1H") {
-			t.Errorf("wide table should have SLI_1H column:\n%s", output)
-		}
-		if !strings.Contains(output, "SLI_1D") {
-			t.Errorf("wide table should have SLI_1D column:\n%s", output)
-		}
-		if !strings.Contains(output, "1.50x") {
-			t.Errorf("wide table should show burn rate 1.50x:\n%s", output)
-		}
-	})
-}
-
 func TestStatusTableCodec_InvalidType(t *testing.T) {
-	codec := &definitions.StatusTableCodec{}
+	codec := definitions.StatusTable().Codec("table")
 	var buf bytes.Buffer
 	err := codec.Encode(&buf, "invalid")
 	if err == nil {
@@ -314,4 +206,156 @@ func TestBuildStatusResults(t *testing.T) {
 	if *r.BurnRate != 2.0 {
 		t.Errorf("expected burn rate 2.0, got %v", *r.BurnRate)
 	}
+}
+
+func TestBuildStatusResults_Grouped(t *testing.T) {
+	slos := []definitions.Slo{
+		{UUID: "grouped", Objectives: []definitions.Objective{{Value: 0.995, Window: "28d"}}},
+		{UUID: "single", Objectives: []definitions.Objective{{Value: 0.995, Window: "28d"}}},
+	}
+	metrics := map[string]definitions.MetricData{
+		"grouped": {SLI: ptr(0.9446), GroupSLIs: []float64{1, 0.9446, 0.999, 0.9949}},
+		"single":  {SLI: ptr(0.999), GroupSLIs: []float64{0.999}},
+	}
+
+	results := definitions.BuildStatusResults(slos, metrics)
+
+	g := results[0]
+	if g.Status != "BREACHING" {
+		t.Errorf("grouped status = %s, want BREACHING", g.Status)
+	}
+	if g.Groups == nil || *g.Groups != 4 || g.BreachingGroups == nil || *g.BreachingGroups != 2 {
+		t.Errorf("grouped groups = %v, breachingGroups = %v, want 4 and 2", g.Groups, g.BreachingGroups)
+	}
+
+	s := results[1]
+	if s.Status != "OK" || s.Groups != nil || s.BreachingGroups != nil {
+		t.Errorf("ungrouped SLO = %+v, want OK with no group counts", s)
+	}
+}
+
+func TestFetchMetrics_Grouped(t *testing.T) {
+	// One series per group, as grafana_slo_sli_* return for grouped SLOs. The
+	// first and last groups are healthy, so a first- or last-wins reduction
+	// would hide the breaching groups in the middle.
+	series := map[string][]float64{
+		"grafana_slo_sli_window": {1, 0.9446, 0.9995, 0.9949, 1},
+		"grafana_slo_sli_1h":     {1, 0.98, 1},
+		"grafana_slo_sli_1d":     {1, 0.97, 1},
+	}
+
+	tests := []struct {
+		name string
+		// combined maps a subquery window to the combined SLI the server returns; nil means no _rate_5m rules.
+		combined   map[string]float64
+		wantSLI    float64
+		wantSLI1h  float64
+		wantSLI1d  float64
+		wantStatus string
+	}{
+		{
+			name:       "combined SLI below objective breaches",
+			combined:   map[string]float64{"28d": 0.9947, "1h": 0.999, "1d": 0.998},
+			wantSLI:    0.9947,
+			wantSLI1h:  0.999,
+			wantSLI1d:  0.998,
+			wantStatus: "BREACHING",
+		},
+		{
+			name:       "combined SLI above objective stays OK despite breaching groups",
+			combined:   map[string]float64{"28d": 0.9981, "1h": 1, "1d": 0.9999},
+			wantSLI:    0.9981,
+			wantSLI1h:  1,
+			wantSLI1d:  0.9999,
+			wantStatus: "OK",
+		},
+		{
+			name:       "without rate rules the worst group is reported",
+			wantSLI:    0.9446,
+			wantSLI1h:  0.98,
+			wantSLI1d:  0.97,
+			wantStatus: "BREACHING",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			client := newGroupedPromClient(t, series, tt.combined)
+			slos := []definitions.Slo{{
+				UUID:                  "grouped",
+				Objectives:            []definitions.Objective{{Value: 0.995, Window: "28d"}},
+				DestinationDatasource: &definitions.DestinationDatasource{UID: "prom"},
+			}}
+			metrics := definitions.FetchMetrics(context.Background(), client, slos)
+
+			m := metrics["grouped"]
+			for _, c := range []struct {
+				name string
+				got  *float64
+				want float64
+			}{{"SLI", m.SLI, tt.wantSLI}, {"SLI1h", m.SLI1h, tt.wantSLI1h}, {"SLI1d", m.SLI1d, tt.wantSLI1d}} {
+				if c.got == nil || *c.got != c.want {
+					t.Errorf("%s = %v, want %v", c.name, c.got, c.want)
+				}
+			}
+
+			r := definitions.BuildStatusResults(slos, metrics)[0]
+			if r.Status != tt.wantStatus {
+				t.Errorf("status = %s, want %s", r.Status, tt.wantStatus)
+			}
+			if r.Groups == nil || *r.Groups != 5 || r.BreachingGroups == nil || *r.BreachingGroups != 2 {
+				t.Errorf("groups = %v, breachingGroups = %v, want 5 and 2", r.Groups, r.BreachingGroups)
+			}
+		})
+	}
+}
+
+func newGroupedPromClient(t *testing.T, series map[string][]float64, combined map[string]float64) *prometheus.Client {
+	t.Helper()
+	frame := func(labels map[string]string, v float64) any {
+		return map[string]any{
+			"schema": map[string]any{"fields": []any{
+				map[string]any{"name": "Time", "type": "time"},
+				map[string]any{"name": "Value", "type": "number", "labels": labels},
+			}},
+			"data": map[string]any{"values": []any{[]any{float64(1700000000000)}, []any{v}}},
+		}
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Queries []struct {
+				Expr string `json:"expr"`
+			} `json:"queries"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || len(body.Queries) != 1 {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		expr := body.Queries[0].Expr
+		frames := []any{}
+		if strings.HasPrefix(expr, "clamp_max(") {
+			for window, v := range combined {
+				if strings.Contains(expr, "["+window+":5m]") {
+					frames = append(frames, frame(map[string]string{}, v))
+				}
+			}
+		}
+		for metric, values := range series {
+			if !strings.HasPrefix(expr, metric+"{") {
+				continue
+			}
+			for i, v := range values {
+				frames = append(frames, frame(map[string]string{"grafana_slo_uuid": "grouped", "user_agent": strconv.Itoa(i)}, v))
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"results": map[string]any{"A": map[string]any{"frames": frames}}})
+	}))
+	t.Cleanup(srv.Close)
+
+	client, err := prometheus.NewClient(config.NamespacedRESTConfig{Config: rest.Config{Host: srv.URL}, Namespace: "stacks-12345"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return client
 }

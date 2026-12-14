@@ -1,13 +1,9 @@
 ---
 name: import-dashboards
-description: >
-  Imports existing Grafana dashboards as Go builder code via gcx. Use when
-  the user wants to convert live dashboards to builder code, migrate
-  dashboards to code, or reverse-engineer a dashboard from a Grafana
-  instance. Triggers on
-  "import dashboard", "convert to code", "dashboard as code", "export dashboard".
-  For pulling dashboards as YAML/JSON resource files rather than Go code,
-  use manage-dashboards instead.
+description: >-
+  Converts existing Grafana dashboards to Go builder code via gcx (dashboards as
+  code). Use to import, migrate, or reverse-engineer a live dashboard into code.
+  For YAML/JSON resource files, use manage-dashboards.
 ---
 
 # Import Dashboards as Code
@@ -66,7 +62,10 @@ gcx dev import dashboards/foo
 ```
 
 The converter produces Go code using the grafana-foundation-sdk builder
-pattern — the same pattern used by `dev generate` and `dev scaffold`.
+pattern — the same pattern used by `dev generate` and `dev scaffold`. The SDK
+package follows the dashboard's API version: `dashboardv2` for
+`dashboard.grafana.app/v2` (what current Grafana serves), `dashboard` for
+`v0alpha1`, `v1beta1` and `v1`, and `dashboardv2beta1` for `v2beta1`.
 
 ## Output Format
 
@@ -76,7 +75,7 @@ Each imported file looks like:
 package dashboards
 
 import (
-    "github.com/grafana/grafana-foundation-sdk/go/dashboardv2beta1"
+    "github.com/grafana/grafana-foundation-sdk/go/dashboardv2"
     "github.com/grafana/grafana-foundation-sdk/go/resource"
 )
 

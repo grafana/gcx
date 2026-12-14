@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 
 	"github.com/grafana/gcx/internal/gcxerrors"
 )
@@ -46,7 +47,26 @@ func IsPluginRouteDenied(statusCode int, body []byte) bool {
 		return false
 	}
 	var errResp ErrorResponse
-	return json.Unmarshal(body, &errResp) == nil && errResp.message() == pluginRouteDeniedMessage
+	return json.Unmarshal(body, &errResp) == nil && strings.HasPrefix(errResp.ErrorMessage(), pluginRouteDeniedMessage)
+}
+
+// IsPluginProxyUnavailable reports whether a response is Grafana's plugin proxy
+// itself refusing the request because the caller lacks access to the plugin or
+// its route. Callers that have a direct fallback can retry safely, because the
+// plugin backend never saw the request. The status and Grafana's fixed 403
+// message are both matched; a backend 403 returns false. A 404 is a real
+// resource response and never triggers a fallback.
+func IsPluginProxyUnavailable(statusCode int, body []byte) bool {
+	if statusCode != http.StatusForbidden {
+		return false
+	}
+	var errResp ErrorResponse
+	if json.Unmarshal(body, &errResp) != nil {
+		return false
+	}
+	msg := errResp.ErrorMessage()
+	return strings.HasPrefix(msg, pluginRouteDeniedMessage) ||
+		strings.HasPrefix(msg, "You'll need additional permissions to perform this action.")
 }
 
 // ErrorResponse is the common JSON error-body shape returned by Grafana Cloud
@@ -61,8 +81,8 @@ type ErrorResponse struct {
 	TraceID string          `json:"traceID"`
 }
 
-// message returns the first populated field: Error, then Message, then Err, then Msg.
-func (e ErrorResponse) message() string {
+// ErrorMessage returns the first populated message field: error, message, err, then msg.
+func (e ErrorResponse) ErrorMessage() string {
 	for _, m := range []string{e.Error, e.Message} {
 		if m != "" {
 			return m
@@ -94,8 +114,7 @@ func HandleErrorResponse(resp *http.Response) error {
 		return statusErr
 	}
 	formatted := FormatError(resp.StatusCode, body)
-	var statusErr *gcxerrors.HTTPStatusError
-	if errors.As(formatted, &statusErr) {
+	if statusErr, ok := errors.AsType[*gcxerrors.HTTPStatusError](formatted); ok {
 		statusErr.ContentType = resp.Header.Get("Content-Type")
 	}
 	return formatted
@@ -116,7 +135,7 @@ func FormatError(statusCode int, body []byte) error {
 	var traceID string
 	if err := json.Unmarshal(body, &errResp); err == nil {
 		traceID = errResp.TraceID
-		if msg := errResp.message(); msg != "" {
+		if msg := errResp.ErrorMessage(); msg != "" {
 			if errResp.TraceID != "" {
 				return statusError(statusCode, nil, msg, errResp.TraceID,
 					"request failed with status %d: %s (traceID %s)", statusCode, msg, errResp.TraceID)

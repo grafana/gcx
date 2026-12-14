@@ -3,6 +3,7 @@ package athena
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 
 	"github.com/grafana/gcx/internal/agent"
 	dsquery "github.com/grafana/gcx/internal/datasources/query"
@@ -19,15 +20,20 @@ type describeTableOpts struct {
 	Region     string
 	Catalog    string
 	Database   string
+	Filter     string
+	Limit      int
 }
 
 func (opts *describeTableOpts) setup(flags *pflag.FlagSet) {
+	cmdio.RegisterCSV(&opts.IO)
 	dsquery.RegisterCodecs(&opts.IO, false)
 	opts.IO.BindFlags(flags)
 	flags.StringVarP(&opts.Datasource, "datasource", "d", "", "Datasource UID (required unless datasources.athena is configured)")
 	flags.StringVar(&opts.Region, "region", "", "AWS region override")
 	flags.StringVar(&opts.Catalog, "catalog", "", "Data catalog")
 	flags.StringVar(&opts.Database, "database", "", "Database name")
+	flags.StringVar(&opts.Filter, "filter", "", "Only show columns whose name contains this text (case-insensitive)")
+	opts.IO.BindListLimit(flags, &opts.Limit, "columns", athena.DiscoveryRowLimit)
 }
 
 func (opts *describeTableOpts) Validate() error {
@@ -41,10 +47,19 @@ func DescribeTableCmd(loader *providers.ConfigLoader) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "describe-table TABLE",
 		Short: "List column names for an Athena table",
-		Long:  `List the column names of the specified table. Only names are returned, not types or other schema details.`,
+		Long: `List the column names of the specified table. Only names are returned, not types or other schema details.
+
+--filter keeps only columns whose name contains the given text, matched
+literally and case-insensitively. The Athena resource API has no name filter,
+so the filter and --limit are applied by gcx after the full list is fetched.
+By default every match is returned; with --limit N at most N are, and a
+list_meta field (and a stderr hint) says when more matched.`,
 		Example: `
   # List columns for a table
   gcx datasources athena describe-table my_table -d UID --database mydb
+
+  # Find columns by name in a wide table
+  gcx datasources athena describe-table my_table -d UID --database mydb --filter created
 
   # With catalog and region
   gcx datasources athena describe-table my_table -d UID --catalog AwsDataCatalog --database mydb --region us-east-1
@@ -99,13 +114,15 @@ func DescribeTableCmd(loader *providers.ConfigLoader) *cobra.Command {
 				return fmt.Errorf("failed to parse response: %w", err)
 			}
 
-			return opts.IO.Encode(cmd.OutOrStdout(), athena.StringList{Items: columns, Header: "COLUMN"})
+			columns, meta := filterAndLimit(columns, opts.Filter, opts.Limit, os.Args)
+
+			return encodeStringList(cmd.OutOrStdout(), cmd.ErrOrStderr(), opts.IO.Encode, columns, "COLUMN", meta)
 		},
 	}
 
 	cmd.Annotations = map[string]string{
 		agent.AnnotationTokenCost: "small",
-		agent.AnnotationLLMHint:   `gcx datasources athena describe-table TABLE -d UID --catalog AwsDataCatalog --database mydb -o json`,
+		agent.AnnotationLLMHint:   `gcx datasources athena describe-table TABLE --filter SUBSTRING -d UID --catalog AwsDataCatalog --database mydb -o json`,
 	}
 
 	opts.setup(cmd.Flags())

@@ -5,12 +5,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/grafana/gcx/internal/format"
+	"github.com/grafana/gcx/internal/gcxerrors"
 	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/grafana/gcx/internal/providers"
 	"github.com/grafana/gcx/internal/resources/adapter"
@@ -36,6 +39,8 @@ func (o *listOpts) setup(flags *pflag.FlagSet, resource string) {
 	// codec; the switch below registers the matching table/wide codecs per
 	// resource type.
 	switch resource {
+	case "personal-notification-rules":
+		cmdio.RegisterTable(&o.IO, personalNotificationRuleTable())
 	case "integrations":
 		cmdio.RegisterTable(&o.IO, integrationTable())
 	case "escalation-chains":
@@ -107,7 +112,7 @@ func (o *deleteOpts) setup(flags *pflag.FlagSet, label string) {
 	// system: the default text codec reproduces the familiar
 	// "Deleted <label> <id>" line byte-for-byte; agent mode and explicit
 	// -o json/yaml get the structured document.
-	o.IO.RegisterCustomCodec("text", &singleMutationTextCodec{
+	o.IO.RegisterCustomCodec("text", &mutationResultTextCodec[cmdio.SingleMutation]{
 		render: func(w io.Writer, m cmdio.SingleMutation) {
 			cmdio.Success(w, "Deleted %s %s", label, m.Target.ID)
 		},
@@ -133,6 +138,7 @@ func newListSubcommand[T adapter.ResourceNamer](
 	cmd := &cobra.Command{
 		Use:   "list",
 		Short: short,
+		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := lo.IO.Validate(); err != nil {
 				return err
@@ -158,11 +164,77 @@ func newListSubcommand[T adapter.ResourceNamer](
 				return err
 			}
 
+			lo.IO.ErrWriter = cmd.ErrOrStderr()
 			return lo.IO.Encode(cmd.OutOrStdout(), objs)
 		},
 	}
+	// The command emits unstructured resource envelopes, but T declares the
+	// fields below spec. Use that declared shape so a leaf name such as
+	// username gets a warning with spec.username as the correction.
+	lo.IO.SetJSONFieldValidator(makeListFieldValidator[T](idField))
 	lo.setup(cmd.Flags(), resource)
 	return cmd
+}
+
+// makeListFieldValidator accounts for itemsToUnstructured moving the provider
+// identity field from spec to metadata.name. The declared provider type still
+// carries that field under spec, but the emitted resource does not.
+func makeListFieldValidator[T adapter.ResourceNamer](idField string) func(fields []string) error {
+	// Match the fields that itemsToUnstructured emits. ObjectMeta would also
+	// advertise fields such as uid and labels that these lists do not emit.
+	type listItem struct {
+		APIVersion string `json:"apiVersion"`
+		Kind       string `json:"kind"`
+		Metadata   struct {
+			Name      string `json:"name"`
+			Namespace string `json:"namespace"`
+		} `json:"metadata"`
+		Spec T `json:"spec"`
+	}
+	validate := cmdio.MakeFieldValidator(listItem{})
+	return func(fields []string) error {
+		err := validate(fields)
+		if _, ok := errors.AsType[cmdio.ArrayPathSelectionError](err); ok {
+			return err
+		}
+
+		var fieldErr cmdio.UnknownFieldSelectionError
+		if err != nil && !errors.As(err, &fieldErr) {
+			return err
+		}
+
+		unknown := make(map[string]bool, len(fieldErr.Fields)+2)
+		for _, field := range fieldErr.Fields {
+			unknown[field] = true
+		}
+		identityPath := "spec." + idField
+		for _, field := range fields {
+			if field == idField || field == identityPath {
+				unknown[field] = true
+			}
+		}
+		if len(unknown) == 0 {
+			return nil
+		}
+
+		ordered := make([]string, 0, len(unknown))
+		candidates := make(map[string][]string, len(fieldErr.Candidates)+2)
+		maps.Copy(candidates, fieldErr.Candidates)
+		for _, field := range fields {
+			if !unknown[field] {
+				continue
+			}
+			ordered = append(ordered, field)
+			if field == idField || field == identityPath {
+				candidates[field] = []string{"metadata.name"}
+			}
+		}
+
+		return cmdio.UnknownFieldSelectionError{
+			Fields:     ordered,
+			Candidates: candidates,
+		}
+	}
 }
 
 // newGetSubcommand creates a "get <id>" subcommand using TypedCRUD.
@@ -191,6 +263,7 @@ func newGetSubcommand[T adapter.ResourceNamer](
 				return err
 			}
 
+			go2.IO.ErrWriter = cmd.ErrOrStderr()
 			return go2.IO.Encode(cmd.OutOrStdout(), typedObj.Spec)
 		},
 	}
@@ -231,6 +304,7 @@ func newCreateSubcommand[T adapter.ResourceNamer](
 				return err
 			}
 
+			mo.IO.ErrWriter = cmd.ErrOrStderr()
 			return mo.IO.Encode(cmd.OutOrStdout(), result.Spec)
 		},
 	}
@@ -270,6 +344,7 @@ func newUpdateSubcommand[T adapter.ResourceNamer](
 				return err
 			}
 
+			mo.IO.ErrWriter = cmd.ErrOrStderr()
 			return mo.IO.Encode(cmd.OutOrStdout(), result.Spec)
 		},
 	}
@@ -320,6 +395,7 @@ func newDeleteSubcommand[T adapter.ResourceNamer](
 			result := cmdio.NewSingleMutation("deleted", cmdio.MutationTarget{Kind: kind, ID: id})
 			changed := true
 			result.Changed = &changed
+			do.IO.ErrWriter = cmd.ErrOrStderr()
 			return do.IO.Encode(cmd.OutOrStdout(), result)
 		},
 	}
@@ -441,6 +517,7 @@ func newEscalationPoliciesCmd(loader OnCallConfigLoader) *cobra.Command {
 		newCreateSubcommand(loader, "Create an escalation policy.", escalationPolicyCRUDOpts()),
 		newUpdateSubcommand(loader, "Update an escalation policy by ID.", escalationPolicyCRUDOpts()),
 		newDeleteSubcommand(loader, "Delete an escalation policy by ID.", "EscalationPolicy", "escalation policy", escalationPolicyCRUDOpts()),
+		newEscalationPolicyUpdatePositionCommand(loader),
 	)
 	cmd.AddCommand(newEscalationStepCmds(loader)...)
 	return cmd
@@ -520,6 +597,7 @@ func newRoutesCmd(loader OnCallConfigLoader) *cobra.Command {
 		newCreateSubcommand(loader, "Create a route.", routeCRUDOpts()),
 		newUpdateSubcommand(loader, "Update a route by ID.", routeCRUDOpts()),
 		newDeleteSubcommand(loader, "Delete a route by ID.", "Route", "route", routeCRUDOpts()),
+		newRouteUpdatePositionCommand(loader),
 	)
 	cmd.AddCommand(newRouteFilterTypeCmds(loader)...)
 	return cmd
@@ -562,6 +640,8 @@ func newTeamsCmd(loader OnCallConfigLoader) *cobra.Command {
 			func(ctx context.Context, c OnCallAPI, name string) (*Team, error) { return c.GetTeam(ctx, name) }),
 		newGetSubcommand(loader, "Get a team by ID.",
 			func(ctx context.Context, c OnCallAPI, name string) (*Team, error) { return c.GetTeam(ctx, name) }),
+		newTeamGetHoursCmd(loader),
+		newTeamUpdateHoursCmd(loader),
 	)
 	return cmd
 }
@@ -625,6 +705,98 @@ func newOrganizationsCmd(loader OnCallConfigLoader) *cobra.Command {
 	return cmd
 }
 
+const resolutionNoteListDefaultLimit = 50
+
+type resolutionNoteListOpts struct {
+	listOpts
+
+	AlertGroup    string
+	alertGroupSet bool
+	Limit         int
+}
+
+func (o *resolutionNoteListOpts) setup(flags *pflag.FlagSet) {
+	o.listOpts.setup(flags, "resolution-notes")
+	flags.StringVar(&o.AlertGroup, "alert-group", "", "Filter by alert group ID (must not be blank when set)")
+	o.IO.BindListLimit(flags, &o.Limit, "resolution notes", resolutionNoteListDefaultLimit)
+}
+
+func (o *resolutionNoteListOpts) Validate() error {
+	o.AlertGroup = strings.TrimSpace(o.AlertGroup)
+	if o.alertGroupSet && o.AlertGroup == "" {
+		return &gcxerrors.UsageError{
+			Message:     "--alert-group must not be blank: provide an alert group ID or omit the flag to list across alert groups",
+			Suggestions: []string{"Find alert group IDs: gcx irm oncall alert-groups list"},
+		}
+	}
+	return nil
+}
+
+func newResolutionNoteListSubcommand(loader OnCallConfigLoader) *cobra.Command {
+	opts := &resolutionNoteListOpts{}
+	cmd := &cobra.Command{
+		Use:   "list",
+		Short: "List resolution notes.",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			opts.alertGroupSet = cmd.Flags().Changed("alert-group")
+			if err := opts.Validate(); err != nil {
+				return err
+			}
+			if err := opts.IO.Validate(); err != nil {
+				return err
+			}
+
+			ctx := cmd.Context()
+			fetchLimit := opts.Limit
+			if opts.Limit > 0 {
+				// Over-fetch by one so TruncatePagedList can detect whether more notes exist.
+				fetchLimit = opts.Limit + 1
+			}
+			crud, namespace, err := newTypedCRUD(
+				ctx,
+				loader,
+				func(ctx context.Context, c OnCallAPI) ([]ResolutionNote, error) {
+					return c.ListResolutionNotes(ctx, opts.AlertGroup, WithLimit(fetchLimit))
+				},
+				func(ctx context.Context, c OnCallAPI, name string) (*ResolutionNote, error) {
+					return c.GetResolutionNote(ctx, name)
+				},
+			)
+			if err != nil {
+				return err
+			}
+
+			typedObjs, err := crud.List(ctx, 0)
+			if err != nil {
+				return err
+			}
+
+			specs := make([]ResolutionNote, len(typedObjs))
+			for i, obj := range typedObjs {
+				specs[i] = obj.Spec
+			}
+			specs, meta := cmdio.TruncatePagedList(specs, opts.Limit)
+			meta = cmdio.AttachListMeta(meta, os.Args)
+
+			objs, err := itemsToUnstructured(specs, "ResolutionNote", "id", namespace)
+			if err != nil {
+				return err
+			}
+
+			opts.IO.ErrWriter = cmd.ErrOrStderr()
+			if err := opts.IO.Encode(cmd.OutOrStdout(), objs); err != nil {
+				return err
+			}
+			cmdio.EmitListTruncationHint(cmd.ErrOrStderr(), meta)
+			return nil
+		},
+	}
+	opts.IO.SetJSONFieldValidator(makeListFieldValidator[ResolutionNote]("id"))
+	opts.setup(cmd.Flags())
+	return cmd
+}
+
 func newResolutionNotesCmd(loader OnCallConfigLoader) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "resolution-notes",
@@ -632,13 +804,7 @@ func newResolutionNotesCmd(loader OnCallConfigLoader) *cobra.Command {
 		Aliases: []string{"resolution-note", "rn"},
 	}
 	cmd.AddCommand(
-		newListSubcommand(loader, "resolution-notes", "ResolutionNote", "List resolution notes.", "id",
-			func(ctx context.Context, c OnCallAPI) ([]ResolutionNote, error) {
-				return c.ListResolutionNotes(ctx, "")
-			},
-			func(ctx context.Context, c OnCallAPI, name string) (*ResolutionNote, error) {
-				return c.GetResolutionNote(ctx, name)
-			}),
+		newResolutionNoteListSubcommand(loader),
 		newGetSubcommand(loader, "Get a resolution note by ID.",
 			func(ctx context.Context, c OnCallAPI, name string) (*ResolutionNote, error) {
 				return c.GetResolutionNote(ctx, name)
@@ -692,7 +858,7 @@ func specStr(obj unstructured.Unstructured, key string) string {
 		return ""
 	}
 	v, ok := spec[key]
-	if !ok {
+	if !ok || v == nil {
 		return ""
 	}
 	return fmt.Sprint(v)
@@ -734,8 +900,8 @@ func orDash(s string) string {
 }
 
 func truncate(s string, maxLen int) string {
-	if len(s) > maxLen {
-		return s[:maxLen-3] + "..."
+	if utf8.RuneCountInString(s) > maxLen {
+		return string([]rune(s)[:maxLen-3]) + "..."
 	}
 	return s
 }
@@ -889,13 +1055,13 @@ func webhookTable() cmdio.Table[unstructured.Unstructured] {
 // summary, severity, state, runbookURL, subject, timestamps, links,
 // alertsCount, raw) defined on oncalltypes.AlertGroupStatus.
 // The table codec below mirrors the locked SRE-persona column shape for
-// `irm oncall alert-groups list` (see ADR §6).
+// `irm oncall alert-groups list` (see alert-group RFC §6).
 
 // SubjectLabelPriority is the column-rendering priority for AlertGroup
 // subject labels: keys present in this list are picked first (in order);
 // remaining keys fall back to alphabetical order.
 //
-//nolint:gochecknoglobals // stable shape, configured per ADR §6.
+//nolint:gochecknoglobals // stable shape, configured per alert-group RFC §6.
 var SubjectLabelPriority = []string{
 	"service",
 	"job",
@@ -911,7 +1077,7 @@ var SubjectLabelPriority = []string{
 // DimensionsLabelPriority is the column-rendering priority for per-Alert
 // dimensions labels (`pod` is the dominant single-row discriminator).
 //
-//nolint:gochecknoglobals // stable shape, configured per ADR §6.
+//nolint:gochecknoglobals // stable shape, configured per alert-group RFC §6.
 var DimensionsLabelPriority = []string{
 	"pod",
 	"instance",
@@ -1129,12 +1295,12 @@ func (c *alertGroupTableCodec) Encode(w io.Writer, v any) error {
 		fixedColsWidth int
 	)
 	if c.Wide {
-		// Wide layout (ADR §6): ID, TITLE, TEAM, SEVERITY, STATE, RULE, SUBJECT, ALERTS, AGE
+		// Wide layout (alert-group RFC §6): ID, TITLE, TEAM, SEVERITY, STATE, RULE, SUBJECT, ALERTS, AGE
 		t = style.NewTable("ID", "TITLE", "TEAM", "SEVERITY", "STATE", "RULE", "SUBJECT", "ALERTS", "AGE")
 		colWidths = []int{16, 0, 0, 10, 14, 0, 0, 8, 12}
 		t.MultilineCells(true) // SUBJECT cell embeds newlines in wide mode.
 	} else {
-		// Default layout (ADR §6): ID, TITLE, SEVERITY, STATE, TEAM, SUBJECT, AGE
+		// Default layout (alert-group RFC §6): ID, TITLE, SEVERITY, STATE, TEAM, SUBJECT, AGE
 		t = style.NewTable("ID", "TITLE", "SEVERITY", "STATE", "TEAM", "SUBJECT", "AGE")
 		colWidths = []int{16, 0, 10, 14, 0, 0, 12}
 	}
@@ -1319,7 +1485,7 @@ func slackChannelTable() cmdio.Table[unstructured.Unstructured] {
 // --- Alert codec (typed: accepts []alertEnvelope) ---
 //
 // Emitted by `irm oncall alert-groups list-alerts <id>`. Locked column set
-// (ADR §6 + brief): default = ID, STATE, DIMENSIONS, COUNT.
+// (alert-group RFC §6 + brief): default = ID, STATE, DIMENSIONS, COUNT.
 // Wide adds RULE before DIMENSIONS. DIMENSIONS is the per-alert label diff
 // vs the parent group's commonLabels; under default collapse mode rows
 // represent unique label sets and COUNT is the count of stored alerts that

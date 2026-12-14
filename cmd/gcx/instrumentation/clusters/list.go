@@ -10,6 +10,7 @@ import (
 	"github.com/grafana/gcx/internal/providers/instrumentation"
 	"github.com/grafana/gcx/internal/providers/instrumentation/enumerate"
 	instrOutput "github.com/grafana/gcx/internal/providers/instrumentation/output"
+	"github.com/grafana/gcx/internal/shared"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"golang.org/x/sync/errgroup"
@@ -34,6 +35,7 @@ func newListCommand(loader fleet.ConfigLoader) *cobra.Command {
 	opts := &listOpts{}
 	cmd := &cobra.Command{
 		Use:   "list",
+		Args:  cobra.NoArgs,
 		Short: "List all clusters with their instrumentation status",
 		Long: `List all clusters with their K8s monitoring configuration and observed status.
 
@@ -66,6 +68,7 @@ GetK8SInstrumentation (up to 10 concurrent requests).`,
 			monClient := &monitoringAdapter{client: client, promHeaders: promHeaders}
 			pipeClient := &pipelineAdapter{client: client}
 
+			opts.IO.ErrWriter = cmd.ErrOrStderr()
 			return runList(ctx, opts, monClient, pipeClient, client, cmd.OutOrStdout())
 		},
 	}
@@ -89,10 +92,10 @@ func runList(
 		return fmt.Errorf("clusters list: enumerate: %w", err)
 	}
 
-	// Fan out GetK8SInstrumentation per cluster (cap 10 concurrent).
+	// Fan out GetK8SInstrumentation per cluster (bounded by shared.DefaultMaxConcurrency).
 	clusters := make([]instrumentation.Cluster, len(observed))
 	g, gctx := errgroup.WithContext(ctx)
-	g.SetLimit(10)
+	g.SetLimit(shared.DefaultMaxConcurrency)
 	for i, oc := range observed {
 		name := oc.Name
 		g.Go(func() error {

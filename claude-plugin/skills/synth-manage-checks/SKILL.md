@@ -1,6 +1,10 @@
 ---
 name: synth-manage-checks
-description: Creates, updates, exports, and deletes Synthetic Monitoring checks from YAML definitions via gcx. Use when the user wants to create, update, pull, push, or delete Synthetic Monitoring checks. Trigger on phrases like "create a check", "add a synthetic check", "update check", "pull my SM checks", "push checks", "delete check", or when the user provides a target URL/hostname/domain for monitoring. For check status overview use synth-check-status. For investigating failing checks use synth-investigate-check.
+description: >-
+  Creates, updates, pulls, pushes, and deletes Synthetic Monitoring checks from
+  YAML via gcx. Use also when the user gives a URL or hostname to monitor. For
+  check health use synth-check-status. For a failing check use
+  synth-investigate-check.
 allowed-tools: Bash, Read, Write, Edit
 ---
 
@@ -29,6 +33,7 @@ Pick the type from the target format (full decision tree and per-type templates:
 | Domain name (DNS lookup) | DNS |
 | `host:port` | TCP |
 | URL with routing path analysis | Traceroute |
+| Multi-step or scripted user journey (login, checkout, chained requests) | Scripted / Browser / MultiHTTP — see [Complex Check Types](references/check-types.md#complex-check-types-scripted-browser-multihttp) |
 
 If unsure, ask the user what they want to test (availability, DNS, port connectivity, routing).
 
@@ -127,6 +132,16 @@ gcx synthetic-monitoring checks update <ID> -f check-<ID>.yaml --dry-run
 gcx synthetic-monitoring checks update <ID> -f check-<ID>.yaml
 ```
 
+To run a check once without saving or scheduling it, pass either a saved check or a manifest. Ad-hoc runs are billed like scheduled executions, so confirm before running them repeatedly:
+
+```bash
+# Run a saved check once (resource name or numeric ID)
+gcx synthetic-monitoring checks test <ID>
+
+# Run an edited manifest once, before updating
+gcx synthetic-monitoring checks test -f check-<ID>.yaml
+```
+
 ## Workflow 3: GitOps Sync (Pull/Push)
 
 When users say "pull" they mean export with `checks get -o yaml`; "push" means apply with `checks create`/`checks update -f`. Export to files, edit in source control, then update to apply:
@@ -168,7 +183,7 @@ After creating or updating:
 ```
 Check: <job-name>
 Target: <target>
-Type: <HTTP|Ping|DNS|TCP|Traceroute>
+Type: <HTTP|Ping|DNS|TCP|Traceroute|Scripted|Browser|MultiHTTP>
 Probes: <count> selected (<list>)
 Result: <created (id=<ID>) | updated>
 
@@ -197,4 +212,4 @@ Deleted check <ID> (<job-name> -> <target>)
 - **`--dry-run` fails with "does not support check validation"**: The SM API predates `check/validate` (requires synthetic-monitoring-api v0.98.0 or later). Run `create`/`update` without `--dry-run`; the API validates on write.
 - **Create fails with "check already exists"**: The check job+target combination may already exist. Use `gcx synthetic-monitoring checks list` to find it and update instead of create.
 - **No probes available**: Run `gcx synthetic-monitoring probes list`; if empty, verify gcx context and SM API access.
-- **Complex check types (MultiHTTP, Browser, Scripted)**: Settings map is not fully documented. Pull an existing check of that type as a template: `gcx synthetic-monitoring checks get <ID> -o yaml`.
+- **Complex check types (MultiHTTP, Browser, Scripted)**: See [Complex Check Types](references/check-types.md#complex-check-types-scripted-browser-multihttp) in check-types.md.

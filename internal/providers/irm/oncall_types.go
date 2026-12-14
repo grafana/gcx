@@ -114,6 +114,12 @@ func ApplyListOpts(opts []ListOption) ListConfig {
 //
 //nolint:interfacebloat // accepted: covers the full OnCall surface area
 type OnCallAPI interface {
+	ListPersonalNotificationRules(ctx context.Context) ([]PersonalNotificationRule, error)
+	GetPersonalNotificationRule(ctx context.Context, id string) (*PersonalNotificationRule, error)
+	CreatePersonalNotificationRule(ctx context.Context, rule PersonalNotificationRule) (*PersonalNotificationRule, error)
+	UpdatePersonalNotificationRule(ctx context.Context, id string, rule PersonalNotificationRule) (*PersonalNotificationRule, error)
+	DeletePersonalNotificationRule(ctx context.Context, id string) error
+
 	ListIntegrations(ctx context.Context) ([]Integration, error)
 	GetIntegration(ctx context.Context, id string) (*Integration, error)
 	CreateIntegration(ctx context.Context, i Integration) (*Integration, error)
@@ -135,6 +141,7 @@ type OnCallAPI interface {
 	CreateEscalationPolicy(ctx context.Context, p EscalationPolicy) (*EscalationPolicy, error)
 	UpdateEscalationPolicy(ctx context.Context, id string, p EscalationPolicy) (*EscalationPolicy, error)
 	DeleteEscalationPolicy(ctx context.Context, id string) error
+	MoveEscalationPolicy(ctx context.Context, id string, position int) error
 	ListEscalationStepOptions(ctx context.Context) ([]EscalationStepOption, error)
 
 	ListSchedules(ctx context.Context) ([]Schedule, error)
@@ -155,6 +162,7 @@ type OnCallAPI interface {
 	CreateRoute(ctx context.Context, r Route) (*Route, error)
 	UpdateRoute(ctx context.Context, id string, r Route) (*Route, error)
 	DeleteRoute(ctx context.Context, id string) error
+	MoveRoute(ctx context.Context, id string, position int) error
 	ListRouteFilterTypes(ctx context.Context) ([]RouteFilterType, error)
 
 	ListWebhooks(ctx context.Context) ([]Webhook, error)
@@ -181,6 +189,8 @@ type OnCallAPI interface {
 
 	ListTeams(ctx context.Context) ([]Team, error)
 	GetTeam(ctx context.Context, id string) (*Team, error)
+	GetTeamHours(ctx context.Context, id string) (map[string]any, error)
+	UpdateTeamHours(ctx context.Context, id string, hours map[string]any) (map[string]any, error)
 
 	ListUserGroups(ctx context.Context) ([]UserGroup, error)
 	ListSlackChannels(ctx context.Context) ([]SlackChannel, error)
@@ -190,7 +200,7 @@ type OnCallAPI interface {
 
 	GetOrganization(ctx context.Context) (*Organization, error)
 
-	ListResolutionNotes(ctx context.Context, alertGroupID string) ([]ResolutionNote, error)
+	ListResolutionNotes(ctx context.Context, alertGroupID string, opts ...ListOption) ([]ResolutionNote, error)
 	GetResolutionNote(ctx context.Context, id string) (*ResolutionNote, error)
 	CreateResolutionNote(ctx context.Context, input CreateResolutionNoteInput) (*ResolutionNote, error)
 	UpdateResolutionNote(ctx context.Context, id string, input UpdateResolutionNoteInput) (*ResolutionNote, error)
@@ -303,13 +313,14 @@ type EscalationPolicy struct {
 type Schedule struct {
 	ID                 string `json:"id,omitempty"`
 	Name               string `json:"name"`
-	Type               any    `json:"type,omitempty"`
+	Type               any    `json:"type"`
 	Team               any    `json:"team,omitempty"`
 	TimeZone           string `json:"time_zone,omitempty"`
 	OnCallNow          any    `json:"on_call_now,omitempty"`
 	SlackChannel       any    `json:"slack_channel,omitempty"`
 	UserGroup          any    `json:"user_group,omitempty"`
 	EnableWebOverrides any    `json:"enable_web_overrides,omitempty"`
+	ICalURLOverrides   string `json:"ical_url_overrides,omitempty"`
 }
 
 //nolint:recvcheck
@@ -538,6 +549,7 @@ type DirectPagingInput struct {
 	Users                   []UserReference `json:"users,omitempty"`
 	ImportantTeamEscalation bool            `json:"important_team_escalation,omitempty"`
 	AlertGroupID            string          `json:"alert_group_id,omitempty"`
+	IncidentID              string          `json:"incident_id,omitempty"`
 }
 
 type DirectPagingResult struct {
