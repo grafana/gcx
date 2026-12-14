@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"reflect"
 	"strconv"
-	"strings"
 	"sync"
 	"unicode"
 	"unicode/utf8"
@@ -19,6 +18,7 @@ import (
 
 const (
 	ansiEsc = '\u001b'
+	ansiCSI = '\u009b'
 	errKey  = "err"
 )
 
@@ -109,9 +109,12 @@ func (h *handler) Handle(_ context.Context, r slog.Record) error {
 
 	// Message
 	if rep == nil {
-		buf.WriteString(r.Message)
+		buf.WriteString(prepareMessage(r.Message))
 		buf.WriteByte(' ')
 	} else if a := rep(nil /* groups */, slog.String(slog.MessageKey, r.Message)); a.Key != "" {
+		if a.Value.Kind() == slog.KindString {
+			a.Value = slog.StringValue(prepareMessage(a.Value.String()))
+		}
 		h.appendValue(buf, a.Value, false)
 		buf.WriteByte(' ')
 	}
@@ -268,28 +271,41 @@ func (h *handler) appendValue(buf *bytes.Buffer, v slog.Value, quote bool) {
 
 func prepareString(s string, quote bool) string {
 	if quote {
-		// trim ANSI escape sequences
-		var inEscape bool
-		s = cut(s, func(r rune) bool {
-			if r == ansiEsc {
-				inEscape = true
-			} else if inEscape && unicode.IsLetter(r) {
-				inEscape = false
-				return true
-			}
-
-			return inEscape
-		})
+		s = stripANSI(s)
 	}
 
 	switch {
 	case quote && needsQuoting(s):
 		s = strconv.Quote(s)
-		s = strings.ReplaceAll(s, `\x1b`, string(ansiEsc))
 		return s
 	default:
 		return s
 	}
+}
+
+// stripANSI removes ANSI escape sequences, whether introduced by ESC or by the
+// single-byte CSI.
+func stripANSI(s string) string {
+	var inEscape bool
+	return cut(s, func(r rune) bool {
+		if r == ansiEsc || r == ansiCSI {
+			inEscape = true
+		} else if inEscape && unicode.IsLetter(r) {
+			inEscape = false
+			return true
+		}
+
+		return inEscape
+	})
+}
+
+// prepareMessage sanitises a log message without quoting it, since messages
+// can carry server text: escape sequences and control characters other than
+// newlines and tabs are dropped.
+func prepareMessage(s string) string {
+	return cut(stripANSI(s), func(r rune) bool {
+		return unicode.IsControl(r) && r != '\n' && r != '\t'
+	})
 }
 
 func appendString(buf *bytes.Buffer, s string, quote bool) {
@@ -299,10 +315,9 @@ func appendString(buf *bytes.Buffer, s string, quote bool) {
 func cut(s string, f func(r rune) bool) string {
 	var res []rune
 	for i := 0; i < len(s); {
+		// Invalid bytes decode to U+FFFD and are kept, so text after them
+		// isn't lost.
 		r, size := utf8.DecodeRuneInString(s[i:])
-		if r == utf8.RuneError {
-			break
-		}
 		if !f(r) {
 			res = append(res, r)
 		}
