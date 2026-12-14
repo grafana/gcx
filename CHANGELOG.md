@@ -3,7 +3,7 @@
 ### Breaking changes
 
 - `gcx k6 load-tests create` with OAuth now sends its request to the k6 Cloud
-  API, `https://api.k6.io` by default (or the stack's `providers.k6.api-domain`
+  API (`https://api.k6.io` by default, or the stack's `providers.k6.api-domain`
   setting), with your k6 token. It used to go through the Grafana stack's k6
   plugin proxy. If your network only allows the Grafana stack, also allow the k6
   API domain. `gcx k6 schedules create` and `update` now reject invalid load
