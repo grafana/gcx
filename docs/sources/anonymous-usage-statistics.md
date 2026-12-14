@@ -23,7 +23,7 @@ For the resource commands that operate on batches, the size of the operation is 
 
 Further fields describe how the command ran rather than naming a flag: `output_format` records the output format used, from a fixed list of known formats; `dry_run` records whether the operation executed in dry-run mode; `grafana_auth_method` records the authentication category selected for the Grafana connection, from a fixed vocabulary and never the credential itself; and `signup_stage` records the last step `gcx signup` reached, also from a fixed vocabulary. `output_format` is read from `--output`, which means a command that renders JSON because you passed `--json` is still recorded with `--output`'s value; that mismatch is a known bug rather than intended behaviour. `dry_run` is derived from the operation and is set even for commands that have no `--dry-run` flag; `grafana_auth_method` is described in [Failure and authentication fields](#failure-and-authentication-fields), and `signup_stage` in [Signup fields](#signup-fields). Some server-side enrichment is also performed on the usage statistics exported - see [Server-side enrichment](#server-side-enrichment) for details.
 
-{{< admonition type="note" >}} Usage statistics reporting is **enabled by default**. See the [Opt out](#opt-out) section below for guidance on how to turn off usage reporting.{{< /admonition >}}
+{{< admonition type="note" >}} Usage statistics reporting is **enabled by default**. See the [Control reporting and opt out](#control-reporting-and-opt-out) section below for guidance on how to turn off usage reporting.{{< /admonition >}}
 
 ## Telemetry data and identifiers
 
@@ -286,10 +286,8 @@ Before printing or sending, `gcx` scrubs every key and value. It replaces known 
 
 ### Verify what's sent
 
-To see exactly what would be sent, after scrubbing, add `--dry-run`:
+Add `--dry-run` to preview the scrubbed request without sending it. With `-o json`, the `payload` field contains the request and `dry_run` is `true`.
 
 ```shell
 gcx feedback send "the error didn't say which flag was wrong" --field type=friction --dry-run
 ```
-
-

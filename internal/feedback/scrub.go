@@ -32,6 +32,7 @@ var scrubRules = []scrubRule{
 	{re: regexp.MustCompile(`(?i)\b([a-z][a-z0-9+.-]*://)[^\s/@:]+:[^\s/@]*@`), repl: "${1}<redacted:userinfo>@"},
 	{re: regexp.MustCompile(`(?i)(\bauthorization"?\s*[:=]\s*"?)(?:(?:bearer|basic|token)\s+)?[^\s"',;]+`), repl: "${1}<redacted:auth>"},
 	{re: regexp.MustCompile(`(?i)\b(bearer|basic)(\s+)([A-Za-z0-9\-._~+/]{8,}=*)`), replace: redactAuthScheme},
+	// Consume the rest of an unquoted line since a cookie list can contain spaces.
 	{re: regexp.MustCompile(`(?i)\b((?:set-)?cookie"?\s*[:=]\s*)(?:"(?:[^"\\]|\\.)*"|[^\r\n"]+)`), repl: "${1}<redacted:secret>"},
 	{re: regexp.MustCompile(`((?:^|\s)-u\s+|--user[\s=]+)"?[^\s:"]+:[^\s"]+"?`), repl: "${1}<redacted:userinfo>"},
 	{re: regexp.MustCompile(`\beyJrIjoi[A-Za-z0-9+/=]+`), repl: "<redacted:token>"},
@@ -57,7 +58,7 @@ var scrubRules = []scrubRule{
 
 // secretFieldName matches a --field key that names a secret. Keys and
 // values are scrubbed separately, so key=value rules never see the pair.
-var secretFieldName = regexp.MustCompile(`(?i)^` + secretKey + `$`)
+var secretFieldName = regexp.MustCompile(`(?i)^(?:(?:set-)?cookie|(?:proxy-)?authorization|` + secretKey + `)$`)
 
 // secretKey matches a key name that holds a secret, with any prefix or suffix
 // (GRAFANA_TOKEN, cloud-token, access_token, db_password).
@@ -84,8 +85,8 @@ func looksLikeCredential(s string) bool {
 }
 
 // redactIPv6 redacts a candidate only when it parses as an IPv6 address, so
-// clock times and MAC addresses survive. A single group before "::" is not
-// enough, so scope operators such as "std::string" survive too.
+// clock times and MAC addresses survive. Hex fragments such as d::de in std::deque
+// can still look like valid addresses.
 func redactIPv6(match string) string {
 	// "addr:2001:db8::1" yields the candidate ":2001:db8::1". Keep the
 	// separator and check the address after it.
@@ -118,7 +119,14 @@ func redactIPv6(match string) string {
 // directory paths with ~. It is applied to every key and value before
 // feedback is printed by --dry-run or sent.
 func Scrub(s string) string {
-	return scrub(s)
+	for _, rule := range scrubRules {
+		if rule.replace != nil {
+			s = rule.re.ReplaceAllStringFunc(s, rule.replace)
+			continue
+		}
+		s = rule.re.ReplaceAllString(s, rule.repl)
+	}
+	return s
 }
 
 // ScrubField scrubs one --field pair. When the key names a secret the whole
@@ -128,15 +136,4 @@ func ScrubField(key, value string) (string, string) {
 		return Scrub(key), "<redacted:secret>"
 	}
 	return Scrub(key), Scrub(value)
-}
-
-func scrub(s string) string {
-	for _, rule := range scrubRules {
-		if rule.replace != nil {
-			s = rule.re.ReplaceAllStringFunc(s, rule.replace)
-			continue
-		}
-		s = rule.re.ReplaceAllString(s, rule.repl)
-	}
-	return s
 }

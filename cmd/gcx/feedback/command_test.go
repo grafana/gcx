@@ -36,6 +36,9 @@ func newReceiver(t *testing.T, status int, response string) *receiver {
 		r.mu.Unlock()
 		assert.Equal(t, http.MethodPost, req.Method)
 		assert.Equal(t, "application/json", req.Header.Get("Content-Type"))
+		if r.status == http.StatusTemporaryRedirect {
+			w.Header().Set("Location", "/redirect-target")
+		}
 		w.WriteHeader(r.status)
 		_, _ = io.WriteString(w, r.response)
 	}))
@@ -188,6 +191,12 @@ func TestSend_DeliveryFailures(t *testing.T) {
 		details  string
 	}{
 		{
+			name:    "redirect",
+			status:  http.StatusTemporaryRedirect,
+			summary: gcxerrors.SummaryAPIError,
+			details: "Feedback could not be submitted (HTTP 307). Try again later.",
+		},
+		{
 			name:     "rate limited",
 			status:   http.StatusTooManyRequests,
 			summary:  gcxerrors.SummaryAPIError,
@@ -245,7 +254,11 @@ func TestSend_DeliveryFailures(t *testing.T) {
 			require.NotNil(t, d)
 			assert.Equal(t, tc.summary, d.Summary)
 			sent := decode(t, r.requests()[0])
-			assert.Equal(t, tc.details+" Feedback ID: "+sent.FeedbackID+".", d.Details)
+			want := tc.details
+			if tc.summary == gcxerrors.SummaryNetworkError {
+				want += " Feedback ID: " + sent.FeedbackID + "."
+			}
+			assert.Equal(t, want, d.Details)
 			assert.Equal(t, gcxerrors.ExitGeneralError, exitCode(err))
 		})
 	}
@@ -276,6 +289,28 @@ func TestSend_DryRunMakesNoRequest(t *testing.T) {
 	assert.Equal(t, map[string]string{"note": "my email is <redacted:email>", "type": "bug"}, p.Data)
 	assert.Nil(t, p.Metadata)
 	assert.Contains(t, out, `"metadata": null`)
+}
+
+func TestSend_DryRunJSON(t *testing.T) {
+	isolate(t, "disabled")
+	r := newReceiver(t, http.StatusOK, "")
+	out, err := run(t, "", "send", "hello", "--dry-run", "-o", "json")
+	require.NoError(t, err)
+	assert.Empty(t, r.requests())
+	var result struct {
+		Type          string
+		SchemaVersion string `json:"schema_version"`
+		DryRun        bool   `json:"dry_run"`
+		Target        struct{ ID string }
+		Payload       wirePayload
+	}
+	require.NoError(t, json.Unmarshal([]byte(out), &result))
+	assert.Equal(t, "gcx.mutation", result.Type)
+	assert.Equal(t, "1", result.SchemaVersion)
+	assert.True(t, result.DryRun)
+	assert.NotEmpty(t, result.Target.ID)
+	assert.Equal(t, result.Target.ID, result.Payload.FeedbackID)
+	assert.Equal(t, "hello", result.Payload.Data["note"])
 }
 
 func TestSend_Stdin(t *testing.T) {
@@ -348,11 +383,14 @@ func TestSend_SecretFieldValuesAreRedacted(t *testing.T) {
 	r := newReceiver(t, http.StatusOK, `{"success":true}`)
 
 	out, err := run(t, "", "send", "--field", "password=fake-secret-value", "--field", "GRAFANA_TOKEN=fake-secret-value",
+		"--field", "Cookie=session=abc", "--field", "authorization=Custom abc",
 		"--field", "type=bug", "--dry-run")
 	require.NoError(t, err)
 	assert.Empty(t, r.requests())
 	assert.Equal(t, map[string]string{
 		"password":      "<redacted:secret>",
+		"Cookie":        "<redacted:secret>",
+		"authorization": "<redacted:secret>",
 		"GRAFANA_TOKEN": "<redacted:secret>",
 		"type":          "bug",
 	}, decode(t, []byte(out)).Data)

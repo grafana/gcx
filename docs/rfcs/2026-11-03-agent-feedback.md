@@ -1,6 +1,6 @@
-# RFC 030: Agent Feedback from the CLI
+# Agent Feedback from the CLI
 
-**Status**: proposed
+**Status**: open
 **Issue**: [#1748](https://github.com/grafana/gcx/issues/1748)
 
 ## Summary
@@ -58,7 +58,7 @@ The rules:
 - The note is optional when at least one field is set. A repeated key keeps its last value. Keys or values that are empty or whitespace are dropped. If nothing is left, that is a usage error.
 - Passing a note both positionally and as `--field note=...` is a usage error.
 - `gcx feedback` alone prints help and sends nothing.
-- `--dry-run` prints the exact payload, after scrubbing, and sends nothing.
+- `--dry-run` prints the exact payload, after scrubbing, and sends nothing. Structured output wraps it in a `gcx.mutation` with `dry_run: true` and the request body in `payload`.
 - No login and no configured context are needed.
 - The help text asks people not to include secrets or personal data, and says what is scrubbed.
 
@@ -70,7 +70,7 @@ The command is marked experimental, so its flags and output can change while the
 
 ### Command placement and verb
 
-The [CLI grammar](../../CONSTITUTION.md#cli-grammar) keeps bare top-level verbs to a closed list, so the command is an `$AREA $VERB` tooling command like `config`. The area is `feedback` and the verb is `send`.
+The [CLI grammar](../../DESIGN.md#place-and-name-an-operation) keeps bare top-level verbs to a closed list, so the command is an `$AREA $VERB` tooling command like `config`. The area is `feedback` and the verb is `send`.
 
 `send` is a new domain verb. In gcx it means: deliver a message to a receiver outside the user's Grafana, in one attempt, with nothing to list, read back, update or delete afterwards. `create` would suggest a resource the user can later address, which feedback is not.
 
@@ -122,7 +122,7 @@ Response semantics:
 | `429` | Rate limited | Same, with a note that too many requests were sent |
 | Network error, any `5xx`, or `200` without a confirmation | Unknown. A `5xx` can follow a stored row, for example when the storage acknowledgement is lost or a proxy fails after the handler replied | `Could not confirm that the feedback was received. It may have been submitted. gcx did not retry.` |
 
-gcx makes a single attempt with a ten second timeout, follows no redirects and never retries. A redirect is reported as a rejection with its status. Rejections and unknown outcomes exit 1, and both print the `feedback_id` so a report can be matched to a stored row. Usage errors, including oversized input, exit 2 and send nothing.
+gcx makes a single attempt with a ten second timeout, follows no redirects and never retries. A redirect is reported as a rejection with its status. Rejections and unknown outcomes exit 1. Only unknown outcomes print the `feedback_id` so a report can be matched to a stored row. Usage errors, including oversized input, exit 2 and send nothing.
 
 The size check runs on the encoded body after scrubbing, since placeholders can make the text longer. Stdin is read only up to one byte past the limit, so a large stream is rejected without being buffered.
 
@@ -134,7 +134,7 @@ Every key and value is scrubbed before `--dry-run` prints it and before it is se
 - `userinfo`: credentials in other URLs, such as `postgres://user:pass@host`.
 - `auth`: `Authorization` header values and `Bearer` or `Basic` credentials. A credential must look like one (a digit, base64 punctuation or mixed case), so prose such as "basic authentication" survives.
 - `token`: Grafana Cloud access policy and service account tokens (`glc_`, `glsa_`), JWTs, and the token formats of common source hosting, chat and cloud providers.
-- `secret`: values of `key=value`, `key: value` and `--key value` pairs whose key contains `token`, `secret`, `password`, `passwd`, `api_key`, `access_key` or `private_key`, in any case and with any prefix, such as `GRAFANA_TOKEN=`.
+- `secret`: values of `key=value`, `key: value` and `--key value` pairs whose key contains `token`, `secret`, `password`, `passwd`, `api_key`, `access_key` or `private_key`, in any case and with any prefix, such as `GRAFANA_TOKEN=`. Cookie and authorization fields are also redacted in full.
 - `email`: email addresses.
 - `host`: bare Grafana Cloud stack hostnames under `grafana.net`, `grafana-dev.net` and `grafana-ops.net`.
 - `ip`: IPv4 and IPv6 addresses. IPv6 candidates must parse as addresses, so clock times and MAC addresses survive.
@@ -152,7 +152,7 @@ The rules run in a fixed order: whole URLs first, token formats before key=value
 
 ## Rationale and alternatives
 
-- **Bare `gcx feedback`.** Shorter, but the constitution keeps bare top-level verbs to a closed list. Adding one would need a constitution amendment for a command that fits `$AREA $VERB` well.
+- **Bare `gcx feedback`.** Shorter, but the [command naming rules](../design/command-naming.md#place-the-operation) reserve bare top-level verbs for a closed list.
 - **Open a GitHub issue from the CLI.** It needs a GitHub account and token, publishes the text, and puts the triage burden on the sender. Most agent sessions have no GitHub credential, and the text would be public before anyone could check it for sensitive content.
 - **An MCP tool.** It would reach only agents that run gcx through MCP. A CLI command reaches every agent and person, and an MCP tool can call the same internals later.
 - **Put feedback in the usage event.** That would break the usage event's promise of carrying no free text, and make every opt-out decision about both.

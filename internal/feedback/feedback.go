@@ -195,7 +195,7 @@ func Send(ctx context.Context, endpoint string, body []byte) error {
 	}
 	req.Header.Set("Content-Type", "application/json")
 
-	client := httputils.NewClient(httputils.ClientOpts{
+	client := httputils.NewClient(ctx, httputils.ClientOpts{
 		Timeout:      sendTimeout,
 		DisableRetry: true,
 		CheckRedirect: func(*http.Request, []*http.Request) error {

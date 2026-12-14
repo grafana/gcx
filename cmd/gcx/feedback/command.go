@@ -83,7 +83,7 @@ from stdin. Any field key is accepted. These are the ones the team reads first:
   impact    what it cost you, for example "gave up" or "worked around it"
 
 Do not include secrets or personal data. Before printing or sending, gcx replaces
-tokens, auth headers, every URL (credentials included), stack hostnames, email
+tokens, auth headers, HTTP and HTTPS URLs, credentials in other URLs, stack hostnames, email
 addresses, IP addresses and home directory paths with placeholders. Run with --dry-run to see
 exactly what would be sent.
 
@@ -123,12 +123,10 @@ only when usage statistics are enabled. No login or configured context is needed
 }
 
 // safeFlagError matches a pflag error that names a single plausible long
-// flag. pflag quotes the whole token after "--", which for this command can
-// be the note itself: `gcx feedback send "--my token is x"`.
+// flag. The flag name can be the first word of a note starting with "--".
 var safeFlagError = regexp.MustCompile(`^(?:unknown flag|flag needs an argument): --[A-Za-z0-9][A-Za-z0-9-]*$`)
 
-// flagError keeps flag errors that only name a flag and replaces the rest, so
-// no part of the note is ever printed back.
+// flagError keeps only errors naming a flag without its value.
 func flagError(cmd *cobra.Command, err error) error {
 	msg := err.Error()
 	if safeFlagError.MatchString(msg) {
@@ -166,15 +164,16 @@ func runSend(cmd *cobra.Command, opts *sendOpts, args []string) error {
 		return err
 	}
 
+	result := cmdio.NewSingleMutation("sent", cmdio.MutationTarget{Kind: "feedback", ID: payload.FeedbackID})
 	if opts.DryRun {
-		return opts.IO.Encode(cmd.OutOrStdout(), payload)
+		result.DryRun = true
+		return opts.IO.Encode(cmd.OutOrStdout(), preview{SingleMutation: result, Payload: payload})
 	}
 
 	if err := feedback.Send(cmd.Context(), feedback.Endpoint(), body); err != nil {
 		return deliveryError(err, payload.FeedbackID)
 	}
 
-	result := cmdio.NewSingleMutation("sent", cmdio.MutationTarget{Kind: "feedback", ID: payload.FeedbackID})
 	return opts.IO.Encode(cmd.OutOrStdout(), result)
 }
 
@@ -233,9 +232,8 @@ func emptyError(cmd *cobra.Command) error {
 }
 
 // deliveryError maps a send failure to the user-facing error. The feedback ID
-// is included so a report can be matched to a stored row later.
+// is included only for unknown outcomes so a report can be matched to a stored row later.
 func deliveryError(err error, feedbackID string) error {
-	idLine := " Feedback ID: " + feedbackID + "."
 	if rejected, ok := errors.AsType[*feedback.RejectedError](err); ok {
 		details := fmt.Sprintf("Feedback could not be submitted (HTTP %d). Try again later.", rejected.Status)
 		if rejected.Status == http.StatusTooManyRequests {
@@ -243,17 +241,22 @@ func deliveryError(err error, feedbackID string) error {
 		}
 		return &gcxerrors.DetailedError{
 			Summary: gcxerrors.SummaryAPIError,
-			Details: details + idLine,
+			Details: details,
 		}
 	}
 	if unknown, ok := errors.AsType[*feedback.UnknownOutcomeError](err); ok {
 		return &gcxerrors.DetailedError{
 			Summary: gcxerrors.SummaryNetworkError,
-			Details: "Could not confirm that the feedback was received. It may have been submitted. gcx did not retry." + idLine,
+			Details: "Could not confirm that the feedback was received. It may have been submitted. gcx did not retry. Feedback ID: " + feedbackID + ".",
 			Parent:  unknown.Cause,
 		}
 	}
 	return err
+}
+
+type preview struct {
+	cmdio.SingleMutation `yaml:",inline"`
+	Payload              feedback.Payload `json:"payload" yaml:"payload"`
 }
 
 // sendTextCodec renders the human output: a confirmation line after a send,
@@ -271,12 +274,12 @@ func (c *sendTextCodec) Encode(w io.Writer, value any) error {
 	case cmdio.SingleMutation:
 		cmdio.Success(w, "Feedback sent")
 		return nil
-	case feedback.Payload:
+	case preview:
 		var buf bytes.Buffer
 		enc := json.NewEncoder(&buf)
 		enc.SetEscapeHTML(false)
 		enc.SetIndent("", "  ")
-		if err := enc.Encode(v); err != nil {
+		if err := enc.Encode(v.Payload); err != nil {
 			return err
 		}
 		_, err := w.Write(buf.Bytes())
