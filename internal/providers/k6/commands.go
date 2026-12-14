@@ -1,6 +1,7 @@
 package k6
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -22,6 +23,7 @@ import (
 	"github.com/grafana/gcx/internal/terminal"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+	"gopkg.in/yaml.v3"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
@@ -2100,11 +2102,17 @@ Virtual User Hours (VUh). See ` + docs.PerformanceTestingInvoice + `.`,
 				return err
 			}
 
-			manifests := testrunK8sManifests(opts.Namespace, opts.TokenSecret, test.Name, script, opts.Parallelism, opts.ProjectID, opts.EmitSecret)
+			manifests, err := testrunK8sManifests(opts.Namespace, opts.TokenSecret, test.Name, script, opts.Parallelism, opts.ProjectID, opts.EmitSecret)
+			if err != nil {
+				return err
+			}
 			fmt.Fprint(cmd.OutOrStdout(), manifests)
 
 			if opts.Apply {
-				applyManifests := testrunK8sManifests(opts.Namespace, opts.TokenSecret, test.Name, script, opts.Parallelism, opts.ProjectID, false)
+				applyManifests, err := testrunK8sManifests(opts.Namespace, opts.TokenSecret, test.Name, script, opts.Parallelism, opts.ProjectID, false)
+				if err != nil {
+					return err
+				}
 				kubectl := exec.CommandContext(ctx, "kubectl", "apply", "-f", "-")
 				kubectl.Stdin = strings.NewReader(applyManifests)
 				kubectl.Stdout = cmd.ErrOrStderr()
@@ -2290,14 +2298,35 @@ func injectCloudOptions(script string, projectID int, name string) string {
 }
 
 // testrunK8sManifests generates Kubernetes YAML for a k6 TestRun and its script ConfigMap.
-func testrunK8sManifests(namespace, secretName, testName, script string, parallelism, projectID int, emitSecret bool) string {
+func testrunK8sManifests(namespace, secretName, testName, script string, parallelism, projectID int, emitSecret bool) (string, error) {
 	k8sName := slugifyK8sName(testName)
-	script = injectCloudOptions(script, projectID, testName)
-	var indented strings.Builder
-	for line := range strings.SplitSeq(script, "\n") {
-		indented.WriteString("    ")
-		indented.WriteString(line)
-		indented.WriteString("\n")
+	// Marshal the script rather than templating it: YAML parsers also break
+	// lines on \r, U+0085, U+2028 and U+2029, so a templated block scalar
+	// can end early and let script content add keys to the ConfigMap.
+	type metadata struct {
+		Name        string            `yaml:"name"`
+		Namespace   string            `yaml:"namespace"`
+		Annotations map[string]string `yaml:"annotations"`
+	}
+	var configMap bytes.Buffer
+	enc := yaml.NewEncoder(&configMap)
+	enc.SetIndent(2)
+	err := enc.Encode(struct {
+		APIVersion string            `yaml:"apiVersion"`
+		Kind       string            `yaml:"kind"`
+		Metadata   metadata          `yaml:"metadata"`
+		Data       map[string]string `yaml:"data"`
+	}{
+		APIVersion: "v1",
+		Kind:       "ConfigMap",
+		Metadata:   metadata{Name: k8sName + "-script", Namespace: namespace, Annotations: map[string]string{"k6.io/test-name": testName}},
+		Data:       map[string]string{"test.js": injectCloudOptions(script, projectID, testName)},
+	})
+	if err == nil {
+		err = enc.Close()
+	}
+	if err != nil {
+		return "", fmt.Errorf("encoding script ConfigMap: %w", err)
 	}
 	var result strings.Builder
 	if emitSecret {
@@ -2313,17 +2342,9 @@ stringData:
 	} else {
 		fmt.Fprintf(&result, "# NOTE: ensure Secret %q exists in namespace %q with key \"token\"\n", secretName, namespace)
 	}
+	result.WriteString("---\n")
+	result.Write(configMap.Bytes())
 	fmt.Fprintf(&result, `---
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: %s-script
-  namespace: %s
-  annotations:
-    k6.io/test-name: %q
-data:
-  test.js: |2
-%s---
 apiVersion: k6.io/v1alpha1
 kind: TestRun
 metadata:
@@ -2339,6 +2360,6 @@ spec:
       file: test.js
   arguments: --out cloud
   token: %s
-`, k8sName, namespace, testName, indented.String(), k8sName, namespace, testName, parallelism, k8sName, secretName)
-	return result.String()
+`, k8sName, namespace, testName, parallelism, k8sName, secretName)
+	return result.String(), nil
 }
