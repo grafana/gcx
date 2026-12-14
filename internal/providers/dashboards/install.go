@@ -407,8 +407,10 @@ func prepareInstall(data []byte, source installSource, opts *installOpts) (*prep
 	p := &preparedDashboard{Folder: opts.Folder, LibraryPanels: libraryPanels(dash)}
 	for _, lp := range p.LibraryPanels {
 		if !grafanaUID.MatchString(lp.UID) {
-			return nil, fmt.Errorf("%s uses library panel %s, whose UID isn't a Grafana UID: "+
-				"up to 40 letters, digits, hyphens and underscores", source, lp)
+			return nil, installError(gcxerrors.ExitGeneralError, "Invalid library panel UID",
+				fmt.Sprintf("%s uses library panel %s, whose UID isn't a Grafana UID: "+
+					"up to 40 letters, digits, hyphens and underscores.", source, lp),
+				"Import the dashboard in Grafana instead: Dashboards > New > Import")
 		}
 	}
 	for _, key := range []string{"__inputs", "__requires", "__elements", "id"} {
@@ -1089,6 +1091,8 @@ func planInstall(
 	conflict := func(summary, details string) *installConflict {
 		return &installConflict{summary: summary, details: details, suggestions: []string{
 			fmt.Sprintf("Replace it without asking: gcx dashboards install %s --force", source.flag()),
+			fmt.Sprintf("In scripts and agents, answer yes instead, which leaves the same revision alone on later runs: "+
+				"GCX_AUTO_APPROVE=true gcx dashboards install %s", source.flag()),
 			fmt.Sprintf("Install a copy instead: gcx dashboards install %s --uid <new-uid>", source.flag()),
 		}}
 	}
@@ -1132,15 +1136,17 @@ func lastSaved(obj *unstructured.Unstructured) string {
 
 // confirmReplace asks before install replaces a dashboard it can't tell is
 // an older revision, through gcx's shared confirmation: --force or
-// GCX_AUTO_APPROVE skips the question, agent mode needs --force, and a no
-// cancels the install.
+// GCX_AUTO_APPROVE skips the question, agent mode needs one of them, and a no
+// cancels the install. --force also installs the same revision again, so a
+// caller that keeps it rewrites the dashboard on every run, while
+// GCX_AUTO_APPROVE only answers this question.
 func confirmReplace(run installRun, uid string, c *installConflict) error {
 	ok, err := providers.ConfirmDestructive(run.in, run.out, run.force, c.details+" Replace it?")
 	usage := gcxerrors.ExitUsageError
 	switch {
 	case errors.Is(err, providers.ErrAgentModeRequiresForce):
 		return &gcxerrors.DetailedError{
-			Summary: c.summary, Details: c.details + " In agent mode, replacing it needs --force.",
+			Summary: c.summary, Details: c.details + " In agent mode, replacing it needs --force or GCX_AUTO_APPROVE=true.",
 			Parent: err, Suggestions: c.suggestions, ExitCode: &usage,
 		}
 	case err != nil:

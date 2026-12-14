@@ -305,7 +305,12 @@ func TestPrepareInstall(t *testing.T) {
 		t.Parallel()
 		for _, uid := range []string{"..", ".", "a/b", "a b", strings.Repeat("x", 41)} {
 			dash := `{"uid": "lib", "panels": [{"libraryPanel": {"uid": "` + uid + `", "name": "P"}}]}`
-			require.ErrorContains(t, prepareErr(t, dash, fileSource(), nil), "isn't a Grafana UID", uid)
+			err := prepareErr(t, dash, fileSource(), nil)
+			require.ErrorContains(t, err, "isn't a Grafana UID", uid)
+			var detailed *gcxerrors.DetailedError
+			require.ErrorAs(t, err, &detailed, "a plain error would reach people as \"Unexpected error\"")
+			assert.Equal(t, "Invalid library panel UID", detailed.Summary)
+			assert.Contains(t, detailed.Suggestions, "Import the dashboard in Grafana instead: Dashboards > New > Import")
 		}
 		valid := strings.Repeat("x", 40)
 		p := prepare(t, `{"uid": "lib", "panels": [{"libraryPanel": {"uid": "`+valid+`"}}, {"libraryPanel": {"uid": "a-Z_9"}}]}`, fileSource(), nil)
@@ -846,7 +851,8 @@ func TestInstallCommandUpdates(t *testing.T) {
 		_, prompt, err := answerInstall(t, &installDeps{binding: testBinding(fc, ""), grafanaComURL: srv.URL}, "y\n",
 			"--grafana-com", "19665", "--datasource", "prom-uid")
 		requireUsageError(t, err)
-		require.ErrorContains(t, err, "In agent mode, replacing it needs --force.")
+		require.ErrorContains(t, err, "In agent mode, replacing it needs --force or GCX_AUTO_APPROVE=true.")
+		require.ErrorContains(t, err, "GCX_AUTO_APPROVE=true gcx dashboards install --grafana-com 19665")
 		assert.Empty(t, prompt, "agent mode never waits for an answer")
 		assert.Nil(t, fc.updated)
 
