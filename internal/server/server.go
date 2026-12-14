@@ -111,7 +111,7 @@ func checkRequestOrigin(listenAddr string, logger logging.Logger) func(http.Hand
 				allowed = allowed || strings.EqualFold(host, listenAddr)
 			}
 			if !allowed {
-				logger.Warn("rejected request with untrusted host", "host", r.Host, "listen", listenAddr)
+				logger.Warn("rejected request with untrusted host", "host", logValue(r.Host), "listen", listenAddr)
 				http.Error(w, fmt.Sprintf("untrusted request host %q: open the preview through a loopback address or the host passed to --address", r.Host), http.StatusForbidden)
 				return
 			}
@@ -123,7 +123,7 @@ func checkRequestOrigin(listenAddr string, logger logging.Logger) func(http.Hand
 				if isPreviewNavigation(r) {
 					break
 				}
-				logger.Warn("rejected cross-origin request", "path", r.URL.Path, "sec-fetch-site", site)
+				logger.Warn("rejected cross-origin request", "path", logValue(r.URL.Path), "sec-fetch-site", logValue(site))
 				http.Error(w, "cross-origin request blocked: open the preview URL directly", http.StatusForbidden)
 				return
 			}
@@ -134,7 +134,7 @@ func checkRequestOrigin(listenAddr string, logger logging.Logger) func(http.Hand
 				}
 				u, err := url.Parse(origin)
 				if err != nil || u.User != nil || u.Scheme != scheme || !strings.EqualFold(u.Host, r.Host) || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
-					logger.Warn("rejected cross-origin request", "path", r.URL.Path, "origin", origin)
+					logger.Warn("rejected cross-origin request", "path", logValue(r.URL.Path), "origin", logValue(origin))
 					http.Error(w, "cross-origin request blocked: open the preview URL directly", http.StatusForbidden)
 					return
 				}
@@ -143,6 +143,11 @@ func checkRequestOrigin(listenAddr string, logger logging.Logger) func(http.Hand
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+// logValue drops line breaks from request values before they are logged.
+func logValue(s string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(s, "\n", ""), "\r", "")
 }
 
 func isPreviewNavigation(r *http.Request) bool {
