@@ -1,3 +1,55 @@
+## v1.11.0 (2026-12-14)
+
+**gcx**
+
+- Add `gcx ext` extensions, installable third-party commands via go-plugin
+- Add `gcx alert alertmanager-imports` and import config from a datasource
+- Add full k6 Cloud API command coverage, incl. run diagnostics and metrics
+- Add Faro session recording list and export
+- Add `--dropped-logs` and Adaptive Logs sampling info to logs queries
+- Add `--trace`/`--span` flags to find logs for a trace, and `--level` for patterns
+- Add `--draft` to `dashboards create` and `--include-drafts` to list
+- Add `pages catalog list-versions` and copy speaker notes across stacks
+- Fix `pages push` for large drafts and no-change push URLs
+- Add explore links for postgres, mysql, influxdb and infinity queries
+- Read SQL queries from files and stdin; describe SQL table constraints
+- Add `--filter` and `--limit` to Athena discovery commands
+- Honour `--limit` for SQL datasources; keep row limits on multiline ClickHouse
+- Error tracking: upload bundles with source maps, wait on release names
+- Error tracking: use the four error statuses, show assignment changes
+- Read cluster-scoped resource types
+- Grant creator permissions when creating dashboards and folders
+- Fix `--jq`/`--json` handling in `resources list-types` and list metadata
+- Warn about invalid `--json` field paths
+- Spill agent output before the host truncates it
+- Show the agent field-selection hint only for large output
+- Add IRM escalation step and route position updates
+- Fix IRM exit codes and oncall `resolution-notes list` flags
+- Fix SLO status for grouped SLOs; send no-data notices to stderr
+- Fix `watchers` webhook version on updates; manage severity and limit
+- Fix `login` to preserve stacks used by other contexts
+- Fix login hanging when a pasted redirect URL fails token exchange
+- Honour configured org across Grafana clients
+- Fix Prometheus range query resolution and `+Inf`/`-Inf` decoding
+- Fix `--insecure-log-http-payload` in the shared HTTP client
+- Fix `panel-units` lint rule to accept Grafana custom units
+- Validate `--limit` and flags in agento11y before calling the API
+- Retry transient "data source not found" in app o11y services list
+- Fix state history read from annotations in alerts
+- Add `kg-tune-insights` always-on insights; KG timeline fields in `inspect`
+- Capture guessed commands and flags as `parse_error` telemetry events
+- Fix usage-error exit codes for cloud login and instrumentation check
+- Reject out-of-range timestamps and relative offsets
+- Remove experimental `synth suggestions list` command
+- Small correctness fixes across slo, synth, faro, alert, loki, irm, adaptive
+- Update docs, skills and Kubernetes/Docker dependencies
+
+**[extsdk]**
+
+- [extsdk] Add the Go extension SDK for building gcx extensions (go-plugin)
+- [extsdk] Send stack requests from the gcx process via `ExperimentalDo`
+
+
 ## v1.10.0 (2026-12-07)
 
 ### Breaking changes
