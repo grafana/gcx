@@ -285,7 +285,9 @@ func (c *Client) Update(ctx context.Context, ref string, input ServerInput) (*Mu
 	if input.URL == "" {
 		input.URL = current.URL
 	}
-	if len(input.Config) == 0 {
+	// An empty non-nil Config is an explicit clear (e.g. --pdc-network "" on
+	// a server whose only stored key was the network), so only nil falls back.
+	if input.Config == nil {
 		input.Config = current.Configuration
 	}
 	if input.Scope == "" {

@@ -458,6 +458,15 @@ func TestBuildInputPDCNetwork(t *testing.T) {
 	}
 }
 
+func TestCreateRejectsEmptyPDCNetwork(t *testing.T) {
+	opts := &createOpts{}
+	flags := pflag.NewFlagSet("create", pflag.ContinueOnError)
+	opts.setup(flags)
+	require.NoError(t, flags.Parse([]string{"--name", "Docs", "--url", "https://mcp.example.com/mcp", "--pdc-network", " "}))
+
+	require.ErrorContains(t, opts.Validate(), "--pdc-network cannot be empty on create")
+}
+
 func TestManifestFromInputSetsPDCNetwork(t *testing.T) {
 	m := manifestFromInput(assistantmcp.ServerInput{
 		Name: "Docs", URL: "https://mcp.example.com/mcp", PDCNetwork: new("net-1"),
@@ -499,10 +508,10 @@ func TestApplyUpdatePDCNetworkKeepsOtherConfig(t *testing.T) {
 			want:    map[string]any{"toolPreferences": prefs},
 		},
 		{
-			name:    "clearing the only key drops config",
+			name:    "clearing the only key leaves an empty config",
 			current: map[string]any{assistantmcp.ConfigKeyPDCNetwork: "net-1"},
 			network: new(""),
-			want:    nil,
+			want:    map[string]any{},
 		},
 	}
 	for _, tt := range tests {

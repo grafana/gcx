@@ -186,7 +186,8 @@ func applyUpdate(current mcpserver.MCPServer, input assistantmcp.ServerInput) (m
 
 // withPDCNetwork returns cfg with the PDC network applied. A nil network
 // leaves cfg untouched; an empty one removes the key, which the backend treats
-// as a direct connection.
+// as a direct connection. The result is never nil once a network is given, so
+// the client sends the cleared config instead of falling back to the stored one.
 func withPDCNetwork(cfg map[string]any, network *string) map[string]any {
 	if network == nil {
 		return cfg
@@ -199,9 +200,6 @@ func withPDCNetwork(cfg map[string]any, network *string) map[string]any {
 		delete(out, assistantmcp.ConfigKeyPDCNetwork)
 	} else {
 		out[assistantmcp.ConfigKeyPDCNetwork] = *network
-	}
-	if len(out) == 0 {
-		return nil
 	}
 	return out
 }
@@ -469,6 +467,11 @@ func (o *createOpts) Validate() error {
 	}
 	if err := input.Validate(true); err != nil {
 		return err
+	}
+	// A blank network on create is almost always an unset variable; creating a
+	// direct-access server instead would silently bypass the private network.
+	if input.PDCNetwork != nil && *input.PDCNetwork == "" {
+		return errors.New("--pdc-network cannot be empty on create")
 	}
 	if input.Scope == "tenant" {
 		return assistantmcp.ValidateTenantAuthHeaders(input.Headers)
