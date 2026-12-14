@@ -12,29 +12,36 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-// ErrHTTPUnsupported is returned by [GCX.ExperimentalDo] when the gcx running
-// the extension predates stack requests. Run `gcx api` through [GCX.Execute]
-// instead.
-var ErrHTTPUnsupported = errors.New("this gcx cannot send stack requests for extensions; update gcx")
+// ErrGCXVersionUnsupported is returned when the version of gcx predates the
+// ability to handle [GCX.ExperimentalDo] commands. Run `gcx api` through
+// [GCX.Execute] instead.
+var ErrGCXVersionUnsupported = errors.New("this version of gcx cannot send stack requests for extensions; update gcx")
 
-// HTTPRequest is one request to the Grafana stack of the context the
-// extension runs in, sent with [GCX.ExperimentalDo].
+// HTTPRequest is the request sent to Grafana through gcx, with [GCX.ExperimentalDo].
 type HTTPRequest struct {
-	// Method defaults to GET.
+	// The default method is GET.
 	Method string
-	// Path and query relative to the stack's URL, such as /api/health.
+	// Path and query relative to the stack's URL. Example: /api/health.
 	Path   string
 	Header http.Header
 	// Body is sent as application/json unless Header sets a Content-Type.
 	Body []byte
 }
 
-// ExperimentalDo sends req to the stack with gcx's credentials, from the gcx
-// process that runs the extension, so unlike running `gcx api` through
-// [GCX.Execute] it starts no new process. An error status is a response, not
-// an error. The response body is read as gcx receives it, which suits streams
-// such as server-sent events. Close it when done; closing it early cancels the
-// request.
+// ExperimentalDo sends a raw HTTP request to Grafana - not a gcx command. When
+// using ExperimentalDo, the HTTP requests are sent to the gcx process running
+// the extension (instead of invoking a new gcx process for each gcx command),
+// which means there will be less time spent on the startup overhead of running
+// independent gcx commands. The tradeoff is that you cannot use the gcx
+// commands to describe your request - you are dealing with the raw HTTP API.
+//
+// Only use ExperimentalDo if your extension is making lots of gcx calls
+// quickly, and you want the experience to feel snappy. Otherwise, stick with
+// [GCX.Execute] to make use of the gcx command interface.
+//
+// An error status is a response, not an error. The response body is read as
+// gcx receives it, which suits streams such as server-sent events. Close it
+// when done; closing it early cancels the request.
 //
 // Experimental: it may change or be removed in any release.
 func (g *GCX) ExperimentalDo(ctx context.Context, req HTTPRequest) (*http.Response, error) {
@@ -70,21 +77,23 @@ func (g *GCX) ExperimentalDo(ctx context.Context, req HTTPRequest) (*http.Respon
 	return &http.Response{
 		Status:     fmt.Sprintf("%d %s", code, http.StatusText(code)),
 		StatusCode: code,
-		Header:     header,
-		Body:       &httpBody{ctx: ctx, cancel: cancel, stream: stream},
+		// The body arrives as a stream, so its length is unknown.
+		ContentLength: -1,
+		Header:        header,
+		Body:          &httpBody{ctx: ctx, cancel: cancel, stream: stream},
 	}, nil
 }
 
-// httpError reports a gcx without the call as [ErrHTTPUnsupported], so an
-// extension can fall back to `gcx api`, and a refused request by its message
-// alone.
+// httpError reports a gcx without the call as [ErrGCXVersionUnsupported], so
+// an extension can fall back to `gcx api`, and a refused request by its
+// message alone.
 func httpError(ctx context.Context, err error) error {
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return ctxErr
 	}
 	if s, ok := status.FromError(err); ok {
 		if s.Code() == codes.Unimplemented {
-			return ErrHTTPUnsupported
+			return ErrGCXVersionUnsupported
 		}
 		return errors.New(s.Message())
 	}

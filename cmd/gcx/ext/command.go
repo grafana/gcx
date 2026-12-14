@@ -113,7 +113,8 @@ func run(cmd *cobra.Command, opts *extOpts, name string, args []string) error {
 		}
 	}
 	// Loaded with the same context and config file as the extension's
-	// commands, so its HTTP requests go to the same stack.
+	// commands, so its HTTP requests go to the same stack. It's loaded once,
+	// on the first request.
 	runOpts.GrafanaConfig = loader.LoadGrafanaConfig
 	code, err := ext.Run(cmd.Context(), runOpts)
 	if err != nil {

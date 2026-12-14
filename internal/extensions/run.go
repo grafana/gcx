@@ -2,7 +2,6 @@ package extensions
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -11,7 +10,6 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -20,6 +18,8 @@ import (
 	"github.com/grafana/gcx/internal/agent"
 	"github.com/grafana/gcx/internal/config"
 	"github.com/grafana/gcx/internal/extensions/extensionpb"
+	"github.com/grafana/gcx/internal/telemetry"
+	"github.com/grafana/grafana-app-sdk/logging"
 	"github.com/hashicorp/go-hclog"
 	"github.com/hashicorp/go-plugin"
 	"google.golang.org/grpc"
@@ -101,7 +101,7 @@ func (e *Extension) Run(ctx context.Context, opts RunOptions) (int, error) {
 		return 0, fmt.Errorf("start extension %s: unexpected client %T", e.Name, raw)
 	}
 
-	host := &hostServer{opts: opts, stdout: stdout, stderr: stderr}
+	host := &hostServer{ctx: ctx, opts: opts, stdout: stdout, stderr: stderr}
 	brokerID := ext.broker.NextId()
 	served := make(chan *grpc.Server, 1)
 	stopped := make(chan struct{})
@@ -187,6 +187,9 @@ func (l *lockedWriter) Write(p []byte) (int, error) {
 type hostServer struct {
 	extensionpb.UnimplementedHostServer
 
+	// ctx is the run's context. gRPC gives each call its own context, which
+	// lacks the logger and settings the root command put on this one.
+	ctx            context.Context //nolint:containedctx // see above
 	opts           RunOptions
 	stdout, stderr io.Writer
 
@@ -265,8 +268,9 @@ func (c *chunkSender) Write(p []byte) (int, error) {
 }
 
 // stack returns the client and URL for the stack, loading them on first use
-// so that every request in a run shares one client.
-func (h *hostServer) stack(ctx context.Context) (*http.Client, string, error) {
+// so that every request in a run shares one client. A context or token change
+// later in the run doesn't reach it.
+func (h *hostServer) stack() (*http.Client, string, error) {
 	h.stackMu.Lock()
 	defer h.stackMu.Unlock()
 	if h.client != nil {
@@ -275,7 +279,7 @@ func (h *hostServer) stack(ctx context.Context) (*http.Client, string, error) {
 	if h.opts.GrafanaConfig == nil {
 		return nil, "", errors.New("no Grafana stack is configured")
 	}
-	cfg, err := h.opts.GrafanaConfig(ctx)
+	cfg, err := h.opts.GrafanaConfig(h.ctx)
 	if err != nil {
 		return nil, "", err
 	}
@@ -283,13 +287,20 @@ func (h *hostServer) stack(ctx context.Context) (*http.Client, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
+	// The transport adds the token on every hop, so a redirect to another
+	// host goes back to the extension rather than being followed.
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if req.URL.Scheme != via[0].URL.Scheme || req.URL.Host != via[0].URL.Host {
+			return http.ErrUseLastResponse
+		}
+		if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		return nil
+	}
 	h.client, h.base = client, cfg.Host
 	return h.client, h.base, nil
 }
-
-// httpMethods are the methods an extension may send, the ones `gcx api`
-// accepts.
-var httpMethods = []string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete} //nolint:gochecknoglobals // fixed vocabulary
 
 func (h *hostServer) HTTP(req *extensionpb.HTTPRequest, stream extensionpb.Host_HTTPServer) error {
 	path := req.GetPath()
@@ -300,12 +311,20 @@ func (h *hostServer) HTTP(req *extensionpb.HTTPRequest, stream extensionpb.Host_
 	if !strings.HasPrefix(path, "/") {
 		path = "/" + path
 	}
-	method := strings.ToUpper(cmp.Or(req.GetMethod(), http.MethodGet))
-	if !slices.Contains(httpMethods, method) {
-		return status.Errorf(codes.InvalidArgument, "method %q is not one of %s", req.GetMethod(), strings.Join(httpMethods, ", "))
+	// The same methods and default as `gcx api`, so falling back to it
+	// through Execute sends the same request.
+	method := strings.ToUpper(req.GetMethod())
+	if method == "" {
+		method = http.MethodGet
+		if len(req.GetBody()) > 0 {
+			method = http.MethodPost
+		}
 	}
-	ctx := stream.Context()
-	client, base, err := h.stack(ctx)
+	if !telemetry.IsKnownHTTPMethod(method) {
+		return status.Errorf(codes.InvalidArgument, "method %q is not one of %s", req.GetMethod(), strings.Join(telemetry.HTTPMethods(), ", "))
+	}
+	ctx := logging.Context(stream.Context(), logging.FromContext(h.ctx))
+	client, base, err := h.stack()
 	if err != nil {
 		return status.Errorf(codes.FailedPrecondition, "load the Grafana stack: %v", err)
 	}

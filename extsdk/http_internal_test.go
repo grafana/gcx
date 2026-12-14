@@ -32,8 +32,8 @@ func (failedStream) Recv() (*extensionpb.HTTPEvent, error) {
 
 func TestExperimentalDoOnAnOlderGCX(t *testing.T) {
 	g := &GCX{host: oldHost{}}
-	if err := do(t.Context(), g); !errors.Is(err, ErrHTTPUnsupported) {
-		t.Fatalf("got %v, want ErrHTTPUnsupported", err)
+	if err := do(t.Context(), g); !errors.Is(err, ErrGCXVersionUnsupported) {
+		t.Fatalf("got %v, want ErrGCXVersionUnsupported", err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()

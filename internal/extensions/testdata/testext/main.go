@@ -92,7 +92,7 @@ func main() {
 			if err != nil {
 				return err
 			}
-			fmt.Println(resp.StatusCode, string(body))
+			fmt.Println(resp.StatusCode, resp.ContentLength, string(body))
 			return nil
 		case "http-stream":
 			// The stack never ends this response, so the first line must
