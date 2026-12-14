@@ -12,7 +12,7 @@ Every list command's structured output (`-o json`, `-o yaml`, `-o agents`) becom
 
 `metadata` is always present and always has the same keys, so an agent reads the truncation, limit, count and filter state of any list from one place, without knowing which command produced it and without reading stderr. `items` is always an array of objects. Table, wide and text output do not change.
 
-The envelope replaces the `list_meta` sibling key described in the output guide's [bounded lists](../design/output.md#disclose-bounded-lists-with-list_meta) section. New list commands adopt it once the shared helpers land. Commands that already emit `list_meta` keep their shape until one breaking migration moves them and removes `list_meta`; that migration waives the [design rule](../../DESIGN.md#choose-the-result-and-its-protocol) that previously shipped shapes stay intact, and needs maintainer approval in its own PR.
+The envelope replaces the `list_meta` sibling key described in the output guide's [bounded lists](../design/output.md#disclose-bounded-lists-with-list_meta) section. New list commands adopt it once the shared helpers land. Shipped commands move in two kinds of breaking change: the PostgreSQL, MySQL, MSSQL and ClickHouse discovery commands when they gain `--filter` and `--limit`, and one later migration of every command that emits `list_meta`, which then removes `list_meta`. Each of these changes waives the [design rule](../../DESIGN.md#choose-the-result-and-its-protocol) that previously shipped shapes stay intact, and needs maintainer approval in its own PR.
 
 ## Motivation
 
@@ -164,7 +164,7 @@ Every key is always present. `null` means unknown or not applicable. There are n
 | `continue` | `next` |
 | — | `limits.requested`, `filters` |
 
-The population rules carry over from `list_meta` unchanged:
+The population rules carry over from `list_meta`, plus one rule for complete pages, which `list_meta` never described because it was omitted there:
 
 - **`total` is observed, never guessed.** When `truncated` is `false`, `counts.total` equals `counts.returned` for every source: the command saw the whole set. On a truncated page, a fully fetched source reports the total, and a paginated or over-fetched source reports `null`.
 - **`next` is derived from the real invocation.** It is built from the process argv with any prior `--limit` removed, so the user's filters survive. With a known total it suggests `--limit 0`; with an unknown total it suggests double the number returned; on a hardcap page it is `null`, because no `--limit` can beat the cap.
@@ -190,11 +190,13 @@ cmdio.EmitListTruncationHint(cmd.ErrOrStderr(), page.Metadata)
 
 The existing constructors keep their roles and return list state for the page instead of a `*ListMeta`:
 
-| Source shape | Constructor | `total` |
+| Source shape | Constructor | `total` when truncated |
 |---|---|---|
 | Fully fetched | `TruncateCompleteList(items, limit)` | observed |
 | Paginated, server reports more pages | `PagedListMeta(returned, limit, serverHasMore, safetyCap)` | `null` |
 | Paginated or SQL, no more-pages signal | request `limit+1`, then `TruncatePagedList(items, limit)` | `null` |
+
+On a complete page every constructor reports `total` equal to `returned`.
 
 `EncodeList` writes the envelope for `json`, `yaml` and `agents`, and passes the bare `items` to the command's other codecs (table, wide, text, csv), so human and CSV output are unchanged.
 
@@ -216,11 +218,12 @@ The page type implements the existing `output.ListEnvelope` interface with `List
 flowchart LR
     A["This RFC<br/>(design approval)"] --> B["Helpers + output guide<br/>(both shapes supported)"]
     B --> C["New list commands<br/>emit the envelope"]
-    B --> D["Migration<br/>shipped list_meta commands + skills<br/>list_meta removed"]
+    B --> E["First adopters (breaking)<br/>SQL discovery commands<br/>waiver per PR"]
+    B --> D["Migration (breaking)<br/>shipped list_meta commands + skills<br/>list_meta removed, waiver"]
 ```
 
 1. **Design.** This RFC records the design. The output guide and contributor skills keep describing `list_meta` until the helpers exist.
-2. **Helpers.** The envelope helpers land beside the `list_meta` helpers, and the output guide's bounded-lists section is rewritten in the same change: new list commands, and list commands whose output shape changes for other reasons, must use the envelope, and `list_meta` is deprecated. Existing commands keep emitting `list_meta`; nothing breaks.
+2. **Helpers.** The envelope helpers land beside the `list_meta` helpers, and the output guide's bounded-lists section is rewritten in the same change: new list commands, and list commands whose output shape changes for other reasons, must use the envelope, and `list_meta` is deprecated. Existing commands keep emitting `list_meta`; the helpers change itself breaks nothing.
 3. **First adopters.** The PostgreSQL, MySQL, MSSQL and ClickHouse discovery commands from grafana/gcx#1670 move from `{columns, rows}` or a bare array to the envelope when they gain `--filter` and `--limit`. Those commands shipped in v1 releases, so each of these changes is breaking: it needs the same waiver as the migration and is marked breaking (`!`).
 4. **Migration.** One change moves every remaining `list_meta` producer, BigQuery discovery and the bundled skills that document `list_meta`, then deletes `list_meta` support. Run `git grep ListMeta` for the current producers; Athena discovery, `datasources list`, `docs search`, `metrics list-names`, Prometheus search, `tempo baseline` and the OnCall alert-group list are among them. Producers added in the meantime, such as those in grafana/gcx#1411 and grafana/gcx#1995, join this set.
 
