@@ -315,10 +315,9 @@ func appendString(buf *bytes.Buffer, s string, quote bool) {
 func cut(s string, f func(r rune) bool) string {
 	var res []rune
 	for i := 0; i < len(s); {
+		// Invalid bytes decode to U+FFFD and are kept, so text after them
+		// isn't lost.
 		r, size := utf8.DecodeRuneInString(s[i:])
-		if r == utf8.RuneError {
-			break
-		}
 		if !f(r) {
 			res = append(res, r)
 		}

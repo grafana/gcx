@@ -29,6 +29,8 @@ func TestHandlerSanitisesMessages(t *testing.T) {
 		{"single-byte CSI", "status \u009b2Jdone", "status done"},
 		{"carriage return", "ok\rfake", "okfake"},
 		{"newline and tab kept", "line one\n\tline two", "line one\n\tline two"},
+		{"invalid byte kept", "body \xff after", "body \ufffd after"},
+		{"replacement character kept", "body \ufffd after", "body \ufffd after"},
 	}
 	for _, tt := range tests {
 		for _, withReplace := range []bool{false, true} {
