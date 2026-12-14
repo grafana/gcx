@@ -18,9 +18,10 @@
   `gcx irm` alert group and incident filters (#1760), `gcx agento11y`, including
   `--limit` and `conversations list-annotations` (#2023), `gcx cloud login` and
   `gcx instrumentation check` (#1990), `gcx resources` with a bad `--limit` or a
-  missing `--filename`, `gcx docs get`, and `gcx api` with a bad `--method`
-  (#1986). Cancelling the grafana.com consent page in `gcx cloud login` now
-  exits 5 instead of 1 (#1986). Update scripts that check for exit 1.
+  missing `--filename`, `gcx resources pull` with an empty `--path`,
+  `gcx docs get`, and `gcx api` with a bad `--method` (#1986). Cancelling the
+  grafana.com consent page in `gcx cloud login` now exits 5 instead of 1
+  (#1986). Update scripts that check for exit 1.
 - "No … found." notices from `gcx slo` and `gcx synthetic-monitoring` commands,
   including `checks timeline`, now go to stderr instead of stdout. (#1776,
   #1834)
@@ -29,8 +30,9 @@
 - `gcx resources list-types` now applies `--jq` and `--json`. It used to ignore
   them. (#2027)
 - These inputs are now rejected: out-of-range timestamps and relative offsets
-  (#1877), non-positive `gcx synthetic-monitoring` windows (#1990), and a
-  negative `--limit`, non-positive `--concurrency`, NaN render times and
+  (#1877), non-positive `gcx synthetic-monitoring` windows (#1990), a negative
+  `--limit` in `gcx dashboards search` and `list-versions`, a non-positive
+  `--concurrency` in `gcx dashboards snapshot`, NaN dashboard render times and
   fractional `gcx kg --since` day counts (#1986).
 
 ### New commands and improvements
@@ -42,6 +44,7 @@
 - Add `--dropped-logs` (experimental) and Adaptive Logs sampling info to logs queries
 - Add `--trace`/`--span` flags to find logs for a trace, and `--level` for patterns
 - Add `--draft` to `dashboards create` and `--include-drafts` to list
+- `dashboards create` and `update` use the manifest's `apiVersion` when the server serves it, and otherwise fall back to the preferred version with a warning; `dev import`, `dev generate` and `dev scaffold` use `dashboard.grafana.app/v2` (#2057)
 - Pages (experimental): add `catalog list-versions` and copy speaker notes across stacks
 - Fix Pages `speaker-notes get` and `update` with `--context` to use that stack's draft
 - Fix `pages push` for large drafts and no-change push URLs
@@ -71,6 +74,9 @@
 - Capture guessed commands and flags as `parse_error` telemetry events
 - Remove experimental `synth suggestions list` command
 - `resources pull datasources` keeps `basicAuthUser`, `withCredentials` and secure placeholders (#1814)
+- `resources pull` and other local writes stay within the selected directory, refusing symlinks that lead outside it (#2069)
+- Strip terminal escape sequences from log messages, and keep literal escape text escaped in log values (#2070)
+- `install.sh` stops when no SHA-256 tool is available, instead of installing without verifying the checksum, and names the packages that provide one (#2068, #2079)
 - Small correctness fixes across slo, synth, faro, alert, loki, irm, adaptive
 - Update docs, skills and Kubernetes/Docker dependencies
 

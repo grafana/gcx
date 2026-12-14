@@ -8278,6 +8278,12 @@ Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `-
 
 Create a dashboard from a manifest.
 
+The manifest is sent to the dashboard API version in its apiVersion when the
+server serves it, and otherwise to the server's preferred version
+(dashboard.grafana.app/v2 on current Grafana). --api-version overrides both.
+Write new manifests as dashboard.grafana.app/v2: tabs and rows layouts
+(TabsLayout, RowsLayout) need v2.
+
 Pass --draft to create the dashboard as a draft: it gets the
 grafana.app/lifecycle=draft label and stays out of dashboard lists until it
 is published. --draft needs the org's draft mode to be on (Grafana Cloud and
@@ -8305,7 +8311,7 @@ gcx dashboards create -f <file> [flags]
 **Flags**
 
 ```text
-      --api-version string   API version to use (e.g. dashboard.grafana.app/v1); defaults to server preferred version
+      --api-version string   API version to use (e.g. dashboard.grafana.app/v2); defaults to the manifest's apiVersion when the server serves it, else the server preferred version
       --draft                Create the dashboard as a draft (adds the grafana.app/lifecycle=draft label)
   -f, --filename string      Path to JSON/YAML manifest file ('-' reads from stdin)
   -h, --help                 help for create
@@ -8331,7 +8337,7 @@ gcx dashboards delete <name> [flags]
 **Flags**
 
 ```text
-      --api-version string   API version to use (e.g. dashboard.grafana.app/v1); defaults to server preferred version
+      --api-version string   API version to use (e.g. dashboard.grafana.app/v2); defaults to server preferred version
       --force                Skip confirmation prompt
   -h, --help                 help for delete
       --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
@@ -8356,7 +8362,7 @@ gcx dashboards get <name> [flags]
 **Flags**
 
 ```text
-      --api-version string   API version to use (e.g. dashboard.grafana.app/v1); defaults to server preferred version
+      --api-version string   API version to use (e.g. dashboard.grafana.app/v2); defaults to server preferred version
   -h, --help                 help for get
       --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
       --json string          Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
@@ -8380,7 +8386,7 @@ gcx dashboards list [flags]
 **Flags**
 
 ```text
-      --api-version string   API version to use (e.g. dashboard.grafana.app/v1); defaults to server preferred version
+      --api-version string   API version to use (e.g. dashboard.grafana.app/v2); defaults to server preferred version
       --continue string      Continue token for the next page (requires --limit > 0; use the token shown by a previous limited response)
   -h, --help                 help for list
       --include-drafts       Include draft dashboards, which are hidden by default when the org's draft mode is on
@@ -8405,7 +8411,7 @@ gcx dashboards list-versions <name> [flags]
 **Flags**
 
 ```text
-      --api-version string   API version to use (e.g. dashboard.grafana.app/v1); defaults to server preferred version
+      --api-version string   API version to use (e.g. dashboard.grafana.app/v2); defaults to server preferred version
   -h, --help                 help for list-versions
       --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
       --json string          Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
@@ -8534,6 +8540,10 @@ The manifest must include metadata.resourceVersion captured by a recent
 the dashboard has been modified by another writer since the manifest was
 fetched, the update fails with a conflict error and the hint to re-fetch.
 
+The manifest is sent to the dashboard API version in its apiVersion when the
+server serves it, and otherwise to the server's preferred version.
+--api-version overrides both.
+
 Recommended workflow:
 
 ```shell
@@ -8549,7 +8559,7 @@ gcx dashboards update <name> -f <file> [flags]
 **Flags**
 
 ```text
-      --api-version string   API version to use (e.g. dashboard.grafana.app/v1); defaults to server preferred version
+      --api-version string   API version to use (e.g. dashboard.grafana.app/v2); defaults to the manifest's apiVersion when the server serves it, else the server preferred version
   -f, --filename string      Path to JSON/YAML manifest file ('-' reads from stdin)
   -h, --help                 help for update
       --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
@@ -8586,7 +8596,7 @@ gcx dashboards versions restore <name> <version> [flags]
 **Flags**
 
 ```text
-      --api-version string   API version to use (e.g. dashboard.grafana.app/v1); defaults to server preferred version
+      --api-version string   API version to use (e.g. dashboard.grafana.app/v2); defaults to server preferred version
       --force                Skip confirmation prompt
   -h, --help                 help for restore
       --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
