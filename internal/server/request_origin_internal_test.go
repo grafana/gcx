@@ -59,3 +59,31 @@ func TestRequestOrigin(t *testing.T) {
 		})
 	}
 }
+
+func TestRequestOriginPreviewNavigation(t *testing.T) {
+	tests := []struct {
+		name, site, mode, dest, path string
+		allowed                      bool
+	}{
+		{"link to root", "cross-site", "navigate", "document", "/", true},
+		{"link to preview page", "same-site", "navigate", "document", "/gcx/dashboard.grafana.app/v1/Dashboard/x", true},
+		{"link to proxied route", "cross-site", "navigate", "document", "/d/uid/slug", false},
+		{"framed preview page", "cross-site", "navigate", "iframe", "/gcx/dashboard.grafana.app/v1/Dashboard/x", false},
+		{"subresource", "cross-site", "no-cors", "script", "/gcx/assets/app.js", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			called := false
+			handler := checkRequestOrigin("127.0.0.1", &logging.NoOpLogger{})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { called = true; w.WriteHeader(http.StatusNoContent) }))
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://127.0.0.1:8080"+tt.path, nil)
+			req.Header.Set("Sec-Fetch-Site", tt.site)
+			req.Header.Set("Sec-Fetch-Mode", tt.mode)
+			req.Header.Set("Sec-Fetch-Dest", tt.dest)
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			if called != tt.allowed {
+				t.Fatalf("forwarded = %v, want %v, response %d", called, tt.allowed, rec.Code)
+			}
+		})
+	}
+}

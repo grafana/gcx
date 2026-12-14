@@ -59,6 +59,7 @@ func New(config Config, context *config.Context, resources *resources.Resources)
 // makeOriginChecker returns a CheckOrigin function that allows only loopback
 // origins and the configured listen address. All other origins are rejected to
 // prevent cross-site WebSocket hijacking of the livereload endpoint.
+// checkRequestOrigin runs first and is stricter, so it is the real gate.
 func makeOriginChecker(listenAddr string) func(r *http.Request) bool {
 	return func(r *http.Request) bool {
 		origin := r.Header.Get("Origin")
@@ -110,14 +111,20 @@ func checkRequestOrigin(listenAddr string, logger logging.Logger) func(http.Hand
 				allowed = allowed || strings.EqualFold(host, listenAddr)
 			}
 			if !allowed {
-				logger.Info("rejected request with untrusted host", "host", r.Host, "listen", listenAddr)
+				logger.Warn("rejected request with untrusted host", "host", r.Host, "listen", listenAddr)
 				http.Error(w, fmt.Sprintf("untrusted request host %q: open the preview through a loopback address or the host passed to --address", r.Host), http.StatusForbidden)
 				return
 			}
 			// Browsers omit Origin on cross-site GETs, but send Sec-Fetch-Site.
-			switch r.Header.Get("Sec-Fetch-Site") {
+			// Following a link to the preview page itself is fine: it carries no
+			// credentials, and frame-ancestors stops other sites framing it.
+			switch site := r.Header.Get("Sec-Fetch-Site"); site {
 			case "cross-site", "same-site":
-				http.Error(w, "cross-origin request blocked", http.StatusForbidden)
+				if isPreviewNavigation(r) {
+					break
+				}
+				logger.Warn("rejected cross-origin request", "path", r.URL.Path, "sec-fetch-site", site)
+				http.Error(w, "cross-origin request blocked: open the preview URL directly", http.StatusForbidden)
 				return
 			}
 			if origin := r.Header.Get("Origin"); origin != "" {
@@ -127,7 +134,8 @@ func checkRequestOrigin(listenAddr string, logger logging.Logger) func(http.Hand
 				}
 				u, err := url.Parse(origin)
 				if err != nil || u.User != nil || u.Scheme != scheme || !strings.EqualFold(u.Host, r.Host) || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
-					http.Error(w, "cross-origin request blocked", http.StatusForbidden)
+					logger.Warn("rejected cross-origin request", "path", r.URL.Path, "origin", origin)
+					http.Error(w, "cross-origin request blocked: open the preview URL directly", http.StatusForbidden)
 					return
 				}
 			}
@@ -135,6 +143,13 @@ func checkRequestOrigin(listenAddr string, logger logging.Logger) func(http.Hand
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+func isPreviewNavigation(r *http.Request) bool {
+	return r.Method == http.MethodGet &&
+		r.Header.Get("Sec-Fetch-Mode") == "navigate" &&
+		r.Header.Get("Sec-Fetch-Dest") == "document" &&
+		(r.URL.Path == "/" || strings.HasPrefix(r.URL.Path, "/gcx/"))
 }
 
 func (s *Server) Start(ctx context.Context) error {
