@@ -359,8 +359,7 @@ and removes nothing. Accepts the same input shapes as "dashboards upsert".`,
 				})
 		},
 	}
-	deleteOpts.setup(deleteCmd.Flags(), "deleted")
-	deleteCmd.Flags().BoolVar(&deleteOpts.Force, "force", false, "Skip confirmation prompt")
+	deleteOpts.setup(deleteCmd.Flags())
 
 	cmd.AddCommand(listCmd, getCmd, upsertCmd, deleteCmd)
 	return cmd
@@ -467,6 +466,11 @@ func (o *dashboardsWriteOpts) setup(flags *pflag.FlagSet, verb string) {
 	o.IO.RegisterCustomCodec("text", &batchMutationTextCodec{noun: "dashboard config", verb: verb})
 	o.IO.DefaultFormat("text")
 	o.IO.BindFlags(flags)
+}
+
+func (o *dashboardsDeleteOpts) setup(flags *pflag.FlagSet) {
+	o.dashboardsWriteOpts.setup(flags, "deleted")
+	flags.BoolVar(&o.Force, "force", false, "Skip confirmation prompt")
 }
 
 // load reads the input and returns its normalized configs. Call Validate first.
