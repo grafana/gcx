@@ -211,11 +211,13 @@ func newKPIQueryCommand(loader KPILoader) *cobra.Command {
 Graph datasource computes it for KPI panels and Explore.
 
 The Cypher query must return entity nodes, such as RETURN n, not projected
-properties. Each entity with data gets its scope and its last value in the
-window, from a range query so a stale instant doesn't read as 0; --points adds
-every sample. Entities without data are left out: notices say why, for
-example that the KPI isn't available for their type, or that no entity has
-data in the window. queries holds the PromQL the datasource ran.
+properties. Each series gets its entity, scope, and the average, maximum and
+last value of its samples in the window. Prefer avg and max: the last sample
+can be a partial bucket that reads low. --points adds every sample.
+
+Entities without data in the window are left out. The datasource can add
+notices, for example that the KPI isn't available for a type, but it doesn't
+list every entity left out. queries holds the PromQL the datasource ran.
 
 The KPI name comes from 'gcx kg kpi list', bare (RequestRate) or qualified
 with its domain (metrics.RequestRate). The window defaults to the last hour.`,
@@ -282,18 +284,18 @@ func (c *KPIQueryTableCodec) Encode(w io.Writer, v any) error {
 		if labelled {
 			headers = append(headers, "SERIES")
 		}
-		t := style.NewTable(append(headers, "LAST", "UNIT", "AT")...)
+		t := style.NewTable(append(headers, "AVG", "MAX", "LAST", "UNIT", "LAST AT")...)
 		for _, s := range r.Series {
 			last, at := "-", "-"
 			if s.Last != nil && s.Last.Value != nil {
-				last = strconv.FormatFloat(*s.Last.Value, 'g', 6, 64)
+				last = formatKPIValue(s.Last.Value)
 				at = s.Last.Time.Format(time.RFC3339)
 			}
 			row := []string{s.Entity, s.Type, qualityScopeStr(s.Env, s.Namespace, s.Site)}
 			if labelled {
 				row = append(row, s.LabelString())
 			}
-			t.Row(append(row, last, s.Unit, at)...)
+			t.Row(append(row, formatKPIValue(s.Avg), formatKPIValue(s.Max), last, s.Unit, at)...)
 		}
 		if err := t.Render(w); err != nil {
 			return err
@@ -303,6 +305,14 @@ func (c *KPIQueryTableCodec) Encode(w io.Writer, v any) error {
 		fmt.Fprintf(w, "note: %s\n", n)
 	}
 	return nil
+}
+
+// formatKPIValue renders a value with 6 significant digits, or - for none.
+func formatKPIValue(v *float64) string {
+	if v == nil {
+		return "-"
+	}
+	return strconv.FormatFloat(*v, 'g', 6, 64)
 }
 
 func (c *KPIQueryTableCodec) Decode(_ io.Reader, _ any) error {

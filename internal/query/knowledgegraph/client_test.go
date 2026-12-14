@@ -68,12 +68,18 @@ func TestFrameSeries_LastIsTheLastNonNullSample(t *testing.T) {
 	require.True(t, ok)
 	require.NotNil(t, s.Last)
 	assert.InDelta(t, 3.0, *s.Last.Value, 0)
+	require.NotNil(t, s.Avg)
+	assert.InDelta(t, 2.0, *s.Avg, 1e-9, "the average of the non-null samples")
+	require.NotNil(t, s.Max)
+	assert.InDelta(t, 3.0, *s.Max, 0)
 	assert.Equal(t, time.UnixMilli(1700000060000).UTC(), s.Last.Time)
 	assert.Nil(t, s.Points, "points only when asked for")
 
 	s, ok = knowledgegraph.FrameSeries(kpiFrame(map[string]string{"entity": "cart"}, nil, nil), true)
 	require.True(t, ok)
 	assert.Nil(t, s.Last, "no last without a value")
+	assert.Nil(t, s.Avg)
+	assert.Nil(t, s.Max)
 	assert.Len(t, s.Points, 2)
 
 	_, ok = knowledgegraph.FrameSeries(dataframe.Frame{}, false)

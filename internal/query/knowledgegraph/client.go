@@ -69,7 +69,11 @@ type KPISeries struct {
 	// Labels holds the series' other labels, such as asserts_request_type,
 	// which tell apart the series of a KPI that has several per entity.
 	Labels map[string]string `json:"labels,omitempty"`
-	Last   *KPIPoint         `json:"last"`
+	// Avg and Max summarize the window's non-null samples. Prefer them to
+	// Last, whose sample can be a partial bucket at the end of the window.
+	Avg  *float64  `json:"avg"`
+	Max  *float64  `json:"max"`
+	Last *KPIPoint `json:"last"`
 	// Points holds every sample when the caller asked for them.
 	Points []KPIPoint `json:"points,omitempty"`
 }
@@ -293,6 +297,8 @@ func frameSeries(f dataframe.Frame, points bool) (KPISeries, bool) {
 		s.Points = make([]KPIPoint, 0, n)
 	}
 	var last KPIPoint
+	var sum, peak float64
+	count := 0
 	for i := range n {
 		ms, ok := times[i].(float64)
 		if !ok {
@@ -302,13 +308,19 @@ func frameSeries(f dataframe.Frame, points bool) (KPISeries, bool) {
 		if v, ok := values[i].(float64); ok {
 			p.Value = &v
 			last = p
+			if count == 0 || v > peak {
+				peak = v
+			}
+			sum += v
+			count++
 		}
 		if points {
 			s.Points = append(s.Points, p)
 		}
 	}
-	if last.Value != nil {
-		s.Last = &last
+	if count > 0 {
+		avg := sum / float64(count)
+		s.Avg, s.Max, s.Last = &avg, &peak, &last
 	}
 	return s, true
 }

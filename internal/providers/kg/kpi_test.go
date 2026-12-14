@@ -203,6 +203,10 @@ func TestKPIQuery(t *testing.T) {
 	require.NotNil(t, checkout.Last)
 	assert.InDelta(t, 2.5, *checkout.Last.Value, 0, "last is the last non-null sample")
 	assert.Equal(t, int64(1700000060000), checkout.Last.Time.UnixMilli())
+	require.NotNil(t, checkout.Avg)
+	assert.InDelta(t, 2.0, *checkout.Avg, 1e-9, "nulls don't count toward the average")
+	require.NotNil(t, checkout.Max)
+	assert.InDelta(t, 2.5, *checkout.Max, 0)
 	assert.Equal(t, []string{"Request rate isn't available for otel.Service entities."}, r.Notices, "each notice once")
 	assert.Equal(t, "sum(rate(x[5m]))", r.Queries)
 
