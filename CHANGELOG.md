@@ -8,15 +8,23 @@
   API domain. `gcx k6 schedules create` and `update` now reject invalid load
   test IDs, start times and recurrence or cron input before sending a request.
   (#1288)
-- `gcx pages drafts speaker-notes get` and `update` now use the draft on the
-  current context's stack. They used to always use the draft on the stack the
-  directory was pulled from. With `--context` for another stack, they read and
-  write that stack's copy, and fail if the directory hasn't been pushed there
-  yet. (#2017)
-- Invalid flag values now exit 2, the usage error code, instead of 1 in `gcx
-  irm` alert group and incident filters (#1760), `gcx agento11y`, including
-  `--limit` and `conversations list-annotations` (#2023), and `gcx cloud login`
-  and `gcx instrumentation check` (#1990). Update scripts that check for exit 1.
+- `gcx pages drafts speaker-notes get` and `update` (experimental) now use the
+  draft on the current context's stack. They used to always use the draft on the
+  stack the directory was pulled from. With `--context` for another stack, they
+  read and write that stack's copy, and fail if the directory hasn't been pushed
+  there yet. (#2017)
+- `gcx error-tracking` (experimental) uses Error Tracking's four statuses:
+  `open`, `regressed`, `resolved` and `ignored`.
+  `errors list --status unresolved` is gone; `errors list` now defaults to open
+  and regressed, and `--status` repeats. `errors update` reopens an error with
+  `--status open` instead of `unresolved`. `--from` now needs `--to`. (#1976)
+- Invalid flag values now exit 2, the usage error code, instead of 1 in
+  `gcx irm` alert group and incident filters (#1760), `gcx agento11y`, including
+  `--limit` and `conversations list-annotations` (#2023), `gcx cloud login` and
+  `gcx instrumentation check` (#1990), `gcx resources` with a bad `--limit` or a
+  missing `--filename`, `gcx docs get`, and `gcx api` with a bad `--method`
+  (#1986). Cancelling the grafana.com consent page in `gcx cloud login` now
+  exits 5 instead of 1 (#1986). Update scripts that check for exit 1.
 - "No … found." notices from `gcx slo` and `gcx synthetic-monitoring` commands,
   including `checks timeline`, now go to stderr instead of stdout. (#1776,
   #1834)
@@ -24,14 +32,16 @@
   instance, probe and check lists as `[]` instead of `null`. (#1989)
 - `gcx resources list-types` now applies `--jq` and `--json`. It used to ignore
   them. (#2027)
-- Out-of-range timestamps and relative offsets (#1877), and non-positive `gcx
-  synthetic-monitoring` windows (#1990), are now rejected.
+- These inputs are now rejected: out-of-range timestamps and relative offsets
+  (#1877), non-positive `gcx synthetic-monitoring` windows (#1990), and a
+  negative `--limit`, non-positive `--concurrency`, NaN render times and
+  fractional `gcx kg --since` day counts (#1986).
 
-**gcx**
+### New commands and improvements
 
 - Add `gcx ext` extensions (experimental), installable third-party commands via go-plugin
 - Add `gcx alert alertmanager-imports` (experimental) and import config from a datasource
-- Add full k6 Cloud API command coverage, incl. run diagnostics and metrics
+- Add k6 Cloud API commands, incl. run diagnostics and metrics; run traces and artifacts are experimental
 - Add Faro session recording list and export
 - Add `--dropped-logs` (experimental) and Adaptive Logs sampling info to logs queries
 - Add `--trace`/`--span` flags to find logs for a trace, and `--level` for patterns
@@ -42,17 +52,15 @@
 - Read SQL queries from files and stdin; describe SQL table constraints
 - Add `--filter` and `--limit` to Athena discovery commands
 - Honour `--limit` for SQL datasources; keep row limits on multiline ClickHouse
-- Error tracking: upload bundles with source maps, wait on release names
-- Error tracking: use the four error statuses, show assignment changes
+- Error tracking: upload bundles with source maps, wait on release names, show assignment changes
 - Read cluster-scoped resource types
 - Grant creator permissions when creating dashboards and folders
-- Fix `--jq`/`--json` handling in `resources list-types` and list metadata
-- Warn about invalid `--json` field paths
+- Keep list metadata with `--jq`; warn about invalid `--json` field paths
 - Spill agent output before the host truncates it
 - Show the agent field-selection hint only for large output
 - Add IRM escalation step and route position updates
-- Fix IRM exit codes and oncall `resolution-notes list` flags
-- Fix SLO status for grouped SLOs; send no-data notices to stderr
+- Fix oncall `resolution-notes list` with `--alert-group` and `--limit`
+- Fix SLO status for grouped SLOs
 - Fix `watchers` webhook version on updates; manage severity and limit
 - Fix `login` to preserve stacks used by other contexts
 - Fix login hanging when a pasted redirect URL fails token exchange
@@ -60,18 +68,16 @@
 - Fix Prometheus range query resolution and `+Inf`/`-Inf` decoding
 - Fix `--insecure-log-http-payload` in the shared HTTP client
 - Fix `panel-units` lint rule to accept Grafana custom units
-- Validate `--limit` and flags in agento11y before calling the API
 - Retry transient "data source not found" in app o11y services list
 - Fix state history read from annotations in alerts
-- Add `kg-tune-insights` always-on insights; KG timeline fields in `inspect`
+- Add the `kg-tune-insights` skill for always-on insights; KG timeline fields in `inspect`
 - Capture guessed commands and flags as `parse_error` telemetry events
-- Fix usage-error exit codes for cloud login and instrumentation check
-- Reject out-of-range timestamps and relative offsets
 - Remove experimental `synth suggestions list` command
+- `resources pull datasources` keeps `basicAuthUser`, `withCredentials` and secure placeholders (#1814)
 - Small correctness fixes across slo, synth, faro, alert, loki, irm, adaptive
 - Update docs, skills and Kubernetes/Docker dependencies
 
-**[extsdk]**
+### extsdk
 
 - [extsdk] Add the Go extension SDK (experimental) for building gcx extensions with go-plugin
 - [extsdk] Send stack requests from the gcx process via `ExperimentalDo` (experimental)
