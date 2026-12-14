@@ -14,6 +14,7 @@ import (
 	authlib "github.com/grafana/authlib/types"
 	"github.com/grafana/gcx/internal/auth"
 	"github.com/grafana/gcx/internal/httputils"
+	"github.com/grafana/grafana-app-sdk/logging"
 )
 
 var (
@@ -170,6 +171,8 @@ func discoverStackIDWhoami(ctx context.Context, cfg GrafanaConfig, mode grafanaA
 	if err != nil {
 		return 0, err
 	}
+	// Only whoami sends credentials; /bootdata keeps following any redirect.
+	client.CheckRedirect = sameOriginRedirect
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+whoamiPath, nil)
 	if err != nil {
@@ -336,6 +339,7 @@ func sameOriginRedirect(req *http.Request, via []*http.Request) error {
 	if auth.SameOrigin(req.URL, from) || isHTTPSUpgrade(from, req.URL) {
 		return nil
 	}
+	logging.FromContext(req.Context()).Debug("refusing cross-origin whoami redirect", "from", from.Redacted(), "to", req.URL.Redacted())
 	return fmt.Errorf("refusing redirect to %s", req.URL.Redacted())
 }
 
@@ -348,7 +352,7 @@ func isHTTPSUpgrade(from, to *url.URL) bool {
 func newDiscoveryHTTPClient(ctx context.Context, cfg GrafanaConfig) (*http.Client, error) {
 	// No retry: discovery is optional (callers fall back to the org
 	// namespace) and runs on most commands, so it must fail fast.
-	opts := httputils.ClientOpts{Timeout: 5 * time.Second, DisableRetry: true, CheckRedirect: sameOriginRedirect}
+	opts := httputils.ClientOpts{Timeout: 5 * time.Second, DisableRetry: true}
 	if cfg.TLS != nil {
 		tlsCfg, err := cfg.TLS.ToStdTLSConfig()
 		if err != nil {

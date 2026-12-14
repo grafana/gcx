@@ -458,3 +458,18 @@ func TestDiscoveryRedirectPolicy(t *testing.T) {
 		})
 	}
 }
+
+// /bootdata sends no credentials, so it keeps following redirects such as
+// apex to www.
+func TestDiscoverStackID_BootdataFollowsCrossOriginRedirect(t *testing.T) {
+	other := httptest.NewServer(bootdataNamespace("stacks-4242"))
+	t.Cleanup(other.Close)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL+r.URL.Path, http.StatusFound)
+	}))
+	t.Cleanup(srv.Close)
+
+	stackID, err := config.DiscoverStackID(t.Context(), config.GrafanaConfig{Server: srv.URL})
+	require.NoError(t, err)
+	assert.Equal(t, int64(4242), stackID)
+}

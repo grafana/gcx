@@ -82,6 +82,9 @@ type RefreshTransport struct {
 	// adopted and the network refresh is skipped.
 	Reload TokenReloader
 
+	proxyOnce sync.Once
+	proxyURL  *url.URL
+
 	mu       sync.Mutex
 	inflight *refreshFlight
 	pending  *pendingRefresh
@@ -123,8 +126,11 @@ func (t *RefreshTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 	// ports, so callers that set this transport's bearer themselves need the
 	// same origin check as injected requests.
 	if t.ProxyEndpoint != "" {
-		endpoint, err := url.Parse(t.ProxyEndpoint)
-		if err != nil || !SameOrigin(req.URL, endpoint) {
+		t.proxyOnce.Do(func() {
+			// A parse error leaves proxyURL nil, which rejects every request.
+			t.proxyURL, _ = url.Parse(t.ProxyEndpoint)
+		})
+		if t.proxyURL == nil || !SameOrigin(req.URL, t.proxyURL) {
 			return nil, errors.New("oauth request destination differs from configured proxy endpoint")
 		}
 	}
