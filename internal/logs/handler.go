@@ -295,14 +295,19 @@ func stripANSI(s string) string {
 	return cut(s, func(r rune) bool {
 		switch state {
 		case escape:
-			state = text
-			if r == '[' {
+			// An escape is ESC, optional intermediate bytes, then one final
+			// byte; anything else ends it and is checked as ordinary text.
+			switch {
+			case r == '[':
 				state = csi
 				return true
+			case r >= 0x21 && r <= 0x2f: // intermediate byte, e.g. ESC ( B
+				return true
+			case r >= 0x30 && r <= 0x7e:
+				state = text
+				return true
 			}
-			// Two-character escapes end on their second character; anything
-			// else ends the escape and is kept.
-			return r >= 0x30 && r <= 0x7e
+			state = text
 		case csi:
 			switch {
 			case r >= 0x20 && r <= 0x3f: // parameter and intermediate bytes
