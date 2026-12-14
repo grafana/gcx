@@ -434,7 +434,7 @@ func TestApplyUpdateAcceptsMatchingIdentity(t *testing.T) {
 	assert.Equal(t, "user", desired.Scope)
 }
 
-func TestBuildInputPDCNetwork(t *testing.T) {
+func TestUpdateInputPDCNetwork(t *testing.T) {
 	tests := []struct {
 		name string
 		args []string
@@ -442,29 +442,63 @@ func TestBuildInputPDCNetwork(t *testing.T) {
 	}{
 		{"unset", nil, nil},
 		{"set", []string{"--pdc-network", " net-1 "}, new("net-1")},
-		{"cleared", []string{"--pdc-network", ""}, new("")},
+		{"cleared", []string{"--no-pdc-network"}, new("")},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			opts := &updateOpts{}
-			flags := pflag.NewFlagSet("update", pflag.ContinueOnError)
-			opts.setup(flags)
-			require.NoError(t, flags.Parse(tt.args))
+			cmd := &cobra.Command{Use: "update"}
+			opts.setup(cmd.Flags())
+			require.NoError(t, cmd.Flags().Parse(tt.args))
 
-			input, err := opts.buildInput()
+			input, err := opts.buildUpdateInput(cmd)
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, input.PDCNetwork)
 		})
 	}
 }
 
-func TestCreateRejectsEmptyPDCNetwork(t *testing.T) {
-	opts := &createOpts{}
-	flags := pflag.NewFlagSet("create", pflag.ContinueOnError)
-	opts.setup(flags)
-	require.NoError(t, flags.Parse([]string{"--name", "Docs", "--url", "https://mcp.example.com/mcp", "--pdc-network", " "}))
+// TestRejectEmptyPDCNetwork covers a blank --pdc-network (usually an unset
+// variable) on create and update: it must be a usage error, not a silent
+// direct connection.
+func TestRejectEmptyPDCNetwork(t *testing.T) {
+	t.Run("create", func(t *testing.T) {
+		opts := &createOpts{}
+		cmd := &cobra.Command{Use: "create"}
+		opts.setup(cmd.Flags())
+		require.NoError(t, cmd.Flags().Parse([]string{"--name", "Docs", "--url", "https://mcp.example.com/mcp", "--pdc-network", " "}))
+		input, err := opts.buildInput()
+		require.NoError(t, err)
 
-	require.ErrorContains(t, opts.Validate(), "--pdc-network cannot be empty on create")
+		var usageErr *gcxerrors.UsageError
+		require.ErrorAs(t, rejectEmptyPDCNetwork(cmd, input, "hint"), &usageErr)
+		assert.Equal(t, "--pdc-network cannot be empty", usageErr.Message)
+		assert.Equal(t, "hint", usageErr.Suggestions[0])
+	})
+	t.Run("update", func(t *testing.T) {
+		opts := &updateOpts{}
+		cmd := &cobra.Command{Use: "update"}
+		opts.setup(cmd.Flags())
+		require.NoError(t, cmd.Flags().Parse([]string{"--pdc-network", ""}))
+
+		var usageErr *gcxerrors.UsageError
+		_, err := opts.buildUpdateInput(cmd)
+		require.ErrorAs(t, err, &usageErr)
+	})
+}
+
+func TestPDCNetworkMismatch(t *testing.T) {
+	server := func(network string) mcpserver.MCPServer {
+		m := mcpserver.MCPServer{Name: "Docs", Scope: "user", URL: "https://mcp.example.com/mcp"}
+		if network != "" {
+			m.Config = map[string]any{assistantmcp.ConfigKeyPDCNetwork: network}
+		}
+		return m
+	}
+	require.NoError(t, pdcNetworkMismatch(server("net-1"), server("net-1")))
+	require.NoError(t, pdcNetworkMismatch(server("net-1"), server("")))
+	require.ErrorContains(t, pdcNetworkMismatch(server(""), server("net-1")), "connects directly")
+	require.ErrorContains(t, pdcNetworkMismatch(server("net-2"), server("net-1")), `uses PDC network "net-2"`)
 }
 
 func TestManifestFromInputSetsPDCNetwork(t *testing.T) {
@@ -505,13 +539,14 @@ func TestApplyUpdatePDCNetworkKeepsOtherConfig(t *testing.T) {
 			name:    "empty clears",
 			current: map[string]any{"toolPreferences": prefs, assistantmcp.ConfigKeyPDCNetwork: "net-1"},
 			network: new(""),
-			want:    map[string]any{"toolPreferences": prefs},
+			want:    map[string]any{"toolPreferences": prefs, assistantmcp.ConfigKeyPDCNetwork: ""},
 		},
 		{
-			name:    "clearing the only key leaves an empty config",
+			// An empty config would make the client keep the stored one.
+			name:    "clearing the only key keeps a non-empty config",
 			current: map[string]any{assistantmcp.ConfigKeyPDCNetwork: "net-1"},
 			network: new(""),
-			want:    map[string]any{},
+			want:    map[string]any{assistantmcp.ConfigKeyPDCNetwork: ""},
 		},
 	}
 	for _, tt := range tests {

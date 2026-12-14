@@ -85,7 +85,9 @@ To reach an MCP server on a private network, route its connections through a PDC
 gcx assistant mcp-servers update InternalDocs --pdc-network <network-id>
 ```
 
-On update, the network is merged into the stored configuration, so tool preferences are kept. Pass `--pdc-network ""` to connect directly again.
+On update, the network is merged into the stored configuration, so tool preferences are kept. Pass `--no-pdc-network` to connect directly again.
+
+In `get` output, the network appears as `configuration.socksProxyUsername`, the key the Assistant API stores it under. It holds the network ID, not a credential.
 
 ## File input
 

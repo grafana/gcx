@@ -185,9 +185,10 @@ func applyUpdate(current mcpserver.MCPServer, input assistantmcp.ServerInput) (m
 }
 
 // withPDCNetwork returns cfg with the PDC network applied. A nil network
-// leaves cfg untouched; an empty one removes the key, which the backend treats
-// as a direct connection. The result is never nil once a network is given, so
-// the client sends the cleared config instead of falling back to the stored one.
+// leaves cfg untouched. Clearing sets the key to "" rather than deleting it:
+// the backend treats "" as a direct connection, and the client keeps the stored
+// configuration when it is sent an empty one, so deleting the only key would
+// silently keep the old network.
 func withPDCNetwork(cfg map[string]any, network *string) map[string]any {
 	if network == nil {
 		return cfg
@@ -196,12 +197,41 @@ func withPDCNetwork(cfg map[string]any, network *string) map[string]any {
 	if out == nil {
 		out = map[string]any{}
 	}
-	if *network == "" {
-		delete(out, assistantmcp.ConfigKeyPDCNetwork)
-	} else {
-		out[assistantmcp.ConfigKeyPDCNetwork] = *network
-	}
+	out[assistantmcp.ConfigKeyPDCNetwork] = *network
 	return out
+}
+
+// rejectEmptyPDCNetwork refuses a blank --pdc-network, which is almost always
+// an unset variable: acting on it would silently bypass the private network.
+func rejectEmptyPDCNetwork(cmd *cobra.Command, input assistantmcp.ServerInput, hint string) error {
+	if input.PDCNetwork == nil || *input.PDCNetwork != "" {
+		return nil
+	}
+	err := gcxerrors.NewCommandUsageError(cmd, "--pdc-network cannot be empty", nil)
+	err.Suggestions = append([]string{hint}, err.Suggestions...)
+	return err
+}
+
+// pdcNetworkMismatch reports when --if-not-exists finds an existing server
+// whose PDC network differs from the requested one, which would otherwise be
+// reported as unchanged without applying the network.
+func pdcNetworkMismatch(existing, requested mcpserver.MCPServer) error {
+	want, _ := requested.Config[assistantmcp.ConfigKeyPDCNetwork].(string)
+	if want == "" {
+		return nil
+	}
+	have, _ := existing.Config[assistantmcp.ConfigKeyPDCNetwork].(string)
+	if have == want {
+		return nil
+	}
+	current := "connects directly"
+	if have != "" {
+		current = fmt.Sprintf("uses PDC network %q", have)
+	}
+	return fmt.Errorf(
+		"MCP server %q (scope %q) already exists but %s, not PDC network %q; use `gcx assistant mcp-servers update %s --pdc-network %s` to change it",
+		existing.Name, existing.Scope, current, want, existing.Name, want,
+	)
 }
 
 func identityChangeError(field, name string) error {
@@ -468,11 +498,6 @@ func (o *createOpts) Validate() error {
 	if err := input.Validate(true); err != nil {
 		return err
 	}
-	// A blank network on create is almost always an unset variable; creating a
-	// direct-access server instead would silently bypass the private network.
-	if input.PDCNetwork != nil && *input.PDCNetwork == "" {
-		return errors.New("--pdc-network cannot be empty on create")
-	}
 	if input.Scope == "tenant" {
 		return assistantmcp.ValidateTenantAuthHeaders(input.Headers)
 	}
@@ -513,6 +538,9 @@ reports that OAuth is required.`,
 			if err != nil {
 				return err
 			}
+			if err := rejectEmptyPDCNetwork(cmd, input, "Pass a network ID, or leave out --pdc-network to connect directly"); err != nil {
+				return err
+			}
 			crud, client, err := newCRUDAndClient(cmd, loader)
 			if err != nil {
 				return err
@@ -543,6 +571,9 @@ func runCreate(cmd *cobra.Command, crud *adapter.TypedCRUD[mcpserver.MCPServer],
 	}
 	if found {
 		if opts.IfNotExists {
+			if err := pdcNetworkMismatch(existing.Spec, manifest); err != nil {
+				return err
+			}
 			result := &assistantmcp.MutationResult{Operation: "unchanged", Server: displayServer(existing.Spec)}
 			return opts.IO.Encode(cmd.OutOrStdout(), result)
 		}
@@ -597,13 +628,31 @@ func finishMutation(cmd *cobra.Command, client *assistantmcp.Client, io *cmdio.O
 type updateOpts struct {
 	inputFlags
 
-	IO cmdio.Options
+	IO           cmdio.Options
+	NoPDCNetwork bool
 }
 
 func (o *updateOpts) setup(flags *pflag.FlagSet) {
 	o.IO.DefaultFormat("yaml")
 	o.IO.BindFlags(flags)
 	o.bind(flags)
+	flags.BoolVar(&o.NoPDCNetwork, "no-pdc-network", false, "Stop routing connections through PDC and connect to the MCP server directly")
+}
+
+// buildUpdateInput builds the update input, mapping --no-pdc-network to a
+// cleared network after rejecting a blank --pdc-network.
+func (o *updateOpts) buildUpdateInput(cmd *cobra.Command) (assistantmcp.ServerInput, error) {
+	input, err := o.buildInput()
+	if err != nil {
+		return input, err
+	}
+	if err := rejectEmptyPDCNetwork(cmd, input, "Pass a network ID, or use --no-pdc-network to connect directly"); err != nil {
+		return input, err
+	}
+	if o.NoPDCNetwork {
+		input.PDCNetwork = new("")
+	}
+	return input, nil
 }
 
 func (o *updateOpts) Validate() error {
@@ -630,13 +679,13 @@ header list, so any existing header you don't list is removed.`,
   gcx assistant mcp-servers update InternalDocs --pdc-network <network-id>
 
   # Stop using PDC and connect to the MCP server directly
-  gcx assistant mcp-servers update InternalDocs --pdc-network ""`,
+  gcx assistant mcp-servers update InternalDocs --no-pdc-network`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := opts.Validate(); err != nil {
 				return err
 			}
-			input, err := opts.buildInput()
+			input, err := opts.buildUpdateInput(cmd)
 			if err != nil {
 				return err
 			}
@@ -648,6 +697,7 @@ header list, so any existing header you don't list is removed.`,
 		},
 	}
 	opts.setup(cmd.Flags())
+	cmd.MarkFlagsMutuallyExclusive("pdc-network", "no-pdc-network")
 	return cmd
 }
 
@@ -790,7 +840,7 @@ func (in *inputFlags) bind(flags *pflag.FlagSet) {
 	flags.StringVar(&in.Scope, "scope", "", "MCP server scope: user or tenant")
 	flags.StringArrayVar(&in.Headers, "header", nil, "Custom header as NAME=VALUE (repeatable; tenant scope requires an auth header)")
 	flags.StringArrayVar(&in.Applications, "application", nil, "Assistant application allowed to use this server (repeatable)")
-	flags.StringVar(&in.PDCNetwork, "pdc-network", "", "Private data source connect (PDC) network ID to proxy connections through. Setting it to an empty string clears it.")
+	flags.StringVar(&in.PDCNetwork, "pdc-network", "", "Private data source connect (PDC) network ID to proxy connections through")
 	in.flags = flags
 }
 

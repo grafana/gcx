@@ -442,46 +442,6 @@ func TestUpdateMergesCurrentServerBeforePut(t *testing.T) {
 	assert.Equal(t, "mcp-1", updated.Server.ID)
 }
 
-// TestUpdateEmptyConfigClearsStoredConfig covers clearing the PDC network on
-// a server whose only stored key was the network: an empty non-nil Config must
-// be sent as-is rather than falling back to the stored configuration.
-func TestUpdateEmptyConfigClearsStoredConfig(t *testing.T) {
-	client := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.Method == http.MethodGet && r.URL.Path == "/api/plugins/grafana-assistant-app/resources/api/v1/integrations/mcp-1":
-			writeJSON(w, map[string]any{
-				"data": map[string]any{
-					"id":      "mcp-1",
-					"name":    "Remote MCP",
-					"type":    "mcp",
-					"enabled": true,
-					"scope":   "user",
-					"configuration": map[string]any{
-						"url":                          "https://mcp.example.com/mcp",
-						mcpservers.ConfigKeyPDCNetwork: "net-1",
-					},
-				},
-			})
-		case r.Method == http.MethodPut && r.URL.Path == "/api/plugins/grafana-assistant-app/resources/api/v1/integrations/mcp-1":
-			var payload map[string]any
-			if !readJSONRequest(t, r, &payload) {
-				return
-			}
-			assert.Equal(t, map[string]any{"url": "https://mcp.example.com/mcp"}, payload["configuration"])
-			writeJSON(w, map[string]any{
-				"data": map[string]any{
-					"integration": map[string]any{"id": "mcp-1", "name": "Remote MCP", "type": "mcp", "enabled": true},
-				},
-			})
-		default:
-			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.Path)
-		}
-	}))
-
-	_, err := client.Update(t.Context(), "mcp-1", mcpservers.ServerInput{Config: map[string]any{}})
-	require.NoError(t, err)
-}
-
 // TestUpdateExistingTenantServerDoesNotRequireHeaderValues:
 // the current server has a configured auth header and the
 // update leaves headers untouched (no --header flags), so the update must
