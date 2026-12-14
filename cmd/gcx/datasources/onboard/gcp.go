@@ -65,6 +65,7 @@ type gcpOpts struct {
 	Execute        bool
 	DryRun         bool
 	Adopt          bool
+	Yes            bool
 	prompter       *gcpPrompter
 }
 
@@ -78,6 +79,8 @@ func (o *gcpOpts) setup(flags *pflag.FlagSet) {
 	flags.BoolVar(&o.DryRun, "dry-run", false, "Discover and show the plan without changing any datasource")
 	flags.BoolVar(&o.Adopt, "adopt", false, "Update existing datasources that use this service account or default project instead of skipping them (replaces their credentials)")
 	flags.BoolVar(&o.Execute, "execute", false, "Execute the setup steps (enable APIs, create service account, grant roles) using gcloud. The key must be created manually")
+	flags.BoolVarP(&o.Yes, "yes", "y", false,
+		"Skip confirmation prompts and automatically answer yes")
 	// People get readable text; -o json/yaml and agent mode get the document.
 	o.IO.RegisterCustomCodec("text", &gcpTextCodec{})
 	o.IO.DefaultFormat("text")
@@ -88,6 +91,14 @@ func (o *gcpOpts) setup(flags *pflag.FlagSet) {
 // a terminal asked for the default text output and not for every step.
 func (o *gcpOpts) walkthrough() bool {
 	return !o.PrintSetup && !o.AllSteps && (o.IO.OutputFormat == "" || o.IO.OutputFormat == "text") && o.prompter.canPrompt()
+}
+
+// confirm returns true if --yes is set, otherwise prompts the user.
+func (o *gcpOpts) confirm(title string) (bool, error) {
+	if o.Yes {
+		return true, nil
+	}
+	return o.prompter.promptConfirm(title)
 }
 
 func (o *gcpOpts) Validate() error {
@@ -151,18 +162,20 @@ func (o *gcpOpts) handleSetup(ctx context.Context, cmd *cobra.Command, configOpt
 	//nolint:nestif // execute flow continues nested for confirmation and execution
 	if o.Execute {
 		// Ask for final confirmation before running
-		cmdio.Info(stderr, "Execute setup? This will:")
-		for _, step := range steps {
-			cmdio.Info(stderr, "  - %s", step.Issue)
-		}
-		fmt.Fprintf(stderr, "\n")
-		continueSetup, err := o.prompter.promptConfirm("Proceed with setup?")
-		if err != nil {
-			return err
-		}
-		if !continueSetup {
-			fmt.Fprintln(stderr, "Setup cancelled.")
-			return nil
+		if !o.Yes {
+			cmdio.Info(stderr, "Execute setup? This will:")
+			for _, step := range steps {
+				cmdio.Info(stderr, "  - %s", step.Issue)
+			}
+			fmt.Fprintf(stderr, "\n")
+			continueSetup, err := o.confirm("Proceed with setup?")
+			if err != nil {
+				return err
+			}
+			if !continueSetup {
+				fmt.Fprintln(stderr, "Setup cancelled.")
+				return nil
+			}
 		}
 
 		executor := newGcloudExecutor(ctx, stderr)

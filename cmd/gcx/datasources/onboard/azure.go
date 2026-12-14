@@ -81,6 +81,7 @@ type azureOpts struct {
 	Execute            bool
 	DryRun             bool
 	Adopt              bool
+	Yes                bool
 	prompter           *azurePrompter
 }
 
@@ -103,11 +104,21 @@ func (o *azureOpts) setup(fs *pflag.FlagSet) {
 		"Update (adopt) existing datasources instead of creating new ones.")
 	fs.BoolVar(&o.Execute, "execute", false,
 		"Execute the setup steps (enable APIs, create app registration, grant roles) using az. The credential must be created manually")
+	fs.BoolVarP(&o.Yes, "yes", "y", false,
+		"Skip confirmation prompts and automatically answer yes")
 	
 	// People get readable text; -o json/yaml and agent mode get the document.
 	o.IO.RegisterCustomCodec("text", &azureTextCodec{})
 	o.IO.DefaultFormat("text")
 	o.IO.BindFlags(fs)
+}
+
+// confirm returns true if --yes is set, otherwise prompts the user.
+func (o *azureOpts) confirm(title string) (bool, error) {
+	if o.Yes {
+		return true, nil
+	}
+	return o.prompter.promptConfirm(title)
 }
 
 func (opts *azureOpts) Validate() error {
@@ -282,16 +293,23 @@ func (o *azureOpts) handleSetup(ctx context.Context, cmd *cobra.Command, configO
 	}
 
 	// Step 5: Execute setup steps
-	cmdio.Info(stderr, "Execute setup? This will:")
-	cmdio.Info(stderr, "  - Enable 2 resource providers")
-	cmdio.Info(stderr, "  - Create 1 app registration")
-	cmdio.Info(stderr, "  - Create 1 service principal")
-	cmdio.Info(stderr, "  - Grant 2 RBAC roles")
-	cmdio.Info(stderr, "  - Create 1 client secret")
+	var confirmed bool
+	if !o.Yes {
+		cmdio.Info(stderr, "Execute setup? This will:")
+		cmdio.Info(stderr, "  - Enable 2 resource providers")
+		cmdio.Info(stderr, "  - Create 1 app registration")
+		cmdio.Info(stderr, "  - Create 1 service principal")
+		cmdio.Info(stderr, "  - Grant 2 RBAC roles")
+		cmdio.Info(stderr, "  - Create 1 client secret")
 
-	confirmed, err := o.prompter.promptConfirm("Continue?")
-	if err != nil || !confirmed {
-		return errors.New("setup cancelled")
+		var confirmErr error
+		confirmed, confirmErr = o.confirm("Continue?")
+		if confirmErr != nil || !confirmed {
+			return errors.New("setup cancelled")
+		}
+	} else {
+		// When --yes is set, automatically proceed
+		confirmed = true
 	}
 
 	// Execute all steps
