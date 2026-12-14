@@ -17,8 +17,8 @@ const maxWriteOperationBytes = 128 << 10
 // writeFile uses a single write when it fits. Larger files are written with a
 // unique trailing marker, then extended by replacing that marker. Only the
 // final edit removes it and returns the build for Push to accept. Failed
-// uploads never advance the file's digest, so the next push replaces the
-// partial file from the beginning.
+// uploads keep the file's digest invalidated, so the next push replaces the
+// partial file from the beginning or deletes it if it was removed locally.
 func (c *Client) writeFile(ctx context.Context, chatID, path, name string, content []byte) (*WorkspaceResult, error) {
 	marker := "gcx-upload-" + uuid.NewString()
 	for bytes.Contains(content, []byte(marker)) {

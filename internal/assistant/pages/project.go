@@ -46,6 +46,7 @@ type Link struct {
 	// draft's version; the next push finishes it.
 	PendingCandidate string `json:"pendingCandidate,omitempty"`
 	// Files maps each synced path to the SHA-256 of what was synced.
+	// An empty digest records a write that may be incomplete on the server.
 	Files map[string]string `json:"files"`
 	// Publication is the published page this directory updates, once there
 	// is one: the page pulled, or the page publish made.
