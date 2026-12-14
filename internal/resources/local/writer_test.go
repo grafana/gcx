@@ -311,8 +311,9 @@ func TestFSWriter_KeepsExistingFileMode(t *testing.T) {
 func TestFSWriter_RefusesReadOnlyTarget(t *testing.T) {
 	root := t.TempDir()
 	target := filepath.Join(root, "res.yaml")
-	require.NoError(t, os.WriteFile(target, []byte("original"), 0444))
-	t.Cleanup(func() { _ = os.Chmod(target, 0644) })
+	require.NoError(t, os.WriteFile(target, []byte("original"), 0600))
+	require.NoError(t, os.Chmod(target, 0400))
+	t.Cleanup(func() { _ = os.Chmod(target, 0600) })
 	writer := local.FSWriter{Path: root, Encoder: format.NewYAMLCodec(), StopOnError: true, Namer: namedAs("res.yaml")}
 	require.ErrorIs(t, writer.Write(t.Context(), singleResource()), fs.ErrPermission)
 	got, err := os.ReadFile(target)
