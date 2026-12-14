@@ -95,3 +95,17 @@ func TestCatalog_MissingRouteIsAnOlderPlugin(t *testing.T) {
 	assert.True(t, apiErr.Experimental)
 	assert.True(t, apiErr.CloudOnly)
 }
+
+func TestCatalog_NullKPIsIsEmpty(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"enabled": true, "kpis": null}`))
+	}))
+	t.Cleanup(srv.Close)
+	c, err := knowledgegraph.NewClient(config.NamespacedRESTConfig{Config: rest.Config{Host: srv.URL}}, "kg-1")
+	require.NoError(t, err)
+
+	catalog, err := c.Catalog(context.Background(), "")
+	require.NoError(t, err)
+	assert.NotNil(t, catalog.KPIs, "encodes as [], not null")
+	assert.Empty(t, catalog.KPIs)
+}

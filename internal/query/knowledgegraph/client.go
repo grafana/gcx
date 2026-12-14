@@ -144,6 +144,10 @@ func (c *Client) Catalog(ctx context.Context, entityType string) (*KPICatalog, e
 	if err := json.Unmarshal(body, &catalog); err != nil {
 		return nil, fmt.Errorf("invalid KPI catalog from datasource %s: %w", c.uid, err)
 	}
+	if catalog.KPIs == nil {
+		// A missing or null kpis encodes as [], not null.
+		catalog.KPIs = []KPIDefinition{}
+	}
 	return &catalog, nil
 }
 
