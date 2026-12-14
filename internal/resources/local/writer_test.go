@@ -2,6 +2,7 @@ package local_test
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -219,4 +220,27 @@ func testResources() *resources.Resources {
 	}
 
 	return res
+}
+
+func TestFSWriter_PathContainment_SymlinkEscapeRejected(t *testing.T) {
+	for _, directory := range []bool{false, true} {
+		t.Run(fmt.Sprintf("directory=%v", directory), func(t *testing.T) {
+			root := t.TempDir()
+			outside := t.TempDir()
+			target := filepath.Join(outside, "res.yaml")
+			require.NoError(t, os.WriteFile(target, []byte("original"), 0600))
+			name := "res.yaml"
+			if directory {
+				require.NoError(t, os.Symlink(outside, filepath.Join(root, "link")))
+				name = filepath.Join("link", name)
+			} else {
+				require.NoError(t, os.Symlink(target, filepath.Join(root, name)))
+			}
+			writer := local.FSWriter{Path: root, Encoder: format.NewYAMLCodec(), StopOnError: true, Namer: func(*resources.Resource) (string, error) { return name, nil }}
+			require.Error(t, writer.Write(t.Context(), singleResource()))
+			got, err := os.ReadFile(target)
+			require.NoError(t, err)
+			require.Equal(t, "original", string(got))
+		})
+	}
 }
