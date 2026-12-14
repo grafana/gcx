@@ -229,7 +229,7 @@ func pdcNetworkMismatch(existing, requested mcpserver.MCPServer) error {
 		current = fmt.Sprintf("uses PDC network %q", have)
 	}
 	return fmt.Errorf(
-		"MCP server %q (scope %q) already exists but %s, not PDC network %q; use `gcx assistant mcp-servers update %s --pdc-network %s` to change it",
+		"MCP server %q (scope %q) already exists but %s, not PDC network %q; use `gcx assistant mcp-servers update %q --pdc-network %s` to change it",
 		existing.Name, existing.Scope, current, want, existing.Name, want,
 	)
 }
@@ -628,28 +628,33 @@ func finishMutation(cmd *cobra.Command, client *assistantmcp.Client, io *cmdio.O
 type updateOpts struct {
 	inputFlags
 
-	IO           cmdio.Options
-	NoPDCNetwork bool
+	IO              cmdio.Options
+	ClearPDCNetwork bool
 }
 
 func (o *updateOpts) setup(flags *pflag.FlagSet) {
 	o.IO.DefaultFormat("yaml")
 	o.IO.BindFlags(flags)
 	o.bind(flags)
-	flags.BoolVar(&o.NoPDCNetwork, "no-pdc-network", false, "Stop routing connections through PDC and connect to the MCP server directly")
+	flags.BoolVar(&o.ClearPDCNetwork, "clear-pdc-network", false, "Stop routing connections through PDC and connect to the MCP server directly")
 }
 
-// buildUpdateInput builds the update input, mapping --no-pdc-network to a
-// cleared network after rejecting a blank --pdc-network.
+// buildUpdateInput builds the update input, mapping --clear-pdc-network to a
+// cleared network after rejecting a blank or conflicting --pdc-network.
 func (o *updateOpts) buildUpdateInput(cmd *cobra.Command) (assistantmcp.ServerInput, error) {
 	input, err := o.buildInput()
 	if err != nil {
 		return input, err
 	}
-	if err := rejectEmptyPDCNetwork(cmd, input, "Pass a network ID, or use --no-pdc-network to connect directly"); err != nil {
+	// Checked here rather than with MarkFlagsMutuallyExclusive, whose cobra
+	// error gcx doesn't classify as a usage error.
+	if o.ClearPDCNetwork && cmd.Flags().Changed("pdc-network") {
+		return input, gcxerrors.NewCommandUsageError(cmd, "--pdc-network and --clear-pdc-network cannot be used together", nil)
+	}
+	if err := rejectEmptyPDCNetwork(cmd, input, "Pass a network ID, or use --clear-pdc-network to connect directly"); err != nil {
 		return input, err
 	}
-	if o.NoPDCNetwork {
+	if o.ClearPDCNetwork {
 		input.PDCNetwork = new("")
 	}
 	return input, nil
@@ -679,7 +684,7 @@ header list, so any existing header you don't list is removed.`,
   gcx assistant mcp-servers update InternalDocs --pdc-network <network-id>
 
   # Stop using PDC and connect to the MCP server directly
-  gcx assistant mcp-servers update InternalDocs --no-pdc-network`,
+  gcx assistant mcp-servers update InternalDocs --clear-pdc-network`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := opts.Validate(); err != nil {
@@ -697,7 +702,6 @@ header list, so any existing header you don't list is removed.`,
 		},
 	}
 	opts.setup(cmd.Flags())
-	cmd.MarkFlagsMutuallyExclusive("pdc-network", "no-pdc-network")
 	return cmd
 }
 

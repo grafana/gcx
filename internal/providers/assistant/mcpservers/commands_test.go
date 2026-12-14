@@ -442,7 +442,7 @@ func TestUpdateInputPDCNetwork(t *testing.T) {
 	}{
 		{"unset", nil, nil},
 		{"set", []string{"--pdc-network", " net-1 "}, new("net-1")},
-		{"cleared", []string{"--no-pdc-network"}, new("")},
+		{"cleared", []string{"--clear-pdc-network"}, new("")},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -485,6 +485,17 @@ func TestRejectEmptyPDCNetwork(t *testing.T) {
 		_, err := opts.buildUpdateInput(cmd)
 		require.ErrorAs(t, err, &usageErr)
 	})
+	t.Run("update with both flags", func(t *testing.T) {
+		opts := &updateOpts{}
+		cmd := &cobra.Command{Use: "update"}
+		opts.setup(cmd.Flags())
+		require.NoError(t, cmd.Flags().Parse([]string{"--pdc-network", "net-1", "--clear-pdc-network"}))
+
+		var usageErr *gcxerrors.UsageError
+		_, err := opts.buildUpdateInput(cmd)
+		require.ErrorAs(t, err, &usageErr)
+		assert.Equal(t, "--pdc-network and --clear-pdc-network cannot be used together", usageErr.Message)
+	})
 }
 
 func TestPDCNetworkMismatch(t *testing.T) {
@@ -499,6 +510,7 @@ func TestPDCNetworkMismatch(t *testing.T) {
 	require.NoError(t, pdcNetworkMismatch(server("net-1"), server("")))
 	require.ErrorContains(t, pdcNetworkMismatch(server(""), server("net-1")), "connects directly")
 	require.ErrorContains(t, pdcNetworkMismatch(server("net-2"), server("net-1")), `uses PDC network "net-2"`)
+	require.ErrorContains(t, pdcNetworkMismatch(server(""), server("net-1")), `update "Docs" --pdc-network net-1`)
 }
 
 func TestManifestFromInputSetsPDCNetwork(t *testing.T) {
