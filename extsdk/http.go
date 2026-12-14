@@ -41,8 +41,9 @@ type HTTPRequest struct {
 // quickly, and you want the experience to feel snappy. Otherwise, stick with
 // [GCX.Execute] to make use of the gcx command interface.
 //
-// error is not nil if the request fails to send. Any errors in the response
-// are from gcx. The response body is a stream, so close it when done.
+// A non-nil error means gcx couldn't send the request. An error status from
+// Grafana is a response, not an error. The response body is a stream, so
+// close it when done.
 func (g *GCX) ExperimentalDo(ctx context.Context, req HTTPRequest) (*http.Response, error) {
 	// reqCtx ends the request when the body is closed. Errors are reported
 	// against ctx, so closing the body doesn't read as a cancellation.
