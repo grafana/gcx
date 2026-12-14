@@ -298,11 +298,13 @@ func TestSend_DryRunJSON(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, r.requests())
 	var result struct {
-		Type          string
+		Type          string `json:"type"`
 		SchemaVersion string `json:"schema_version"`
 		DryRun        bool   `json:"dry_run"`
-		Target        struct{ ID string }
-		Payload       wirePayload
+		Target        struct {
+			ID string `json:"id"`
+		} `json:"target"`
+		Payload wirePayload `json:"payload"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(out), &result))
 	assert.Equal(t, "gcx.mutation", result.Type)

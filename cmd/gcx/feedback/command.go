@@ -256,7 +256,8 @@ func deliveryError(err error, feedbackID string) error {
 
 type preview struct {
 	cmdio.SingleMutation `yaml:",inline"`
-	Payload              feedback.Payload `json:"payload" yaml:"payload"`
+
+	Payload feedback.Payload `json:"payload" yaml:"payload"`
 }
 
 // sendTextCodec renders the human output: a confirmation line after a send,
