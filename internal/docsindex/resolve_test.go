@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/grafana/gcx/internal/docsindex"
+	"github.com/grafana/gcx/internal/gcxerrors"
 	"github.com/grafana/mcp-doc-server/pkg/grafanadocs"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -89,4 +90,12 @@ func TestResolveShorthand(t *testing.T) {
 			assert.Equal(t, tt.wantURL, got)
 		})
 	}
+}
+
+func TestResolveShorthandNoMatchIsResourceNotFound(t *testing.T) {
+	idx := &grafanadocs.Index{}
+	_, err := docsindex.ResolveShorthand(idx, "zzzznotathing", "")
+	var detailed *gcxerrors.DetailedError
+	require.ErrorAs(t, err, &detailed)
+	assert.Equal(t, gcxerrors.SummaryResourceNotFound, detailed.Summary)
 }

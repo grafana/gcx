@@ -38,7 +38,7 @@ func (o *outlineOpts) Validate() error {
 }
 
 func (o *outlineOpts) validateExplicitFlags(cmd *cobra.Command) error {
-	if cmd.Flags().Changed("product") && strings.TrimSpace(o.product) == "" {
+	if cmd.Flags().Changed("product") && strings.TrimSpace(o.product) == "" && !isLiteralURL(o.url) {
 		return &gcxerrors.UsageError{Message: "--product must not be empty"}
 	}
 	return nil
@@ -106,14 +106,18 @@ func outlineCommand(loader *indexLoader, fetch docFetcher) *cobra.Command {
 			if err != nil {
 				return cleanFetchErr(opts.url, err)
 			}
-			idx, err := loader.get(cmd.Context())
-			if err != nil {
-				return fmt.Errorf("loading index for child page lookup: %w", err)
+			// Child pages come from the docs index. If it can't be loaded,
+			// still return the headings of the page that was fetched.
+			children := []childPage{}
+			if idx, err := loader.get(cmd.Context()); err != nil {
+				cmdio.EmitWarn(cmd.ErrOrStderr(), "child pages unavailable: "+err.Error())
+			} else {
+				children = findChildPages(idx, doc.URL)
 			}
 			result := outlineResult{
 				URL:        doc.URL,
 				Headings:   toOutlineHeadings(grafanadocs.Outline(doc)),
-				ChildPages: findChildPages(idx, doc.URL),
+				ChildPages: children,
 			}
 			return opts.IO.Encode(cmd.OutOrStdout(), result)
 		},

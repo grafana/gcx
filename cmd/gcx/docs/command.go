@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/grafana/gcx/internal/docsindex"
+	"github.com/grafana/gcx/internal/gcxerrors"
 	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/grafana/mcp-doc-server/pkg/grafanadocs"
 	"github.com/spf13/cobra"
@@ -67,14 +68,47 @@ func Command() *cobra.Command {
 	return newDocsCommand(&indexLoader{}, grafanadocs.FetchDoc)
 }
 
+// isLiteralURL reports whether input is passed to FetchDoc as a URL rather
+// than resolved as a shorthand query.
+func isLiteralURL(input string) bool {
+	return strings.Contains(input, "://")
+}
+
+// schemelessDocsURL returns the https URL that input most likely meant when
+// input is a grafana.com docs URL or path typed without a scheme, such as
+// "grafana.com/docs/tempo/latest/" or "/docs/tempo/latest/". It returns ""
+// for anything else.
+func schemelessDocsURL(input string) string {
+	s := strings.TrimSpace(input)
+	hasPrefix := func(prefix string) bool {
+		return len(s) >= len(prefix) && strings.EqualFold(s[:len(prefix)], prefix)
+	}
+	for _, host := range []string{"grafana.com/", "www.grafana.com/"} {
+		if hasPrefix(host) {
+			return "https://grafana.com/" + s[len(host):]
+		}
+	}
+	if hasPrefix("/docs/") {
+		return "https://grafana.com" + s
+	}
+	return ""
+}
+
 // resolveIfShorthand resolves a URL-or-query argument to a full documentation
 // URL. If the input contains a URL scheme ("://"), it is returned as-is so
-// FetchDoc can validate or reject the scheme. Otherwise the docs index is
-// loaded and the shorthand query is resolved via search, optionally scoped to
-// a product.
+// FetchDoc can validate or reject the scheme. A grafana.com URL or docs path
+// without a scheme is a usage error, so it is never searched as keywords.
+// Otherwise the docs index is loaded and the shorthand query is resolved via
+// search, optionally scoped to a product.
 func resolveIfShorthand(ctx context.Context, loader *indexLoader, input, product string) (string, error) {
-	if strings.Contains(input, "://") {
+	if isLiteralURL(input) {
 		return input, nil
+	}
+	if want := schemelessDocsURL(input); want != "" {
+		return "", &gcxerrors.UsageError{
+			Message:     fmt.Sprintf("%q looks like a documentation URL without a scheme", input),
+			Suggestions: []string{fmt.Sprintf("pass the full URL: %q", want)},
+		}
 	}
 	idx, err := loader.get(ctx)
 	if err != nil {

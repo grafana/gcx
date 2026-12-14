@@ -53,7 +53,7 @@ func (o *getOpts) validateExplicitFlags(cmd *cobra.Command) error {
 	if cmd.Flags().Changed("section") && strings.TrimSpace(o.section) == "" {
 		return &gcxerrors.UsageError{Message: "--section must not be empty"}
 	}
-	if cmd.Flags().Changed("product") && strings.TrimSpace(o.product) == "" {
+	if cmd.Flags().Changed("product") && strings.TrimSpace(o.product) == "" && !isLiteralURL(o.url) {
 		return &gcxerrors.UsageError{Message: "--product must not be empty"}
 	}
 	return nil

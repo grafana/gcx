@@ -2,6 +2,7 @@ package docs //nolint:testpackage // white-box tests call newDocsCommand without
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/grafana/gcx/internal/gcxerrors"
@@ -146,18 +147,29 @@ func TestOutlineTextOutputListsChildPages(t *testing.T) {
 	assert.Contains(t, stdout, "https://grafana.com/docs/tempo/latest/configuration.md")
 }
 
-func TestOutlineIndexLoadError(t *testing.T) {
+func TestOutlineIndexLoadErrorKeepsHeadings(t *testing.T) {
 	disableAgentMode(t)
 	t.Setenv("DOCS_INDEX_URL", "http://127.0.0.1:1/llms-full.txt") // not https: rejected before any network call
-	_, _, err := testCommand(t, nil, okDoc(), "outline", "https://grafana.com/docs/tempo/latest/", "-o", "json")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "loading index for child page lookup")
+	stdout, stderr, err := testCommand(t, nil, okDoc(), "outline", "https://grafana.com/docs/tempo/latest/", "-o", "json")
+	require.NoError(t, err, "a page that was fetched is still outlined when the index can't be loaded")
+
+	var res struct {
+		Headings   []struct{} `json:"headings"`
+		ChildPages []struct{} `json:"child_pages"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(stdout), &res))
+	assert.Len(t, res.Headings, 3)
+	assert.NotNil(t, res.ChildPages)
+	assert.Empty(t, res.ChildPages)
+	assert.Contains(t, stderr, "child pages unavailable")
+	assert.Equal(t, 1, strings.Count(stderr, "loading docs index"), "index error is not wrapped twice")
 }
 
 func TestOutline_InvalidInputsAreUsageErrors(t *testing.T) {
 	for name, args := range map[string][]string{
 		"empty argument": {"outline", " "},
-		"blank product":  {"outline", "https://grafana.com/docs/x/", "--product", " "},
+		"blank product":  {"outline", "traceql", "--product", " "},
+		"schemeless URL": {"outline", "grafana.com/docs/tempo/latest/"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, _, err := testCommand(t, nil, nil, args...)

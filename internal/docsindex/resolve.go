@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/grafana/gcx/internal/gcxerrors"
 	"github.com/grafana/mcp-doc-server/pkg/grafanadocs"
 )
 
@@ -29,7 +30,10 @@ func ResolveShorthand(idx *grafanadocs.Index, input string, product string) (str
 		if product != "" {
 			msg += "; run `gcx docs list-products` to see available products"
 		}
-		return "", fmt.Errorf("%s", msg)
+		return "", &gcxerrors.DetailedError{
+			Summary: gcxerrors.SummaryResourceNotFound,
+			Details: msg,
+		}
 	}
 	return hits[0].URL, nil
 }
