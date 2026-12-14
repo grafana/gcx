@@ -119,6 +119,9 @@ type loadedSchema struct {
 	notReady        bool
 	entityTypes     map[string]map[string]bool // type -> declared property names
 	relTypes        map[string]bool
+	// typeAliases maps an entity type alias to its type. A derivation must
+	// name the type: the Knowledge Graph uses from and to as graph labels.
+	typeAliases map[string]string
 }
 
 // derivationSchemas indexes the loaded schemas by canonical domain and version.
@@ -155,6 +158,7 @@ func (s *derivationSchemas) add(obj *unstructured.Unstructured, prefix string) {
 		notReady:        obj.GetLabels()[schemaReadyLabel] == "false",
 		entityTypes:     map[string]map[string]bool{},
 		relTypes:        map[string]bool{},
+		typeAliases:     map[string]string{},
 	}
 	entityTypes, _, _ := unstructured.NestedSlice(obj.Object, "spec", "entityTypes")
 	for _, raw := range entityTypes {
@@ -179,6 +183,12 @@ func (s *derivationSchemas) add(obj *unstructured.Unstructured, prefix string) {
 			}
 		}
 		ls.entityTypes[typeName] = props
+		aliases, _ := et["aliases"].([]any)
+		for _, a := range aliases {
+			if alias, _ := a.(string); alias != "" {
+				ls.typeAliases[alias] = typeName
+			}
+		}
 	}
 	relTypes, _, _ := unstructured.NestedSlice(obj.Object, "spec", "relationshipTypes")
 	for _, raw := range relTypes {
@@ -266,6 +276,14 @@ func (c *derivationChecker) errorf(field, ref, format string, args ...any) {
 
 func (c *derivationChecker) warnf(field, ref, format string, args ...any) {
 	c.problems = append(c.problems, DerivationProblem{Severity: severityWarning, Field: field, Reference: ref, Message: fmt.Sprintf(format, args...)})
+}
+
+// checkDerivationEnvelope checks only kind and apiVersion group, which push
+// enforces even with --skip-validation.
+func checkDerivationEnvelope(obj *unstructured.Unstructured) []DerivationProblem {
+	c := &derivationChecker{}
+	c.checkEnvelope(obj)
+	return slices.DeleteFunc(c.problems, func(p DerivationProblem) bool { return p.Field == "metadata.name" })
 }
 
 // checkEnvelope checks kind, apiVersion and name. It returns false when the
@@ -426,7 +444,11 @@ func (c *derivationChecker) reportMissingImport(schemas *derivationSchemas, fiel
 		return
 	}
 	hint := ""
-	if !strings.HasPrefix(imp.Domain, tenantImportSelector) && len(schemas.byDomain[tenantImportSelector+imp.Domain]) > 0 {
+	if imp.Domain != "metrics" && isDefaultDomain(imp.Domain) && len(schemas.byDomain["metrics"]) > 0 {
+		// The Knowledge Graph checks an import by the domain as written, so
+		// the legacy spelling kg does not resolve to the metrics schema.
+		hint = "; the telemetry schema is imported as metrics"
+	} else if !strings.HasPrefix(imp.Domain, tenantImportSelector) && len(schemas.byDomain[tenantImportSelector+imp.Domain]) > 0 {
 		hint = fmt.Sprintf("; the stack publishes its own schema %s, which is imported as tenant/%s", imp.Domain, imp.Domain)
 	}
 	c.errorf(field, ref, "no %s for domain %s is loaded%s", kind, imp.Domain, hint)
@@ -446,7 +468,9 @@ func (c *derivationChecker) checkEntity(schemas *derivationSchemas, usable map[s
 		return props
 	}
 	hint := ""
-	if others := schemas.declaring(r.name); len(others) > 0 {
+	if canonical, ok := ls.typeAliases[r.name]; ok {
+		hint = fmt.Sprintf("; %s is an alias of %s, and a derivation must name the type itself", r.name, canonical)
+	} else if others := schemas.declaring(r.name); len(others) > 0 {
 		hint = fmt.Sprintf("; %s is declared by %s", r.name, strings.Join(others, ", "))
 	}
 	msg := fmt.Sprintf("entity type %s is not declared by schema %s/%s%s", r.name, ls.canonicalDomain, ls.version, hint)

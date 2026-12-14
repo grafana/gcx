@@ -7,6 +7,7 @@ import (
 	"io"
 	"strings"
 
+	"github.com/grafana/gcx/internal/agent"
 	"github.com/grafana/gcx/internal/config"
 	"github.com/grafana/gcx/internal/format"
 	"github.com/grafana/gcx/internal/gcxerrors"
@@ -18,6 +19,7 @@ import (
 	"github.com/grafana/gcx/internal/resources/remote"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
@@ -30,6 +32,16 @@ type derivationDeps struct {
 	tenantSchemas native.Binding
 	sharedSchemas native.Binding
 	newPusher     func(ctx context.Context, cfg config.NamespacedRESTConfig, guard remote.GuardConfig) (*remote.Pusher, error)
+	// assumeServerDryRun returns the current context's
+	// resources.assume-server-dry-run list, the same one 'gcx resources push'
+	// gives the dry-run guard.
+	assumeServerDryRun func(ctx context.Context) []string
+}
+
+// contextConfigLoader is the part of providers.ConfigLoader that reads the
+// current context.
+type contextConfigLoader interface {
+	LoadConfig(ctx context.Context) (config.Config, error)
 }
 
 func newDerivationsCommand(loader RESTConfigLoader) *cobra.Command {
@@ -41,6 +53,19 @@ func newDerivationsCommand(loader RESTConfigLoader) *cobra.Command {
 		tenantSchemas: bind(tenantSchemasResource),
 		sharedSchemas: bind(sharedSchemasResource),
 		newPusher:     remote.NewDefaultPusher,
+		assumeServerDryRun: func(ctx context.Context) []string {
+			l, ok := loader.(contextConfigLoader)
+			if !ok {
+				return nil
+			}
+			// A config that cannot be read leaves the guard's built-in
+			// allowlist, which is the safe default.
+			cfg, err := l.LoadConfig(ctx)
+			if err != nil || cfg.GetCurrentContext() == nil {
+				return nil
+			}
+			return cfg.GetCurrentContext().AssumeServerDryRun()
+		},
 	})
 }
 
@@ -67,6 +92,8 @@ The same resources are kgrelationderivations.kgatlas.ext.grafana.app in
 		newDerivationsPushCommand(deps),
 		newDerivationsDeleteCommand(deps),
 	)
+	// The kgatlas API is v1alpha1, so the commands may still change.
+	agent.MarkExperimental(cmd)
 	return cmd
 }
 
@@ -220,7 +247,7 @@ func DerivationTable() cmdio.Table[unstructured.Unstructured] {
 
 type derivationsPushOpts struct {
 	IO             cmdio.Options
-	Filename       string
+	File           string
 	DryRun         bool
 	SkipValidation bool
 	IncludeManaged bool
@@ -230,15 +257,15 @@ func (o *derivationsPushOpts) setup(flags *pflag.FlagSet) {
 	o.IO.RegisterCustomCodec("text", &derivationPushTextCodec{})
 	o.IO.DefaultFormat("text")
 	o.IO.BindFlags(flags)
-	flags.StringVarP(&o.Filename, "filename", "f", "", "Path to one KgRelationDerivation manifest in YAML or JSON ('-' reads stdin)")
+	flags.StringVarP(&o.File, "file", "f", "", "Path to one KgRelationDerivation manifest in YAML or JSON ('-' reads stdin)")
 	flags.BoolVar(&o.DryRun, "dry-run", false, "Run the checks and a dry-run push; change nothing")
 	flags.BoolVar(&o.SkipValidation, "skip-validation", false, "Publish without checking the derivation against the stack's loaded schemas")
 	flags.BoolVar(&o.IncludeManaged, "include-managed", false, "Push even if the manifest is marked as managed by another tool")
 }
 
 func (o *derivationsPushOpts) Validate(cmd *cobra.Command) error {
-	if strings.TrimSpace(o.Filename) == "" {
-		return gcxerrors.NewCommandUsageError(cmd, "--filename / -f is required and must not be empty", nil)
+	if strings.TrimSpace(o.File) == "" {
+		return gcxerrors.NewCommandUsageError(cmd, "--file / -f is required and must not be empty", nil)
 	}
 	return o.IO.Validate()
 }
@@ -270,10 +297,13 @@ version and ready, that every reference prefix names an import, and that
 from and to are declared by their schema. Any of these errors stops the push.
 It warns when a match property or the relationship type is not declared, or
 when the derivation falls outside the first 20 by name, which are the ones
-the Knowledge Graph applies. --skip-validation publishes without the checks.
+the Knowledge Graph applies. --skip-validation publishes without the checks;
+the manifest must still be a KgRelationDerivation.
 
---dry-run runs the checks and the shared dry-run push. The dry-run push sends
-nothing unless the server is known to support server-side dry run.`,
+--dry-run runs the checks and changes nothing. The server checks the
+derivation too only when the context's resources.assume-server-dry-run lists
+kgrelationderivations.kgatlas.ext.grafana.app; otherwise the result action is
+"checked", meaning only gcx checked it.`,
 		Args: cobra.NoArgs,
 		Example: `  # Check and publish a derivation
   gcx kg derivations push -f derivation.yaml
@@ -291,17 +321,22 @@ nothing unless the server is known to support server-side dry run.`,
 		},
 	}
 	opts.setup(cmd.Flags())
-	_ = cmd.MarkFlagRequired("filename")
+	_ = cmd.MarkFlagRequired("file")
 	return cmd
 }
 
 func runDerivationsPush(cmd *cobra.Command, deps derivationDeps, opts *derivationsPushOpts) error {
 	ctx := cmd.Context()
-	obj, err := native.ReadManifest(opts.Filename, cmd.InOrStdin())
+	obj, err := native.ReadManifest(opts.File, cmd.InOrStdin())
 	if err != nil {
 		return err
 	}
 
+	// The kind and group are always checked: --skip-validation must not let
+	// this command push another kind through the shared pusher.
+	if envelope := checkDerivationEnvelope(obj); hasErrors(envelope) {
+		return derivationValidationError(obj.GetName(), envelope)
+	}
 	// The manifest's own problems need no API call.
 	local := validateDerivationManifest(obj, nil)
 	if !opts.SkipValidation && hasErrors(local) {
@@ -321,14 +356,7 @@ func runDerivationsPush(cmd *cobra.Command, deps derivationDeps, opts *derivatio
 	if !opts.SkipValidation {
 		problems, err := checkDerivationAgainstStack(ctx, deps, access, obj)
 		if err != nil {
-			return &gcxerrors.DetailedError{
-				Summary: "could not read the stack's Knowledge Graph schemas to check the derivation",
-				Parent:  err,
-				Suggestions: []string{
-					"Check that the current context can read systemkgschemas and kgschemas in kgatlas.ext.grafana.app",
-					"Pass --skip-validation to publish without the checks",
-				},
-			}
+			return schemaReadError(err)
 		}
 		if hasErrors(problems) {
 			return derivationValidationError(obj.GetName(), problems)
@@ -339,12 +367,16 @@ func runDerivationsPush(cmd *cobra.Command, deps derivationDeps, opts *derivatio
 		cmdio.EmitWarn(cmd.ErrOrStderr(), fmt.Sprintf("derivation %s: %s", obj.GetName(), w))
 	}
 
-	pusher, err := deps.newPusher(ctx, access.Config, remote.GuardConfig{Warn: cmd.ErrOrStderr()})
+	guard := remote.GuardConfig{Warn: cmd.ErrOrStderr()}
+	if deps.assumeServerDryRun != nil {
+		guard.AssumeServerDryRun = deps.assumeServerDryRun(ctx)
+	}
+	pusher, err := deps.newPusher(ctx, access.Config, guard)
 	if err != nil {
 		return err
 	}
-	src := resources.SourceInfo{Path: opts.Filename, Format: format.YAML}
-	if opts.Filename == "-" {
+	src := resources.SourceInfo{Path: opts.File, Format: format.YAML}
+	if opts.File == "-" {
 		src.Path = ""
 	}
 	summary, err := pusher.Push(ctx, remote.PushRequest{
@@ -377,6 +409,10 @@ func runDerivationsPush(cmd *cobra.Command, deps derivationDeps, opts *derivatio
 		result.Changed = &changed
 	case summary.SuccessCount() > 0:
 		result.SingleMutation = cmdio.NewSingleMutation("pushed", target)
+	case opts.DryRun && summary.SkippedReasons()[notServerVerified] > 0:
+		// The dry-run guard sent nothing because kgatlas is not known to
+		// honor server-side dry run: gcx's checks are the only ones that ran.
+		result.SingleMutation = cmdio.NewSingleMutation(actionChecked, target)
 	default:
 		result.SingleMutation = cmdio.NewSingleMutation("skipped", target)
 		result.SkipReason = "the manifest is marked as managed by another tool; pass --include-managed to push it"
@@ -386,6 +422,32 @@ func runDerivationsPush(cmd *cobra.Command, deps derivationDeps, opts *derivatio
 	}
 	result.DryRun = opts.DryRun
 	return opts.IO.Encode(cmd.OutOrStdout(), result)
+}
+
+const (
+	// notServerVerified is the skip reason the shared pusher records when the
+	// dry-run guard sends nothing.
+	notServerVerified = "not server-verified"
+	// actionChecked is the push action of a dry run that only gcx checked.
+	actionChecked = "checked"
+)
+
+// schemaReadError keeps the exit code of an auth failure: a DetailedError
+// without one stops the shared converter from classifying its parent.
+func schemaReadError(err error) error {
+	detailed := &gcxerrors.DetailedError{
+		Summary: "could not read the stack's Knowledge Graph schemas to check the derivation",
+		Parent:  err,
+		Suggestions: []string{
+			"Check that the current context can read systemkgschemas and kgschemas in kgatlas.ext.grafana.app",
+			"Pass --skip-validation to publish without the checks",
+		},
+	}
+	if apierrors.IsUnauthorized(err) || apierrors.IsForbidden(err) {
+		code := gcxerrors.ExitAuthFailure
+		detailed.ExitCode = &code
+	}
+	return detailed
 }
 
 // checkDerivationAgainstStack runs every check, reading the stack's schemas
@@ -461,6 +523,8 @@ func (*derivationPushTextCodec) Encode(w io.Writer, v any) error {
 		return fmt.Errorf("derivation push: unsupported type %T", v)
 	}
 	switch {
+	case r.Action == actionChecked:
+		cmdio.Success(w, "Derivation %q passed gcx's checks (dry run, nothing sent; the server did not check it)", r.Target.Name)
 	case r.Action == "skipped":
 		cmdio.Info(w, "Derivation %q not pushed: %s", r.Target.Name, r.SkipReason)
 	case r.DryRun:

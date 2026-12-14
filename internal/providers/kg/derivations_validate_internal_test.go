@@ -115,6 +115,18 @@ func TestValidateDerivationManifest(t *testing.T) {
 			want: []string{`error: spec.from "checkout.Service": entity type Service is not declared by schema tenant/checkout/v1; Service is declared by metrics/v1; the derivation would link nothing`},
 		},
 		{
+			name: "entity type alias",
+			obj:  testDerivation(func(s map[string]any) { s["from"] = "checkout.Part" }),
+			mutate: func(_, tenant *[]unstructured.Unstructured) {
+				entityTypes, _, _ := unstructured.NestedSlice((*tenant)[0].Object, "spec", "entityTypes")
+				if et, ok := entityTypes[0].(map[string]any); ok {
+					et["aliases"] = []any{"Part"}
+				}
+				_ = unstructured.SetNestedSlice((*tenant)[0].Object, entityTypes, "spec", "entityTypes")
+			},
+			want: []string{`error: spec.from "checkout.Part": entity type Part is not declared by schema tenant/checkout/v1; Part is an alias of Component, and a derivation must name the type itself`},
+		},
+		{
 			name: "telemetry type not declared is a warning",
 			obj:  testDerivation(func(s map[string]any) { s["to"] = "metrics.Workload" }),
 			want: []string{`warning: spec.to "metrics.Workload": entity type Workload is not declared by schema metrics/v1`},
@@ -132,6 +144,15 @@ func TestValidateDerivationManifest(t *testing.T) {
 				specItem(s, "imports", 0)["domain"] = "checkout"
 			}),
 			want: []string{`error: spec.imports[0] "checkout/v1": no SystemKgSchema for domain checkout is loaded; the stack publishes its own schema checkout, which is imported as tenant/checkout`},
+		},
+		{
+			name: "legacy kg spelling of the telemetry domain",
+			obj: testDerivation(func(s map[string]any) {
+				specItem(s, "imports", 1)["domain"] = "kg"
+				s["to"] = "kg.Service"
+				s["relationshipType"] = "kg.IMPLEMENTED_BY"
+			}),
+			want: []string{`error: spec.imports[1] "kg/v1": no SystemKgSchema for domain kg is loaded; the telemetry schema is imported as metrics`},
 		},
 		{
 			name: "imported schema not ready",

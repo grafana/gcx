@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/grafana/gcx/internal/gcxerrors"
 	"github.com/grafana/gcx/internal/providers/native"
 	"github.com/grafana/gcx/internal/resources"
+	"github.com/grafana/gcx/internal/resources/adapter"
 	"github.com/grafana/gcx/internal/resources/remote"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
@@ -108,7 +110,30 @@ func newFakeKGAtlas() *fakeKGAtlas {
 	return f
 }
 
-func newTestDerivationsCommand(f *fakeKGAtlas) *cobra.Command {
+// guardedKGAtlas stands in for the shared dry-run guard: a dry-run write to
+// a resource the guard config does not list as honoring server-side dry run
+// sends nothing and returns adapter.ErrDryRunUnverified.
+type guardedKGAtlas struct {
+	*fakeKGAtlas
+
+	serverDryRun bool
+}
+
+func (g guardedKGAtlas) Create(ctx context.Context, desc resources.Descriptor, obj *unstructured.Unstructured, opts metav1.CreateOptions) (*unstructured.Unstructured, error) {
+	if len(opts.DryRun) > 0 && !g.serverDryRun {
+		return nil, adapter.ErrDryRunUnverified
+	}
+	return g.fakeKGAtlas.Create(ctx, desc, obj, opts)
+}
+
+func (g guardedKGAtlas) Update(ctx context.Context, desc resources.Descriptor, obj *unstructured.Unstructured, opts metav1.UpdateOptions) (*unstructured.Unstructured, error) {
+	if len(opts.DryRun) > 0 && !g.serverDryRun {
+		return nil, adapter.ErrDryRunUnverified
+	}
+	return g.fakeKGAtlas.Update(ctx, desc, obj, opts)
+}
+
+func newTestDerivationsCommand(f *fakeKGAtlas, assumeServerDryRun ...string) *cobra.Command {
 	cfg := config.NamespacedRESTConfig{Namespace: "stacks-12345"}
 	bind := func(plural, kind string) native.Binding {
 		return native.Fixed(native.Access{Client: f, Descriptor: kgAtlasDescriptor(plural, kind), Config: cfg})
@@ -118,9 +143,11 @@ func newTestDerivationsCommand(f *fakeKGAtlas) *cobra.Command {
 		derivations:   bind(derivationsResource, derivationKind),
 		tenantSchemas: bind(tenantSchemasResource, "KgSchema"),
 		sharedSchemas: bind(sharedSchemasResource, "SystemKgSchema"),
-		newPusher: func(context.Context, config.NamespacedRESTConfig, remote.GuardConfig) (*remote.Pusher, error) {
-			return remote.NewPusher(f, fakeRegistry{descs: resources.Descriptors{derivations}}), nil
+		newPusher: func(_ context.Context, _ config.NamespacedRESTConfig, guard remote.GuardConfig) (*remote.Pusher, error) {
+			client := guardedKGAtlas{fakeKGAtlas: f, serverDryRun: slices.Contains(guard.AssumeServerDryRun, derivationsResource+"."+derivationsGroup)}
+			return remote.NewPusher(client, fakeRegistry{descs: resources.Descriptors{derivations}}), nil
 		},
+		assumeServerDryRun: func(context.Context) []string { return assumeServerDryRun },
 	})
 }
 
@@ -211,9 +238,22 @@ func TestDerivationsPushWarnsAndPublishes(t *testing.T) {
 	assert.Len(t, f.writes, 1)
 }
 
+func TestDerivationsPushSkipValidationStillRequiresDerivationKind(t *testing.T) {
+	f := newFakeKGAtlas()
+	shared, _ := testStackSchemas()
+	schema := shared[0].DeepCopy()
+	schema.SetKind("KgSchema")
+
+	_, _, err := runDerivations(t, newTestDerivationsCommand(f), mustYAML(t, schema), "push", "-f", "-", "--skip-validation")
+	var detailed *gcxerrors.DetailedError
+	require.ErrorAs(t, err, &detailed)
+	assert.Contains(t, detailed.Details, `kind "KgSchema": must be KgRelationDerivation`)
+	assert.Empty(t, f.writes)
+}
+
 func TestDerivationsPushSchemaReadFailure(t *testing.T) {
 	f := newFakeKGAtlas()
-	f.listErr[sharedSchemasResource] = errors.New("forbidden")
+	f.listErr[sharedSchemasResource] = errors.New("connection reset")
 	path := writeDerivationFile(t, testDerivation(nil))
 
 	_, _, err := runDerivations(t, newTestDerivationsCommand(f), "", "push", "-f", path)
@@ -221,21 +261,57 @@ func TestDerivationsPushSchemaReadFailure(t *testing.T) {
 	require.ErrorAs(t, err, &detailed)
 	assert.Contains(t, detailed.Summary, "could not read the stack's Knowledge Graph schemas")
 	assert.Contains(t, strings.Join(detailed.Suggestions, "\n"), "--skip-validation")
+	assert.Nil(t, detailed.ExitCode)
 	assert.Empty(t, f.writes)
+}
+
+func TestDerivationsPushSchemaReadAuthFailureKeepsExitCode(t *testing.T) {
+	for name, readErr := range map[string]error{
+		"unauthorized": apierrors.NewUnauthorized("token expired"),
+		"forbidden":    apierrors.NewForbidden(schema.GroupResource{Group: derivationsGroup, Resource: tenantSchemasResource}, "", errors.New("no access")),
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeKGAtlas()
+			f.listErr[tenantSchemasResource] = readErr
+			path := writeDerivationFile(t, testDerivation(nil))
+
+			_, _, err := runDerivations(t, newTestDerivationsCommand(f), "", "push", "-f", path)
+			var detailed *gcxerrors.DetailedError
+			require.ErrorAs(t, err, &detailed)
+			require.NotNil(t, detailed.ExitCode)
+			assert.Equal(t, gcxerrors.ExitAuthFailure, *detailed.ExitCode)
+			assert.Empty(t, f.writes)
+		})
+	}
 }
 
 func TestDerivationsPushDryRunWritesNothing(t *testing.T) {
 	f := newFakeKGAtlas()
 	path := writeDerivationFile(t, testDerivation(nil))
 
+	// By default the guard sends nothing, so only gcx's checks ran.
 	out, _, err := runDerivations(t, newTestDerivationsCommand(f), "", "push", "-f", path, "--dry-run", "-o", "json")
 	require.NoError(t, err)
 	var result DerivationPushResult
 	require.NoError(t, json.Unmarshal([]byte(out), &result))
+	assert.Equal(t, actionChecked, result.Action)
 	assert.True(t, result.DryRun)
 	assert.True(t, result.Validated)
-	// The shared pusher sends a server dry-run request; in production the
-	// shared dry-run guard skips it unless the API is known to honour it.
+	assert.Empty(t, result.SkipReason)
+	assert.Empty(t, f.writes)
+
+	out, _, err = runDerivations(t, newTestDerivationsCommand(f), "", "push", "-f", path, "--dry-run")
+	require.NoError(t, err)
+	assert.Contains(t, out, `Derivation "checkout-component-service" passed gcx's checks (dry run, nothing sent; the server did not check it)`)
+	assert.NotContains(t, out, "not pushed")
+
+	// When the context asserts kgatlas honors server-side dry run, the server
+	// checks it too.
+	out, _, err = runDerivations(t, newTestDerivationsCommand(f, derivationsResource+"."+derivationsGroup), "", "push", "-f", path, "--dry-run", "-o", "json")
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal([]byte(out), &result))
+	assert.Equal(t, "pushed", result.Action) // a dry run records no receipt
+	assert.True(t, result.DryRun)
 	assert.Equal(t, []string{"dry-run create checkout-component-service"}, f.writes)
 	assert.Empty(t, f.objects[derivationsResource])
 }

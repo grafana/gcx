@@ -17,6 +17,8 @@ A relationship derivation (`KgRelationDerivation`) tells the Knowledge Graph to 
 For example, it can link a `Component` that you write through the Knowledge Graph Write API to the `metrics.Service` the Knowledge Graph builds from your telemetry.
 The Knowledge Graph applies derivations on every model build, so entities created later are linked too.
 
+`gcx kg derivations` is experimental while the API is `v1alpha1`: its subcommands, flags and output may change.
+
 Use `gcx kg derivations` to list, view, publish, and delete your stack's derivations:
 
 ```bash
@@ -26,7 +28,7 @@ gcx kg derivations push -f derivation.yaml
 gcx kg derivations delete checkout-component-service
 ```
 
-The same resources are `kgrelationderivations.kgatlas.ext.grafana.app` in [`gcx resources`](./manage-resources/).
+The same resources are `kgrelationderivations.kgatlas.ext.grafana.app` in [`gcx resources`](../manage-resources/).
 `gcx kg derivations push` adds checks against the schemas your stack has loaded, described in [What push checks](#what-push-checks).
 
 ## Link your own entity type to metrics.Service
@@ -96,7 +98,7 @@ A warning is printed to standard error, and the push goes ahead.
 | The derivation is among the first 20 of the stack by name, which are the ones the Knowledge Graph applies | Warning |
 
 If a type is declared by another loaded schema, the error names it, so you can fix a wrong prefix.
-To publish without these checks, pass `--skip-validation`.
+To publish without these checks, pass `--skip-validation`. The manifest must still be a `KgRelationDerivation`.
 If `gcx` can't read the schemas, the push stops and suggests `--skip-validation`.
 
 `push` can't check the following:
@@ -106,7 +108,9 @@ If `gcx` can't read the schemas, the push stops and suggests `--skip-validation`
 - Whether the Knowledge Graph has already loaded a schema version that the stack has just published. Allow a few minutes after you publish a schema.
 - Whether a rule from Grafana or another of your derivations already links the same entity types with the same relationship type. The Knowledge Graph then keeps only the first one.
 
-`--dry-run` runs the checks and a dry-run push, which sends nothing unless the server is known to support server-side dry run.
+`--dry-run` runs the checks and changes nothing.
+By default it sends nothing to the server, and the result action is `checked`.
+To have the server check the derivation too, add `kgrelationderivations.kgatlas.ext.grafana.app` to the context's `resources.assume-server-dry-run` list.
 
 ## Delete a derivation
 
