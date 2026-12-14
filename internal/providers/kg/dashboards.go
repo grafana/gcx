@@ -139,16 +139,6 @@ func normalizeDashboardURI(raw string) (string, error) {
 const dashboardOpList = "=, <>, <, >, <=, >=, IS NULL, IS NOT NULL, STARTS WITH, ENDS WITH, CONTAINS, IN " +
 	"(or EQUALS, NOT_EQUALS, STARTS_WITH, ENDS_WITH, IS_NULL, IS_NOT_NULL)"
 
-// label names a config in mutation results and error messages.
-func (d *DashboardConfig) label() string {
-	for _, v := range []string{d.Name, d.UID, d.DashboardURI} {
-		if v != "" {
-			return v
-		}
-	}
-	return ""
-}
-
 // ListDashboards fetches the dashboard configs of every entity type.
 func (c *Client) ListDashboards(ctx context.Context) ([]DashboardConfigsByType, error) {
 	var out dashboardConfigsResponse
@@ -251,7 +241,7 @@ and passed back to "dashboards upsert" or "dashboards delete".`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			getOpts.Type = args[0]
 			if err := getOpts.Validate(); err != nil {
-				return err
+				return gcxerrors.NewCommandUsageError(cmd, err.Error(), err)
 			}
 			client, err := newKGClient(cmd.Context(), loader)
 			if err != nil {
@@ -297,7 +287,7 @@ dashParams:
 		RunE: func(cmd *cobra.Command, args []string) error {
 			upsertOpts.Type = args[0]
 			if err := upsertOpts.Validate(); err != nil {
-				return err
+				return gcxerrors.NewCommandUsageError(cmd, err.Error(), err)
 			}
 			configs, err := upsertOpts.load(cmd)
 			if err != nil {
@@ -330,7 +320,7 @@ and removes nothing. Accepts the same input shapes as "dashboards upsert".`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			deleteOpts.Type = args[0]
 			if err := deleteOpts.Validate(); err != nil {
-				return err
+				return gcxerrors.NewCommandUsageError(cmd, err.Error(), err)
 			}
 			configs, err := deleteOpts.load(cmd)
 			if err != nil {
@@ -338,13 +328,16 @@ and removes nothing. Accepts the same input shapes as "dashboards upsert".`,
 			}
 			proceed, err := providers.ConfirmDestructive(cmd.InOrStdin(), cmd.ErrOrStderr(), deleteOpts.Force,
 				fmt.Sprintf("Delete %d dashboard config(s) from entity type %q?", len(configs), deleteOpts.Type))
+			if errors.Is(err, providers.ErrAgentModeRequiresForce) {
+				return gcxerrors.NewCommandUsageError(cmd, err.Error(), err)
+			}
 			if err != nil {
 				return err
 			}
 			if !proceed {
 				exitCancelled := gcxerrors.ExitCancelled
 				return &gcxerrors.DetailedError{
-					Summary:  "operation cancelled by user",
+					Summary:  gcxerrors.SummaryOperationCancelled,
 					Details:  "Confirmation prompt was declined; no dashboard configs were deleted.",
 					ExitCode: &exitCancelled,
 				}
@@ -572,13 +565,13 @@ func runDashboardBatch(cmd *cobra.Command, io *cmdio.Options, action string, con
 	result := cmdio.NewBatchMutation(action)
 	for i, c := range configs {
 		if err := fn(cmd.Context(), c); err != nil {
-			failure := fmt.Errorf("failed to apply dashboard config %q (%d/%d succeeded): %w", c.label(), i, total, err)
+			failure := fmt.Errorf("failed to apply dashboard config %q (%d/%d succeeded): %w", c.DashboardURI, i, total, err)
 			if i == 0 {
 				return failure
 			}
 			result.Summary = cmdio.MutationSummary{Succeeded: i, Failed: 1, Skipped: total - i - 1}
 			result.Failures = append(result.Failures, cmdio.MutationFailure{
-				Target: cmdio.MutationTarget{Kind: "DashboardConfig", Name: c.label()},
+				Target: cmdio.MutationTarget{Kind: "DashboardConfig", Name: c.DashboardURI},
 				Error:  err.Error(),
 			})
 			cmdio.EmitWarn(cmd.ErrOrStderr(), failure.Error())

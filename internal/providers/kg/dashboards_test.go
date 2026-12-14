@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/grafana/gcx/internal/gcxerrors"
 	"github.com/grafana/gcx/internal/providers"
 	"github.com/grafana/gcx/internal/providers/kg"
 	"github.com/stretchr/testify/assert"
@@ -35,6 +36,13 @@ func execDashboards(t *testing.T, server *httptest.Server, stdin string, args ..
 	cmd.SetArgs(args)
 	err := cmd.Execute()
 	return stdout.String(), stderr.String(), err
+}
+
+// requireUsageError asserts err is reported as a usage error (exit 2).
+func requireUsageError(t *testing.T, err error) {
+	t.Helper()
+	var usage *gcxerrors.UsageError
+	require.ErrorAs(t, err, &usage)
 }
 
 // sentURI returns the dashboardUri of a recorded request body.
@@ -79,7 +87,9 @@ func TestDashboardsReads(t *testing.T) {
 	_, err = runDashboards(t, server, "", "get")
 	require.Error(t, err)
 	_, err = runDashboards(t, server, "", "get", " ")
-	require.Error(t, err)
+	requireUsageError(t, err)
+	_, err = runDashboards(t, server, "dashboardUri: /d/u/u\n", "upsert", " ", "-f", "-")
+	requireUsageError(t, err)
 }
 
 func TestDashboardsGetEmptyPrintsEmptyList(t *testing.T) {
@@ -209,8 +219,10 @@ dashParams: {cluster: cluster_name}
 		}))
 		t.Cleanup(server.Close)
 		pinHumanMode(t)
-		stdout, stderr, err := execDashboards(t, server, "- dashboardUri: /d/a/a\n- dashboardUri: /d/b/b\n- dashboardUri: /d/c/c\n", "upsert", "Service", "-f", "-")
-		require.Error(t, err)
+		stdout, stderr, err := execDashboards(t, server, "- dashboardUri: /d/a/a\n- dashboardUri: /d/b/b\n  name: Kafka\n- dashboardUri: /d/c/c\n", "upsert", "Service", "-f", "-")
+		var emitted *gcxerrors.EmittedError
+		require.ErrorAs(t, err, &emitted)
+		assert.Equal(t, gcxerrors.ExitPartialFailure, emitted.Code)
 		assert.Equal(t, 2, calls)
 		assert.Contains(t, stdout, "1 dashboard config(s) upserted, 1 failed (1 skipped)")
 		assert.Contains(t, stderr, `failed to apply dashboard config "/d/b/b" (1/3 succeeded)`)
@@ -263,7 +275,7 @@ func TestDashboardsDelete(t *testing.T) {
 	t.Run("stdin input without -f needs --force", func(t *testing.T) {
 		server, got := recordingServer(t)
 		_, err := runDashboards(t, server, "dashboardUri: /d/u1/u1\n", "delete", "Service")
-		require.Error(t, err)
+		requireUsageError(t, err)
 		assert.Contains(t, err.Error(), "--force")
 		assert.Empty(t, *got)
 	})
@@ -271,7 +283,7 @@ func TestDashboardsDelete(t *testing.T) {
 	t.Run("stdin input needs --force", func(t *testing.T) {
 		server, got := recordingServer(t)
 		_, err := runDashboards(t, server, "dashboardUri: /d/u1/u1\n", append(args, "-")...)
-		require.Error(t, err)
+		requireUsageError(t, err)
 		assert.Empty(t, *got)
 	})
 
@@ -285,12 +297,20 @@ func TestDashboardsDelete(t *testing.T) {
 		assert.Len(t, *got, 1)
 	})
 
-	t.Run("agent mode without --force reports the shared error", func(t *testing.T) {
-		server, got := recordingServer(t)
-		setAgentMode(t)
-		t.Setenv("GCX_AUTO_APPROVE", "0")
-		_, _, err := execDashboards(t, server, "dashboardUri: /d/u1/u1\n", append(args, "-")...)
-		require.ErrorIs(t, err, providers.ErrAgentModeRequiresForce)
-		assert.Empty(t, *got)
+	t.Run("agent mode without --force reports the shared error as a usage error", func(t *testing.T) {
+		for name, input := range map[string][]string{
+			"stdin": {"-"},
+			"file":  {writeTempYAML(t, "dashboardUri: /d/u1/u1\n")},
+		} {
+			t.Run(name, func(t *testing.T) {
+				server, got := recordingServer(t)
+				setAgentMode(t)
+				t.Setenv("GCX_AUTO_APPROVE", "0")
+				_, _, err := execDashboards(t, server, "dashboardUri: /d/u1/u1\n", append(args, input...)...)
+				require.ErrorIs(t, err, providers.ErrAgentModeRequiresForce)
+				requireUsageError(t, err)
+				assert.Empty(t, *got)
+			})
+		}
 	})
 }
