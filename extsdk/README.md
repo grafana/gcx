@@ -41,6 +41,7 @@ The SDK gives an extension the ability to use gcx as a data layer. The SDK has t
 
 - `GCX.Execute` runs any gcx command in a new gcx process and returns its stdout, stderr and exit code.
 - `GCX.Stream` allows you to stream a gcx command's output, instead of waiting for them to buffer. This is useful for streaming output such as server-sent events.
+- `GCX.ExperimentalDo` sends a raw HTTP request to Grafana from the gcx process that started the extension. It's a tradeoff: it's faster, because it doesn't start a new gcx process for each call, but you lose the gcx command set and work with the raw Grafana HTTP API instead. Use `GCX.Execute` unless your extension makes many calls and needs to feel snappy.
 
 There are some other methods for understanding the context from which the extension is called:
 
