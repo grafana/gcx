@@ -286,16 +286,47 @@ func prepareString(s string, quote bool) string {
 // stripANSI removes ANSI escape sequences, whether introduced by ESC or by the
 // single-byte CSI.
 func stripANSI(s string) string {
-	var inEscape bool
+	const (
+		text = iota
+		escape
+		csi
+	)
+	state := text
 	return cut(s, func(r rune) bool {
-		if r == ansiEsc || r == ansiCSI {
-			inEscape = true
-		} else if inEscape && unicode.IsLetter(r) {
-			inEscape = false
+		switch state {
+		case escape:
+			// An escape is ESC, optional intermediate bytes, then one final
+			// byte; anything else ends it and is checked as ordinary text.
+			switch {
+			case r == '[':
+				state = csi
+				return true
+			case r >= 0x21 && r <= 0x2f: // intermediate byte, e.g. ESC ( B
+				return true
+			case r >= 0x30 && r <= 0x7e:
+				state = text
+				return true
+			}
+			state = text
+		case csi:
+			switch {
+			case r >= 0x20 && r <= 0x3f: // parameter and intermediate bytes
+				return true
+			case r >= 0x40 && r <= 0x7e: // final byte
+				state = text
+				return true
+			}
+			state = text
+		}
+		switch r {
+		case ansiEsc:
+			state = escape
+			return true
+		case ansiCSI:
+			state = csi
 			return true
 		}
-
-		return inEscape
+		return false
 	})
 }
 
@@ -352,8 +383,6 @@ func needsQuoting(s string) bool {
 }
 
 // Copied from log/slog/json_handler.go.
-//
-// safeSet is extended by the ANSI escape code "\u001b".
 //
 //nolint:gochecknoglobals
 var safeSet = [utf8.RuneSelf]bool{
@@ -453,7 +482,6 @@ var safeSet = [utf8.RuneSelf]bool{
 	'}':      true,
 	'~':      true,
 	'\u007f': true,
-	'\u001b': true,
 }
 
 // Err is just a shortcut to `slog.Any("err", err)`.
