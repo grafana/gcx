@@ -69,6 +69,9 @@ Read:
                trace and profile label mappings used to build queries (meta
                metrics|logs|traces|profiles)
   stats        entity and active-insight counts
+  kpi          KPI values of the entities a Cypher query returns, such as
+               request rate and error ratio, computed as Grafana's KPI panels
+               compute them (experimental)
 
 Configure: prom-rules, model-rules, thresholds, suppressions and
 notifications change how the graph is built and when it raises insights.
@@ -91,6 +94,7 @@ and relationships are written with 'entities upsert|delete' and
 		// Entities
 		newEntitiesCommand(loader),
 		newGraphCommand(loader),
+		newKPICommand(loader),
 		// Relationships (custom, API-origin)
 		newRelationshipsCommand(loader),
 		// Assertions

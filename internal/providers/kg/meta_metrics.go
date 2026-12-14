@@ -137,6 +137,7 @@ func DefaultAssertsMetricGuide() AssertsMetricGuide {
 		ScopeMapping:    scopeMap,
 		IdentityByClass: identityByClass,
 		Notes: []string{
+			"to get an entity's KPI values as Grafana shows them, try 'gcx kg kpi list --type <Type>' and 'gcx kg kpi query <KPI> --cypher <query>' (experimental) first; build PromQL from this catalog when they report KPIs aren't available, or for a metric they don't list.",
 			"asserts:* KPIs are pre-computed (rate5m is already a per-second rate) — never wrap them in rate().",
 			"resource metrics (cpu/memory) may be cAdvisor-sourced; when they are, their job is the scrape job (e.g. kube-system/cadvisor), not asserts/<service>. Prefer workload so the selector works regardless of source; fall back to job only when the entity has no workload property.",
 			"the listed asserts_resource_type values (cpu/memory) are not exhaustive — others exist (e.g. disk:usage, disk:inode_usage, disk:read_latency, cpu:load, cpu:throttle, fd:usage, heap:usage, kafka_lag). Use the same asserts:resource (ratio) / asserts:resource:usage (absolute) pair with the chosen type; enumerate available types with: group by (asserts_resource_type) (asserts:resource).",

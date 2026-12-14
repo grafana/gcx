@@ -1,0 +1,310 @@
+package kg
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/grafana/gcx/internal/agent"
+	dsquery "github.com/grafana/gcx/internal/datasources/query"
+	"github.com/grafana/gcx/internal/format"
+	"github.com/grafana/gcx/internal/gcxerrors"
+	cmdio "github.com/grafana/gcx/internal/output"
+	"github.com/grafana/gcx/internal/query/knowledgegraph"
+	"github.com/grafana/gcx/internal/queryerror"
+	"github.com/grafana/gcx/internal/style"
+	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
+)
+
+// KPILoader loads config for the KPI commands and saves the Knowledge Graph
+// datasource that auto-discovery picks, so later runs skip the lookup.
+type KPILoader interface {
+	dsquery.ConfigLoader
+	dsquery.DatasourceSaver
+}
+
+// newKPICommand builds the experimental 'kg kpi' tree. KPIs on the Knowledge
+// Graph datasource sit behind a feature flag, so every command under it is
+// marked experimental.
+func newKPICommand(loader KPILoader) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "kpi",
+		Short: "List and query the KPIs of Knowledge Graph entities, such as request rate and error ratio.",
+		Long: `List and query the KPIs of Knowledge Graph entities, such as request rate,
+error ratio and latency.
+
+A KPI is computed by the Knowledge Graph datasource, the same way the KPI
+panels and Explore compute it: 'list' shows the KPIs an entity type supports,
+and 'query' finds entities with a Cypher query and returns a KPI's value for
+each of them. Use them instead of building PromQL from 'kg meta metrics', so
+values match what users see in Grafana.
+
+KPIs must be enabled for the stack. When they aren't, both commands fail with
+the reason the datasource reports.
+
+Datasource. A stack can have several Knowledge Graph datasources, some reading
+another stack's graph. Pick one with -d. Without it, gcx uses
+datasources.knowledgegraph from the context config, the only Knowledge Graph
+datasource, or the stack's grafanacloud-<stack>-knowledgegraph (saved to the
+context config for later runs), and fails listing the choices otherwise.
+'kg graph query' always reads the stack's own graph, so find entities and
+query KPIs on the same stack.`,
+	}
+	cmd.AddCommand(newKPIListCommand(loader), newKPIQueryCommand(loader))
+	agent.MarkExperimental(cmd)
+	return cmd
+}
+
+// newKPIClient resolves the Knowledge Graph datasource and checks its type.
+func newKPIClient(ctx context.Context, loader KPILoader, flagUID string) (*knowledgegraph.Client, error) {
+	cfgCtx, cfg, err := dsquery.LoadContextAndConfig(ctx, loader)
+	if err != nil {
+		return nil, err
+	}
+	uid, _, err := dsquery.ResolveValidateAndSaveDatasource(ctx, loader, flagUID, cfgCtx, cfg, knowledgegraph.Kind)
+	if err != nil {
+		return nil, err
+	}
+	return knowledgegraph.NewClient(cfg, uid)
+}
+
+// errKPIsDisabled reports a datasource that can't run KPIs, with its reason.
+func errKPIsDisabled(uid string, catalog *knowledgegraph.KPICatalog) error {
+	msg := catalog.Message
+	if msg == "" {
+		msg = "KPIs are not enabled for this stack"
+	}
+	return &gcxerrors.DetailedError{
+		Summary: fmt.Sprintf("KPIs are not available on datasource %s (%s)", uid, catalog.Reason),
+		Details: msg,
+		Suggestions: []string{
+			"KPIs on the Knowledge Graph datasource are behind a feature flag; ask a stack admin to enable them",
+			"Pick another Knowledge Graph datasource with -d",
+		},
+	}
+}
+
+// ---------------------------------------------------------------------------
+// kpi list
+// ---------------------------------------------------------------------------
+
+type kpiListOpts struct {
+	IO         cmdio.Options
+	Type       string
+	Datasource string
+}
+
+func (o *kpiListOpts) setup(flags *pflag.FlagSet) {
+	flags.StringVar(&o.Type, "type", "", "Only KPIs for this entity type: bare (Service) or domain-qualified (metrics.Service)")
+	flags.StringVarP(&o.Datasource, "datasource", "d", "", "Knowledge Graph datasource UID")
+	cmdio.RegisterTable(&o.IO, KPIListTable())
+	o.IO.DefaultFormat("table")
+	o.IO.BindFlags(flags)
+}
+
+func (o *kpiListOpts) Validate() error { return o.IO.Validate() }
+
+func newKPIListCommand(loader KPILoader) *cobra.Command {
+	opts := &kpiListOpts{}
+	cmd := &cobra.Command{
+		Use:   "list",
+		Short: "List the KPIs the Knowledge Graph datasource can compute, optionally for one entity type.",
+		Long: `List the KPIs the Knowledge Graph datasource can compute: name, title, unit,
+the entity types each applies to, and a description. Pass a KPI's name to
+'kg kpi query'. --type keeps the KPIs for one entity type, written bare
+(Service) or qualified with its domain (metrics.Service).`,
+		Example: `  gcx kg kpi list
+  gcx kg kpi list --type Service
+  gcx kg kpi list --type Service --json name,unit,description`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := opts.Validate(); err != nil {
+				return err
+			}
+			if opts.IO.JSONDiscovery {
+				return opts.IO.Encode(cmd.OutOrStdout(), []knowledgegraph.KPIDefinition{{}})
+			}
+			client, err := newKPIClient(cmd.Context(), loader, opts.Datasource)
+			if err != nil {
+				return err
+			}
+			catalog, err := client.Catalog(cmd.Context(), opts.Type)
+			if err != nil {
+				return err
+			}
+			if !catalog.Enabled {
+				return errKPIsDisabled(client.UID(), catalog)
+			}
+			if len(catalog.KPIs) == 0 && opts.Type != "" {
+				cmdio.EmitHint(cmd.ErrOrStderr(), fmt.Sprintf("no KPIs for %s; list them all to see the types KPIs apply to", opts.Type), "gcx kg kpi list")
+			}
+			return opts.IO.Encode(cmd.OutOrStdout(), catalog.KPIs)
+		},
+	}
+	opts.setup(cmd.Flags())
+	return cmd
+}
+
+// KPIListTable renders the KPI catalog.
+func KPIListTable() cmdio.Table[knowledgegraph.KPIDefinition] {
+	return cmdio.Table[knowledgegraph.KPIDefinition]{Columns: []cmdio.Column[knowledgegraph.KPIDefinition]{
+		{Header: "NAME", Content: func(k knowledgegraph.KPIDefinition) string { return k.Name }},
+		{Header: "UNIT", Content: func(k knowledgegraph.KPIDefinition) string { return k.Unit }},
+		{Header: "FOR", Content: func(k knowledgegraph.KPIDefinition) string { return strings.Join(k.For, ", ") }},
+		{Header: "DESCRIPTION", Content: func(k knowledgegraph.KPIDefinition) string { return k.Description }},
+	}}
+}
+
+// ---------------------------------------------------------------------------
+// kpi query
+// ---------------------------------------------------------------------------
+
+type kpiQueryOpts struct {
+	IO         cmdio.Options
+	Cypher     string
+	Datasource string
+	Points     bool
+	window     queryWindowFlags
+	query      knowledgegraph.KPIQuery
+}
+
+func (o *kpiQueryOpts) setup(flags *pflag.FlagSet) {
+	flags.StringVar(&o.Cypher, "cypher", "", "Read-only Cypher query that returns the entities, such as \"MATCH (n:Service {namespace: 'shop'}) RETURN n LIMIT 100\"")
+	flags.StringVarP(&o.Datasource, "datasource", "d", "", "Knowledge Graph datasource UID")
+	flags.BoolVar(&o.Points, "points", false, "Include every sample of each series, not only the last one")
+	o.window.setup(flags)
+	o.IO.RegisterCustomCodec("table", &KPIQueryTableCodec{})
+	o.IO.DefaultFormat("table")
+	o.IO.BindFlags(flags)
+}
+
+// Validate checks the query flags. The output flags are checked first, in
+// RunE, so field discovery works without a query.
+func (o *kpiQueryOpts) Validate(kpi string) error {
+	if strings.TrimSpace(kpi) == "" {
+		return errors.New("KPI name must not be blank; run 'gcx kg kpi list' for the names")
+	}
+	if strings.TrimSpace(o.Cypher) == "" {
+		return errors.New("--cypher is required: a read-only Cypher query that returns the entities, such as \"MATCH (n:Service {name: '<name>'}) RETURN n LIMIT 10\"")
+	}
+	start, end, err := o.window.resolve()
+	if err != nil {
+		return err
+	}
+	o.query = knowledgegraph.KPIQuery{KPI: kpi, Cypher: o.Cypher, Start: start, End: end, Points: o.Points}
+	return nil
+}
+
+func newKPIQueryCommand(loader KPILoader) *cobra.Command {
+	opts := &kpiQueryOpts{}
+	cmd := &cobra.Command{
+		Use:   "query <kpi>",
+		Short: "Compute a KPI for the entities a Cypher query returns.",
+		Long: `Compute a KPI for the entities a Cypher query returns, as the Knowledge
+Graph datasource computes it for KPI panels and Explore.
+
+The Cypher query must return entity nodes, such as RETURN n, not projected
+properties. Each entity with data gets its scope and its last value in the
+window, from a range query so a stale instant doesn't read as 0; --points adds
+every sample. Entities without data are left out: notices say why, for
+example that the KPI isn't available for their type, or that no entity has
+data in the window. queries holds the PromQL the datasource ran.
+
+The KPI name comes from 'gcx kg kpi list', bare (RequestRate) or qualified
+with its domain (metrics.RequestRate). The window defaults to the last hour.`,
+		Example: `  gcx kg kpi query RequestRate --cypher "MATCH (n:Service {name: '<name>'}) RETURN n LIMIT 10"
+  gcx kg kpi query ErrorRatio --cypher "MATCH (n:Service {namespace: '<namespace>'}) RETURN n LIMIT 100" --since 6h
+  gcx kg kpi query LatencyP95 --cypher "MATCH (n:Service {name: '<name>'}) RETURN n LIMIT 10" --points -o json`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := opts.IO.Validate(); err != nil {
+				return err
+			}
+			if opts.IO.JSONDiscovery {
+				// The fields are the same for every KPI, so field discovery
+				// lists them without running the query.
+				return opts.IO.Encode(cmd.OutOrStdout(), &knowledgegraph.KPIResult{})
+			}
+			if err := opts.Validate(args[0]); err != nil {
+				return err
+			}
+			client, err := newKPIClient(cmd.Context(), loader, opts.Datasource)
+			if err != nil {
+				return err
+			}
+			result, err := client.QueryKPI(cmd.Context(), opts.query)
+			if err != nil {
+				return explainKPIQueryError(cmd.Context(), client, err)
+			}
+			return opts.IO.Encode(cmd.OutOrStdout(), result)
+		},
+	}
+	opts.setup(cmd.Flags())
+	return cmd
+}
+
+// explainKPIQueryError replaces a rejected query's error with the catalog's
+// reason when KPIs are off: the query error doesn't say why. Transport and
+// server errors are returned as they are.
+func explainKPIQueryError(ctx context.Context, client *knowledgegraph.Client, err error) error {
+	var apiErr *queryerror.APIError
+	if !errors.As(err, &apiErr) || apiErr.StatusCode < http.StatusBadRequest || apiErr.StatusCode >= http.StatusInternalServerError {
+		return err
+	}
+	if catalog, catErr := client.Catalog(ctx, ""); catErr == nil && !catalog.Enabled {
+		return errKPIsDisabled(client.UID(), catalog)
+	}
+	return err
+}
+
+// KPIQueryTableCodec renders one row per entity with its last value, then the
+// notices.
+type KPIQueryTableCodec struct{}
+
+func (c *KPIQueryTableCodec) Format() format.Format { return "table" }
+
+func (c *KPIQueryTableCodec) Encode(w io.Writer, v any) error {
+	r, ok := v.(*knowledgegraph.KPIResult)
+	if !ok || r == nil {
+		return errors.New("invalid data type for table codec: expected *knowledgegraph.KPIResult")
+	}
+	if len(r.Series) > 0 {
+		// A SERIES column tells apart a KPI's several series per entity.
+		labelled := slices.ContainsFunc(r.Series, func(s knowledgegraph.KPISeries) bool { return len(s.Labels) > 0 })
+		headers := []string{"ENTITY", "TYPE", "SCOPE"}
+		if labelled {
+			headers = append(headers, "SERIES")
+		}
+		t := style.NewTable(append(headers, "LAST", "UNIT", "AT")...)
+		for _, s := range r.Series {
+			last, at := "-", "-"
+			if s.Last != nil && s.Last.Value != nil {
+				last = strconv.FormatFloat(*s.Last.Value, 'g', 6, 64)
+				at = s.Last.Time.Format(time.RFC3339)
+			}
+			row := []string{s.Entity, s.Type, qualityScopeStr(s.Env, s.Namespace, s.Site)}
+			if labelled {
+				row = append(row, s.LabelString())
+			}
+			t.Row(append(row, last, s.Unit, at)...)
+		}
+		if err := t.Render(w); err != nil {
+			return err
+		}
+	}
+	for _, n := range r.Notices {
+		fmt.Fprintf(w, "note: %s\n", n)
+	}
+	return nil
+}
+
+func (c *KPIQueryTableCodec) Decode(_ io.Reader, _ any) error {
+	return errors.New("table format does not support decoding")
+}
