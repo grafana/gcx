@@ -76,7 +76,6 @@ type azureOpts struct {
 	KeyFile            string
 	AppName            string
 	GrantSubscriptions []string
-	Execute            bool
 	DryRun             bool
 	Adopt              bool
 	Yes                bool
@@ -96,8 +95,6 @@ func (o *azureOpts) setup(fs *pflag.FlagSet) {
 		"Preview what would be created without actually creating datasources.")
 	fs.BoolVar(&o.Adopt, "adopt", false,
 		"Update (adopt) existing datasources instead of creating new ones.")
-	fs.BoolVar(&o.Execute, "execute", false,
-		"Execute the setup steps (enable APIs, create app registration, grant roles) using az. The credential must be created manually")
 	fs.BoolVarP(&o.Yes, "yes", "y", false,
 		"Skip confirmation prompts and automatically answer yes")
 	
@@ -116,9 +113,6 @@ func (o *azureOpts) confirm(title string) (bool, error) {
 }
 
 func (opts *azureOpts) Validate() error {
-	if opts.Execute && opts.KeyFile != "" {
-		return errors.New("cannot use both --execute and --key-file")
-	}
 	if opts.DryRun && opts.KeyFile == "" {
 		return errors.New("--dry-run requires --key-file")
 	}
@@ -146,7 +140,7 @@ datasource of the same type already uses the service principal, it is skipped.
 --adopt updates it instead, replacing its credentials with the credential.
 
 Without --key-file, gcx prints the one-time setup steps (enable APIs, create app
-registration, grant roles, create secret). With --execute, it runs those steps
+registration, grant roles, create secret). With --yes, it runs those steps
 using the Azure CLI (you must save the credential manually). With --key-file, it
 discovers access and creates datasources. After a run, nextSteps lists anything
 left to do.`,
@@ -155,7 +149,7 @@ left to do.`,
 	gcx datasources onboard azure --subscription "My Subscription"
 
 	# Execute the setup steps (you must save the credential file manually)
-	gcx datasources onboard azure --subscription "My Subscription" --execute
+	gcx datasources onboard azure --subscription "My Subscription" --yes
 
 	# Preview the plan with an existing credential
 	gcx datasources onboard azure --key-file ~/.config/gcx/keys/azure-sp.json --dry-run
@@ -189,7 +183,7 @@ left to do.`,
 		},
 		Annotations: map[string]string{
 			"agent.token_cost": "medium",
-			"agent.llm_hint":   "Use --subscription to specify the Azure subscription. Use --execute to run setup steps automatically with Azure CLI. Use --key-file with an existing service principal credential to create datasources.",
+			"agent.llm_hint":   "Use --subscription to specify the Azure subscription. Use --yes to run setup steps automatically with Azure CLI. Use --key-file with an existing service principal credential to create datasources.",
 		},
 	}
 
@@ -198,7 +192,7 @@ left to do.`,
 	return cmd
 }
 
-// handleSetup prints setup instructions without executing them, unless --execute is set.
+// handleSetup prints setup instructions without executing them, unless --yes is set.
 func (o *azureOpts) handleSetup(ctx context.Context, cmd *cobra.Command, configOpts *cmdconfig.Options) error {
 	stderr := cmd.ErrOrStderr()
 	executor := NewAzureExecutor(ctx, stderr)
@@ -280,15 +274,10 @@ func (o *azureOpts) handleSetup(ctx context.Context, cmd *cobra.Command, configO
 	steps := azure.GenerateSetupSteps(subID, appName)
 	fmt.Fprint(stderr, azure.FormatSetupSteps(steps))
 
-	// Step 4: Final confirmation
-	if !o.Execute {
-		cmdio.Info(stderr, "Run with --execute to run these steps automatically with the Azure CLI.")
-		return nil
-	}
-
-	// Step 5: Execute setup steps
+	// Step 4: Confirmation
 	var confirmed bool
 	if !o.Yes {
+		// Ask for confirmation
 		cmdio.Info(stderr, "Execute setup? This will:")
 		cmdio.Info(stderr, "  - Enable 2 resource providers")
 		cmdio.Info(stderr, "  - Create 1 app registration")
@@ -305,6 +294,8 @@ func (o *azureOpts) handleSetup(ctx context.Context, cmd *cobra.Command, configO
 		// When --yes is set, automatically proceed
 		confirmed = true
 	}
+
+	// Step 5: Execute setup steps
 
 	// Execute all steps
 	if err := executor.EnableResourceProviders(subID); err != nil {

@@ -60,7 +60,6 @@ type gcpOpts struct {
 	KeyFile        string
 	ServiceAccount string
 	GrantProjects  []string
-	Execute        bool
 	DryRun         bool
 	Adopt          bool
 	Yes            bool
@@ -74,7 +73,6 @@ func (o *gcpOpts) setup(flags *pflag.FlagSet) {
 	flags.StringVar(&o.ServiceAccount, "service-account", gcp.DefaultServiceAccountName, "Service account name used in the printed setup steps")
 	flags.BoolVar(&o.DryRun, "dry-run", false, "Discover and show the plan without changing any datasource")
 	flags.BoolVar(&o.Adopt, "adopt", false, "Update existing datasources that use this service account or default project instead of skipping them (replaces their credentials)")
-	flags.BoolVar(&o.Execute, "execute", false, "Execute the setup steps (enable APIs, create service account, grant roles) using gcloud. The key must be created manually")
 	flags.BoolVarP(&o.Yes, "yes", "y", false,
 		"Skip confirmation prompts and automatically answer yes")
 	// People get readable text; -o json/yaml and agent mode get the document.
@@ -97,20 +95,23 @@ func (o *gcpOpts) confirm(title string) (bool, error) {
 }
 
 func (o *gcpOpts) Validate() error {
+	if o.DryRun && o.KeyFile == "" {
+		return errors.New("--dry-run requires --key-file")
+	}
 	return o.IO.Validate()
 }
 
 // handleSetup processes the GCP setup flow: printing or walking through setup steps.
-// If --execute is set, it also runs onboarding with the created key.
+// If --yes is set, it also runs onboarding with the created key.
 func (o *gcpOpts) handleSetup(ctx context.Context, cmd *cobra.Command, configOpts *cmdconfig.Options) error {
 	stderr := cmd.ErrOrStderr()
 
-	// Special handling for --execute: get account and list projects before requiring project selection
+	// Special handling for --yes: get account and list projects before requiring project selection
 	var project string
 	var err error
 
-	//nolint:nestif // execute flow has multiple nested checks for account, project, confirmation
-	if o.Execute {
+	//nolint:nestif // --yes flow has multiple nested checks for account, project, confirmation
+	if o.Yes {
 		fmt.Fprintf(stderr, "\n")
 		executor := newGcloudExecutor(ctx, stderr)
 
@@ -127,7 +128,7 @@ func (o *gcpOpts) handleSetup(ctx context.Context, cmd *cobra.Command, configOpt
 			project = o.Project
 		} else {
 			var selectErr error
-			project, selectErr = o.selectProjectForExecute(stderr, executor)
+			project, selectErr = o.selectProjectForAuto(stderr, executor)
 			if selectErr != nil {
 				return selectErr
 			}
@@ -153,9 +154,9 @@ func (o *gcpOpts) handleSetup(ctx context.Context, cmd *cobra.Command, configOpt
 	keyFile := gcp.DefaultKeyFile(project, o.ServiceAccount)
 	steps := gcp.SetupSteps(projects, o.ServiceAccount, keyFile)
 
-	// If --execute, ask for final confirmation before running gcloud commands
-	//nolint:nestif // execute flow continues nested for confirmation and execution
-	if o.Execute {
+	// If --yes, ask for final confirmation before running gcloud commands
+	//nolint:nestif // --yes flow continues nested for confirmation and execution
+	if o.Yes {
 		// Ask for final confirmation before running
 		if !o.Yes {
 			cmdio.Info(stderr, "Execute setup? This will:")
@@ -210,7 +211,7 @@ func (o *gcpOpts) handleSetup(ctx context.Context, cmd *cobra.Command, configOpt
 			return ctx.Err()
 		}
 
-		// Call onboarding directly for --execute (don't set o.KeyFile to avoid double execution in main RunE)
+		// Call onboarding directly for --yes (don't set o.KeyFile to avoid double execution in main RunE)
 		onboardingOpts := *o
 		onboardingOpts.KeyFile = path
 		onboardingOpts.DryRun = false
@@ -383,7 +384,7 @@ same default project, it is skipped. --adopt updates it instead, replacing its
 credentials with the key.
 
 Without --key-file, gcx prints the one-time setup steps (enable APIs, create
-a service account, grant read-only roles). With --execute, it runs those steps
+a service account, grant read-only roles). With --yes, it runs those steps
 using gcloud (you create the key manually). With --key-file, it discovers
 access and creates datasources. After a run, nextSteps lists anything left to do.`,
 		Example: `
@@ -391,10 +392,10 @@ access and creates datasources. After a run, nextSteps lists anything left to do
 	gcx datasources onboard gcp --project my-project
 
 	# Execute the setup steps (you must create the key manually afterward)
-	gcx datasources onboard gcp --project my-project --execute
+	gcx datasources onboard gcp --project my-project --yes
 
 	# Setup for several projects with execution
-	gcx datasources onboard gcp --grant-project team-a --grant-project team-b --execute
+	gcx datasources onboard gcp --grant-project team-a --grant-project team-b --yes
 
 	# Preview the plan with an existing key
 	gcx datasources onboard gcp --key-file sa.json --dry-run
@@ -428,7 +429,7 @@ access and creates datasources. After a run, nextSteps lists anything left to do
 		},
 		Annotations: map[string]string{
 			"agent.token_cost": "medium",
-			"agent.llm_hint":   "Use --project to specify the GCP project. Use --execute to run setup steps automatically with gcloud. Use --key-file with an existing service account key to create datasources.",
+			"agent.llm_hint":   "Use --project to specify the GCP project. Use --yes to run setup steps automatically with gcloud. Use --key-file with an existing service account key to create datasources.",
 		},
 	}
 
@@ -585,8 +586,8 @@ func (o *gcpOpts) promptProjectSelection(projects []ProjectInfo, currentProject 
 	return "", fmt.Errorf("project not found: %s", input)
 }
 
-// selectProjectForExecute handles project selection for --execute flag.
-func (o *gcpOpts) selectProjectForExecute(stderr io.Writer, executor *gcloudExecutor) (string, error) {
+// selectProjectForAuto handles project selection for --yes flag.
+func (o *gcpOpts) selectProjectForAuto(stderr io.Writer, executor *gcloudExecutor) (string, error) {
 	// Try to list available projects
 	availableProjects, _ := executor.ListProjects(15)
 	switch {
