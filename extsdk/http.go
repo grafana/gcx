@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sync/atomic"
 
 	"github.com/grafana/gcx/extsdk/internal/extensionpb"
 	"google.golang.org/grpc/codes"
@@ -106,12 +107,16 @@ type httpBody struct {
 	stream interface {
 		Recv() (*extensionpb.HTTPEvent, error)
 	}
-	buf []byte
-	err error
+	buf    []byte
+	err    error
+	closed atomic.Bool
 }
 
 func (b *httpBody) Read(p []byte) (int, error) {
 	for len(b.buf) == 0 {
+		if b.closed.Load() {
+			return 0, http.ErrBodyReadAfterClose
+		}
 		if b.err != nil {
 			return 0, b.err
 		}
@@ -119,6 +124,9 @@ func (b *httpBody) Read(p []byte) (int, error) {
 		switch {
 		case errors.Is(err, io.EOF):
 			b.err = io.EOF
+		case b.closed.Load():
+			// Close cancelled the stream under this Read.
+			return 0, http.ErrBodyReadAfterClose
 		case err != nil:
 			b.err = httpError(b.ctx, err)
 		default:
@@ -131,6 +139,7 @@ func (b *httpBody) Read(p []byte) (int, error) {
 }
 
 func (b *httpBody) Close() error {
+	b.closed.Store(true)
 	b.cancel()
 	return nil
 }

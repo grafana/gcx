@@ -588,8 +588,9 @@ func TestRun(t *testing.T) {
 		{name: "stack redirect", args: []string{"http", "", "/moved", ""}, stdout: "200 -1 GET  yes \n"},
 		{name: "stack redirect to another host", args: []string{"http", "", "/elsewhere", ""}, stdout: "302 -1 \n"},
 		{name: "stack error status", args: []string{"http", "", "/missing", ""}, stdout: "404 -1 {\"message\":\"not found\"}\n"},
-		{name: "stack stream", args: []string{"http-stream", "/events"}, stdout: "streamed data: 1\n"},
+		{name: "stack stream", args: []string{"http-stream", "/events"}, stdout: "streamed data: 1\nhttp: invalid Read on closed Body\n"},
 		{name: "stack request method", args: []string{"http", "FETCH", "/api/health", ""}, code: 1, stderr: "Error: method \"FETCH\" is not one of GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS, TRACE\n"},
+		{name: "empty stack path", args: []string{"http", "", "", ""}, code: 1, stderr: "Error: path is empty\n"},
 		{name: "absolute stack URL", args: []string{"http", "", "https://example.com/api/health", ""}, code: 1, stderr: "Error: path \"https://example.com/api/health\" is not relative to the stack\n"},
 	}
 	stack := fakeStack(t)

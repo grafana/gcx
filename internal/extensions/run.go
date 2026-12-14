@@ -304,6 +304,9 @@ func (h *hostServer) stack() (*http.Client, string, error) {
 
 func (h *hostServer) HTTP(req *extensionpb.HTTPRequest, stream extensionpb.Host_HTTPServer) error {
 	path := req.GetPath()
+	if strings.TrimSpace(path) == "" {
+		return status.Error(codes.InvalidArgument, "path is empty")
+	}
 	// An absolute URL would send the stack's credentials to another host.
 	if u, err := url.Parse(path); err != nil || u.IsAbs() || u.Host != "" || strings.HasPrefix(path, "//") {
 		return status.Errorf(codes.InvalidArgument, "path %q is not relative to the stack", path)

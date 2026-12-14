@@ -106,7 +106,8 @@ func main() {
 				return err
 			}
 			resp.Body.Close()
-			fmt.Print("streamed ", line)
+			_, err = resp.Body.Read(make([]byte, 1))
+			fmt.Print("streamed ", line, err, "\n")
 			return nil
 		case "wait":
 			<-ctx.Done()
