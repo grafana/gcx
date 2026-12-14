@@ -268,7 +268,8 @@ An empty final page is valid.
 
 ## Retrying incident creation
 
-`gcx` doesn't automatically retry an incident creation request or resend it after an HTTP 307 or 308 redirect.
+To avoid creating duplicate incidents, `gcx` sends each incident creation request only once.
+Unlike incident reads, creation requests aren't retried after HTTP 429 (Too Many Requests) or resent after HTTP 307 or 308 redirects.
 If the connection drops before you receive a response, check `gcx irm incidents list` before trying again. IRM might have already created the incident.
 
 ## Incident descriptions

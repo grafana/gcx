@@ -3,10 +3,13 @@ package irm_test
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"maps"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -771,6 +774,46 @@ func TestClient_Create(t *testing.T) {
 }
 
 func TestClient_CreateDoesNotReplay(t *testing.T) {
+	newClient := func(t *testing.T, server *httptest.Server) *irm.IncidentClient {
+		t.Helper()
+		cfg := config.NamespacedRESTConfig{Config: rest.Config{Host: server.URL}}
+		cfg.WrapTransport = func(base http.RoundTripper) http.RoundTripper {
+			return &retry.Transport{Base: base, MaxRetries: 1, MinBackoff: time.Millisecond}
+		}
+		c, err := irm.NewIncidentClient(cfg)
+		require.NoError(t, err)
+		return c
+	}
+
+	t.Run("connection reset after reading the body", func(t *testing.T) {
+		var calls atomic.Int32
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			body, err := io.ReadAll(r.Body)
+			assert.NoError(t, err)
+			assert.NotEmpty(t, body)
+			calls.Add(1)
+
+			// A normal close can return EOF instead of a retryable connection reset.
+			conn, _, err := http.NewResponseController(w).Hijack()
+			if !assert.NoError(t, err) {
+				return
+			}
+			tcp, ok := conn.(*net.TCPConn)
+			if assert.True(t, ok) {
+				assert.NoError(t, tcp.SetLinger(0))
+			}
+			assert.NoError(t, conn.Close())
+		}))
+		defer server.Close()
+
+		c := newClient(t, server)
+		inc, err := c.Create(t.Context(), &irm.Incident{Title: "DB Outage"})
+		var networkErr *net.OpError
+		require.ErrorAs(t, err, &networkErr)
+		assert.Nil(t, inc)
+		assert.EqualValues(t, 1, calls.Load())
+	})
+
 	for _, status := range []int{http.StatusTooManyRequests, http.StatusTemporaryRedirect, http.StatusPermanentRedirect} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
 			calls := 0
@@ -788,12 +831,7 @@ func TestClient_CreateDoesNotReplay(t *testing.T) {
 			}))
 			defer server.Close()
 
-			cfg := config.NamespacedRESTConfig{Config: rest.Config{Host: server.URL}}
-			cfg.WrapTransport = func(base http.RoundTripper) http.RoundTripper {
-				return &retry.Transport{Base: base, MaxRetries: 1, MinBackoff: time.Millisecond}
-			}
-			c, err := irm.NewIncidentClient(cfg)
-			require.NoError(t, err)
+			c := newClient(t, server)
 			inc, err := c.Create(t.Context(), &irm.Incident{Title: "DB Outage"})
 			require.ErrorContains(t, err, fmt.Sprintf("status %d", status))
 			assert.Nil(t, inc)
