@@ -433,3 +433,28 @@ func TestNamespaceDiscovery_RefusesCrossOriginRedirect(t *testing.T) {
 	defer mu.Unlock()
 	assert.Empty(t, otherAuth)
 }
+
+func TestDiscoveryRedirectPolicy(t *testing.T) {
+	tests := []struct {
+		from, to string
+		allowed  bool
+	}{
+		{"https://stack.example/a", "https://stack.example/b", true},
+		{"http://stack.example/a", "https://stack.example/a", true},
+		{"http://stack.example:80/a", "https://stack.example:443/a", true},
+		{"https://stack.example/a", "http://stack.example/a", false},
+		{"http://stack.example:8080/a", "https://stack.example/a", false},
+		{"http://stack.example/a", "https://other.example/a", false},
+		{"https://stack.example/a", "https://sub.stack.example/a", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.from+" -> "+tt.to, func(t *testing.T) {
+			from, err := http.NewRequestWithContext(t.Context(), http.MethodGet, tt.from, nil)
+			require.NoError(t, err)
+			to, err := http.NewRequestWithContext(t.Context(), http.MethodGet, tt.to, nil)
+			require.NoError(t, err)
+			err = config.DiscoveryRedirectPolicyForTest(to, []*http.Request{from})
+			assert.Equal(t, tt.allowed, err == nil, "err = %v", err)
+		})
+	}
+}

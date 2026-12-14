@@ -326,15 +326,23 @@ func buildBootdataURL(server string) (*url.URL, error) {
 
 // sameOriginRedirect refuses redirects that leave the original origin: whoami
 // sets credentials itself, and Go keeps them on subdomain, scheme and port
-// changes.
+// changes. A same-host upgrade from http to https on default ports is
+// allowed, since the first request already sent the credentials over http.
 func sameOriginRedirect(req *http.Request, via []*http.Request) error {
 	if len(via) >= 10 {
 		return errors.New("stopped after 10 redirects")
 	}
-	if !auth.SameOrigin(req.URL, via[0].URL) {
-		return fmt.Errorf("refusing redirect to %s", req.URL.Redacted())
+	from := via[len(via)-1].URL
+	if auth.SameOrigin(req.URL, from) || isHTTPSUpgrade(from, req.URL) {
+		return nil
 	}
-	return nil
+	return fmt.Errorf("refusing redirect to %s", req.URL.Redacted())
+}
+
+func isHTTPSUpgrade(from, to *url.URL) bool {
+	return strings.EqualFold(from.Scheme, "http") && strings.EqualFold(to.Scheme, "https") &&
+		strings.EqualFold(from.Hostname(), to.Hostname()) &&
+		(from.Port() == "" || from.Port() == "80") && (to.Port() == "" || to.Port() == "443")
 }
 
 func newDiscoveryHTTPClient(ctx context.Context, cfg GrafanaConfig) (*http.Client, error) {
