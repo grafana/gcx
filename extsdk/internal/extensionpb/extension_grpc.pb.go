@@ -149,7 +149,7 @@ type HostClient interface {
 	// HTTP sends one request to the Grafana stack of the context the extension
 	// runs in, with gcx's credentials. It streams the response's status and
 	// headers, then its body as it arrives. An error status is not an RPC
-	// error. The SDK exposes it as experimental.
+	// error.
 	HTTP(ctx context.Context, in *HTTPRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[HTTPEvent], error)
 }
 
@@ -229,7 +229,7 @@ type HostServer interface {
 	// HTTP sends one request to the Grafana stack of the context the extension
 	// runs in, with gcx's credentials. It streams the response's status and
 	// headers, then its body as it arrives. An error status is not an RPC
-	// error. The SDK exposes it as experimental.
+	// error.
 	HTTP(*HTTPRequest, grpc.ServerStreamingServer[HTTPEvent]) error
 	mustEmbedUnimplementedHostServer()
 }
