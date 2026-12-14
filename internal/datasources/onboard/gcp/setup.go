@@ -112,7 +112,7 @@ func SetupSteps(projects []string, saName, keyFile string) []NextStep {
 				fmt.Sprintf("gcloud iam service-accounts keys create %s --iam-account %s", keyFile, email),
 				"chmod 600 " + keyFile,
 			}},
-		{Issue: "Run onboarding with the key (role changes can take a few minutes to apply)",
+		{Issue: "Save the key and run onboarding (role changes can take a few minutes to apply)",
 			Commands: []string{run + " --dry-run"}},
 	}
 }

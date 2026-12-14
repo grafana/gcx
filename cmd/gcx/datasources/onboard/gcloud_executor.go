@@ -151,6 +151,22 @@ func (e *gcloudExecutor) GetActiveAccount() (string, error) {
 	return account, nil
 }
 
+// GetCurrentProject returns the currently configured gcloud project.
+// Returns empty string if no project is configured.
+func (e *gcloudExecutor) GetCurrentProject() (string, error) {
+	c := exec.CommandContext(e.ctx, "gcloud", "config", "get-value", "project")
+	var stdout bytes.Buffer
+	c.Stdout = &stdout
+	c.Stderr = io.Discard
+
+	if err := c.Run(); err != nil {
+		return "", nil // No error if not set
+	}
+
+	project := strings.TrimSpace(stdout.String())
+	return project, nil
+}
+
 // ProjectInfo represents a GCP project.
 type ProjectInfo struct {
 	ID   string

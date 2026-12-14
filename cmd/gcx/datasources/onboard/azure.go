@@ -167,19 +167,13 @@ left to do.`,
 			ctx := cmd.Context()
 			stderr := cmd.ErrOrStderr()
 
-			// If no key file, handle the setup path.
+			// If no key file, handle the setup path (which calls onboarding internally).
 			if opts.KeyFile == "" {
-				if err := opts.handleSetup(ctx, cmd, configOpts); err != nil {
-					return err
-				}
+				return opts.handleSetup(ctx, cmd, configOpts)
 			}
 
 			// If we have a key file, handle the onboarding path.
-			if opts.KeyFile != "" {
-				return opts.handleOnboarding(ctx, stderr, cmd.OutOrStdout(), configOpts)
-			}
-
-			return nil
+			return opts.handleOnboarding(ctx, stderr, cmd.OutOrStdout(), configOpts)
 		},
 		Annotations: map[string]string{
 			"agent.token_cost": "medium",
@@ -284,12 +278,13 @@ func (o *azureOpts) handleSetup(ctx context.Context, cmd *cobra.Command, configO
 	var confirmed bool
 	if !o.Yes {
 		// Ask for confirmation
-		cmdio.Info(stderr, "Execute setup? This will:")
-		cmdio.Info(stderr, "  - Enable 2 resource providers")
-		cmdio.Info(stderr, "  - Create 1 app registration")
-		cmdio.Info(stderr, "  - Create 1 service principal")
-		cmdio.Info(stderr, "  - Grant 2 RBAC roles")
-		cmdio.Info(stderr, "  - Create 1 client secret")
+		fmt.Fprintf(stderr, "Execute setup? This will:\n")
+		fmt.Fprintf(stderr, "  - Enable 2 resource providers (Insights, OperationalInsights)\n")
+		fmt.Fprintf(stderr, "  - Create 1 app registration in Azure AD\n")
+		fmt.Fprintf(stderr, "  - Create 1 service principal (identity for Grafana)\n")
+		fmt.Fprintf(stderr, "  - Grant 2 RBAC roles (Monitoring Reader, Log Analytics Reader)\n")
+		fmt.Fprintf(stderr, "  - Create 1 client secret (saved to ~/.config/gcx/keys/azure-sp.json)\n")
+		fmt.Fprintf(stderr, "\n")
 
 		var confirmErr error
 		confirmed, confirmErr = o.confirm("Continue?")
@@ -302,19 +297,23 @@ func (o *azureOpts) handleSetup(ctx context.Context, cmd *cobra.Command, configO
 	}
 
 	// Step 5: Execute setup steps
-
-	// Execute all steps
+	
+	// Step 1: Enable resource providers
+	cmdio.Info(stderr, "Step 1: Enable resource providers")
 	if err := executor.EnableResourceProviders(subID); err != nil {
-		return fmt.Errorf("enable resource providers: %w", err)
+		returnAzureSetupError(stderr, err, "enable resource providers", subID)
+		return err
 	}
-	cmdio.Success(stderr, "Resource providers enabled.")
+	cmdio.Success(stderr, "Step 1 complete.")
 
+	// Step 2: Create service principal
+	cmdio.Info(stderr, "Step 2: Create app registration (service principal)")
 	appID, err := executor.CreateServicePrincipal(appName)
 	if err != nil {
-		return fmt.Errorf("create app registration: %w", err)
+		returnAzureSetupError(stderr, err, "create app registration", subID)
+		return err
 	}
-	cmdio.Success(stderr, "App registration created (appId: %s).", appID)
-
+	
 	// Get service principal ID (may need retry if SP hasn't synced yet)
 	spID, err := executor.GetServicePrincipalID(appID)
 	if err != nil {
@@ -324,29 +323,37 @@ func (o *azureOpts) handleSetup(ctx context.Context, cmd *cobra.Command, configO
 		spID, err = executor.GetServicePrincipalID(appID)
 	}
 	if err != nil {
-		return fmt.Errorf("get service principal: %w", err)
+		returnAzureSetupError(stderr, err, "get service principal", subID)
+		return err
 	}
-	cmdio.Success(stderr, "Service principal created (objectId: %s).", spID)
+	cmdio.Success(stderr, "Step 2 complete.")
 
-	// Grant roles
+	// Step 3: Grant roles
+	cmdio.Info(stderr, "Step 3: Grant RBAC roles")
 	scope := fmt.Sprintf("/subscriptions/%s", subID)
 	for _, role := range []string{"Monitoring Reader", "Log Analytics Reader"} {
 		if err := executor.GrantRBACRole(role, spID, scope); err != nil {
-			return fmt.Errorf("grant role %s: %w", role, err)
+			returnAzureSetupError(stderr, err, fmt.Sprintf("grant %s role", role), subID)
+			return err
 		}
 	}
-	cmdio.Success(stderr, "RBAC roles granted.")
+	cmdio.Success(stderr, "Step 3 complete.")
 
-	// Create secret
+	// Step 4: Create client secret
+	cmdio.Info(stderr, "Step 4: Create client secret")
 	secret, err := executor.CreateClientSecret(appID)
 	if err != nil {
-		return fmt.Errorf("create client secret: %w", err)
+		returnAzureSetupError(stderr, err, "create client secret", subID)
+		return err
 	}
-	cmdio.Success(stderr, "Client secret created.")
+	cmdio.Success(stderr, "Step 4 complete.")
 	cmdio.Info(stderr, "Waiting for credential propagation...")
 	time.Sleep(3 * time.Second)
 
 	// Automatically save credential and discover/create datasources
+	// Step 5: Save credential
+	cmdio.Info(stderr, "Step 5: Save credential to ~/.config/gcx/keys/")
+	
 	credData := map[string]string{
 		"tenantId":       account.TenantID,
 		"clientId":       appID,
@@ -358,15 +365,17 @@ func (o *azureOpts) handleSetup(ctx context.Context, cmd *cobra.Command, configO
 	// Save credential file
 	keyDir := filepath.Join(os.Getenv("HOME"), ".config", "gcx", "keys")
 	if err := os.MkdirAll(keyDir, 0700); err != nil {
-		return fmt.Errorf("create key directory: %w", err)
+		returnAzureSetupError(stderr, err, "create key directory", subID)
+		return err
 	}
 
 	keyFile := filepath.Join(keyDir, "azure-sp.json")
 	credJSON, _ := json.MarshalIndent(credData, "", "  ")
 	if err := os.WriteFile(keyFile, credJSON, 0600); err != nil {
-		return fmt.Errorf("save credential file: %w", err)
+		returnAzureSetupError(stderr, err, "save credential file", subID)
+		return err
 	}
-	cmdio.Success(stderr, "Credential saved to %s", keyFile)
+	cmdio.Success(stderr, "Step 5 complete.")
 
 	// Now automatically discover and create datasources
 	cmdio.Info(stderr, "\nDiscovering and creating datasources...")
@@ -579,4 +588,26 @@ func (c *azureTextCodec) Encode(w io.Writer, value any) error {
 		}
 	}
 	return nil
+}
+
+// returnAzureSetupError prints helpful error messages based on the error type.
+func returnAzureSetupError(stderr io.Writer, err error, context string, subID string) {
+	errStr := err.Error()
+
+	// Handle throttling/rate limit errors
+	if strings.Contains(errStr, "429") || strings.Contains(errStr, "throttled") || strings.Contains(errStr, "too many requests") {
+		cmdio.Error(stderr, "⚠ Azure throttling limit exceeded")
+		cmdio.Info(stderr, "Wait 1-2 minutes and try again: gcx datasources onboard azure --subscription %s --yes", subID)
+		return
+	}
+
+	// Handle permission errors
+	if strings.Contains(errStr, "Authorization") || strings.Contains(errStr, "RBAC") {
+		cmdio.Error(stderr, "⚠ Permission denied")
+		cmdio.Info(stderr, "Your account needs Owner or User Access Administrator role on the subscription")
+		return
+	}
+
+	// Generic error
+	cmdio.Error(stderr, "⚠ Failed to %s: %v", context, err)
 }

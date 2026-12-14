@@ -118,15 +118,22 @@ func (o *gcpOpts) handleSetup(ctx context.Context, cmd *cobra.Command, configOpt
 	//nolint:nestif // --yes flow has multiple nested checks for account, project, confirmation
 	executor := newGcloudExecutor(ctx, stderr)
 
-	// Show logged-in account
+	// Step 1: Account verification
+	cmdio.Info(stderr, "Verifying GCP account...")
 	account, err := executor.GetActiveAccount()
 	if err != nil {
 		return fmt.Errorf("could not verify gcloud account: %w", err)
 	}
 
 	cmdio.Info(stderr, "You are logged in as: %s", account)
+	
+	// Show current project if set
+	currentProject, _ := executor.GetCurrentProject()
+	if currentProject != "" {
+		cmdio.Info(stderr, "Current project: %s", currentProject)
+	}
 
-	// Resolve project: use flag, or list and let user pick if <= 15 available
+	// Step 2: Project selection (if not provided)
 	if o.Project != "" {
 		project = o.Project
 	} else {
@@ -145,63 +152,61 @@ func (o *gcpOpts) handleSetup(ctx context.Context, cmd *cobra.Command, configOpt
 	keyFile := gcp.DefaultKeyFile(project, o.ServiceAccount)
 	steps := gcp.SetupSteps(projects, o.ServiceAccount, keyFile)
 
-	// Step 1: Show setup steps summary
+	// Step 3: Display setup steps with descriptions
 	fmt.Fprintf(stderr, "\n")
-	cmdio.Info(stderr, "GCP Service Account Setup")
-	cmdio.Info(stderr, "Create a service account with read-only access to your GCP resources.")
-	fmt.Fprintf(stderr, "\n")
-
-	// If --yes, ask for final confirmation before running gcloud commands
-	//nolint:nestif // --yes flow continues nested for confirmation and execution
-	if o.Yes {
-		// Ask for final confirmation before running
-		if !o.Yes {
-			cmdio.Info(stderr, "Execute setup? This will:")
-			for _, step := range steps {
-				cmdio.Info(stderr, "  - %s", step.Issue)
-			}
-			fmt.Fprintf(stderr, "\n")
-			continueSetup, err := o.confirm("Proceed with setup?")
-			if err != nil {
-				return err
-			}
-			if !continueSetup {
-				fmt.Fprintln(stderr, "Setup cancelled.")
-				return nil
-			}
+	for i, step := range steps {
+		cmdio.Info(stderr, "Step %d: %s", i+1, step.Issue)
+		for _, cmdStr := range step.Commands {
+			fmt.Fprintf(stderr, "  $ %s\n", cmdStr)
 		}
+		fmt.Fprintf(stderr, "\n")
+	}
 
-		executor := newGcloudExecutor(ctx, stderr)
+	// Step 4: Confirmation and execution
+	var confirmed bool
+	if !o.Yes {
+		// Ask for confirmation
+		fmt.Fprintf(stderr, "Execute setup? This will:\n")
+		fmt.Fprintf(stderr, "  - Enable 3 APIs (Cloud Monitoring, BigQuery, Cloud Resource Manager)\n")
+		fmt.Fprintf(stderr, "  - Create 1 service account '%s' in project %s\n", o.ServiceAccount, project)
+		fmt.Fprintf(stderr, "  - Grant 4 read-only roles (Monitoring Viewer, BigQuery Viewer, Browser, BigQuery Job User)\n")
+		fmt.Fprintf(stderr, "  - Create 1 service account key (saved to ~/.config/gcx/keys/)\n")
+		fmt.Fprintf(stderr, "  - Discover and create datasources (Cloud Monitoring, BigQuery)\n")
+		fmt.Fprintf(stderr, "\n")
+
+		var confirmErr error
+		confirmed, confirmErr = o.confirm("Continue?")
+		if confirmErr != nil || !confirmed {
+			return errors.New("setup cancelled")
+		}
+	} else {
+		// When --yes is set, automatically proceed
+		confirmed = true
+	}
+
+	// Step 5: Execute setup steps
+	if confirmed {
 
 		if err := executor.ExecuteSetupSteps(steps); err != nil {
-			return fmt.Errorf("setup failed: %w", err)
+			returnGCPSetupError(stderr, err, project)
+			return err
 		}
 
 		cmdio.Success(stderr, "Setup complete. Key created at %s", keyFile)
 
-		// Now onboard with the key that was just created.
+		// Verify the key file exists before onboarding
 		path, err := expandHome(keyFile)
 		if err != nil {
 			return err
 		}
 
-		// Verify the key file exists and is readable before onboarding
 		if err := verifyKeyFile(path); err != nil {
 			cmdio.Info(stderr, "")
 			cmdio.Info(stderr, "⚠ Key file verification failed: %v", err)
-			cmdio.Info(stderr, "")
-			cmdio.Info(stderr, "Troubleshooting:")
-			cmdio.Info(stderr, "1. The key file should exist at: %s", path)
-			cmdio.Info(stderr, "2. Verify it was created: ls -lh %s", path)
-			cmdio.Info(stderr, "3. Check gcloud keys: gcloud iam service-accounts keys list --iam-account %s", o.ServiceAccount+"@"+project+".iam.gserviceaccount.com")
-			cmdio.Info(stderr, "4. If not found, create manually: gcloud iam service-accounts keys create %s --iam-account %s", path, o.ServiceAccount+"@"+project+".iam.gserviceaccount.com")
-			return fmt.Errorf("key file verification failed: %w", err)
+			return err
 		}
 
 		cmdio.Info(stderr, "Starting onboarding with the new key...")
-		cmdio.Info(stderr, "⏳ Waiting for GCP to propagate the key (this may take a few seconds)...")
-
-		// Give GCP a moment to propagate the new key
 		select {
 		case <-time.After(2 * time.Second):
 		case <-ctx.Done():
@@ -220,7 +225,6 @@ func (o *gcpOpts) handleSetup(ctx context.Context, cmd *cobra.Command, configOpt
 				cmdio.Info(stderr, "")
 				cmdio.Info(stderr, "1. Your system clock might be wrong:")
 				cmdio.Info(stderr, "   date")
-				cmdio.Info(stderr, "   ntpdate -s time.nist.gov  # to sync")
 				cmdio.Info(stderr, "")
 				cmdio.Info(stderr, "2. The key might not have propagated yet. Try again in a moment:")
 				cmdio.Info(stderr, "   ./gcx datasources onboard gcp --key-file %s --project %s", path, project)
@@ -238,27 +242,17 @@ func (o *gcpOpts) handleSetup(ctx context.Context, cmd *cobra.Command, configOpt
 		return o.IO.Encode(cmd.OutOrStdout(), gcpResult{Setup: steps, NextSteps: []gcp.NextStep{}})
 	}
 
-	// Show all setup steps upfront like Azure does
-	fmt.Fprintf(stderr, "\n")
-	for i, step := range steps {
-		cmdio.Info(stderr, "Step %d: %s", i+1, step.Issue)
-		for _, cmd := range step.Commands {
-			fmt.Fprintf(stderr, "  $ %s\n", cmd)
-		}
-		fmt.Fprintf(stderr, "\n")
-	}
-
 	// Ask for confirmation
-	cmdio.Info(stderr, "Execute setup? This will:")
+	fmt.Fprintf(stderr, "Execute setup? This will:\n")
 	for i, step := range steps {
-		cmdio.Info(stderr, "  %d. %s", i+1, step.Issue)
+		fmt.Fprintf(stderr, "  %d. %s\n", i+1, step.Issue)
 	}
 	fmt.Fprintf(stderr, "\n")
 
-	confirmed, err := o.confirm("Proceed with setup?")
-	if err != nil || !confirmed {
-		cmdio.Info(stderr, "Setup cancelled.")
-		return nil
+	var walkErr error
+	confirmed, walkErr = o.confirm("Continue?")
+	if walkErr != nil || !confirmed {
+		return errors.New("setup cancelled")
 	}
 
 	// Execute setup steps
@@ -268,7 +262,8 @@ func (o *gcpOpts) handleSetup(ctx context.Context, cmd *cobra.Command, configOpt
 	}
 
 	if err := executor.ExecuteSetupSteps(steps); err != nil {
-		return fmt.Errorf("setup failed: %w", err)
+		returnGCPSetupError(stderr, err, project)
+		return err
 	}
 
 	cmdio.Success(stderr, "Setup complete. Key created at %s", keyFile)
@@ -695,4 +690,33 @@ func verifyKeyFile(path string) error {
 	}
 
 	return nil
+}
+
+// returnGCPSetupError prints helpful error messages based on the error type.
+func returnGCPSetupError(stderr io.Writer, err error, project string) {
+	errStr := err.Error()
+
+	// Handle rate limit errors
+	if strings.Contains(errStr, "429") || strings.Contains(errStr, "RESOURCE_EXHAUSTED") || strings.Contains(errStr, "Quota exceeded") {
+		cmdio.Error(stderr, "⚠ GCP quota limit exceeded")
+		cmdio.Info(stderr, "Wait a few minutes and try again: gcx datasources onboard gcp --project %s --yes", project)
+		return
+	}
+
+	// Handle permission errors
+	if strings.Contains(errStr, "Permission denied") || strings.Contains(errStr, "PERMISSION_DENIED") {
+		cmdio.Error(stderr, "⚠ Permission denied")
+		cmdio.Info(stderr, "Your account needs Editor or Owner role on the project")
+		return
+	}
+
+	// Handle API not enabled errors
+	if strings.Contains(errStr, "API not enabled") || (strings.Contains(errStr, "PERMISSION_DENIED") && strings.Contains(errStr, "has not been used")) {
+		cmdio.Error(stderr, "⚠ Required API not enabled")
+		cmdio.Info(stderr, "Enable these APIs: gcloud services enable cloudresourcemanager.googleapis.com iam.googleapis.com")
+		return
+	}
+
+	// Generic error
+	cmdio.Error(stderr, "⚠ Setup failed: %v", err)
 }
