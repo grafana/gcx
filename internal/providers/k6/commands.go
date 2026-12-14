@@ -2297,6 +2297,9 @@ func injectCloudOptions(script string, projectID int, name string) string {
 	return script + fmt.Sprintf("\n\nexport const options = {\n%s};\n", cloudBlock)
 }
 
+// serviceAccountPlaceholder stands in for the token in an emitted Secret stub.
+const serviceAccountPlaceholder = "<YOUR_GRAFANA_STACK_SERVICE_ACCOUNT_TOKEN>"
+
 // testrunK8sManifests generates Kubernetes YAML for a k6 TestRun and its script ConfigMap.
 func testrunK8sManifests(namespace, secretName, testName, script string, parallelism, projectID int, emitSecret bool) (string, error) {
 	k8sName := slugifyK8sName(testName)
@@ -2365,7 +2368,7 @@ func testrunK8sManifests(namespace, secretName, testName, script string, paralle
 			APIVersion: "v1",
 			Kind:       "Secret",
 			Metadata:   metadata{Name: secretName, Namespace: namespace},
-			StringData: map[string]string{"token": "<YOUR_GRAFANA_STACK_SERVICE_ACCOUNT_TOKEN>"},
+			StringData: map[string]string{"token": serviceAccountPlaceholder},
 		}}, docs...)
 	} else {
 		fmt.Fprintf(&result, "# NOTE: ensure Secret %q exists in namespace %q with key \"token\"\n", secretName, namespace)
