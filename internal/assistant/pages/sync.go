@@ -494,13 +494,7 @@ func (c *Client) Push(ctx context.Context, dir string, root *Link) (*PushResult,
 	}
 	var last *WorkspaceResult
 	for _, change := range diff.Changed {
-		content := change.Content
-		if change.Path == "page.json" {
-			if content, err = ownManifest(content, link.PageID); err != nil {
-				return nil, errors.Join(err, save())
-			}
-		}
-		result, err := c.WriteFile(ctx, link.ChatID, link.Project, change.Path, content)
+		result, err := c.writeChange(ctx, dir, root, link, change)
 		if err != nil {
 			return nil, errors.Join(err, save())
 		}
@@ -546,6 +540,24 @@ func (c *Client) Push(ctx context.Context, dir string, root *Link) (*PushResult,
 	}
 	out.ReleaseID = link.ReleaseID
 	return out, save()
+}
+
+// writeChange prepares a file for the draft and persists the write intent
+// before uploading: even a new file may be left partially written. An empty
+// digest makes the next push rewrite it, or delete it if removed locally.
+func (c *Client) writeChange(ctx context.Context, dir string, root, link *Link, change Change) (*WorkspaceResult, error) {
+	content := change.Content
+	if change.Path == "page.json" {
+		var err error
+		if content, err = ownManifest(content, link.PageID); err != nil {
+			return nil, err
+		}
+	}
+	link.Files[change.Path] = ""
+	if err := WriteLink(dir, root); err != nil {
+		return nil, err
+	}
+	return c.WriteFile(ctx, link.ChatID, link.Project, change.Path, content)
 }
 
 // finishPending makes the build an earlier push recorded the draft's

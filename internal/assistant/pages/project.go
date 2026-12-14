@@ -21,10 +21,6 @@ const LinkFile = ".gcx-page.json"
 const (
 	filePerm = 0o600
 	dirPerm  = 0o750
-
-	// maxPushBytes keeps one file write under the sandbox's 128 KiB limit on
-	// an operation, with room for its JSON encoding.
-	maxPushBytes = 120 << 10
 )
 
 // savedRoots are the project paths the sandbox saves with a page; nothing
@@ -50,6 +46,7 @@ type Link struct {
 	// draft's version; the next push finishes it.
 	PendingCandidate string `json:"pendingCandidate,omitempty"`
 	// Files maps each synced path to the SHA-256 of what was synced.
+	// An empty digest records a write that may be incomplete on the server.
 	Files map[string]string `json:"files"`
 	// Publication is the published page this directory updates, once there
 	// is one: the page pulled, or the page publish made.
@@ -311,8 +308,8 @@ func Changes(dir string, link *Link) (Diff, error) {
 		if link.Files[name] == digest(data) {
 			return nil
 		}
-		if len(data) > maxPushBytes || !utf8.Valid(data) || slices.Contains(data, 0) {
-			return fmt.Errorf("%s cannot be pushed: gcx writes text files of at most %d KiB. Shrink it, or use an SVG or text format", name, maxPushBytes>>10)
+		if !utf8.Valid(data) || slices.Contains(data, 0) {
+			return fmt.Errorf("%s cannot be pushed: gcx writes UTF-8 text files without NUL bytes. Use an SVG or text format", name)
 		}
 		diff.Changed = append(diff.Changed, Change{Path: name, Content: data})
 		return nil

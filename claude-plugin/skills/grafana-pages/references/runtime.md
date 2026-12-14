@@ -125,7 +125,7 @@ request a host lacks fails with "… is only available inside Grafana".
 |------|-------|
 | Project | 1,024 files (the SDK uses about 177), 10 MiB of source |
 | Built page | 16 MiB of script, styles and inlined assets |
-| One gcx push write | A text file of up to 120 KiB |
+| gcx push files | UTF-8 text without NUL bytes; large files are split automatically within the sandbox operation limit |
 | Queries and bindings | See [data.md](data.md#limits) |
 | Native panels | 32 mounted, 4096×2400 pixels each |
 | URL state | 2,000 URL-encoded characters |
