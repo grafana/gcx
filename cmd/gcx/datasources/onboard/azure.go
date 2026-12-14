@@ -25,7 +25,7 @@ import (
 	"golang.org/x/term"
 )
 
-// azurePrompter provides test injection points for user interaction.
+// prompter provides test injection points for user interaction.
 type azurePrompter struct {
 	canPrompt      func() bool
 	promptNumber   func(format string, limit int) (int, error)
@@ -33,7 +33,7 @@ type azurePrompter struct {
 	promptConfirm  func(title string) (bool, error)
 }
 
-// defaultAzurePrompter returns the standard prompter that asks for input at a terminal.
+// defaultPrompter returns the standard prompter that asks for input at a terminal.
 func defaultAzurePrompter() *azurePrompter {
 	return &azurePrompter{
 		canPrompt: func() bool {
@@ -64,7 +64,8 @@ func defaultAzurePrompter() *azurePrompter {
 			reader := bufio.NewReader(os.Stdin)
 			fmt.Printf("%s (y/n): ", title)
 			input, _ := reader.ReadString('\n')
-			return strings.ToLower(strings.TrimSpace(input)) == "y", nil
+			response := strings.TrimSpace(strings.ToLower(input))
+			return response == "y" || response == "yes", nil
 		},
 	}
 }

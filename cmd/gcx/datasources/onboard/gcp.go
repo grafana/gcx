@@ -1,17 +1,18 @@
 package onboard
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"path/filepath"
 	"strings"
 	"time"
 
-	"charm.land/huh/v2"
 	cmdconfig "github.com/grafana/gcx/cmd/gcx/config"
 	"github.com/grafana/gcx/internal/agent"
 	dsclient "github.com/grafana/gcx/internal/datasources"
@@ -24,28 +25,31 @@ import (
 )
 
 // prompter provides test injection points for user interaction.
-type prompter struct {
-	canPrompt       func() bool
-	promptProjectID func() (string, error)
+type gcpPrompter struct {
+	canPrompt      func() bool
+	promptString   func(format string) (string, error)
+	promptNumber   func(format string, limit int) (int, error)
+	promptConfirm  func(title string) (bool, error)
 }
 
 // defaultPrompter returns the standard prompter that asks for input at a terminal.
-func defaultPrompter() *prompter {
-	return &prompter{
+func defaultGCPPrompter() *gcpPrompter {
+	return &gcpPrompter{
 		canPrompt: func() bool {
 			return term.IsTerminal(int(os.Stdin.Fd())) && !agent.IsAgentMode()
 		},
-		promptProjectID: func() (string, error) {
-			var id string
-			err := huh.NewForm(huh.NewGroup(
-				huh.NewInput().
-					Title("GCP project ID").
-					Description("The project the service account lives in and the datasources default to.\n" +
-						"Find it with: gcloud projects list --format=\"value(projectId)\"").
-					Validate(func(s string) error { return gcp.ValidateProjectID(strings.TrimSpace(s)) }).
-					Value(&id),
-			)).Run()
-			return strings.TrimSpace(id), err
+		promptString: func(format string) (string, error) {
+			reader := bufio.NewReader(os.Stdin)
+			fmt.Printf("%s: ", format)
+			input, _ := reader.ReadString('\n')
+			return strings.TrimSpace(input), nil
+		},
+		promptConfirm: func(title string) (bool, error) {
+			reader := bufio.NewReader(os.Stdin)
+			fmt.Printf("%s (y/n): ", title)
+			input, _ := reader.ReadString('\n')
+			response := strings.TrimSpace(strings.ToLower(input))
+			return response == "y" || response == "yes", nil
 		},
 	}
 }
@@ -58,10 +62,10 @@ type gcpOpts struct {
 	GrantProjects  []string
 	PrintSetup     bool
 	AllSteps       bool
+	Execute        bool
 	DryRun         bool
 	Adopt          bool
-	Execute        bool
-	prompter       *prompter
+	prompter       *gcpPrompter
 }
 
 func (o *gcpOpts) setup(flags *pflag.FlagSet) {
@@ -101,6 +105,7 @@ func (o *gcpOpts) handleSetup(ctx context.Context, cmd *cobra.Command, configOpt
 
 	//nolint:nestif // execute flow has multiple nested checks for account, project, confirmation
 	if o.Execute {
+		fmt.Fprintf(stderr, "\n")
 		executor := newGcloudExecutor(ctx, stderr)
 
 		// Show logged-in account and ask for confirmation
@@ -129,10 +134,6 @@ func (o *gcpOpts) handleSetup(ctx context.Context, cmd *cobra.Command, configOpt
 		}
 		project, err = o.resolveProject(o.Project, first,
 			"--project or --grant-project is required to print the setup steps (or pass --key-file to onboard with an existing key)")
-		if errors.Is(err, huh.ErrUserAborted) {
-			fmt.Fprintln(stderr, "Aborted.")
-			return nil
-		}
 		if err != nil {
 			return err
 		}
@@ -150,17 +151,13 @@ func (o *gcpOpts) handleSetup(ctx context.Context, cmd *cobra.Command, configOpt
 	//nolint:nestif // execute flow continues nested for confirmation and execution
 	if o.Execute {
 		// Ask for final confirmation before running
-		continueSetup := false
-		err = huh.NewConfirm().
-			Title("Proceed with setup?").
-			Description("This will enable APIs, create a service account, and set up datasources in project: " + project).
-			Value(&continueSetup).
-			Run()
+		cmdio.Info(stderr, "Execute setup? This will:")
+		for _, step := range steps {
+			cmdio.Info(stderr, "  - %s", step.Issue)
+		}
+		fmt.Fprintf(stderr, "\n")
+		continueSetup, err := o.prompter.promptConfirm("Proceed with setup?")
 		if err != nil {
-			if errors.Is(err, huh.ErrUserAborted) {
-				fmt.Fprintln(stderr, "Cancelled.")
-				return nil
-			}
 			return err
 		}
 		if !continueSetup {
@@ -248,10 +245,6 @@ func (o *gcpOpts) handleSetup(ctx context.Context, cmd *cobra.Command, configOpt
 		}
 		return nil
 	}, defaultChooseStep)
-	if errors.Is(err, huh.ErrUserAborted) {
-		fmt.Fprintln(stderr, "Aborted. Run the command again to resume.")
-		return nil
-	}
 	if err != nil || !runNow {
 		return err
 	}
@@ -269,10 +262,6 @@ func (o *gcpOpts) handleOnboarding(ctx context.Context, stderr, stdout io.Writer
 	}
 
 	project, err := o.resolveProject(o.Project, key.ProjectID(), "--project is required: the key has no project_id")
-	if errors.Is(err, huh.ErrUserAborted) {
-		fmt.Fprintln(stderr, "Aborted.")
-		return nil
-	}
 	if err != nil {
 		return err
 	}
@@ -410,7 +399,7 @@ access and creates datasources. After a run, nextSteps lists anything left to do
 	# Take over datasources set up elsewhere with the same service account
 	gcx datasources onboard gcp --key-file sa.json --adopt`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			opts.prompter = defaultPrompter()
+			opts.prompter = defaultGCPPrompter()
 			if err := opts.Validate(); err != nil {
 				return err
 			}
@@ -528,36 +517,21 @@ func (o *gcpOpts) resolveProject(flag, fallback, missing string) (string, error)
 	if !o.prompter.canPrompt() {
 		return "", errors.New(missing)
 	}
-	return o.prompter.promptProjectID()
+	project, err := o.prompter.promptString("Enter GCP project ID")
+	if err != nil {
+		return "", err
+	}
+	if err := gcp.ValidateProjectID(strings.TrimSpace(project)); err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(project), nil
 }
 
 // promptProjectSelection shows available projects and lets user pick one.
-// If only one project, it's auto-selected. Otherwise shows a select menu.
+// Accepts project ID, name, or number (1-indexed).
 func (o *gcpOpts) promptProjectSelection(projects []ProjectInfo, currentProject string) (string, error) {
 	if len(projects) == 0 {
 		return "", nil
-	}
-
-	// Build options for the select menu
-	options := make([]huh.Option[string], len(projects))
-	for i, proj := range projects {
-		label := proj.ID
-		if proj.Name != "" {
-			label = fmt.Sprintf("%s (%s)", proj.ID, proj.Name)
-		}
-		options[i] = huh.NewOption(label, proj.ID)
-	}
-
-	// Find the current project in the list to pre-select it
-	var selected string
-	for _, proj := range projects {
-		if proj.ID == currentProject {
-			selected = proj.ID
-			break
-		}
-	}
-	if selected == "" && len(projects) > 0 {
-		selected = projects[0].ID
 	}
 
 	// If only one project, auto-select it
@@ -565,14 +539,44 @@ func (o *gcpOpts) promptProjectSelection(projects []ProjectInfo, currentProject 
 		return projects[0].ID, nil
 	}
 
-	// Show select menu
-	err := huh.NewSelect[string]().
-		Title("Select project").
-		Options(options...).
-		Value(&selected).
-		Run()
+	// Show projects with helpful context
+	fmt.Fprintf(os.Stderr, "\n")
+	cmdio.Info(os.Stderr, "GCP Project")
+	cmdio.Info(os.Stderr, "The project the service account lives in and the datasources default to.\nFind it with: gcloud projects list --format=\"value(projectId)\"")
+	fmt.Fprintf(os.Stderr, "\n")
+	cmdio.Info(os.Stderr, "Found %d projects:", len(projects))
+	for i, proj := range projects {
+		label := proj.ID
+		if proj.Name != "" {
+			label = fmt.Sprintf("%s (%s)", proj.ID, proj.Name)
+		}
+		fmt.Fprintf(os.Stderr, "  %d. %s\n", i+1, label)
+	}
 
-	return selected, err
+	// Accept project ID, name, or number (1-indexed)
+	input, err := o.prompter.promptString("Enter project ID, name, or number")
+	if err != nil {
+		return "", fmt.Errorf("select project: %w", err)
+	}
+
+	input = strings.TrimSpace(input)
+
+	// Try to parse as a number first (for menu selection)
+	if idx, err := strconv.Atoi(input); err == nil {
+		if idx >= 1 && idx <= len(projects) {
+			return projects[idx-1].ID, nil
+		}
+		return "", fmt.Errorf("invalid selection: number must be between 1 and %d", len(projects))
+	}
+
+	// Try to match by project ID or name
+	for _, proj := range projects {
+		if proj.ID == input || proj.Name == input {
+			return proj.ID, nil
+		}
+	}
+
+	return "", fmt.Errorf("project not found: %s", input)
 }
 
 // selectProjectForExecute handles project selection for --execute flag.
@@ -583,35 +587,21 @@ func (o *gcpOpts) selectProjectForExecute(stderr io.Writer, executor *gcloudExec
 	case len(availableProjects) > 0 && len(availableProjects) <= 15:
 		selected, err := o.promptProjectSelection(availableProjects, "")
 		if err != nil {
-			if errors.Is(err, huh.ErrUserAborted) {
-				fmt.Fprintln(stderr, "Cancelled.")
-				return "", nil
-			}
 			return "", err
 		}
 		return selected, nil
 	case len(availableProjects) > 15:
-		cmdio.Info(stderr, "More than 15 projects available. Enter project ID:")
-		project, err := o.prompter.promptProjectID()
+		project, err := o.prompter.promptString("Enter GCP project ID")
 		if err != nil {
-			if errors.Is(err, huh.ErrUserAborted) {
-				fmt.Fprintln(stderr, "Cancelled.")
-				return "", nil
-			}
 			return "", err
 		}
-		return project, nil
+		return strings.TrimSpace(project), nil
 	default:
-		cmdio.Info(stderr, "Could not list projects. Enter project ID:")
-		project, err := o.prompter.promptProjectID()
+		project, err := o.prompter.promptString("Enter GCP project ID")
 		if err != nil {
-			if errors.Is(err, huh.ErrUserAborted) {
-				fmt.Fprintln(stderr, "Cancelled.")
-				return "", nil
-			}
 			return "", err
 		}
-		return project, nil
+		return strings.TrimSpace(project), nil
 	}
 }
 

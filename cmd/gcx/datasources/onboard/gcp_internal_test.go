@@ -2,26 +2,39 @@ package onboard
 
 import (
 	"errors"
+	"fmt"
 	"os"
+	"strconv"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"charm.land/huh/v2"
 	"github.com/grafana/gcx/internal/datasources/onboard/gcp"
 	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-func stubPrompt(t *testing.T, interactive bool, answer string, err error) (*prompter, *int) {
+func stubPrompt(t *testing.T, interactive bool, answer string, err error) (*gcpPrompter, *int) {
 	t.Helper()
 	calls := 0
-	return &prompter{
+	return &gcpPrompter{
 		canPrompt: func() bool { return interactive },
-		promptProjectID: func() (string, error) {
+		promptString: func(format string) (string, error) {
 			calls++
 			return answer, err
+		},
+		promptNumber: func(format string, limit int) (int, error) {
+			calls++
+			num, err := strconv.Atoi(answer)
+			if err != nil || num < 1 || num > limit {
+				return 0, fmt.Errorf("invalid number")
+			}
+			return num, nil
+		},
+		promptConfirm: func(title string) (bool, error) {
+			calls++
+			return answer == "y" || answer == "yes", err
 		},
 	}, &calls
 }
@@ -64,12 +77,7 @@ func TestResolveProject(t *testing.T) {
 		require.EqualError(t, err, "--project is required")
 		assert.Zero(t, *calls)
 	})
-	t.Run("abort is passed through", func(t *testing.T) {
-		prompter, _ := stubPrompt(t, true, "", huh.ErrUserAborted)
-		opts := &gcpOpts{prompter: prompter}
-		_, err := opts.resolveProject("", "", "missing")
-		assert.ErrorIs(t, err, huh.ErrUserAborted)
-	})
+	// Note: abort error is no longer used with text input prompts
 }
 
 func TestGCPTextCodec(t *testing.T) {
@@ -146,9 +154,9 @@ func TestWalkSetup(t *testing.T) {
 		assert.NotContains(t, b.String(), "Step 3 of 3")
 	})
 	t.Run("ctrl-c is passed through", func(t *testing.T) {
-		choose := func(int, int) (stepChoice, error) { return 0, huh.ErrUserAborted }
+		choose := func(int, int) (stepChoice, error) { return 0, errors.New("user abort") }
 		_, err := walkSetup(&strings.Builder{}, testSteps(), func() error { return nil }, choose)
-		assert.ErrorIs(t, err, huh.ErrUserAborted)
+		assert.ErrorContains(t, err, "user abort")
 	})
 }
 
