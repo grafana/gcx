@@ -300,10 +300,12 @@ when the derivation falls outside the first 20 by name, which are the ones
 the Knowledge Graph applies. --skip-validation publishes without the checks;
 the manifest must still be a KgRelationDerivation.
 
---dry-run runs the checks and changes nothing. The server checks the
-derivation too only when the context's resources.assume-server-dry-run lists
-kgrelationderivations.kgatlas.ext.grafana.app; otherwise the result action is
-"checked", meaning only gcx checked it.`,
+--dry-run runs the checks and sends nothing; the result action is "checked",
+meaning only gcx checked it. Listing
+kgrelationderivations.kgatlas.ext.grafana.app in the context's
+resources.assume-server-dry-run sends the dry run to the server instead. gcx
+does not verify that kgatlas honors server-side dry run: add it only if you
+know it does, because an API that ignores dry run writes the derivation.`,
 		Args: cobra.NoArgs,
 		Example: `  # Check and publish a derivation
   gcx kg derivations push -f derivation.yaml
@@ -404,9 +406,8 @@ func runDerivationsPush(cmd *cobra.Command, deps derivationDeps, opts *derivatio
 	switch successes := summary.Successes(); {
 	case len(successes) > 0:
 		target.UID = successes[0].UID
+		// Changed stays nil: the pusher can't tell an update from a no-op.
 		result.SingleMutation = cmdio.NewSingleMutation(successes[0].Action, target)
-		changed := true
-		result.Changed = &changed
 	case summary.SuccessCount() > 0:
 		result.SingleMutation = cmdio.NewSingleMutation("pushed", target)
 	case opts.DryRun && summary.SkippedReasons()[notServerVerified] > 0:

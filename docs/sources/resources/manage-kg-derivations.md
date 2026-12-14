@@ -109,8 +109,9 @@ If `gcx` can't read the schemas, the push stops and suggests `--skip-validation`
 - Whether a rule from Grafana or another of your derivations already links the same entity types with the same relationship type. The Knowledge Graph then keeps only the first one.
 
 `--dry-run` runs the checks and changes nothing.
-By default it sends nothing to the server, and the result action is `checked`.
-To have the server check the derivation too, add `kgrelationderivations.kgatlas.ext.grafana.app` to the context's `resources.assume-server-dry-run` list.
+It sends nothing to the server, and the result action is `checked`.
+If you know that the kgatlas API honors server-side dry run, you can add `kgrelationderivations.kgatlas.ext.grafana.app` to the context's `resources.assume-server-dry-run` list so that the server checks the derivation too.
+`gcx` doesn't verify this: if the API ignores dry run, a dry run writes the derivation.
 
 ## Delete a derivation
 

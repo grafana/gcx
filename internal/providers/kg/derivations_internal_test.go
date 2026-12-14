@@ -182,6 +182,7 @@ func TestDerivationsPushCreatesThenUpdates(t *testing.T) {
 	var result DerivationPushResult
 	require.NoError(t, json.Unmarshal([]byte(out), &result))
 	assert.Equal(t, "created", result.Action)
+	assert.Nil(t, result.Changed, "the pusher can't tell an update from a no-op")
 	assert.Equal(t, "checkout-component-service", result.Target.Name)
 	assert.Equal(t, "stacks-12345", result.Target.Namespace)
 	assert.True(t, result.Validated)
