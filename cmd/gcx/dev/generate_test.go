@@ -100,7 +100,7 @@ func TestDashboardTemplateValid(t *testing.T) {
 	assert.Equal(t, string(formatted), output, "dashboard template output should match gofmt")
 
 	// Verify key content.
-	assert.Contains(t, output, `dashboardv2beta1`)
+	assert.Contains(t, output, `"github.com/grafana/grafana-foundation-sdk/go/dashboardv2"`)
 	assert.Contains(t, output, `timeseries`)
 	assert.Contains(t, output, `testdata`)
 	assert.Contains(t, output, `resource`)

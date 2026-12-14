@@ -139,12 +139,19 @@ func (writer *FSWriter) writeSingle(resource *resources.Resource) error {
 		return fmt.Errorf("resource path %q escapes writer root", filename)
 	}
 
-	fullFileName := targetAbs
-	if err := ensureDirectoryExists(filepath.Dir(fullFileName)); err != nil {
+	if err := ensureDirectoryExists(rootAbs); err != nil {
+		return fmt.Errorf("could ensure writer root exists: %w", err)
+	}
+	root, err := os.OpenRoot(rootAbs)
+	if err != nil {
+		return fmt.Errorf("could open writer root: %w", err)
+	}
+	defer root.Close()
+	if err := root.MkdirAll(filepath.Dir(rel), 0755); err != nil {
 		return fmt.Errorf("could ensure resource directory exists: %w", err)
 	}
 
-	file, err := os.OpenFile(fullFileName, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0644)
+	file, err := root.OpenFile(rel, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0644)
 	if err != nil {
 		return fmt.Errorf("could open resource file: %w", err)
 	}
