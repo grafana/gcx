@@ -1,3 +1,19 @@
+---
+title: JSON output
+description: Understand the JSON shapes gcx commands emit with --json field selection, and how to pipe them to jq and scripts.
+labels:
+  products:
+    - cloud
+    - enterprise
+    - oss
+keywords:
+  - gcx
+  - JSON
+  - jq
+  - output
+weight: 50
+---
+
 # JSON output
 
 Many `gcx` commands accept a `--json` flag to select which fields to print,
@@ -9,22 +25,64 @@ gcx irm incidents list --json spec.title,spec.status
 
 ## Output shapes
 
-Field selection keeps the shape of the collection it selects from:
+Field selection does not change the shape of the result: `--json` keeps
+whatever shape the command already emits, and different commands emit
+different shapes.
 
-- **Resource lists** are wrapped in an `items` envelope:
+- **Bare arrays**: many list commands return a JSON array of objects.
+  `gcx irm incidents list` is one of them:
+
   ```json
-  {"items": [{"spec.title": "My incident", "spec.status": "active"}]}
+  [{"spec.title": "My incident", "spec.status": "active"}]
   ```
-- **Bare arrays** stay bare arrays.
-- **Single objects** stay flat (no envelope).
 
-## Piping to `jq` and scripts
+- **`items` envelopes**: some list commands wrap their results in an
+  object with an `items` key, typically alongside pagination fields:
 
-Because lists come back wrapped, select the envelope first:
+  ```json
+    {"items": [{"spec.title": "My incident", "spec.status": "active"}]}
+  ```
+
+  Typed envelopes can use a different key instead of `items`.
+
+- **Single objects** stay flat, with no envelope:
+
+  ```json
+  {"spec.title": "My incident", "spec.status": "active"}
+  ```
+
+## Check the shape before you script
+
+Because the shape depends on the command, check it before writing a
+pipeline. `jq type` tells you whether you got an array or an object:
 
 ```sh
-gcx irm incidents list --json spec.title,spec.status | jq '.items[] | .["spec.title"]'
+gcx irm incidents list --json spec.title,spec.status | jq type
+# "array"
 ```
 
-If you expected a bare array and got an object with an `items` key,
-that is the documented shape — not an error.
+You can also discover the field paths a command offers with `--json list`:
+
+```sh
+gcx irm incidents list --json list
+```
+
+## Piping to `jq`
+
+Match the filter to the shape the command returns:
+
+```sh
+# Bare array: iterate the array itself.
+gcx irm incidents list --json spec.title,spec.status | jq '.[] | .["spec.title"]'
+```
+
+For a command that returns an `items` envelope, select the envelope
+first:
+
+```sh
+jq '.items[]'
+```
+
+If you expected a bare array and got an object, check for an `items`
+key (or the envelope key the command documents) before assuming an
+error.
