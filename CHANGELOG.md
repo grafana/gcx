@@ -3,16 +3,12 @@
 ### Breaking changes
 
 - `gcx k6 load-tests create` with OAuth now sends its request to the k6 Cloud
-  API domain with your k6 token. It used to go through the Grafana stack's k6
+  API, `https://api.k6.io` by default (or the stack's `providers.k6.api-domain`
+  setting), with your k6 token. It used to go through the Grafana stack's k6
   plugin proxy. If your network only allows the Grafana stack, also allow the k6
   API domain. `gcx k6 schedules create` and `update` now reject invalid load
   test IDs, start times and recurrence or cron input before sending a request.
   (#1288)
-- `gcx pages drafts speaker-notes get` and `update` (experimental) now use the
-  draft on the current context's stack. They used to always use the draft on the
-  stack the directory was pulled from. With `--context` for another stack, they
-  read and write that stack's copy, and fail if the directory hasn't been pushed
-  there yet. (#2017)
 - `gcx error-tracking` (experimental) uses Error Tracking's four statuses:
   `open`, `regressed`, `resolved` and `ignored`.
   `errors list --status unresolved` is gone; `errors list` now defaults to open
@@ -47,6 +43,7 @@
 - Add `--trace`/`--span` flags to find logs for a trace, and `--level` for patterns
 - Add `--draft` to `dashboards create` and `--include-drafts` to list
 - Pages (experimental): add `catalog list-versions` and copy speaker notes across stacks
+- Fix Pages `speaker-notes get` and `update` with `--context` to use that stack's draft
 - Fix `pages push` for large drafts and no-change push URLs
 - Add explore links for postgres, mysql, influxdb and infinity queries
 - Read SQL queries from files and stdin; describe SQL table constraints
