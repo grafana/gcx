@@ -1,0 +1,77 @@
+package pages
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+)
+
+// maxWriteOperationBytes matches the sandbox's limit on an encoded operation.
+const maxWriteOperationBytes = 128 << 10
+
+// writeFile uses a single write when it fits. Larger files are written with a
+// unique trailing marker, then extended by replacing that marker. Only the
+// final edit removes it and returns the build for Push to accept. Failed
+// uploads never advance the file's digest, so the next push replaces the
+// partial file from the beginning.
+func (c *Client) writeFile(ctx context.Context, chatID, path, name string, content []byte) (*WorkspaceResult, error) {
+	marker := "gcx-upload-" + uuid.NewString()
+	for bytes.Contains(content, []byte(marker)) {
+		marker = "gcx-upload-" + uuid.NewString()
+	}
+	previous := ""
+	for chunk := 0; ; chunk++ {
+		next := fmt.Sprintf("%s:%d;", marker, chunk)
+		op, size, err := writeChunk(path, content, previous, next)
+		if err != nil {
+			return nil, fmt.Errorf("write %s: %w", name, err)
+		}
+		result, err := c.workspaceStarted(ctx, chatID, op, "write "+name)
+		if err != nil || result.ExitCode != 0 {
+			return result, err
+		}
+		content = content[size:]
+		if len(content) == 0 {
+			return result, nil
+		}
+		// Rotate the marker so replaying an edit cannot append its chunk twice.
+		previous = next
+	}
+}
+
+// writeChunk measures JSON, including escaped content and the path, rather
+// than assuming a raw byte count fits. Split only at UTF-8 boundaries, even
+// for minified source with no newlines. Halving bounds the sizing attempts.
+func writeChunk(path string, content []byte, previous, next string) (map[string]any, int, error) {
+	size := min(len(content), maxWriteOperationBytes)
+	for {
+		for size > 0 && size < len(content) && !utf8.RuneStart(content[size]) {
+			size--
+		}
+		text := string(content[:size])
+		if size < len(content) {
+			text += next
+		}
+		file := map[string]any{"tool": "sandbox_write", "path": path, "content": text}
+		if previous != "" {
+			file = map[string]any{"tool": "sandbox_edit", "path": path, "old_text": previous, "new_text": text}
+		}
+		op := map[string]any{"file": file, "timeout": sandboxTimeout}
+		encoded, err := json.Marshal(op)
+		if err != nil {
+			return nil, 0, err
+		}
+		if len(encoded) <= maxWriteOperationBytes && (size > 0 || len(content) == 0) {
+			return op, size, nil
+		}
+		if size == 0 {
+			return nil, 0, errors.New("file path is too long for a sandbox write; shorten the project or file path")
+		}
+		size /= 2
+	}
+}

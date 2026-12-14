@@ -506,8 +506,7 @@ func (c *Client) CreatePage(ctx context.Context, chatID, directory, title, style
 // WriteFile replaces a file of a page project in the sandbox, which builds
 // the project. project is the page's projectPath; name is relative to it.
 func (c *Client) WriteFile(ctx context.Context, chatID, project, name string, content []byte) (*WorkspaceResult, error) {
-	file := map[string]any{"tool": "sandbox_write", "path": "/workspace/pages/" + project + "/" + name, "content": string(content)}
-	return c.workspaceStarted(ctx, chatID, map[string]any{"file": file}, "write "+name)
+	return c.writeFile(ctx, chatID, "/workspace/pages/"+project+"/"+name, name, content)
 }
 
 // DeleteFiles removes files of a page project from the sandbox in one patch,

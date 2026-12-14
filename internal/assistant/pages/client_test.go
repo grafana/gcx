@@ -54,6 +54,9 @@ type fakeAssistant struct {
 	acceptFailures int
 	skipWrites     int
 	writeError     string
+	fileEdits      int
+	failFileEdit   int
+	editExitCode   int
 	// neverStarts makes a sandbox that keeps reporting it is not started,
 	// and editError fails copying the published page into a draft.
 	neverStarts bool
@@ -291,6 +294,13 @@ func (f *fakeAssistant) workspace(w http.ResponseWriter, body map[string]any) {
 		}
 		f.respond(w, f.build())
 	case body["file"] != nil:
+		encoded, err := json.Marshal(body)
+		require.NoError(f.t, err)
+		if len(encoded) > 128<<10 {
+			f.t.Errorf("sandbox operation exceeds 128 KiB: %d bytes", len(encoded))
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
 		file := object(body["file"])
 		switch file["tool"] {
 		case "sandbox_write":
@@ -311,6 +321,22 @@ func (f *fakeAssistant) workspace(w http.ResponseWriter, body map[string]any) {
 				f.respond(w, map[string]any{"output": "", "exitCode": 0, "pages": []any{f.page("", "")}, "projects": []any{map[string]any{"uid": pageID, "directory": project, "status": "unchanged"}}})
 				return
 			}
+		case "sandbox_edit":
+			f.fileEdits++
+			if f.fileEdits == f.failFileEdit {
+				if f.editExitCode != 0 {
+					f.respond(w, map[string]any{"output": "edit failed", "exitCode": f.editExitCode})
+				} else {
+					f.respond(w, map[string]any{"error": "edit failed"})
+				}
+				return
+			}
+			name := str(file["path"])
+			old, replacement := str(file["old_text"]), str(file["new_text"])
+			require.NotEmpty(f.t, old)
+			require.Equal(f.t, 1, strings.Count(string(f.files[name]), old), "edits must match exactly once")
+			assert.NotContains(f.t, replacement, old, "replayed edits must not append a chunk twice")
+			f.files[name] = []byte(strings.Replace(string(f.files[name]), old, replacement, 1))
 		case "sandbox_patch":
 			patch := str(file["patch"])
 			f.patches = append(f.patches, patch)
