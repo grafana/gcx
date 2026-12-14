@@ -31,6 +31,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/rest"
 )
 
@@ -104,7 +105,7 @@ func (o *installOpts) setup(flags *pflag.FlagSet) {
 	flags.StringArrayVar(&o.Inputs, "input", nil, "Value of a dashboard input, as NAME=VALUE (repeatable), such as DS_PROMETHEUS=<datasource UID>")
 	flags.StringVar(&o.UID, "uid", "", "UID to install the dashboard as, such as for a copy (default: the dashboard's own UID)")
 	flags.StringVar(&o.Folder, "folder", "", "UID of the folder to install the dashboard into, moving it if it's elsewhere (default: its current folder, or the root folder for a new one)")
-	flags.BoolVar(&o.Force, "force", false, "Replace the installed dashboard without asking when install can't tell it's an older revision of the same dashboard; changes made to it in Grafana are lost")
+	flags.BoolVar(&o.Force, "force", false, "Replace the installed dashboard without asking, even when it's the same revision; changes made to it in Grafana are lost. GCX_AUTO_APPROVE=true only answers the question")
 	flags.BoolVar(&o.IncludeManaged, "include-managed", false, "Also replace a dashboard that another tool, such as Terraform or Git Sync, manages; that tool may reject or revert the change")
 	flags.StringVar(&o.APIVersion, "api-version", installAPIVersion, "Version of the classic dashboard API to write with, such as v1beta1 or v1")
 }
@@ -272,10 +273,11 @@ func newInstallCommandWithDeps(deps *installDeps) *cobra.Command {
 dashboard JSON or YAML file (-f), filling in its inputs, such as its
 datasource, the way Grafana's Import page does. Installing again updates the
 dashboard in place when the source is a newer revision of it, and does nothing
-for the same revision. Replacing a newer revision, a dashboard from another
-source, or one without a revision, which saving it in Grafana leaves, asks for
-confirmation (or --force), and replacing one that another tool, such as
-Terraform or Git Sync, manages needs --include-managed. There is no --dry-run.`,
+for the same revision unless you pass --force. Replacing a newer revision, a
+dashboard from another source, or one without a revision, which saving it in
+Grafana leaves, asks for confirmation, which --force or GCX_AUTO_APPROVE=true
+skips; replacing one that another tool, such as Terraform or Git Sync,
+manages needs --include-managed. There is no --dry-run.`,
 		Example: `  # Install the latest revision of a grafana.com dashboard
   gcx dashboards install --grafana-com 19665 --datasource <prometheus-uid>
 
@@ -403,6 +405,12 @@ func prepareInstall(data []byte, source installSource, opts *installOpts) (*prep
 		return nil, err
 	}
 	p := &preparedDashboard{Folder: opts.Folder, LibraryPanels: libraryPanels(dash)}
+	for _, lp := range p.LibraryPanels {
+		if !grafanaUID.MatchString(lp.UID) {
+			return nil, fmt.Errorf("%s uses library panel %s, whose UID isn't a Grafana UID: "+
+				"up to 40 letters, digits, hyphens and underscores", source, lp)
+		}
+	}
 	for _, key := range []string{"__inputs", "__requires", "__elements", "id"} {
 		delete(dash, key)
 	}
@@ -476,15 +484,38 @@ func decodeDashboard(data []byte, source installSource) (map[string]any, error) 
 		return nil, fmt.Errorf("%s is empty", source)
 	}
 	if kind, ok := raw["kind"]; ok {
-		return nil, installError(gcxerrors.ExitUsageError, "Manifests not supported",
-			fmt.Sprintf("%s is a %v manifest, and install takes a plain dashboard in JSON or YAML.", source, kind),
-			"Create the dashboard from the manifest: gcx dashboards create -f "+source.Path,
-			"Install the dashboard in its spec field instead: save the spec as a file and pass it to -f")
+		return nil, manifestError(raw, kind, source)
 	}
 	if err := checkClassicDashboard(raw, source); err != nil {
 		return nil, err
 	}
 	return raw, nil
+}
+
+// manifestError refuses a Kubernetes manifest, and suggests what takes it:
+// 'gcx dashboards create' for a Dashboard, at its own API version, and
+// 'gcx resources push' for anything else. Only a classic Dashboard's spec is
+// a dashboard install takes.
+func manifestError(raw map[string]any, kind any, source installSource) error {
+	file := source.Path
+	if file == "-" {
+		file = "<file>"
+	}
+	details := fmt.Sprintf("%s is a %v manifest, and install takes a plain dashboard in JSON or YAML.", source, kind)
+	apiVersion, _ := raw["apiVersion"].(string)
+	gv, _ := schema.ParseGroupVersion(apiVersion)
+	switch {
+	case kind != "Dashboard" || gv.Group != dashboardGroup:
+		return installError(gcxerrors.ExitUsageError, "Manifests not supported", details,
+			"Push the manifest instead: gcx resources push -p "+file)
+	case !isClassicVersion(gv.Version):
+		return installError(gcxerrors.ExitUsageError, "Manifests not supported",
+			details+" It's also a v2 dashboard, and install writes the classic dashboard model.",
+			fmt.Sprintf("Create the dashboard from the manifest: gcx dashboards create -f %s --api-version %s", file, apiVersion))
+	}
+	return installError(gcxerrors.ExitUsageError, "Manifests not supported", details,
+		fmt.Sprintf("Create the dashboard from the manifest: gcx dashboards create -f %s --api-version %s", file, apiVersion),
+		"Install the dashboard in its spec field instead: save the spec as a file and pass it to -f")
 }
 
 // checkClassicDashboard checks that d is a classic dashboard: it has panels,
@@ -552,6 +583,10 @@ func dashboardInputs(dash map[string]any, source installSource) ([]dashboardInpu
 	}
 	return named, nil
 }
+
+// grafanaUID matches the UIDs Grafana gives resources: up to 40 letters,
+// digits, hyphens and underscores.
+var grafanaUID = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,40}$`)
 
 // inputReference matches a reference to an input, ${NAME}, as Grafana's
 // Import does.

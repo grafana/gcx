@@ -299,7 +299,7 @@ When you install a dashboard again, `gcx dashboards install` compares the revisi
 
 Saving a dashboard in Grafana removes its revision. If you edit an installed dashboard and then install it again, `gcx` asks before it replaces your changes. To keep your changes, install a copy with `--uid NEW_UID`.
 
-Scripts and agents can't answer the prompt, so pass `--force`, or set `GCX_AUTO_APPROVE=true` in CI.
+Scripts and agents can't answer the prompt. In CI, set `GCX_AUTO_APPROVE=true`, which answers yes. `--force` skips the prompt too, but it also installs the same revision again, so a script that always passes `--force` rewrites the dashboard on every run.
 
 Grafana keeps earlier versions in the dashboard's history, by default the last 20. To list them, run `gcx dashboards list-versions DASHBOARD_UID`.
 

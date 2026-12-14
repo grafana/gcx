@@ -175,20 +175,53 @@ func TestDecodeDashboard(t *testing.T) {
 		require.ErrorContains(t, prepareErr(t, `{"name": "package"}`, fileSource(), nil), "has neither panels nor rows")
 	})
 
-	t.Run("refuses manifests", func(t *testing.T) {
+	t.Run("refuses manifests, suggesting what takes them", func(t *testing.T) {
 		t.Parallel()
-		for name, manifest := range map[string]string{
-			"classic": `{"apiVersion": "dashboard.grafana.app/v1beta1", "kind": "Dashboard",
-			  "metadata": {"name": "from-manifest"}, "spec": {"uid": "orig", "title": "y", "panels": []}}`,
-			"v2": `{"apiVersion": "dashboard.grafana.app/v2beta1", "kind": "Dashboard",
-			  "metadata": {"name": "v2"}, "spec": {"title": "v2", "elements": {}, "layout": {}}}`,
-			"YAML":    "apiVersion: dashboard.grafana.app/v1beta1\nkind: Dashboard\nmetadata:\n  name: m\nspec:\n  title: Y\n  panels: []\n",
-			"another": `{"apiVersion": "folder.grafana.app/v1", "kind": "Folder", "metadata": {"name": "f"}}`,
+		for _, tc := range []struct {
+			name, manifest string
+			suggest        []string
+			not            string
+		}{
+			{
+				name: "classic Dashboard",
+				manifest: `{"apiVersion": "dashboard.grafana.app/v1beta1", "kind": "Dashboard",
+				  "metadata": {"name": "m"}, "spec": {"uid": "orig", "title": "y", "panels": []}}`,
+				suggest: []string{
+					"gcx dashboards create -f dash.json --api-version dashboard.grafana.app/v1beta1",
+					"Install the dashboard in its spec field instead",
+				},
+			},
+			{
+				name:     "YAML Dashboard",
+				manifest: "apiVersion: dashboard.grafana.app/v1beta1\nkind: Dashboard\nmetadata:\n  name: m\nspec:\n  title: Y\n  panels: []\n",
+				suggest:  []string{"gcx dashboards create -f dash.json --api-version dashboard.grafana.app/v1beta1"},
+			},
+			{
+				name: "v2 Dashboard",
+				manifest: `{"apiVersion": "dashboard.grafana.app/v2beta1", "kind": "Dashboard",
+				  "metadata": {"name": "v2"}, "spec": {"title": "v2", "elements": {}, "layout": {}}}`,
+				suggest: []string{"gcx dashboards create -f dash.json --api-version dashboard.grafana.app/v2beta1"},
+				not:     "spec field",
+			},
+			{
+				name:     "Folder",
+				manifest: `{"apiVersion": "folder.grafana.app/v1", "kind": "Folder", "metadata": {"name": "f"}}`,
+				suggest:  []string{"gcx resources push -p dash.json"},
+				not:      "dashboards create",
+			},
 		} {
-			err := prepareErr(t, manifest, fileSource(), nil)
-			require.ErrorContains(t, err, "manifest, and install takes a plain dashboard in JSON or YAML", name)
-			require.ErrorContains(t, err, "gcx dashboards create -f dash.json", name)
-			requireUsageError(t, err)
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				err := prepareErr(t, tc.manifest, fileSource(), nil)
+				require.ErrorContains(t, err, "manifest, and install takes a plain dashboard in JSON or YAML")
+				requireUsageError(t, err)
+				for _, want := range tc.suggest {
+					require.ErrorContains(t, err, want)
+				}
+				if tc.not != "" {
+					assert.NotContains(t, err.Error(), tc.not)
+				}
+			})
 		}
 	})
 
@@ -266,6 +299,17 @@ func TestPrepareInstall(t *testing.T) {
 
 		err := prepareErr(t, `{"uid": "x", "panels": []}`, fileSource(), func(o *installOpts) { o.Datasource = "prom-uid" })
 		require.ErrorContains(t, err, "no datasource input or datasource variable")
+	})
+
+	t.Run("refuses library panels whose UIDs aren't Grafana UIDs", func(t *testing.T) {
+		t.Parallel()
+		for _, uid := range []string{"..", ".", "a/b", "a b", strings.Repeat("x", 41)} {
+			dash := `{"uid": "lib", "panels": [{"libraryPanel": {"uid": "` + uid + `", "name": "P"}}]}`
+			require.ErrorContains(t, prepareErr(t, dash, fileSource(), nil), "isn't a Grafana UID", uid)
+		}
+		valid := strings.Repeat("x", 40)
+		p := prepare(t, `{"uid": "lib", "panels": [{"libraryPanel": {"uid": "`+valid+`"}}, {"libraryPanel": {"uid": "a-Z_9"}}]}`, fileSource(), nil)
+		assert.Len(t, p.LibraryPanels, 2)
 	})
 
 	t.Run("lists library panels", func(t *testing.T) {
