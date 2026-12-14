@@ -153,6 +153,13 @@ func (writer *FSWriter) writeSingle(root *os.Root, rootAbs string, resource *res
 	// Write to a temporary file and rename it into place: truncating the
 	// target would write through an existing hard link, and a failed encode
 	// would leave a truncated file behind.
+	existing, statErr := root.Lstat(rel)
+	replacingFile := statErr == nil && existing.Mode().IsRegular()
+	// Renaming would replace a read-only file that truncating refused to
+	// touch, and that Windows still refuses to rename over.
+	if replacingFile && existing.Mode().Perm()&0200 == 0 {
+		return fmt.Errorf("could not write resource: %q is read-only: %w", rel, fs.ErrPermission)
+	}
 	tmp, tmpName, err := createTemp(root, rel)
 	if err != nil {
 		return fmt.Errorf("could not create resource file: %w", err)
@@ -163,8 +170,8 @@ func (writer *FSWriter) writeSingle(root *os.Root, rootAbs string, resource *res
 	// so we need to make sure we dereference `resource` before formatting it.
 	err = writer.Encoder.Encode(tmp, &obj)
 	// Keep the mode of a file being replaced, as truncating it in place did.
-	if info, statErr := root.Lstat(rel); err == nil && statErr == nil && info.Mode().IsRegular() {
-		err = tmp.Chmod(info.Mode().Perm())
+	if err == nil && replacingFile {
+		err = tmp.Chmod(existing.Mode().Perm())
 	}
 	if closeErr := tmp.Close(); err == nil {
 		err = closeErr
@@ -186,13 +193,14 @@ func (writer *FSWriter) writeSingle(root *os.Root, rootAbs string, resource *res
 
 // createTemp creates an exclusive temporary file next to rel inside root.
 func createTemp(root *os.Root, rel string) (*os.File, string, error) {
-	dir, base := filepath.Split(rel)
+	dir := filepath.Dir(rel)
 	for range 10 {
 		suffix := make([]byte, 8)
 		if _, err := rand.Read(suffix); err != nil {
 			return nil, "", err
 		}
-		name := filepath.Join(dir, "."+base+"."+hex.EncodeToString(suffix)+".tmp")
+		// Fixed length, so a name the target can hold always fits.
+		name := filepath.Join(dir, ".gcx-"+hex.EncodeToString(suffix)+".tmp")
 		file, err := root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
 		if !errors.Is(err, fs.ErrExist) {
 			return file, name, err

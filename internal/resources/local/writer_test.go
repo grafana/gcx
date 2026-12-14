@@ -4,9 +4,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/grafana/gcx/internal/format"
@@ -304,6 +306,27 @@ func TestFSWriter_KeepsExistingFileMode(t *testing.T) {
 	info, err := os.Stat(target)
 	require.NoError(t, err)
 	require.Equal(t, os.FileMode(0600), info.Mode().Perm())
+}
+
+func TestFSWriter_RefusesReadOnlyTarget(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, "res.yaml")
+	require.NoError(t, os.WriteFile(target, []byte("original"), 0444))
+	t.Cleanup(func() { _ = os.Chmod(target, 0644) })
+	writer := local.FSWriter{Path: root, Encoder: format.NewYAMLCodec(), StopOnError: true, Namer: namedAs("res.yaml")}
+	require.ErrorIs(t, writer.Write(t.Context(), singleResource()), fs.ErrPermission)
+	got, err := os.ReadFile(target)
+	require.NoError(t, err)
+	require.Equal(t, "original", string(got))
+}
+
+func TestFSWriter_LongNames(t *testing.T) {
+	root := t.TempDir()
+	name := strings.Repeat("a", 240) + ".yaml"
+	writer := local.FSWriter{Path: root, Encoder: format.NewYAMLCodec(), StopOnError: true, Namer: namedAs(name)}
+	require.NoError(t, writer.Write(t.Context(), singleResource()))
+	_, err := os.Stat(filepath.Join(root, name))
+	require.NoError(t, err)
 }
 
 func namedAs(name string) local.FileNamer {
