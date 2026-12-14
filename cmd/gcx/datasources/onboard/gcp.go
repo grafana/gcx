@@ -60,8 +60,6 @@ type gcpOpts struct {
 	KeyFile        string
 	ServiceAccount string
 	GrantProjects  []string
-	PrintSetup     bool
-	AllSteps       bool
 	Execute        bool
 	DryRun         bool
 	Adopt          bool
@@ -74,8 +72,6 @@ func (o *gcpOpts) setup(flags *pflag.FlagSet) {
 	flags.StringVar(&o.KeyFile, "key-file", "", "Path to a GCP service account JSON key. Without it, gcx prints the setup steps that create one")
 	flags.StringSliceVar(&o.GrantProjects, "grant-project", nil, "Another project the datasources should query (repeatable or comma-separated). Without --project, the first one is where the service account lives")
 	flags.StringVar(&o.ServiceAccount, "service-account", gcp.DefaultServiceAccountName, "Service account name used in the printed setup steps")
-	flags.BoolVar(&o.AllSteps, "all-steps", false, "Print every setup step at once instead of one at a time at a terminal")
-	flags.BoolVar(&o.PrintSetup, "print-setup", false, "Print the GCP setup steps for --project and exit; gcx runs none of them")
 	flags.BoolVar(&o.DryRun, "dry-run", false, "Discover and show the plan without changing any datasource")
 	flags.BoolVar(&o.Adopt, "adopt", false, "Update existing datasources that use this service account or default project instead of skipping them (replaces their credentials)")
 	flags.BoolVar(&o.Execute, "execute", false, "Execute the setup steps (enable APIs, create service account, grant roles) using gcloud. The key must be created manually")
@@ -87,10 +83,9 @@ func (o *gcpOpts) setup(flags *pflag.FlagSet) {
 	o.IO.BindFlags(flags)
 }
 
-// walkthrough reports whether setup is shown one step at a time: a person at
-// a terminal asked for the default text output and not for every step.
+// walkthrough reports whether to show setup steps interactively.
 func (o *gcpOpts) walkthrough() bool {
-	return !o.PrintSetup && !o.AllSteps && (o.IO.OutputFormat == "" || o.IO.OutputFormat == "text") && o.prompter.canPrompt()
+	return (o.IO.OutputFormat == "" || o.IO.OutputFormat == "text") && o.prompter.canPrompt()
 }
 
 // confirm returns true if --yes is set, otherwise prompts the user.
@@ -241,9 +236,7 @@ func (o *gcpOpts) handleSetup(ctx context.Context, cmd *cobra.Command, configOpt
 	}
 
 	if !o.walkthrough() {
-		if !o.PrintSetup {
-			cmdio.Info(stderr, "No --key-file given. Run these steps in GCP (gcx runs none of them), then onboard with the key.")
-		}
+		cmdio.Info(stderr, "No --key-file given. Run these steps in GCP (gcx runs none of them), then onboard with the key.")
 		return o.IO.Encode(cmd.OutOrStdout(), gcpResult{Setup: steps, NextSteps: []gcp.NextStep{}})
 	}
 
@@ -419,8 +412,8 @@ access and creates datasources. After a run, nextSteps lists anything left to do
 			ctx := cmd.Context()
 			stderr := cmd.ErrOrStderr()
 
-			// If no key file or explicit setup request, handle the setup path.
-			if opts.PrintSetup || opts.KeyFile == "" {
+			// If no key file, handle the setup path.
+			if opts.KeyFile == "" {
 				if err := opts.handleSetup(ctx, cmd, configOpts); err != nil {
 					return err
 				}

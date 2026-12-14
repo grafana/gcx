@@ -76,8 +76,6 @@ type azureOpts struct {
 	KeyFile            string
 	AppName            string
 	GrantSubscriptions []string
-	PrintSetup         bool
-	AllSteps           bool
 	Execute            bool
 	DryRun             bool
 	Adopt              bool
@@ -90,10 +88,6 @@ func (o *azureOpts) setup(fs *pflag.FlagSet) {
 		"Name of the app registration in Azure AD")
 	fs.StringSliceVar(&o.GrantSubscriptions, "grant-subscription", nil,
 		"Additional subscriptions to grant access to (repeatable or comma-separated)")
-	fs.BoolVar(&o.AllSteps, "all-steps", false,
-		"Print every setup step at once instead of one at a time at a terminal")
-	fs.BoolVar(&o.PrintSetup, "print-setup", false,
-		"Print the Azure setup steps for --subscription and exit; gcx runs none of them")
 	fs.StringVar(&o.Subscription, "subscription", "",
 		"Azure subscription name or ID. If omitted and ≤15 subscriptions available, shows a menu.")
 	fs.StringVar(&o.KeyFile, "key-file", "",
@@ -179,8 +173,8 @@ left to do.`,
 			ctx := cmd.Context()
 			stderr := cmd.ErrOrStderr()
 
-			// If no key file or explicit setup request, handle the setup path.
-			if opts.PrintSetup || opts.KeyFile == "" {
+			// If no key file, handle the setup path.
+			if opts.KeyFile == "" {
 				if err := opts.handleSetup(ctx, cmd, configOpts); err != nil {
 					return err
 				}

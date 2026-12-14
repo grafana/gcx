@@ -164,8 +164,6 @@ func TestWalkthroughOnlyForPeople(t *testing.T) {
 	prompter, _ := stubPrompt(t, true, "", nil)
 	assert.True(t, (&gcpOpts{prompter: prompter}).walkthrough(), "terminal, default output")
 	assert.True(t, (&gcpOpts{prompter: prompter, IO: cmdio.Options{OutputFormat: "text"}}).walkthrough())
-	assert.False(t, (&gcpOpts{prompter: prompter, AllSteps: true}).walkthrough())
-	assert.False(t, (&gcpOpts{prompter: prompter, PrintSetup: true}).walkthrough())
 	assert.False(t, (&gcpOpts{prompter: prompter, IO: cmdio.Options{OutputFormat: "yaml"}}).walkthrough())
 
 	prompter, _ = stubPrompt(t, false, "", nil)
