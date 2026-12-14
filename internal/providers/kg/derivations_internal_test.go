@@ -1,0 +1,279 @@
+package kg
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/grafana/gcx/internal/config"
+	"github.com/grafana/gcx/internal/gcxerrors"
+	"github.com/grafana/gcx/internal/providers/native"
+	"github.com/grafana/gcx/internal/resources"
+	"github.com/grafana/gcx/internal/resources/remote"
+	"github.com/spf13/cobra"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"sigs.k8s.io/yaml"
+)
+
+// fakeKGAtlas serves the kgatlas kinds from memory, keyed by plural.
+type fakeKGAtlas struct {
+	native.Client
+
+	objects map[string]map[string]*unstructured.Unstructured
+	listErr map[string]error
+	writes  []string
+}
+
+func (f *fakeKGAtlas) List(_ context.Context, desc resources.Descriptor, _ metav1.ListOptions) (*unstructured.UnstructuredList, error) {
+	if err := f.listErr[desc.Plural]; err != nil {
+		return nil, err
+	}
+	list := &unstructured.UnstructuredList{}
+	for _, obj := range f.objects[desc.Plural] {
+		list.Items = append(list.Items, *obj.DeepCopy())
+	}
+	return list, nil
+}
+
+func (f *fakeKGAtlas) Get(_ context.Context, desc resources.Descriptor, name string, _ metav1.GetOptions) (*unstructured.Unstructured, error) {
+	if obj, ok := f.objects[desc.Plural][name]; ok {
+		return obj.DeepCopy(), nil
+	}
+	return nil, apierrors.NewNotFound(schema.GroupResource{Group: derivationsGroup, Resource: desc.Plural}, name)
+}
+
+func (f *fakeKGAtlas) Create(_ context.Context, desc resources.Descriptor, obj *unstructured.Unstructured, opts metav1.CreateOptions) (*unstructured.Unstructured, error) {
+	if len(opts.DryRun) > 0 {
+		f.writes = append(f.writes, "dry-run create "+obj.GetName())
+		return obj, nil
+	}
+	f.writes = append(f.writes, "create "+obj.GetNamespace()+"/"+obj.GetName())
+	f.put(desc.Plural, obj)
+	return obj, nil
+}
+
+func (f *fakeKGAtlas) Update(_ context.Context, desc resources.Descriptor, obj *unstructured.Unstructured, opts metav1.UpdateOptions) (*unstructured.Unstructured, error) {
+	if len(opts.DryRun) > 0 {
+		f.writes = append(f.writes, "dry-run update "+obj.GetName())
+		return obj, nil
+	}
+	f.writes = append(f.writes, "update "+obj.GetNamespace()+"/"+obj.GetName())
+	f.put(desc.Plural, obj)
+	return obj, nil
+}
+
+func (f *fakeKGAtlas) Delete(_ context.Context, desc resources.Descriptor, name string, _ metav1.DeleteOptions) error {
+	if _, ok := f.objects[desc.Plural][name]; !ok {
+		return apierrors.NewNotFound(schema.GroupResource{Group: derivationsGroup, Resource: desc.Plural}, name)
+	}
+	f.writes = append(f.writes, "delete "+name)
+	delete(f.objects[desc.Plural], name)
+	return nil
+}
+
+func (f *fakeKGAtlas) put(plural string, obj *unstructured.Unstructured) {
+	if f.objects[plural] == nil {
+		f.objects[plural] = map[string]*unstructured.Unstructured{}
+	}
+	f.objects[plural][obj.GetName()] = obj.DeepCopy()
+}
+
+type fakeRegistry struct{ descs resources.Descriptors }
+
+func (r fakeRegistry) SupportedResources() resources.Descriptors { return r.descs }
+
+func kgAtlasDescriptor(plural, kind string) resources.Descriptor {
+	return resources.Descriptor{GroupVersion: schema.GroupVersion{Group: derivationsGroup, Version: "v1alpha1"}, Kind: kind, Plural: plural, Singular: strings.TrimSuffix(plural, "s")}
+}
+
+func newFakeKGAtlas() *fakeKGAtlas {
+	f := &fakeKGAtlas{objects: map[string]map[string]*unstructured.Unstructured{}, listErr: map[string]error{}}
+	shared, tenant := testStackSchemas()
+	for i := range shared {
+		f.put(sharedSchemasResource, &shared[i])
+	}
+	for i := range tenant {
+		f.put(tenantSchemasResource, &tenant[i])
+	}
+	return f
+}
+
+func newTestDerivationsCommand(f *fakeKGAtlas) *cobra.Command {
+	cfg := config.NamespacedRESTConfig{Namespace: "stacks-12345"}
+	bind := func(plural, kind string) native.Binding {
+		return native.Fixed(native.Access{Client: f, Descriptor: kgAtlasDescriptor(plural, kind), Config: cfg})
+	}
+	derivations := kgAtlasDescriptor(derivationsResource, derivationKind)
+	return newDerivationsCommandWithDeps(derivationDeps{
+		derivations:   bind(derivationsResource, derivationKind),
+		tenantSchemas: bind(tenantSchemasResource, "KgSchema"),
+		sharedSchemas: bind(sharedSchemasResource, "SystemKgSchema"),
+		newPusher: func(context.Context, config.NamespacedRESTConfig, remote.GuardConfig) (*remote.Pusher, error) {
+			return remote.NewPusher(f, fakeRegistry{descs: resources.Descriptors{derivations}}), nil
+		},
+	})
+}
+
+func runDerivations(t *testing.T, cmd *cobra.Command, stdin string, args ...string) (string, string, error) {
+	t.Helper()
+	var out, errOut bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&errOut)
+	cmd.SetIn(strings.NewReader(stdin))
+	cmd.SilenceUsage = true
+	cmd.SilenceErrors = true
+	cmd.SetArgs(args)
+	err := cmd.ExecuteContext(t.Context())
+	return out.String(), errOut.String(), err
+}
+
+func writeDerivationFile(t *testing.T, obj *unstructured.Unstructured) string {
+	t.Helper()
+	data, err := yaml.Marshal(obj.Object)
+	require.NoError(t, err)
+	path := filepath.Join(t.TempDir(), "derivation.yaml")
+	require.NoError(t, os.WriteFile(path, data, 0o600))
+	return path
+}
+
+func TestDerivationsPushCreatesThenUpdates(t *testing.T) {
+	f := newFakeKGAtlas()
+	path := writeDerivationFile(t, testDerivation(nil))
+
+	out, _, err := runDerivations(t, newTestDerivationsCommand(f), "", "push", "-f", path, "-o", "json")
+	require.NoError(t, err)
+	var result DerivationPushResult
+	require.NoError(t, json.Unmarshal([]byte(out), &result))
+	assert.Equal(t, "created", result.Action)
+	assert.Equal(t, "checkout-component-service", result.Target.Name)
+	assert.Equal(t, "stacks-12345", result.Target.Namespace)
+	assert.True(t, result.Validated)
+	assert.Empty(t, result.Warnings)
+	assert.Equal(t, []string{"create stacks-12345/checkout-component-service"}, f.writes)
+
+	out, _, err = runDerivations(t, newTestDerivationsCommand(f), "", "push", "-f", path)
+	require.NoError(t, err)
+	assert.Contains(t, out, `Derivation "checkout-component-service" updated`)
+	assert.Equal(t, "update stacks-12345/checkout-component-service", f.writes[1])
+}
+
+func TestDerivationsPushRefusesUnloadedImport(t *testing.T) {
+	f := newFakeKGAtlas()
+	obj := testDerivation(func(s map[string]any) {
+		specItem(s, "imports", 1)["version"] = "v2"
+		s["to"] = "infra.Service"
+	})
+	path := writeDerivationFile(t, obj)
+
+	_, _, err := runDerivations(t, newTestDerivationsCommand(f), "", "push", "-f", path)
+	var detailed *gcxerrors.DetailedError
+	require.ErrorAs(t, err, &detailed)
+	assert.Contains(t, detailed.Summary, `derivation "checkout-component-service" failed 1 check(s); nothing was pushed`)
+	assert.Contains(t, detailed.Details, `spec.to "infra.Service": prefix "infra" is not the local name of any import`)
+	assert.Empty(t, f.writes)
+
+	// The local check passes once the prefix is fixed; the stack check names the import.
+	obj = testDerivation(func(s map[string]any) { specItem(s, "imports", 1)["version"] = "v2" })
+	path = writeDerivationFile(t, obj)
+	_, _, err = runDerivations(t, newTestDerivationsCommand(f), "", "push", "-f", path)
+	require.ErrorAs(t, err, &detailed)
+	assert.Contains(t, detailed.Details, `spec.imports[1] "metrics/v2": schema version is not loaded; this stack has SystemKgSchema metrics at v1`)
+	assert.Empty(t, f.writes)
+
+	// --skip-validation publishes anyway.
+	_, _, err = runDerivations(t, newTestDerivationsCommand(f), "", "push", "-f", path, "--skip-validation")
+	require.NoError(t, err)
+	assert.Len(t, f.writes, 1)
+}
+
+func TestDerivationsPushWarnsAndPublishes(t *testing.T) {
+	f := newFakeKGAtlas()
+	obj := testDerivation(func(s map[string]any) {
+		specItem(s, "match", 0)["fromProperty"] = "service_name"
+	})
+	out, errOut, err := runDerivations(t, newTestDerivationsCommand(f), mustYAML(t, obj), "push", "-f", "-", "-o", "json")
+	require.NoError(t, err)
+	assert.Contains(t, errOut, `spec.match[0].fromProperty "service_name"`)
+	var result DerivationPushResult
+	require.NoError(t, json.Unmarshal([]byte(out), &result))
+	require.Len(t, result.Warnings, 1)
+	assert.Equal(t, "spec.match[0].fromProperty", result.Warnings[0].Field)
+	assert.Len(t, f.writes, 1)
+}
+
+func TestDerivationsPushSchemaReadFailure(t *testing.T) {
+	f := newFakeKGAtlas()
+	f.listErr[sharedSchemasResource] = errors.New("forbidden")
+	path := writeDerivationFile(t, testDerivation(nil))
+
+	_, _, err := runDerivations(t, newTestDerivationsCommand(f), "", "push", "-f", path)
+	var detailed *gcxerrors.DetailedError
+	require.ErrorAs(t, err, &detailed)
+	assert.Contains(t, detailed.Summary, "could not read the stack's Knowledge Graph schemas")
+	assert.Contains(t, strings.Join(detailed.Suggestions, "\n"), "--skip-validation")
+	assert.Empty(t, f.writes)
+}
+
+func TestDerivationsPushDryRunWritesNothing(t *testing.T) {
+	f := newFakeKGAtlas()
+	path := writeDerivationFile(t, testDerivation(nil))
+
+	out, _, err := runDerivations(t, newTestDerivationsCommand(f), "", "push", "-f", path, "--dry-run", "-o", "json")
+	require.NoError(t, err)
+	var result DerivationPushResult
+	require.NoError(t, json.Unmarshal([]byte(out), &result))
+	assert.True(t, result.DryRun)
+	assert.True(t, result.Validated)
+	// The shared pusher sends a server dry-run request; in production the
+	// shared dry-run guard skips it unless the API is known to honour it.
+	assert.Equal(t, []string{"dry-run create checkout-component-service"}, f.writes)
+	assert.Empty(t, f.objects[derivationsResource])
+}
+
+func TestDerivationsListGetDelete(t *testing.T) {
+	f := newFakeKGAtlas()
+	f.put(derivationsResource, testDerivation(nil))
+
+	out, _, err := runDerivations(t, newTestDerivationsCommand(f), "", "list")
+	require.NoError(t, err)
+	assert.Contains(t, out, "checkout-component-service")
+	assert.Contains(t, out, "checkout.Component")
+	assert.Contains(t, out, "serviceName=name,env=env")
+
+	out, _, err = runDerivations(t, newTestDerivationsCommand(f), "", "list", "-o", "wide")
+	require.NoError(t, err)
+	assert.Contains(t, out, "tenant/checkout/v1,metrics/v1")
+
+	out, _, err = runDerivations(t, newTestDerivationsCommand(f), "", "get", "checkout-component-service")
+	require.NoError(t, err)
+	assert.Contains(t, out, "relationshipType: metrics.IMPLEMENTED_BY")
+
+	_, _, err = runDerivations(t, newTestDerivationsCommand(f), "n\n", "delete", "checkout-component-service")
+	var detailed *gcxerrors.DetailedError
+	require.ErrorAs(t, err, &detailed)
+	require.NotNil(t, detailed.ExitCode)
+	assert.Equal(t, gcxerrors.ExitCancelled, *detailed.ExitCode)
+	assert.Empty(t, f.writes)
+
+	out, _, err = runDerivations(t, newTestDerivationsCommand(f), "", "delete", "checkout-component-service", "--force", "-o", "json")
+	require.NoError(t, err)
+	assert.Contains(t, out, `"action": "deleted"`)
+	assert.Equal(t, []string{"delete checkout-component-service"}, f.writes)
+}
+
+func mustYAML(t *testing.T, obj *unstructured.Unstructured) string {
+	t.Helper()
+	data, err := yaml.Marshal(obj.Object)
+	require.NoError(t, err)
+	return string(data)
+}
