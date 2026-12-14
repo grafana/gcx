@@ -222,20 +222,19 @@ test_report_covers_both_problems() {
 }
 
 test_checksum_requires_hash_tool() {
- local tmp out rc=0
- tmp=$(mktemp -d)
- out=$(
-  PATH="$tmp"
-  verify_checksum "$tmp/archive" "unused" 2>&1
- ) || rc=$?
- assert_eq "1" "$rc" "checksum verification fails without a hash tool"
- assert_contains "$out" "Install a SHA-256 tool" "checksum failure explains recovery"
- rm -rf "$tmp"
+	local tmp out rc=0
+	tmp=$(mktemp -d)
+	out=$(
+		PATH="$tmp"
+		verify_checksum "$tmp/archive" "unused" 2>&1
+	) || rc=$?
+	assert_eq "1" "$rc" "checksum verification fails without a hash tool"
+	assert_contains "$out" "Install coreutils (sha256sum)" "checksum failure explains recovery"
+	rm -rf "$tmp"
 }
 
 # ── run ──────────────────────────────────────────────────────────────────────
 
-test_checksum_requires_hash_tool
 test_resolve_returns_first_match
 test_resolve_skips_non_executable
 test_resolve_reports_absence
@@ -246,6 +245,7 @@ test_report_is_quiet_when_install_dir_wins
 test_report_is_quiet_on_a_plain_reinstall
 test_report_explains_a_missing_path_entry
 test_report_covers_both_problems
+test_checksum_requires_hash_tool
 
 echo
 echo "Results: $PASS passed, $FAIL failed"
