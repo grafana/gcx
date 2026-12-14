@@ -162,6 +162,10 @@ func (writer *FSWriter) writeSingle(root *os.Root, rootAbs string, resource *res
 	// [unstructured.Unstructured] types are defined on pointer receivers,
 	// so we need to make sure we dereference `resource` before formatting it.
 	err = writer.Encoder.Encode(tmp, &obj)
+	// Keep the mode of a file being replaced, as truncating it in place did.
+	if info, statErr := root.Lstat(rel); err == nil && statErr == nil && info.Mode().IsRegular() {
+		err = tmp.Chmod(info.Mode().Perm())
+	}
 	if closeErr := tmp.Close(); err == nil {
 		err = closeErr
 	}

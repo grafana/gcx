@@ -291,6 +291,17 @@ func TestFSWriter_FailedEncodeKeepsExistingFile(t *testing.T) {
 	require.Len(t, entries, 1, "temporary file left behind")
 }
 
+func TestFSWriter_KeepsExistingFileMode(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, "res.yaml")
+	require.NoError(t, os.WriteFile(target, []byte("original"), 0600))
+	writer := local.FSWriter{Path: root, Encoder: format.NewYAMLCodec(), StopOnError: true, Namer: namedAs("res.yaml")}
+	require.NoError(t, writer.Write(t.Context(), singleResource()))
+	info, err := os.Stat(target)
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0600), info.Mode().Perm())
+}
+
 func namedAs(name string) local.FileNamer {
 	return func(*resources.Resource) (string, error) { return name, nil }
 }
