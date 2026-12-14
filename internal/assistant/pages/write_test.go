@@ -14,15 +14,16 @@ import (
 
 func TestPushLargeFiles(t *testing.T) {
 	for _, tc := range []struct {
-		name    string
-		content string
-		chunked bool
+		name          string
+		content       string
+		chunked       bool
+		maxOperations int
 	}{
 		{name: "empty"},
 		{name: "small", content: "export {};\n"},
 		{name: "above old limit", content: strings.Repeat("x", 121<<10)},
 		{name: "operation boundary", content: strings.Repeat("x", 128<<10), chunked: true},
-		{name: "minified", content: strings.Repeat("x", 2<<20), chunked: true},
+		{name: "minified", content: strings.Repeat("x", 2<<20), chunked: true, maxOperations: 17},
 		{name: "unicode", content: "x" + strings.Repeat("😀é", 50<<10), chunked: true},
 		{name: "JSON escapes below old limit", content: strings.Repeat("\"\\\n\t<>&\u2028\u0001", 8<<10), chunked: true},
 	} {
@@ -39,6 +40,9 @@ func TestPushLargeFiles(t *testing.T) {
 			assert.Equal(t, []string{"src/atlas3d.js"}, result.Written)
 			assert.Equal(t, tc.content, string(f.files["/workspace/pages/"+project+"/src/atlas3d.js"]))
 			assert.Equal(t, tc.chunked, f.fileEdits > 0)
+			if tc.maxOperations > 0 {
+				assert.LessOrEqual(t, len(f.writes)+f.fileEdits, tc.maxOperations, "fill the operation budget to avoid unnecessary rebuilds")
+			}
 			assert.Len(t, f.accepted, 2, "only the completed file's build is accepted after the starter")
 			requests := len(f.requests)
 			again, err := client.Push(context.Background(), dir, mustLink(t, dir))
