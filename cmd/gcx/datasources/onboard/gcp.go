@@ -106,43 +106,34 @@ func (o *gcpOpts) Validate() error {
 func (o *gcpOpts) handleSetup(ctx context.Context, cmd *cobra.Command, configOpts *cmdconfig.Options) error {
 	stderr := cmd.ErrOrStderr()
 
+	// Step 0: Prerequisite checks
+	if err := RunPrerequisiteChecks(stderr, gcp.Prerequisites()); err != nil {
+		return err
+	}
+
 	// Special handling for --yes: get account and list projects before requiring project selection
 	var project string
 	var err error
 
 	//nolint:nestif // --yes flow has multiple nested checks for account, project, confirmation
-	if o.Yes {
-		fmt.Fprintf(stderr, "\n")
-		executor := newGcloudExecutor(ctx, stderr)
+	executor := newGcloudExecutor(ctx, stderr)
 
-		// Show logged-in account and ask for confirmation
-		account, err := executor.GetActiveAccount()
-		if err != nil {
-			return fmt.Errorf("could not verify gcloud account: %w", err)
-		}
+	// Show logged-in account
+	account, err := executor.GetActiveAccount()
+	if err != nil {
+		return fmt.Errorf("could not verify gcloud account: %w", err)
+	}
 
-		cmdio.Info(stderr, "You are logged in as: %s", account)
+	cmdio.Info(stderr, "You are logged in as: %s", account)
 
-		// Resolve project: use flag, or list and let user pick if <= 15 available
-		if o.Project != "" {
-			project = o.Project
-		} else {
-			var selectErr error
-			project, selectErr = o.selectProjectForAuto(stderr, executor)
-			if selectErr != nil {
-				return selectErr
-			}
-		}
+	// Resolve project: use flag, or list and let user pick if <= 15 available
+	if o.Project != "" {
+		project = o.Project
 	} else {
-		// Non-execute path: original flow
-		first := ""
-		if len(o.GrantProjects) > 0 {
-			first = strings.TrimSpace(o.GrantProjects[0])
-		}
-		project, err = o.resolveProject(o.Project, first,
-			"--project or --grant-project is required to print the setup steps (or pass --key-file to onboard with an existing key)")
-		if err != nil {
-			return err
+		var selectErr error
+		project, selectErr = o.selectProjectForAuto(stderr, executor)
+		if selectErr != nil {
+			return selectErr
 		}
 	}
 
@@ -153,6 +144,12 @@ func (o *gcpOpts) handleSetup(ctx context.Context, cmd *cobra.Command, configOpt
 
 	keyFile := gcp.DefaultKeyFile(project, o.ServiceAccount)
 	steps := gcp.SetupSteps(projects, o.ServiceAccount, keyFile)
+
+	// Step 1: Show setup steps summary
+	fmt.Fprintf(stderr, "\n")
+	cmdio.Info(stderr, "GCP Service Account Setup")
+	cmdio.Info(stderr, "Create a service account with read-only access to your GCP resources.")
+	fmt.Fprintf(stderr, "\n")
 
 	// If --yes, ask for final confirmation before running gcloud commands
 	//nolint:nestif // --yes flow continues nested for confirmation and execution
@@ -241,22 +238,56 @@ func (o *gcpOpts) handleSetup(ctx context.Context, cmd *cobra.Command, configOpt
 		return o.IO.Encode(cmd.OutOrStdout(), gcpResult{Setup: steps, NextSteps: []gcp.NextStep{}})
 	}
 
+	// Show all setup steps upfront like Azure does
+	fmt.Fprintf(stderr, "\n")
+	for i, step := range steps {
+		cmdio.Info(stderr, "Step %d: %s", i+1, step.Issue)
+		for _, cmd := range step.Commands {
+			fmt.Fprintf(stderr, "  $ %s\n", cmd)
+		}
+		fmt.Fprintf(stderr, "\n")
+	}
+
+	// Ask for confirmation
+	cmdio.Info(stderr, "Execute setup? This will:")
+	for i, step := range steps {
+		cmdio.Info(stderr, "  %d. %s", i+1, step.Issue)
+	}
+	fmt.Fprintf(stderr, "\n")
+
+	confirmed, err := o.confirm("Proceed with setup?")
+	if err != nil || !confirmed {
+		cmdio.Info(stderr, "Setup cancelled.")
+		return nil
+	}
+
+	// Execute setup steps
 	path, err := expandHome(keyFile)
 	if err != nil {
 		return err
 	}
 
-	runNow, err := walkSetup(stderr, steps, func() error {
-		if _, err := os.Stat(path); err != nil {
-			return fmt.Errorf("%s does not exist yet. Finish the key step (step 4), then choose Run it now again", keyFile)
-		}
-		return nil
-	}, defaultChooseStep)
-	if err != nil || !runNow {
+	if err := executor.ExecuteSetupSteps(steps); err != nil {
+		return fmt.Errorf("setup failed: %w", err)
+	}
+
+	cmdio.Success(stderr, "Setup complete. Key created at %s", keyFile)
+
+	// Verify the key file exists before onboarding
+	if err := verifyKeyFile(path); err != nil {
+		cmdio.Info(stderr, "")
+		cmdio.Info(stderr, "⚠ Key file verification failed: %v", err)
 		return err
 	}
 
-	// Continue with the key, as the last step's command would.
+	cmdio.Info(stderr, "Starting onboarding with the new key...")
+	select {
+	case <-time.After(2 * time.Second):
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+
+	// Continue with onboarding using the new key
 	o.KeyFile, o.Project, o.DryRun = path, project, true
 	return nil
 }

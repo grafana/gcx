@@ -195,6 +195,12 @@ left to do.`,
 // handleSetup prints setup instructions without executing them, unless --yes is set.
 func (o *azureOpts) handleSetup(ctx context.Context, cmd *cobra.Command, configOpts *cmdconfig.Options) error {
 	stderr := cmd.ErrOrStderr()
+
+	// Step 0: Prerequisite checks
+	if err := RunPrerequisiteChecks(stderr, azure.Prerequisites()); err != nil {
+		return err
+	}
+
 	executor := NewAzureExecutor(ctx, stderr)
 
 	// Step 1: Account verification
