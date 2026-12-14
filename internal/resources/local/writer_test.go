@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/grafana/gcx/internal/format"
@@ -292,6 +293,9 @@ func TestFSWriter_FailedEncodeKeepsExistingFile(t *testing.T) {
 }
 
 func TestFSWriter_KeepsExistingFileMode(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no Unix permission bits")
+	}
 	root := t.TempDir()
 	target := filepath.Join(root, "res.yaml")
 	require.NoError(t, os.WriteFile(target, []byte("original"), 0600))
