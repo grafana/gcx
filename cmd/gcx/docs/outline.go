@@ -4,10 +4,12 @@ import (
 	"errors"
 	"fmt"
 	goio "io"
+	"net/url"
 	"strconv"
 	"strings"
 
 	"github.com/grafana/gcx/internal/format"
+	"github.com/grafana/gcx/internal/gcxerrors"
 	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/grafana/gcx/internal/style"
 	"github.com/grafana/mcp-doc-server/pkg/grafanadocs"
@@ -30,14 +32,14 @@ func (o *outlineOpts) setup(flags *pflag.FlagSet) {
 
 func (o *outlineOpts) Validate() error {
 	if strings.TrimSpace(o.url) == "" {
-		return errors.New("url or query is required")
+		return &gcxerrors.UsageError{Message: "url or query is required"}
 	}
 	return o.IO.Validate()
 }
 
 func (o *outlineOpts) validateExplicitFlags(cmd *cobra.Command) error {
 	if cmd.Flags().Changed("product") && strings.TrimSpace(o.product) == "" {
-		return errors.New("--product must not be empty")
+		return &gcxerrors.UsageError{Message: "--product must not be empty"}
 	}
 	return nil
 }
@@ -78,7 +80,7 @@ func outlineCommand(loader *indexLoader, fetch docFetcher) *cobra.Command {
 		Long: "List the headings of a documentation page so you can target a " +
 			"section with 'gcx docs get --section'. The argument can be a full URL " +
 			"or a shorthand query resolved via the docs index. For directory pages, " +
-			"child pages from the index are included in the output.",
+			"direct child pages from the index are included in the output. Outlining downloads the docs index (up to ~10 MiB) on first use.",
 		Example: `  # Outline by full URL
   gcx docs outline https://grafana.com/docs/tempo/latest/traceql/construct-traceql-queries/
 
@@ -120,21 +122,25 @@ func outlineCommand(loader *indexLoader, fetch docFetcher) *cobra.Command {
 	return cmd
 }
 
-// findChildPages returns index entries whose URL is nested under the given
-// page URL. All descendants are included, not just direct children.
+// findChildPages returns index entries that are direct children of the given
+// page URL. Query strings, fragments, a ".md" suffix, and extra trailing
+// slashes on pageURL are ignored, matching what FetchDoc accepts.
 func findChildPages(idx *grafanadocs.Index, pageURL string) []childPage {
-	prefix := strings.TrimSuffix(pageURL, ".md")
-	if !strings.HasSuffix(prefix, "/") {
-		prefix += "/"
+	base := pageURL
+	if u, err := url.Parse(pageURL); err == nil {
+		u.RawQuery = ""
+		u.Fragment = ""
+		base = u.String()
 	}
+	base = strings.TrimRight(base, "/")
+	base = strings.TrimSuffix(base, ".md")
+	prefix := strings.TrimRight(base, "/") + "/"
 
 	children := []childPage{}
 	for _, e := range idx.Entries {
-		if e.URL == pageURL {
-			continue
-		}
-		trimmed := strings.TrimSuffix(e.URL, ".md")
-		if strings.HasPrefix(trimmed, prefix) {
+		trimmed := strings.TrimSuffix(strings.TrimRight(e.URL, "/"), ".md")
+		rest, ok := strings.CutPrefix(trimmed, prefix)
+		if ok && rest != "" && !strings.Contains(rest, "/") {
 			children = append(children, childPage{Title: e.Title, URL: e.URL})
 		}
 	}

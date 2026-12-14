@@ -36,7 +36,7 @@ func okDoc() docFetcher {
 func schemeRejectingFetcher() docFetcher {
 	return func(ctx context.Context, u string) (*grafanadocs.Doc, error) {
 		if !strings.HasPrefix(u, "https://") {
-			scheme := strings.SplitN(u, "://", 2)[0]
+			scheme, _, _ := strings.Cut(u, "://")
 			return nil, fmt.Errorf("grafanadocs: rejected scheme %q (only https allowed)", scheme)
 		}
 		return okDoc()(ctx, u)

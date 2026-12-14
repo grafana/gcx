@@ -34,8 +34,8 @@ func cleanFetchErr(rawURL string, err error) error {
 // indexLoader provides lazy, once-only loading of the documentation index.
 // The index is fetched on the first subcommand that needs it and cached for
 // the lifetime of the process. Commands that always use the index: search,
-// list-products. Commands that use it conditionally: get and outline load the
-// index only when the argument is a shorthand query (not a full URL).
+// list-products, outline (for child page links). get uses it conditionally: it
+// loads the index only when the argument is a shorthand query (not a full URL).
 //
 // Lazy loading avoids a network fetch on unrelated commands or --help.
 type indexLoader struct {

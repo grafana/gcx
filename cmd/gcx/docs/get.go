@@ -54,7 +54,7 @@ func (o *getOpts) validateExplicitFlags(cmd *cobra.Command) error {
 		return &gcxerrors.UsageError{Message: "--section must not be empty"}
 	}
 	if cmd.Flags().Changed("product") && strings.TrimSpace(o.product) == "" {
-		return errors.New("--product must not be empty")
+		return &gcxerrors.UsageError{Message: "--product must not be empty"}
 	}
 	return nil
 }
