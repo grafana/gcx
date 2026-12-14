@@ -13,5 +13,6 @@ func Command() *cobra.Command {
 		Short: "Discover cloud services and create datasources for them",
 	}
 	cmd.AddCommand(gcpCmd())
+	cmd.AddCommand(azureCmd())
 	return cmd
 }
