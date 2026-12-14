@@ -34,7 +34,7 @@ func TestServerRejectsCrossOriginCredentialedProxy(t *testing.T) {
 	listener.Close()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	srv := server.New(server.Config{ListenAddr: "127.0.0.1", Port: port, NoColor: true}, &config.Context{Name: "audit", Grafana: &config.GrafanaConfig{Server: upstream.URL, AuthMethod: "token", APIToken: "dummy-stack-token", StackID: 12345}}, resources.NewResources())
+	srv := server.New(server.Config{ListenAddr: "127.0.0.1", Port: port, NoColor: true}, &config.Context{Name: "test", Grafana: &config.GrafanaConfig{Server: upstream.URL, AuthMethod: "token", APIToken: "dummy-stack-token", StackID: 12345}}, resources.NewResources())
 	done := make(chan error, 1)
 	go func() { done <- srv.Start(ctx) }()
 	defer func() {
@@ -48,13 +48,12 @@ func TestServerRejectsCrossOriginCredentialedProxy(t *testing.T) {
 			t.Error("shutdown timeout")
 		}
 	}()
-	var resp *http.Response
+	base := fmt.Sprintf("http://127.0.0.1:%d", port)
 	for range 100 {
-		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("http://127.0.0.1:%d/api/ds/query", port), strings.NewReader(`{"queries":[]}`))
-		req.Header.Set("Origin", "https://external.invalid")
-		req.Header.Set("Content-Type", "text/plain")
-		resp, err = http.DefaultClient.Do(req)
+		var resp *http.Response
+		resp, err = http.Get(base + "/") //nolint:noctx // readiness probe
 		if err == nil {
+			resp.Body.Close()
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -62,15 +61,46 @@ func TestServerRejectsCrossOriginCredentialedProxy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("unexpected response %d", resp.StatusCode)
-	}
-	select {
-	case header := <-seen:
-		t.Fatalf("cross-origin request reached upstream with Authorization %q", header)
-	default:
-	}
 
-	t.Log("cross-origin text/plain POST rejected before credentialed upstream")
+	tests := []struct {
+		name, method, path string
+		headers            map[string]string
+		forwarded          bool
+	}{
+		{"cross-origin text/plain POST", http.MethodPost, "/api/ds/query", map[string]string{"Origin": "https://external.invalid", "Content-Type": "text/plain"}, false},
+		{"cross-site GET without Origin", http.MethodGet, "/api/datasources/proxy/1/x", map[string]string{"Sec-Fetch-Site": "cross-site"}, false},
+		{"same-origin POST", http.MethodPost, "/api/ds/query", map[string]string{"Origin": base, "Content-Type": "application/json"}, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req, err := http.NewRequestWithContext(ctx, tt.method, base+tt.path, strings.NewReader(`{"queries":[]}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for k, v := range tt.headers {
+				req.Header.Set(k, v)
+			}
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp.Body.Close()
+			select {
+			case header := <-seen:
+				if !tt.forwarded {
+					t.Fatalf("request reached upstream with Authorization %q", header)
+				}
+				if header != "Bearer dummy-stack-token" {
+					t.Fatalf("upstream Authorization = %q", header)
+				}
+			case <-time.After(100 * time.Millisecond):
+				if tt.forwarded {
+					t.Fatalf("request not forwarded, response %d", resp.StatusCode)
+				}
+				if resp.StatusCode != http.StatusForbidden {
+					t.Fatalf("unexpected response %d", resp.StatusCode)
+				}
+			}
+		})
+	}
 }

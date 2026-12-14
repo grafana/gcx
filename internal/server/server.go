@@ -90,7 +90,7 @@ func makeOriginChecker(listenAddr string) func(r *http.Request) bool {
 	}
 }
 
-func checkRequestOrigin(listenAddr string) func(http.Handler) http.Handler {
+func checkRequestOrigin(listenAddr string, logger logging.Logger) func(http.Handler) http.Handler {
 	listenAddr = strings.Trim(listenAddr, "[]")
 	listenIP := net.ParseIP(listenAddr)
 	return func(next http.Handler) http.Handler {
@@ -110,7 +110,14 @@ func checkRequestOrigin(listenAddr string) func(http.Handler) http.Handler {
 				allowed = allowed || strings.EqualFold(host, listenAddr)
 			}
 			if !allowed {
-				http.Error(w, "untrusted request host", http.StatusForbidden)
+				logger.Info("rejected request with untrusted host", "host", r.Host, "listen", listenAddr)
+				http.Error(w, fmt.Sprintf("untrusted request host %q: open the preview through a loopback address or the host passed to --address", r.Host), http.StatusForbidden)
+				return
+			}
+			// Browsers omit Origin on cross-site GETs, but send Sec-Fetch-Site.
+			switch r.Header.Get("Sec-Fetch-Site") {
+			case "cross-site", "same-site":
+				http.Error(w, "cross-origin request blocked", http.StatusForbidden)
 				return
 			}
 			if origin := r.Header.Get("Origin"); origin != "" {
@@ -124,6 +131,7 @@ func checkRequestOrigin(listenAddr string) func(http.Handler) http.Handler {
 					return
 				}
 			}
+			w.Header().Set("Content-Security-Policy", "frame-ancestors 'self'")
 			next.ServeHTTP(w, r)
 		})
 	}
@@ -186,7 +194,7 @@ func (s *Server) Start(ctx context.Context) error {
 	}
 
 	r := chi.NewRouter()
-	r.Use(checkRequestOrigin(s.config.ListenAddr))
+	r.Use(checkRequestOrigin(s.config.ListenAddr, logging.FromContext(ctx)))
 
 	// Log HTTP requests/responses at debug level
 	r.Use(middleware.RequestLogger(&middleware.DefaultLogFormatter{
