@@ -709,6 +709,28 @@ func TestPushToAnotherStackCopiesThePage(t *testing.T) {
 	assert.Contains(t, mustLink(t, dir).Copies, "https://staging.grafana.net", "downloading the page again keeps its copies")
 }
 
+func TestPushToAnotherStackTakesTheStylePackThePageMade(t *testing.T) {
+	_, client := newFake(t)
+	dir := filepath.Join(t.TempDir(), "page")
+	_, err := client.Pull(context.Background(), dir, "pub-1")
+	require.NoError(t, err)
+	require.NoError(t, os.Remove(filepath.Join(dir, "assets/logo.png")))
+	write(t, dir, "pages.design.json", `{"style":"arena"}`)
+	write(t, dir, "packages/pages-sdk/styles/index.json", `[{"id":"keynote"}]`)
+	write(t, dir, "packages/pages-sdk/styles/keynote/style.css", ":root { --style-accent: red; }\n")
+	write(t, dir, "packages/pages-sdk/styles/arena/style.json", `{"id":"arena"}`)
+	write(t, dir, "packages/pages-sdk/styles/arena/style.css", ":root { --style-accent: gold; }\n")
+	staging, _ := newFake(t)
+
+	result, err := staging.client("https://staging.grafana.net").Push(context.Background(), dir, mustLink(t, dir))
+	require.NoError(t, err)
+	assert.Contains(t, result.Written, "packages/pages-sdk/styles/arena/style.css", "no other stack has the page's own pack")
+	assert.Contains(t, result.Written, "packages/pages-sdk/styles/arena/style.json")
+	assert.Contains(t, result.Written, "pages.design.json")
+	assert.NotContains(t, result.Written, "packages/pages-sdk/styles/keynote/style.css", "the copy keeps its stack's built-in packs")
+	assert.NotContains(t, result.Written, "packages/pages-sdk/styles/index.json")
+}
+
 func TestOnlyThePagesOwnStackRefreshesIt(t *testing.T) {
 	_, client := newFake(t)
 	dir := filepath.Join(t.TempDir(), "page")

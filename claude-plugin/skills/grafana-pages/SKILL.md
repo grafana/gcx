@@ -59,7 +59,9 @@ ask the user.
   Viewers can read everything under `src/`: no secrets, no whole data exports.
 - **No new dependencies.** The stack builds with what `package.json` lists.
 - Keep `PageProvider` and `pageReady()` in `src/main.tsx`; leave
-  `packages/pages-sdk/` alone unless the user asks.
+  `packages/pages-sdk/` alone unless the user asks, except for a style pack
+  of your own under `packages/pages-sdk/styles/<id>/`, as the SDK's
+  `docs/styles.md` describes.
 
 ## Working through gcx, not in the sandbox
 
@@ -107,8 +109,10 @@ files.
 needs; they match the SDK the page builds with. A pulled page has none of
 them: work from the SDK's types under `packages/pages-sdk/src/` and the page's
 own code instead. There is no `node_modules`
-locally, so rely on those docs for props, and on `push` to type-check. Test
-each query before you bind it:
+locally, so rely on those docs for props, and on `push` to type-check. With
+Node and pnpm installed, `pnpm install --frozen-lockfile` once and then
+`pnpm check` type-checks in about a second; push never sends `node_modules`,
+and it still runs the build. Test each query before you bind it:
 
 ```bash
 gcx datasources list -o json
