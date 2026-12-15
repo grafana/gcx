@@ -22,6 +22,7 @@ import (
 	"github.com/grafana/gcx/internal/providers/synth/smcfg"
 	"github.com/grafana/gcx/internal/query/prometheus"
 	"github.com/grafana/gcx/internal/query/synth"
+	"github.com/grafana/gcx/internal/shared"
 	"github.com/grafana/gcx/internal/style"
 	"github.com/grafana/grafana-app-sdk/logging"
 	"github.com/grafana/promql-builder/go/promql"
@@ -860,19 +861,13 @@ func ParseCheckTimelineTime(s string, now time.Time) (time.Time, error) {
 		return now.Add(d * time.Duration(sign)), nil
 	}
 
-	// RFC3339
-	if t, err := time.Parse(time.RFC3339, s); err == nil {
-		return t, nil
+	// RFC3339 or Unix timestamp. shared.ParseTime bounds the Unix value, so NaN,
+	// Inf and out-of-range numbers are errors instead of arbitrary times.
+	t, err := shared.ParseTime(s, now)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("unable to parse time: %q", s)
 	}
-
-	// Unix timestamp (integer or float)
-	if ts, err := strconv.ParseFloat(s, 64); err == nil {
-		sec := int64(ts)
-		nsec := int64((ts - float64(sec)) * 1e9)
-		return time.Unix(sec, nsec), nil
-	}
-
-	return time.Time{}, fmt.Errorf("unable to parse time: %q", s)
+	return t, nil
 }
 
 // ParseWindow parses a positive duration string like "6h", "24h", "7d", "30m".

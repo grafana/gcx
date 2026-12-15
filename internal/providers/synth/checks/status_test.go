@@ -322,6 +322,12 @@ func TestParseCheckTimelineTime(t *testing.T) {
 		{name: "empty defaults to now", input: "", want: now},
 		{name: "RFC3339", input: "2026-03-01T00:00:00Z", want: time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)},
 		{name: "invalid", input: "garbage", wantErr: true},
+		{name: "unix seconds", input: "1772366400", want: time.Unix(1772366400, 0)},
+		{name: "NaN", input: "NaN", wantErr: true},
+		{name: "positive infinity", input: "+Inf", wantErr: true},
+		{name: "negative infinity", input: "-Inf", wantErr: true},
+		{name: "beyond the representable range", input: "1e30", wantErr: true},
+		{name: "below the representable range", input: "-1e30", wantErr: true},
 	}
 
 	for _, tt := range tests {
