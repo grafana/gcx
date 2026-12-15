@@ -67,7 +67,7 @@ Dashboards, folders, and data sources use Grafana basic roles, or custom role-ba
 | Push and edit dashboards and folders | Editor basic role |
 | Manage data source configuration | Admin basic role |
 
-When you create a dashboard or folder with `gcx resources push` or `gcx dashboards create`, `gcx` asks Grafana to grant you the creator permissions, so you can read and update it afterward. Dashboards and folders created with `gcx` 1.10 or earlier might have no permissions, so non-admin users get a `403` error on them. To fix this, ask an admin to add permissions in the dashboard or folder settings, or to delete it so you can push it again. Deleting a dashboard also deletes its version history.
+When you create a dashboard or folder with `gcx resources push` or `gcx dashboards create`, `gcx` asks Grafana to grant you the creator permissions, so you can read and update it afterward. Dashboards and folders created with `gcx` 1.10 or earlier might have no permissions, so non-admin users get a `403` error on them. To fix this, ask an admin to add permissions in the dashboard or folder settings. For a dashboard, the admin can also delete it so you can push it again, but this deletes its version history. Don't delete a folder to fix this: that also deletes the dashboards and alert rules in it.
 
 On Grafana Cloud and Grafana Enterprise, you can use RBAC custom roles to scope query access more tightly, for example `datasources:read` plus `datasources:query` on specific data sources.
 
