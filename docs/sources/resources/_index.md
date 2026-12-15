@@ -17,9 +17,9 @@ weight: 7
 
 # Work with your resources
 
-`gcx` lets you manage resources across Grafana and Grafana Cloud, from dashboards and alert rules to SLOs, on-call schedules, and synthetic checks.
+`gcx` lets you manage resources across Grafana and Grafana Cloud, from dashboards and alert rules to SLOs, on-call schedules, and synthetic checks. To learn what a resource is, refer to [What is a resource in Grafana](https://grafana.com/docs/grafana/<GRAFANA_VERSION>/as-code/resources/#what-is-a-resource-in-grafana).
 
-You can work with resources in two ways:
+With `gcx` you can work with resources in two ways:
 
 - [Declarative resource workflows](#declarative-resource-workflows): Manage resources as JSON or YAML files with a single set of commands.
 - [Product-specific commands](#product-specific-commands): Use dedicated commands for each Grafana area or Grafana Cloud product.
