@@ -93,10 +93,10 @@ The output of `push` includes the draft's address in Grafana.
 To click through the latest build in your own browser, and use its developer tools, serve it locally:
 
 ```shell
-gcx pages drafts preview --dir ./checkout-health
+gcx pages drafts serve --dir ./checkout-health
 ```
 
-The command prints a `127.0.0.1` address and runs until you stop it. The page runs in a sandboxed frame, as in Grafana, and the command prints what the page reports, such as its errors. The preview has no connection to Grafana after it downloads the build: queries, native panels and Grafana actions show that they need Grafana, so use `snapshot` to check the page with live data. After a push, run `preview` again to see the new build.
+The command prints a `127.0.0.1` address and runs until you stop it. The page runs in a sandboxed frame, as in Grafana, and the command prints what the page reports, such as its errors. The preview has no connection to Grafana after it downloads the build: queries, native panels and Grafana actions show that they need Grafana, so use `snapshot` to check the page with live data. After a push, run `serve` again to see the new build.
 
 ## Change a published page
 

@@ -993,8 +993,8 @@ type previewReceipt struct {
 func newPreviewCommand(loader *providers.ConfigLoader) *cobra.Command {
 	opts := &previewOpts{}
 	cmd := &cobra.Command{
-		Use:   "preview",
-		Short: "Open the latest build of a Grafana Page in a local browser.",
+		Use:   "serve",
+		Short: "Serve the latest build of a Grafana Page to a local browser.",
 		Long: `Download the draft's latest build and serve it on 127.0.0.1 until you stop
 the command, so you can open the page in any browser, click through it and
 use its developer tools, or drive it with a browser automation tool. The page
@@ -1004,10 +1004,10 @@ The preview has no Grafana: queries, native panels and Grafana actions fail
 with a message saying so, and nothing is sent to the stack after the build is
 downloaded. The command prints what the page reports, such as when it is
 ready, its errors and the queries it asked for. Use snapshot to see the page
-with live data. After a push, run preview again to see the new build.`,
+with live data. After a push, run serve again to see the new build.`,
 		Args: cobra.NoArgs,
-		Example: `  gcx pages drafts preview --dir ./checkout-health
-  gcx pages drafts preview --dir ./checkout-health --port 8123 --theme light`,
+		Example: `  gcx pages drafts serve --dir ./checkout-health
+  gcx pages drafts serve --dir ./checkout-health --port 8123 --theme light`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := opts.Validate(); err != nil {
 				return usageError(cmd, err)
@@ -1026,6 +1026,10 @@ with live data. After a push, run preview again to see the new build.`,
 			}
 			if target.ReleaseID == "" {
 				return errors.New("the draft has no build yet; push it first")
+			}
+			if target.PendingCandidate != "" {
+				// The draft's version is the build before it; serve only the latest.
+				return fmt.Errorf("the last push built a version that isn't the draft's version yet; run gcx pages drafts push --dir %s to finish it, then serve", opts.Dir)
 			}
 			bundle, err := client.Bundle(cmd.Context(), target.ChatID, target.PageID, target.ReleaseID)
 			if err != nil {

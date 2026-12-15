@@ -34,5 +34,5 @@ func TestProviderRegistration(t *testing.T) {
 	}
 	assert.Len(t, tree, 2)
 	assert.ElementsMatch(t, []string{"list", "get", "list-versions"}, tree["catalog"], "published pages")
-	assert.ElementsMatch(t, []string{"create", "pull", "push", "snapshot", "preview", "publish", "speaker-notes"}, tree["drafts"], "local projects")
+	assert.ElementsMatch(t, []string{"create", "pull", "push", "snapshot", "serve", "publish", "speaker-notes"}, tree["drafts"], "local projects")
 }

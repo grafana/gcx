@@ -219,7 +219,7 @@
  "gcx pages drafts publish": "finite",
  "gcx pages drafts pull": "finite",
  "gcx pages drafts push": "finite",
- "gcx pages drafts preview": "server",
+ "gcx pages drafts serve": "server",
  "gcx pages drafts snapshot": "finite",
  "gcx pages drafts speaker-notes get": "finite",
  "gcx pages drafts speaker-notes update": "finite",
