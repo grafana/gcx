@@ -69,6 +69,32 @@ func TestSnapshotOpts_Validate(t *testing.T) {
 			wantHeight: -1,
 		},
 		{
+			name:       "since with compound duration becomes a single-unit offset",
+			opts:       snapshot.SnapshotOptsForTest{Theme: "dark", Since: "1h30m"},
+			wantFrom:   "now-5400s",
+			wantTo:     "now",
+			wantWidth:  1920,
+			wantHeight: -1,
+		},
+		{
+			name:        "since that is not a duration is an error",
+			opts:        snapshot.SnapshotOptsForTest{Theme: "dark", Since: "abc"},
+			wantErr:     true,
+			errContains: "--since",
+		},
+		{
+			name:        "negative since is an error",
+			opts:        snapshot.SnapshotOptsForTest{Theme: "dark", Since: "-1h"},
+			wantErr:     true,
+			errContains: "--since",
+		},
+		{
+			name:        "zero since is an error",
+			opts:        snapshot.SnapshotOptsForTest{Theme: "dark", Since: "0s"},
+			wantErr:     true,
+			errContains: "--since",
+		},
+		{
 			name:       "no flags sets full dashboard defaults (dark theme)",
 			opts:       snapshot.SnapshotOptsForTest{Theme: "dark"},
 			wantErr:    false,

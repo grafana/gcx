@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -86,7 +87,11 @@ func (opts *snapshotOpts) Validate() error {
 	}
 
 	if opts.Since != "" {
-		opts.From = "now-" + opts.Since
+		from, err := sinceToFrom(opts.Since)
+		if err != nil {
+			return err
+		}
+		opts.From = from
 		opts.To = "now"
 	}
 
@@ -125,6 +130,29 @@ func (opts *snapshotOpts) Validate() error {
 	}
 
 	return opts.IO.Validate()
+}
+
+// singleUnitSince matches a duration Grafana's relative time syntax reads
+// directly after "now-".
+var singleUnitSince = regexp.MustCompile(`^\d+[smhdwy]$`)
+
+// sinceToFrom converts a --since duration into a relative --from value. Grafana
+// accepts only one amount and unit after "now-", so a compound duration such as
+// 1h30m is sent as whole seconds; the renderer would otherwise fall back to its
+// default time range without any error.
+func sinceToFrom(since string) (string, error) {
+	d, err := shared.ParseDuration(since)
+	if err != nil {
+		return "", &gcxerrors.UsageError{Message: fmt.Sprintf("invalid --since %q: %v", since, err)}
+	}
+	if d <= 0 {
+		return "", &gcxerrors.UsageError{Message: fmt.Sprintf("invalid --since %q: must be greater than 0", since)}
+	}
+	if singleUnitSince.MatchString(since) {
+		return "now-" + since, nil
+	}
+	seconds := max(int64(d.Round(time.Second)/time.Second), 1)
+	return fmt.Sprintf("now-%ds", seconds), nil
 }
 
 // snapshotReceipt is the finite result document for `dashboards snapshot`: a
