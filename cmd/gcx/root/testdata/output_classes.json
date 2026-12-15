@@ -120,6 +120,7 @@
  "gcx alert notification-policies get": "finite",
  "gcx alert notification-policies reset": "finite",
  "gcx alert notification-policies set": "finite",
+ "gcx alert quality list": "finite",
  "gcx alert routing-trees create": "finite",
  "gcx alert routing-trees delete": "finite",
  "gcx alert routing-trees get": "finite",
