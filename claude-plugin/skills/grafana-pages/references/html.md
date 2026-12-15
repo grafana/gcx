@@ -20,8 +20,8 @@ reports the page started on the next task.
 - `onclick`-style attributes in `index.html` work. In markup a script inserts
   later, attach listeners with `addEventListener`.
 - The page has no network. A script or stylesheet from a CDN loads only when
-  the page's network access allows its origin, so prefer inline code, SVG,
-  canvas and `<grafana-panel>`.
+  the page's network access allows its origin, so don't load a chart library:
+  use `<grafana-chart>`, or inline SVG and canvas.
 - `<meta name="grafana-page-ready" content="manual">` holds the start until the
   page calls `grafana.ready()`; the stack still needs it within 15 seconds.
 
@@ -36,7 +36,7 @@ Named queries go in `pages.bindings.json`, as in a React page (see
 
 ```html
 <p id="rate" class="loading" data-page-sources='["errors"]'>Loading</p>
-<grafana-panel binding="errors" type="timeseries" title="Errors" unit="reqps" height="280"></grafana-panel>
+<grafana-chart binding="errors" title="Errors" unit="reqps"></grafana-chart>
 <script>
   grafana.subscribe('errors', (result) => {
     if (result.state === 'loading') return;
@@ -54,7 +54,9 @@ Named queries go in `pages.bindings.json`, as in a React page (see
 | `grafana.rows(result)` | One object per row, keyed by field name, with the labels under `labels` |
 | `grafana.series(result)` | `[{ name, labels, points: [{ time, value }] }]`, for line charts |
 | `grafana.lastValue(result)` | The last number of the first numeric field |
-| `<grafana-panel>` | A native panel: `binding`, `type` (timeseries, stat, gauge, table, barchart, piechart, heatmap…), `title`, `unit`, `decimals`, `height`, and `options` and `field-config` as JSON |
+| `<grafana-chart>` | A chart the page draws itself, which shows in screenshots, PDFs and public links. The data picks it: values over time are a time series, one value per series ranked bars, a single value a stat, other rows a table; `type` (`timeseries`, `bars`, `stat`, `table`) overrides it. `binding`, `title`, `unit` (Grafana unit ids, or any word), `decimals`, `min`, `max`, `height`, `thresholds="80,90"`, `reducer` (`last`, `mean`, `max`, `min`, `sum`), `limit`, `legend="false"`, `zoom="false"`; `chart.data` or a `data='[...]'` attribute takes rows such as `[{"service":"api","errors":12}]`, series or a result. A drag over a time series sets the page's range. |
+| `grafana.format(value, unit)` | A number as the charts show it, such as `3.34 MiB` |
+| `<grafana-panel>` | A native panel in its own frame, for what `<grafana-chart>` doesn't draw (heatmap, geomap, logs, traces…): `binding`, `type`, `title`, `unit`, `decimals`, `height`, and `options` and `field-config` as JSON |
 | `<grafana-time-picker>` | Quick ranges and refresh; `ranges="now-1h,now-24h"` picks the ranges |
 | `grafana.setTimeRange({from, to})`, `grafana.refresh()` | Change the view from script |
 | `grafana.context`, `grafana.onContext(listener)` | Range, timezone, colorMode, viewer, urlState |
