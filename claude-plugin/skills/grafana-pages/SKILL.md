@@ -140,14 +140,19 @@ the build.
 
 ```bash
 gcx pages drafts snapshot --dir ./checkout-health --output-dir ./snapshots
-gcx pages drafts snapshot --dir ./q3-review --theme light --click '[aria-label="Next slide"]' --output-dir ./snapshots
+gcx pages drafts snapshot --dir ./checkout-health --scroll-to '#errors' --name errors --output-dir ./snapshots
+gcx pages drafts snapshot --dir ./q3-review --theme light --click '[aria-label="Next slide"]' --name slide-2 --output-dir ./snapshots
 ```
 
-Open the image; don't only report its path. Check the title and scope,
-resolved loading states, empty or erroring panels, truncated labels, contrast,
-and layout at the width people will use. Fix material problems and look again.
-Keep snapshots outside the project. A failed snapshot names its reason in the
-image.
+A snapshot covers the first 2,400 pixels of the page. With `--click` or
+`--scroll-to` it is the 1080-pixel viewport after them, which is how to see a
+section further down; give sections ids to scroll to. Give each view its own
+`--name`, or each snapshot replaces the last. Open the image; don't only
+report its path. Check the title and scope, resolved loading states, empty or
+erroring panels, truncated labels, contrast, and layout at the width people
+will use. Fix material problems and look again. Keep snapshots outside the
+project. A page that fails to render names its reason in the image; a capture
+the stack can't make fails with the stack's reason instead (see Errors).
 
 **6. Hand back; publish only when asked.** Give the draft link (`url` from
 `create`, `push` or `snapshot`) and two or three sentences on what the page
@@ -250,6 +255,10 @@ their controls when `usePageContext().presentationExport` is true.
 | `Grafana Pages is not enabled on this stack` | Pages is off for this stack | Same |
 | `The page did not build` | Type or build errors, listed | Fix the named file and line, push again |
 | `The page failed to render` | The page threw or a query failed at startup | Read the snapshot image, fix, push, snapshot |
+| `The page could not be captured` with "the renderer stopped after 60 s" | Page code kept the browser busy, so even the failure image never came: a MutationObserver or `requestAnimationFrame` loop that keeps changing the DOM, many running animations, or long synchronous work | Stop such loops once the page has drawn, push, snapshot; if this build captured before, retry once |
+| `The page could not be captured` (other reasons) | The renderer couldn't open the page, or a selector matched nothing | Check startup, queries and the `--click`/`--scroll-to` selectors, push, snapshot |
+| `The draft's latest build failed` | Snapshot of a draft whose last push didn't build | Fix the build errors, push, snapshot |
+| `The page changed during the capture` | Another push landed meanwhile | Snapshot again |
 | `has N unpushed change(s)` | `pull --dir` would overwrite local edits | Push first, or pass `--force` to discard them |
 | `not the draft's version yet` | A push built the page but stopped before making the build its version | Run `push` again, then publish |
 | `gcx.partial_result` from `list` (exit 4) | Grafana could not list the pages shared in folders | Retry; the other pages are complete |
