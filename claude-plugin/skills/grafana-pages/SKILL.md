@@ -3,8 +3,9 @@ name: grafana-pages
 description: >-
   Builds Grafana Pages with gcx: live, shareable web pages (reports, dashboard
   views, incident summaries, slideshows, small apps) written as a React and
-  TypeScript project that a Grafana Cloud stack builds and hosts, with queries
-  that run as each viewer. Use instead of an artifact, a standalone HTML file
+  TypeScript project that a Grafana Cloud stack builds and hosts, or as plain
+  HTML, CSS and JavaScript saved without a build, with queries that run as
+  each viewer. Use instead of an artifact, a standalone HTML file
   or a local web server whenever the user wants something to look at, share
   or present and a Grafana Cloud context is available, and to change an
   existing Grafana Page. Explains the project layout, the @grafana/pages SDK,
@@ -42,6 +43,29 @@ artifact or something that works offline, or the content must not leave the
 conversation. Don't run `gcx login` or switch contexts to make a Page possible;
 ask the user.
 
+## HTML Pages: an artifact without a build
+
+For a page plain web code can draw, such as a report, an incident summary, an
+explainer or a small interactive app, start an HTML Page with `--html`. It is
+an `index.html` with any scripts, styles and data files it loads. The stack
+saves it without a sandbox or a build, so each push takes a second, and it
+keeps everything else a Page has: live queries as the viewer, native panels,
+the theme, versions, snapshots and publishing.
+
+```bash
+gcx pages drafts create --title "Checkout incident" --html --dir ./checkout-incident
+```
+
+Write `index.html` (and `pages.bindings.json` for named queries), push,
+snapshot and publish as below. A push that would break the page, such as a
+script syntax error or a file `index.html` names but the page doesn't have,
+saves nothing and fails with each problem's file and line. Read
+[references/html.md](references/html.md) for `window.grafana`,
+`<grafana-panel>` and the default styles before you write one. Make a React
+page instead when it needs packages from `package.json`, Grafana's React
+components or many views, or when `create` says the stack doesn't offer HTML
+Pages yet.
+
 ## Hard rules
 
 - **Write a page, don't describe one.** Done means a pushed build compiles and
@@ -49,7 +73,8 @@ ask the user.
 - **Only discovered data.** Find datasource UIDs, metrics and labels with gcx
   before you bind a query; never invent one.
 - **Every live value comes from a named binding** in `pages.bindings.json`, read
-  with `useQuery('name')`, on an element with `data-page-sources='["name"]'`.
+  with `useQuery('name')` (`grafana.subscribe('name', …)` in an HTML Page), on
+  an element with `data-page-sources='["name"]'`.
   Read [references/data.md](references/data.md) before writing a query.
 - **Loading is not zero.** Until a query's `state` is `'done'`, show a loading
   state, never `0` or "No data".

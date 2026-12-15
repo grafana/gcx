@@ -52,6 +52,9 @@ type Link struct {
 	// Publication is the published page this directory updates, once there
 	// is one: the page pulled, or the page publish made.
 	Publication *Publication `json:"publication,omitempty"`
+	// Runtime is RuntimeHTML for an HTML Page, whose pushes save without a
+	// build; empty for a React page, which the stack's sandbox builds.
+	Runtime string `json:"runtime,omitempty"`
 	// Copies are the directory's page on other stacks, by Grafana URL. The
 	// first push with another stack's context makes a draft there, and later
 	// pushes keep it in step with the directory.
@@ -121,6 +124,15 @@ func customStylePack(root *os.Root) string {
 		return ""
 	}
 	return styles + design.Style + "/"
+}
+
+// savedPath reports whether a path relative to the directory is saved with
+// its page, by the page's kind.
+func (l *Link) savedPath(rel string) bool {
+	if l.Runtime == RuntimeHTML {
+		return htmlSavedPath(rel)
+	}
+	return SavedPath(rel)
 }
 
 // HasDraft reports whether the directory has a draft on the stack yet.
@@ -332,8 +344,13 @@ func Changes(dir string, link *Link) (Diff, error) {
 		if name == LinkFile {
 			return nil
 		}
-		if !SavedPath(name) {
+		if !link.savedPath(name) {
 			diff.Ignored = append(diff.Ignored, name)
+			return nil
+		}
+		// The Assistant writes an HTML Page's page.json; a push never sends it.
+		if link.Runtime == RuntimeHTML && name == htmlManifest {
+			present[name] = true
 			return nil
 		}
 		if link.isCopy && !copied(name) && (pack == "" || !strings.HasPrefix(name, pack)) {
@@ -350,7 +367,7 @@ func Changes(dir string, link *Link) (Diff, error) {
 		if link.Files[name] == digest(data) {
 			return nil
 		}
-		if !utf8.Valid(data) || slices.Contains(data, 0) {
+		if (!utf8.Valid(data) || slices.Contains(data, 0)) && (link.Runtime != RuntimeHTML || !htmlBinary(name)) {
 			return fmt.Errorf("%s cannot be pushed: gcx writes UTF-8 text files without NUL bytes. Use an SVG or text format", name)
 		}
 		diff.Changed = append(diff.Changed, Change{Path: name, Content: data})
