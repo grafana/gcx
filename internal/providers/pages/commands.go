@@ -3,16 +3,24 @@
 package pages
 
 import (
+	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"net/http"
 	"os"
+	"os/signal"
 	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"syscall"
+	"time"
 
 	"github.com/grafana/gcx/internal/agent"
 	"github.com/grafana/gcx/internal/assistant/assistanthttp"
@@ -85,7 +93,7 @@ deck's presenter notes travel separately, with speaker-notes.`,
   gcx pages drafts push --dir ./checkout-health`,
 	}
 	agent.MarkExperimental(cmd)
-	cmd.AddCommand(newCreateCommand(loader), newPullCommand(loader), newPushCommand(loader), newSnapshotCommand(loader), newPublishCommand(loader), newSpeakerNotesCommand(loader))
+	cmd.AddCommand(newCreateCommand(loader), newPullCommand(loader), newPushCommand(loader), newSnapshotCommand(loader), newPreviewCommand(loader), newPublishCommand(loader), newSpeakerNotesCommand(loader))
 	return cmd
 }
 
@@ -852,6 +860,7 @@ type snapshotOpts struct {
 	dirOpts
 
 	OutputDir string
+	Name      string
 	Width     int
 	Theme     string
 	Clicks    []string
@@ -870,10 +879,11 @@ type snapshotReceipt struct {
 func (o *snapshotOpts) setup(flags *pflag.FlagSet) {
 	o.dirOpts.setup(flags, renderSnapshot)
 	flags.StringVar(&o.OutputDir, "output-dir", ".", "Directory to write the image into")
+	flags.StringVar(&o.Name, "name", "", "File name of the image, without its extension, so captures of different views don't replace each other. Default: the page's directory name")
 	flags.IntVar(&o.Width, "width", 1200, "Page width in CSS pixels, 320 to 2400")
 	flags.StringVar(&o.Theme, "theme", "", "light or dark. Default: the renderer's default (dark)")
-	flags.StringArrayVar(&o.Clicks, "click", nil, "CSS selector to click before the capture, such as a tab; repeat for several, in order")
-	flags.StringVar(&o.ScrollTo, "scroll-to", "", "CSS selector to scroll to before the capture")
+	flags.StringArrayVar(&o.Clicks, "click", nil, "CSS selector to click before the capture, such as a tab; repeat for several, in order. The capture is then the 1080-pixel viewport at that point")
+	flags.StringVar(&o.ScrollTo, "scroll-to", "", "CSS selector to scroll to before the capture, to see a section below the first 2,400 pixels. The capture is then the 1080-pixel viewport there")
 }
 
 func (o *snapshotOpts) Validate() error {
@@ -886,8 +896,19 @@ func (o *snapshotOpts) Validate() error {
 	if len(o.Clicks) > 16 {
 		return errors.New("--click can be repeated at most 16 times")
 	}
+	for _, selector := range append(slices.Clone(o.Clicks), o.ScrollTo) {
+		if len(selector) > maxSelectorLength {
+			return fmt.Errorf("a --click or --scroll-to selector can have at most %d characters", maxSelectorLength)
+		}
+	}
+	if o.Name != "" && (o.Name != filepath.Base(o.Name) || o.Name == "." || o.Name == ".." || strings.ContainsAny(o.Name, `/\`)) {
+		return errors.New("--name must be a file name without a directory; use --output-dir for the directory")
+	}
 	return o.dirOpts.Validate()
 }
+
+// maxSelectorLength is the Assistant's limit on a capture's selectors.
+const maxSelectorLength = 300
 
 func newSnapshotCommand(loader *providers.ConfigLoader) *cobra.Command {
 	opts := &snapshotOpts{}
@@ -896,13 +917,18 @@ func newSnapshotCommand(loader *providers.ConfigLoader) *cobra.Command {
 		Short: "Render a Grafana Page's latest build as an image.",
 		Long: `Render the draft's latest build on the stack's server, with live data, and
 write the image (PNG or JPEG, at most 1568 pixels on its longer side) into
---output-dir. Look at the image after each meaningful push: a build that
-compiles can still render wrongly. A page that failed to render shows why
-in the image and fails the command.`,
+--output-dir. A capture covers the first 2,400 pixels of the page; with
+--click or --scroll-to it covers the 1080-pixel viewport after them instead,
+which is how to see a section further down. Look at the image after each
+meaningful push: a build that compiles can still render wrongly. A page that
+failed to render shows why in the image and fails the command. A capture the
+stack can't make, such as of a failed build or a page whose code keeps the
+browser busy, fails with the stack's reason.`,
 		Args: cobra.NoArgs,
 		Example: `  gcx pages drafts snapshot --dir ./checkout-health
   gcx pages drafts snapshot --dir ./checkout-health --theme light --width 800
-  gcx pages drafts snapshot --dir ./q3-review --click '[aria-label="Next slide"]'`,
+  gcx pages drafts snapshot --dir ./q3-review --click '[aria-label="Next slide"]' --name slide-2
+  gcx pages drafts snapshot --dir ./checkout-health --scroll-to '#errors' --name errors`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := opts.Validate(); err != nil {
 				return usageError(cmd, err)
@@ -921,12 +947,16 @@ in the image and fails the command.`,
 			}
 			shot, data, ext, err := client.Snapshot(cmd.Context(), link, clientpages.ScreenshotOptions{Width: opts.Width, ColorMode: opts.Theme, Clicks: opts.Clicks, ScrollTo: opts.ScrollTo})
 			if err != nil {
-				return err
+				return snapshotFailure(err)
 			}
 			if err := os.MkdirAll(opts.OutputDir, 0o755); err != nil {
 				return fmt.Errorf("create output directory: %w", err)
 			}
-			file := filepath.Join(opts.OutputDir, clientpages.Slug(target.Project)+"."+ext)
+			name := opts.Name
+			if name == "" {
+				name = clientpages.Slug(target.Project)
+			}
+			file := filepath.Join(opts.OutputDir, name+"."+ext)
 			if err := os.WriteFile(file, data, 0o600); err != nil {
 				return err
 			}
@@ -946,12 +976,199 @@ in the image and fails the command.`,
 	return cmd
 }
 
+// snapshotFailure leads with the stack's own reason when it refuses or can't
+// make a capture: its message says what to fix, while the raw response
+// would print as a generic API error.
+func snapshotFailure(err error) error {
+	var status *gcxerrors.HTTPStatusError
+	if !errors.As(err, &status) || (status.Status != http.StatusBadRequest && status.Status != http.StatusConflict) {
+		return err
+	}
+	var body struct {
+		Message string `json:"message"`
+		TraceID string `json:"traceId"`
+	}
+	if json.Unmarshal([]byte(status.ServerMessage), &body) != nil || body.Message == "" {
+		return err
+	}
+	// Written for the Assistant, which can open a page in its canvas.
+	message := strings.TrimSpace(strings.TrimSuffix(body.Message, " Opening the canvas is not required."))
+	metadata := fmt.Sprintf("HTTP %d", status.Status)
+	if traceID := cmp.Or(body.TraceID, status.TraceID); traceID != "" {
+		metadata += ", trace ID " + traceID
+	}
+	// No parent: it would print the raw response again.
+	failure := gcxerrors.DetailedError{Summary: "The page could not be captured", Details: message + " (" + metadata + ")"}
+	switch {
+	case strings.HasPrefix(message, "The latest page build failed"):
+		failure.Summary = "The draft's latest build failed"
+		failure.Suggestions = []string{"Fix the errors the message names, push, then snapshot again"}
+	case strings.Contains(message, "no built version"):
+		failure.Summary = "The draft has no build yet"
+		failure.Suggestions = []string{"Push the page, then snapshot it"}
+	case strings.Contains(message, "changed during capture"):
+		failure.Summary = "The page changed during the capture"
+		failure.Suggestions = []string{"Snapshot again"}
+	case strings.Contains(message, "the renderer stopped"):
+		failure.Suggestions = []string{
+			"Stop loops that keep changing the page, such as a MutationObserver or a requestAnimationFrame loop, once it has drawn; push and snapshot again",
+			"If this build captured before, snapshot again once",
+		}
+	case strings.HasPrefix(message, "Server page capture failed"):
+		failure.Suggestions = []string{"Check the page's startup, its queries and the --click and --scroll-to selectors; push and snapshot again"}
+	}
+	return failure
+}
+
 func renderSnapshot(w io.Writer, value any) error {
 	r, ok := value.(snapshotReceipt)
 	if !ok {
 		return errors.New("invalid data type for snapshot receipt")
 	}
 	_, err := fmt.Fprintf(w, "Wrote %s\nDraft: %s\n", r.File, r.URL)
+	return err
+}
+
+type previewOpts struct {
+	dirOpts
+
+	Port  int
+	Theme string
+}
+
+func (o *previewOpts) setup(flags *pflag.FlagSet) {
+	o.dirOpts.setup(flags, renderPreview)
+	flags.IntVar(&o.Port, "port", 0, "Port on 127.0.0.1 to serve the preview on. Default: a free one")
+	flags.StringVar(&o.Theme, "theme", "dark", "light or dark")
+}
+
+func (o *previewOpts) Validate() error {
+	if o.Port < 0 || o.Port > 65535 {
+		return errors.New("--port must be between 0 and 65535")
+	}
+	if o.Theme != "light" && o.Theme != "dark" {
+		return errors.New("--theme must be light or dark")
+	}
+	return o.dirOpts.Validate()
+}
+
+type previewReceipt struct {
+	URL       string `json:"url"`
+	ReleaseID string `json:"releaseId"`
+	// Draft is the draft in Grafana, which shows the page with data.
+	Draft string `json:"draft"`
+}
+
+func newPreviewCommand(loader *providers.ConfigLoader) *cobra.Command {
+	opts := &previewOpts{}
+	cmd := &cobra.Command{
+		Use:   "serve",
+		Short: "Serve the latest build of a Grafana Page to a local browser.",
+		Long: `Download the draft's latest build and serve it on 127.0.0.1 until you stop
+the command, so you can open the page in any browser, click through it and
+use its developer tools, or drive it with a browser automation tool. The page
+runs in a sandboxed frame, as in Grafana.
+
+The preview has no Grafana: queries, native panels and Grafana actions fail
+with a message saying so, and nothing is sent to the stack after the build is
+downloaded. The command prints what the page reports, such as when it is
+ready, its errors and the queries it asked for. Use snapshot to see the page
+with live data. After a push, run serve again to see the new build.`,
+		Args: cobra.NoArgs,
+		Example: `  gcx pages drafts serve --dir ./checkout-health
+  gcx pages drafts serve --dir ./checkout-health --port 8123 --theme light`,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := opts.Validate(); err != nil {
+				return usageError(cmd, err)
+			}
+			link, err := clientpages.ReadLink(opts.Dir)
+			if err != nil {
+				return err
+			}
+			client, err := newClient(cmd, loader)
+			if err != nil {
+				return err
+			}
+			target, err := client.Draft(link)
+			if err != nil {
+				return err
+			}
+			if target.ReleaseID == "" {
+				return errors.New("the draft has no build yet; push it first")
+			}
+			if target.PendingCandidate != "" {
+				// The draft's version is the build before it; serve only the latest.
+				return fmt.Errorf("the last push built a version that isn't the draft's version yet; run gcx pages drafts push --dir %s to finish it, then serve", opts.Dir)
+			}
+			bundle, err := client.Bundle(cmd.Context(), target.ChatID, target.PageID, target.ReleaseID)
+			if err != nil {
+				return err
+			}
+			var mu sync.Mutex
+			out := cmd.ErrOrStderr()
+			handler, err := clientpages.NewPreview(bundle, clientpages.PreviewOptions{
+				Title: target.Title, ReleaseID: target.ReleaseID, ColorMode: opts.Theme,
+				Events: func(event clientpages.PreviewEvent) {
+					mu.Lock()
+					defer mu.Unlock()
+					fmt.Fprintln(out, previewEventLine(event))
+				},
+			})
+			if err != nil {
+				return err
+			}
+			listener, err := (&net.ListenConfig{}).Listen(cmd.Context(), "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(opts.Port)))
+			if err != nil {
+				return fmt.Errorf("serve the preview: %w", err)
+			}
+			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			server := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
+			served := make(chan error, 1)
+			go func() { served <- server.Serve(listener) }()
+			receipt := previewReceipt{URL: "http://" + listener.Addr().String() + "/", ReleaseID: target.ReleaseID, Draft: client.DraftURL(target.ChatID, target.PageID)}
+			if err := opts.IO.Encode(cmd.OutOrStdout(), receipt); err != nil {
+				_ = server.Close()
+				return err
+			}
+			select {
+			case <-ctx.Done():
+			case err := <-served:
+				return fmt.Errorf("serve the preview: %w", err)
+			}
+			shutdown, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+			defer cancel()
+			return server.Shutdown(shutdown)
+		},
+	}
+	agent.MarkExperimental(cmd)
+	opts.setup(cmd.Flags())
+	return cmd
+}
+
+// previewEventLine is how the terminal shows what a previewed page reported.
+func previewEventLine(event clientpages.PreviewEvent) string {
+	switch event.Kind {
+	case "ready":
+		return "page: ready"
+	case "error":
+		return "page error: " + event.Message
+	case "query":
+		return "page: query " + event.Message + " needs Grafana; snapshot the draft to see its data"
+	case "unavailable":
+		return "page: " + event.Message + " needs Grafana"
+	case "link":
+		return "page: link to " + event.Message
+	}
+	return "page: " + event.Kind + " " + event.Message
+}
+
+func renderPreview(w io.Writer, value any) error {
+	r, ok := value.(previewReceipt)
+	if !ok {
+		return errors.New("invalid data type for preview receipt")
+	}
+	_, err := fmt.Fprintf(w, "Previewing build %s at %s\nThe page has no live data here; the draft in Grafana: %s\nPress Ctrl-C to stop.\n", r.ReleaseID, r.URL, r.Draft)
 	return err
 }
 

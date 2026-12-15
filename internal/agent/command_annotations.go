@@ -75,6 +75,7 @@ var commandAnnotations = map[string]annotation{
 	"gcx pages drafts create":                      {Cost: "small", Hint: "Start a page as a local React project instead of an HTML artifact: --title \"Checkout health\" --dir ./checkout-health. Then read packages/pages-sdk/README.md in it, write pages.bindings.json and src/App.tsx, push, snapshot"},
 	"gcx pages drafts pull":                        {Cost: "small", Hint: "<page-id-or-url> --dir <new-dir> writes a published page's source (read-only; the first push builds a draft); without PAGE refreshes --dir from Grafana"},
 	"gcx pages drafts push":                        {Cost: "small", Hint: "--dir <project>; builds on the stack. A failed build returns the compiler errors; fix and push again"},
+	"gcx pages drafts serve":                       {Cost: "small", Hint: "--dir <project>; serves the latest build on 127.0.0.1 until stopped, with no live data, and prints the page's errors. Run it in the background and open the URL in a browser to click through the page"},
 	"gcx pages drafts snapshot":                    {Cost: "small", Hint: "--dir <project> [--theme light] [--click <selector>]; writes an image of the latest build. Read the image after each meaningful push"},
 	"gcx pages drafts publish":                     {Cost: "small", Hint: "Shares the page; only when the user asked. New page: --dir <project> --folder <uid> or --unlisted --link-sharing. Pulled or published before: --dir <project>"},
 	"gcx pages drafts speaker-notes get":           {Cost: "small", Hint: "--dir <project> -o json; the draft's presenter notes by slide ID, shared with its published page"},
@@ -218,11 +219,12 @@ var commandAnnotations = map[string]annotation{
 	// -----------------------------------------------------------------------
 	// Dashboards provider
 	// -----------------------------------------------------------------------
-	"gcx dashboards list":             {Cost: "medium", Hint: "-o json --api-version dashboard.grafana.app/v2"},
+	"gcx dashboards list":             {Cost: "medium", Hint: "-o json"},
 	"gcx dashboards get":              {Cost: "small", Hint: "<name> -o json"},
-	"gcx dashboards create":           {Cost: "small", Hint: "-f <manifest.yaml>. Add --draft only when 'gcx resources get lifecyclesettings.dashboardlifecycle.grafana.app/default --jq .spec.draftMode' prints true; --draft fails when draft mode is off or unavailable."},
+	"gcx dashboards create":           {Cost: "small", Hint: "-f <manifest.yaml>. Write new manifests as apiVersion dashboard.grafana.app/v2 (TabsLayout and RowsLayout need v2) unless the server has no v2; the manifest's apiVersion is used when the server serves it. Add --draft only when 'gcx resources get lifecyclesettings.dashboardlifecycle.grafana.app/default --jq .spec.draftMode' prints true; --draft fails when draft mode is off or unavailable."},
 	"gcx dashboards update":           {Cost: "small", Hint: "<name> -f <manifest.yaml>"},
 	"gcx dashboards delete":           {Cost: "small"},
+	"gcx dashboards install":          {Cost: "small", Hint: "--grafana-com <id> --datasource <uid> -o json"},
 	"gcx dashboards search":           {Cost: "medium", Hint: "Prefer 'gcx resources search' for topics. Use this command for text search when global search is unavailable, or to filter with --tag or --folder."},
 	"gcx dashboards list-versions":    {Cost: "small", Hint: "<name> -o json"},
 	"gcx dashboards versions restore": {Cost: "small"},
@@ -442,6 +444,10 @@ var commandAnnotations = map[string]annotation{
 	"gcx kg meta schema":          {Cost: "medium", Hint: "entity types + relationships [--since 1h | --from/--to] | -o text prints each type with its properties, then every 'A --TYPE--> B' | JSON nests under .schema: --jq '.schema.entityTypes[] | select(.type == \"Pod\") | .properties' for one type's properties, --jq '.schema.relationships[]' for 'A --TYPE--> B' strings"},
 	"gcx kg meta scopes":          {Cost: "small", Hint: "all valid env/namespace/site filter values — run before filtering entities"},
 	"gcx kg meta traces":          {Cost: "small", Hint: "Tempo label mappings for trace drilldown"},
+	"gcx kg derivations list":     {Cost: "small", Hint: "the stack's KgRelationDerivations; -o json for the manifests"},
+	"gcx kg derivations get":      {Cost: "small", Hint: "<name> -o yaml returns the manifest to edit and push"},
+	"gcx kg derivations push":     {Cost: "small", Hint: "-f derivation.yaml checks imports, types and properties against loaded schemas, then publishes; --dry-run to check only"},
+	"gcx kg derivations delete":   {Cost: "small", Hint: "<name> --force"},
 	"gcx kg model-rules upsert":   {Cost: "small"},
 	"gcx kg model-rules delete":   {Cost: "small"},
 	"gcx kg model-rules get":      {Cost: "small"},

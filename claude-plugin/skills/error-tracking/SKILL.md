@@ -123,7 +123,7 @@ Wait a few minutes after the deploy so traffic reaches the new code. This uses t
 
 ## Source maps
 
-This is for apps that send errors with a Sentry SDK.
+This is for apps that send errors with a Sentry SDK. A Frontend Observability (Faro) app has no `Sentry.init`, and its maps go up with `gcx frontend apps apply-sourcemap` instead.
 
 Frames resolve only when the maps are uploaded under the exact `release` the SDK sends with each event. An upload under any other release succeeds and changes nothing.
 

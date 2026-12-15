@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -288,6 +289,8 @@ var Categories = []string{"overview", "investigation", "incident", "report", "st
 type Client struct {
 	base *assistanthttp.Client
 	host string
+	// oneFilePerWrite records an Assistant that refused a multi-file write.
+	oneFilePerWrite atomic.Bool
 }
 
 // NewClient wraps an Assistant HTTP client. host is the Grafana URL, used to
@@ -545,8 +548,42 @@ func (c *Client) CreatePage(ctx context.Context, chatID, directory, title, style
 // WriteFile replaces a file of a page project in the sandbox, which builds
 // the project. project is the page's projectPath; name is relative to it.
 func (c *Client) WriteFile(ctx context.Context, chatID, project, name string, content []byte) (*WorkspaceResult, error) {
-	file := map[string]any{"tool": "sandbox_write", "path": "/workspace/pages/" + project + "/" + name, "content": string(content)}
-	return c.workspaceStarted(ctx, chatID, map[string]any{"file": file}, "write "+name)
+	return c.writeFile(ctx, chatID, "/workspace/pages/"+project+"/"+name, name, content)
+}
+
+// WriteRequest is one whole file of a multi-file write.
+type WriteRequest struct {
+	Path    string
+	Content []byte
+}
+
+// errOneFilePerWrite reports an Assistant without multi-file writes. It
+// refused the write before running it, so nothing was written.
+var errOneFilePerWrite = errors.New("the Assistant writes one file per operation")
+
+// WriteFiles writes whole files of a page project in one operation, so the
+// sandbox builds once for all of them. The encoded operation must fit
+// maxWriteOperationBytes; writeGroups makes groups that do. An Assistant
+// that predates multi-file writes refuses the operation with
+// errOneFilePerWrite, and every later call is refused the same way without
+// a request.
+func (c *Client) WriteFiles(ctx context.Context, chatID, project string, files []WriteRequest) (*WorkspaceResult, error) {
+	if c.oneFilePerWrite.Load() {
+		return nil, errOneFilePerWrite
+	}
+	writes := make([]map[string]any, len(files))
+	for i, file := range files {
+		writes[i] = map[string]any{"path": "/workspace/pages/" + project + "/" + file.Path, "content": string(file.Content)}
+	}
+	op := map[string]any{"file": map[string]any{"tool": "sandbox_write", "files": writes}}
+	result, err := c.workspaceStarted(ctx, chatID, op, fmt.Sprintf("write %d files", len(files)))
+	var status *gcxerrors.HTTPStatusError
+	if errors.As(err, &status) && status.Status == http.StatusUnprocessableEntity {
+		// The Assistant rejects an unknown property before running anything.
+		c.oneFilePerWrite.Store(true)
+		return nil, errOneFilePerWrite
+	}
+	return result, err
 }
 
 // DeleteFiles removes files of a page project from the sandbox in one patch,

@@ -70,7 +70,7 @@ Read:
                metrics|logs|traces|profiles)
   stats        entity and active-insight counts
 
-Configure: prom-rules, model-rules, thresholds, suppressions and
+Configure: prom-rules, model-rules, derivations, thresholds, suppressions and
 notifications change how the graph is built and when it raises insights.
 relabel-rules shows the relabel rules in effect (read-only). Custom entities
 and relationships are written with 'entities upsert|delete' and
@@ -85,6 +85,7 @@ and relationships are written with 'entities upsert|delete' and
 		newRulesCommand(loader),
 		newThresholdsCommand(loader),
 		newModelRulesCommand(loader),
+		newDerivationsCommand(loader),
 		newSuppressionsCommand(loader),
 		newNotificationsCommand(loader),
 		newRelabelRulesCommand(loader),

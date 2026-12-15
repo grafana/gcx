@@ -59,7 +59,9 @@ ask the user.
   Viewers can read everything under `src/`: no secrets, no whole data exports.
 - **No new dependencies.** The stack builds with what `package.json` lists.
 - Keep `PageProvider` and `pageReady()` in `src/main.tsx`; leave
-  `packages/pages-sdk/` alone unless the user asks.
+  `packages/pages-sdk/` alone unless the user asks, except for a style pack
+  of your own under `packages/pages-sdk/styles/<id>/`, as the SDK's
+  `docs/styles.md` describes.
 
 ## Working through gcx, not in the sandbox
 
@@ -71,7 +73,7 @@ don't:
 |------------------|-------------|
 | `pnpm add` a package | Not possible; use what `package.json` has |
 | `pages create`, `pages rename`, `pages build` | `gcx pages drafts create`; rename with `metadata.name` in `page.json`; `push` builds |
-| The screenshot tool, `pages perf` | `gcx pages drafts snapshot`; no performance probe |
+| The screenshot tool, `pages perf` | `gcx pages drafts snapshot`, and `gcx pages drafts serve` to click through a build locally; no performance probe |
 | `grafana_exec`, the demo browser, `/workspace/.attachments` | Not available; find data with gcx, copy files into `src/assets/` yourself |
 
 ## Workflow
@@ -107,8 +109,10 @@ files.
 needs; they match the SDK the page builds with. A pulled page has none of
 them: work from the SDK's types under `packages/pages-sdk/src/` and the page's
 own code instead. There is no `node_modules`
-locally, so rely on those docs for props, and on `push` to type-check. Test
-each query before you bind it:
+locally, so rely on those docs for props, and on `push` to type-check. With
+Node and pnpm installed, `pnpm install --frozen-lockfile` once and then
+`pnpm check` type-checks in about a second; push never sends `node_modules`,
+and it still runs the build. Test each query before you bind it:
 
 ```bash
 gcx datasources list -o json
@@ -116,8 +120,9 @@ gcx metrics query -d <prometheus-uid> 'sum(rate(http_requests_total{service="che
 gcx logs query -d <loki-uid> '{service="checkout"} |= "error"'
 ```
 
-**3. Write `pages.bindings.json`, then new modules, then `src/App.tsx`,** so
-every build sees what the next one imports.
+**3. Write `pages.bindings.json`, then new modules, then `src/App.tsx`.** Push
+sends them together in that order, so the build sees every module
+`App.tsx` imports.
 
 **4. Push to build.**
 
@@ -125,24 +130,37 @@ every build sees what the next one imports.
 gcx pages drafts push --dir ./checkout-health
 ```
 
-Push sends the changed files and the stack type-checks and builds the page.
+Push sends the changed files together and the stack type-checks and builds the page once.
 `status: built` means the build is the draft's version. A failed build fails
 the command with the compiler's errors and keeps the previous version; fix the
 named file and line and push again. `status: saved` means nothing sent changes
 the build.
 
+To click through a build, run `gcx pages drafts serve --dir ./checkout-health`
+in the background. It serves the latest build on `127.0.0.1` in a sandboxed
+frame, as Grafana does, and prints the page's errors and the queries it asks
+for. Open its URL in a browser or a browser automation tool to test
+interactions and read the console. It has no Grafana, so live data, native
+panels and actions are unavailable there: judge those in a snapshot. Run it
+again after each push.
+
 **5. Snapshot and look.**
 
 ```bash
 gcx pages drafts snapshot --dir ./checkout-health --output-dir ./snapshots
-gcx pages drafts snapshot --dir ./q3-review --theme light --click '[aria-label="Next slide"]' --output-dir ./snapshots
+gcx pages drafts snapshot --dir ./checkout-health --scroll-to '#errors' --name errors --output-dir ./snapshots
+gcx pages drafts snapshot --dir ./q3-review --theme light --click '[aria-label="Next slide"]' --name slide-2 --output-dir ./snapshots
 ```
 
-Open the image; don't only report its path. Check the title and scope,
-resolved loading states, empty or erroring panels, truncated labels, contrast,
-and layout at the width people will use. Fix material problems and look again.
-Keep snapshots outside the project. A failed snapshot names its reason in the
-image.
+A snapshot covers the first 2,400 pixels of the page. With `--click` or
+`--scroll-to` it is the 1080-pixel viewport after them, which is how to see a
+section further down; give sections ids to scroll to. Give each view its own
+`--name`, or each snapshot replaces the last. Open the image; don't only
+report its path. Check the title and scope, resolved loading states, empty or
+erroring panels, truncated labels, contrast, and layout at the width people
+will use. Fix material problems and look again. Keep snapshots outside the
+project. A page that fails to render names its reason in the image; a capture
+the stack can't make fails with the stack's reason instead (see Errors).
 
 **6. Hand back; publish only when asked.** Give the draft link (`url` from
 `create`, `push` or `snapshot`) and two or three sentences on what the page
@@ -200,9 +218,11 @@ bridge's messages and the limits.
 | `src/assets/`, `assets/`, `public/` | Imported files: images as data URLs, CSV and Markdown as strings, JSON as data |
 
 Only `page.json`, `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`,
-`tsconfig.json`, `pages.bindings.json`, `pages.design.json`, `AGENTS.md`,
-`src/`, `packages/`, `public/`, `assets/` and `.agents/skills/` are saved with
-a page. gcx pushes text files of up to 120 KiB; use SVG for new images.
+`tsconfig.json`, `pages.bindings.json`, `pages.design.json`,
+`pages.packages-lock.yaml`, `AGENTS.md`, `src/`, `packages/`, `public/`,
+`assets/` and `.agents/skills/` are saved with a page. gcx pushes UTF-8 text files without NUL bytes, splitting large files
+automatically; use SVG for new images. Retry an interrupted push to resend
+the incomplete file.
 
 ```tsx
 import { GrafanaPanel, TimeRangePicker, useQuery } from '@grafana/pages';
@@ -245,12 +265,16 @@ their controls when `usePageContext().presentationExport` is true.
 | `Grafana Pages is not enabled on this stack` | Pages is off for this stack | Same |
 | `The page did not build` | Type or build errors, listed | Fix the named file and line, push again |
 | `The page failed to render` | The page threw or a query failed at startup | Read the snapshot image, fix, push, snapshot |
+| `The page could not be captured` with "the renderer stopped after 60 s" | Page code kept the browser busy, so even the failure image never came: a MutationObserver or `requestAnimationFrame` loop that keeps changing the DOM, many running animations, or long synchronous work | Stop such loops once the page has drawn, push, snapshot; if this build captured before, retry once |
+| `The page could not be captured` (other reasons) | The renderer couldn't open the page, or a selector matched nothing | Check startup, queries and the `--click`/`--scroll-to` selectors, push, snapshot |
+| `The draft's latest build failed` | Snapshot of a draft whose last push didn't build | Fix the build errors, push, snapshot |
+| `The page changed during the capture` | Another push landed meanwhile | Snapshot again |
 | `has N unpushed change(s)` | `pull --dir` would overwrite local edits | Push first, or pass `--force` to discard them |
 | `not the draft's version yet` | A push built the page but stopped before making the build its version | Run `push` again, then publish |
 | `gcx.partial_result` from `list` (exit 4) | Grafana could not list the pages shared in folders | Retry; the other pages are complete |
 | `is at version N, and this draft was pulled at version M` | Someone published since you pulled | Pull into a new directory, reapply, push, publish |
 | `need a user identity` (401) | Publishing with a service account | Ask the user to publish, or to run `gcx login` |
-| `cannot be pushed: gcx writes text files` | A binary or large file | Use SVG, shrink it, or drop it |
+| `cannot be pushed: gcx writes UTF-8 text files` | A binary file, invalid UTF-8, or NUL bytes | Use SVG or UTF-8 text without NUL bytes, or drop it |
 | `has no copy on X yet` | Snapshot or publish on a stack the page wasn't copied to | Push with that `--context` first, which copies the page there |
 | `this directory follows its page on X` | `pull --dir` with a stack that holds a copy | Pull with the page's own stack, then push to the copy |
 
