@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -85,6 +86,41 @@ func sameHost(a, b string) bool {
 // which the copy keeps from its own stack.
 func copied(name string) bool {
 	return name != "AGENTS.md" && !strings.HasPrefix(name, "packages/") && !strings.HasPrefix(name, ".agents/")
+}
+
+// stylePackID is the form of a style pack's id.
+var stylePackID = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
+
+// customStylePack is the directory, such as packages/pages-sdk/styles/arena/,
+// of the style pack pages.design.json declares when the page made it itself:
+// the SDK's styles/index.json, which lists the packs the template ships,
+// doesn't name it. No other stack has that pack, so a copy takes it with the
+// page. It is "" for a built-in pack, no declaration, or an unreadable one.
+func customStylePack(root *os.Root) string {
+	var design struct {
+		Style string `json:"style"`
+	}
+	data, err := root.ReadFile("pages.design.json")
+	if err != nil || json.Unmarshal(data, &design) != nil || !stylePackID.MatchString(design.Style) {
+		return ""
+	}
+	const styles = "packages/pages-sdk/styles/"
+	var shipped []struct {
+		ID string `json:"id"`
+	}
+	data, err = root.ReadFile(styles + "index.json")
+	if err != nil || json.Unmarshal(data, &shipped) != nil {
+		return ""
+	}
+	for _, pack := range shipped {
+		if pack.ID == design.Style {
+			return ""
+		}
+	}
+	if info, err := root.Stat(styles + design.Style); err != nil || !info.IsDir() {
+		return ""
+	}
+	return styles + design.Style + "/"
 }
 
 // HasDraft reports whether the directory has a draft on the stack yet.
@@ -265,7 +301,8 @@ func WriteProject(dir string, link Link, source *Source) (*Link, error) {
 }
 
 // Changes compares dir with what link last synced. For a copy on another
-// stack, it leaves out the SDK and the agent guidance.
+// stack, it leaves out the SDK and the agent guidance, but not a style pack
+// the page made itself.
 func Changes(dir string, link *Link) (Diff, error) {
 	var diff Diff
 	root, err := os.OpenRoot(dir)
@@ -273,6 +310,11 @@ func Changes(dir string, link *Link) (Diff, error) {
 		return diff, err
 	}
 	defer root.Close()
+	// A copy takes a custom style pack with the page; see customStylePack.
+	pack := ""
+	if link.isCopy {
+		pack = customStylePack(root)
+	}
 	present := map[string]bool{}
 	err = fs.WalkDir(root.FS(), ".", func(name string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -294,7 +336,7 @@ func Changes(dir string, link *Link) (Diff, error) {
 			diff.Ignored = append(diff.Ignored, name)
 			return nil
 		}
-		if link.isCopy && !copied(name) {
+		if link.isCopy && !copied(name) && (pack == "" || !strings.HasPrefix(name, pack)) {
 			return nil
 		}
 		if !d.Type().IsRegular() {
