@@ -71,7 +71,7 @@ don't:
 |------------------|-------------|
 | `pnpm add` a package | Not possible; use what `package.json` has |
 | `pages create`, `pages rename`, `pages build` | `gcx pages drafts create`; rename with `metadata.name` in `page.json`; `push` builds |
-| The screenshot tool, `pages perf` | `gcx pages drafts snapshot`; no performance probe |
+| The screenshot tool, `pages perf` | `gcx pages drafts snapshot`, and `gcx pages drafts preview` to click through a build locally; no performance probe |
 | `grafana_exec`, the demo browser, `/workspace/.attachments` | Not available; find data with gcx, copy files into `src/assets/` yourself |
 
 ## Workflow
@@ -131,6 +131,14 @@ Push sends the changed files together and the stack type-checks and builds the p
 the command with the compiler's errors and keeps the previous version; fix the
 named file and line and push again. `status: saved` means nothing sent changes
 the build.
+
+To click through a build, run `gcx pages drafts preview --dir ./checkout-health`
+in the background. It serves the latest build on `127.0.0.1` in a sandboxed
+frame, as Grafana does, and prints the page's errors and the queries it asks
+for. Open its URL in a browser or a browser automation tool to test
+interactions and read the console. It has no Grafana, so live data, native
+panels and actions are unavailable there: judge those in a snapshot. Run it
+again after each push.
 
 **5. Snapshot and look.**
 

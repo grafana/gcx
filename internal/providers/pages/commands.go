@@ -7,12 +7,18 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"net/http"
 	"os"
+	"os/signal"
 	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"syscall"
+	"time"
 
 	"github.com/grafana/gcx/internal/agent"
 	"github.com/grafana/gcx/internal/assistant/assistanthttp"
@@ -84,7 +90,7 @@ deck's presenter notes travel separately, with speaker-notes.`,
   gcx pages drafts push --dir ./checkout-health`,
 	}
 	agent.MarkExperimental(cmd)
-	cmd.AddCommand(newCreateCommand(loader), newPullCommand(loader), newPushCommand(loader), newSnapshotCommand(loader), newPublishCommand(loader), newSpeakerNotesCommand(loader))
+	cmd.AddCommand(newCreateCommand(loader), newPullCommand(loader), newPushCommand(loader), newSnapshotCommand(loader), newPreviewCommand(loader), newPublishCommand(loader), newSpeakerNotesCommand(loader))
 	return cmd
 }
 
@@ -951,6 +957,145 @@ func renderSnapshot(w io.Writer, value any) error {
 		return errors.New("invalid data type for snapshot receipt")
 	}
 	_, err := fmt.Fprintf(w, "Wrote %s\nDraft: %s\n", r.File, r.URL)
+	return err
+}
+
+type previewOpts struct {
+	dirOpts
+
+	Port  int
+	Theme string
+}
+
+func (o *previewOpts) setup(flags *pflag.FlagSet) {
+	o.dirOpts.setup(flags, renderPreview)
+	flags.IntVar(&o.Port, "port", 0, "Port on 127.0.0.1 to serve the preview on. Default: a free one")
+	flags.StringVar(&o.Theme, "theme", "dark", "light or dark")
+}
+
+func (o *previewOpts) Validate() error {
+	if o.Port < 0 || o.Port > 65535 {
+		return errors.New("--port must be between 0 and 65535")
+	}
+	if o.Theme != "light" && o.Theme != "dark" {
+		return errors.New("--theme must be light or dark")
+	}
+	return o.dirOpts.Validate()
+}
+
+type previewReceipt struct {
+	URL       string `json:"url"`
+	ReleaseID string `json:"releaseId"`
+	// Draft is the draft in Grafana, which shows the page with data.
+	Draft string `json:"draft"`
+}
+
+func newPreviewCommand(loader *providers.ConfigLoader) *cobra.Command {
+	opts := &previewOpts{}
+	cmd := &cobra.Command{
+		Use:   "preview",
+		Short: "Open the latest build of a Grafana Page in a local browser.",
+		Long: `Download the draft's latest build and serve it on 127.0.0.1 until you stop
+the command, so you can open the page in any browser, click through it and
+use its developer tools, or drive it with a browser automation tool. The page
+runs in a sandboxed frame, as in Grafana.
+
+The preview has no Grafana: queries, native panels and Grafana actions fail
+with a message saying so, and nothing is sent to the stack after the build is
+downloaded. The command prints what the page reports, such as when it is
+ready, its errors and the queries it asked for. Use snapshot to see the page
+with live data. After a push, run preview again to see the new build.`,
+		Args: cobra.NoArgs,
+		Example: `  gcx pages drafts preview --dir ./checkout-health
+  gcx pages drafts preview --dir ./checkout-health --port 8123 --theme light`,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := opts.Validate(); err != nil {
+				return usageError(cmd, err)
+			}
+			link, err := clientpages.ReadLink(opts.Dir)
+			if err != nil {
+				return err
+			}
+			client, err := newClient(cmd, loader)
+			if err != nil {
+				return err
+			}
+			target, err := client.Draft(link)
+			if err != nil {
+				return err
+			}
+			if target.ReleaseID == "" {
+				return errors.New("the draft has no build yet; push it first")
+			}
+			bundle, err := client.Bundle(cmd.Context(), target.ChatID, target.PageID, target.ReleaseID)
+			if err != nil {
+				return err
+			}
+			var mu sync.Mutex
+			out := cmd.ErrOrStderr()
+			handler, err := clientpages.NewPreview(bundle, clientpages.PreviewOptions{
+				Title: target.Title, ReleaseID: target.ReleaseID, ColorMode: opts.Theme,
+				Events: func(event clientpages.PreviewEvent) {
+					mu.Lock()
+					defer mu.Unlock()
+					fmt.Fprintln(out, previewEventLine(event))
+				},
+			})
+			if err != nil {
+				return err
+			}
+			listener, err := (&net.ListenConfig{}).Listen(cmd.Context(), "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(opts.Port)))
+			if err != nil {
+				return fmt.Errorf("serve the preview: %w", err)
+			}
+			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			server := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
+			served := make(chan error, 1)
+			go func() { served <- server.Serve(listener) }()
+			receipt := previewReceipt{URL: "http://" + listener.Addr().String() + "/", ReleaseID: target.ReleaseID, Draft: client.DraftURL(target.ChatID, target.PageID)}
+			if err := opts.IO.Encode(cmd.OutOrStdout(), receipt); err != nil {
+				_ = server.Close()
+				return err
+			}
+			select {
+			case <-ctx.Done():
+			case err := <-served:
+				return fmt.Errorf("serve the preview: %w", err)
+			}
+			shutdown, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+			defer cancel()
+			return server.Shutdown(shutdown)
+		},
+	}
+	agent.MarkExperimental(cmd)
+	opts.setup(cmd.Flags())
+	return cmd
+}
+
+// previewEventLine is how the terminal shows what a previewed page reported.
+func previewEventLine(event clientpages.PreviewEvent) string {
+	switch event.Kind {
+	case "ready":
+		return "page: ready"
+	case "error":
+		return "page error: " + event.Message
+	case "query":
+		return "page: query " + event.Message + " needs Grafana; snapshot the draft to see its data"
+	case "unavailable":
+		return "page: " + event.Message + " needs Grafana"
+	case "link":
+		return "page: link to " + event.Message
+	}
+	return "page: " + event.Kind + " " + event.Message
+}
+
+func renderPreview(w io.Writer, value any) error {
+	r, ok := value.(previewReceipt)
+	if !ok {
+		return errors.New("invalid data type for preview receipt")
+	}
+	_, err := fmt.Fprintf(w, "Previewing build %s at %s\nThe page has no live data here; the draft in Grafana: %s\nPress Ctrl-C to stop.\n", r.ReleaseID, r.URL, r.Draft)
 	return err
 }
 
