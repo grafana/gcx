@@ -82,7 +82,7 @@ func (s *Store) download(ctx context.Context, url, sum, dst string) error {
 	defer f.Close()
 	h := sha256.New()
 	if err := copyLimited(io.MultiWriter(f, h), body); err != nil {
-		return fmt.Errorf("download %s: %w", url, err)
+		return fmt.Errorf("%w %s: %w", ErrDownload, url, err)
 	}
 	if got := hex.EncodeToString(h.Sum(nil)); sum != "" && !strings.EqualFold(got, sum) {
 		return fmt.Errorf("checksum mismatch for %s: manifest has %s, downloaded %s", url, sum, got)
@@ -106,7 +106,7 @@ func (s *Store) open(ctx context.Context, url string) (io.ReadCloser, error) {
 	switch m := githubAssetURL.FindStringSubmatch(url); {
 	case m != nil && resp.StatusCode == http.StatusNotFound:
 		return s.openGitHubAsset(ctx, m)
-	case resp.StatusCode == http.StatusUnauthorized, resp.StatusCode == http.StatusForbidden, resp.StatusCode == http.StatusNotFound:
+	case m == nil && (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden):
 		return nil, fmt.Errorf("%s; gcx sends credentials only to GitHub release downloads, so an artifact hosted elsewhere must be downloadable without them", resp.Status)
 	}
 	return nil, errors.New(resp.Status)

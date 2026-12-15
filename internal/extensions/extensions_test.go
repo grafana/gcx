@@ -618,7 +618,8 @@ func TestGitInstallReportsMissingArtifact(t *testing.T) {
 
 	_, err := store.Install(t.Context(), repo.url())
 	require.ErrorIs(t, err, extensions.ErrDownload)
-	require.ErrorContains(t, err, "404 Not Found; gcx sends credentials only to GitHub release downloads")
+	require.ErrorContains(t, err, "/v0.1.0/hello.tar.gz: 404 Not Found")
+	assert.NotContains(t, err.Error(), "credentials", "a missing artifact is not an auth problem")
 }
 
 func TestGitInstallRequiresReleaseTag(t *testing.T) {

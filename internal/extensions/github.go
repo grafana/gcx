@@ -13,10 +13,11 @@ import (
 	"strings"
 )
 
-// githubAssetURL matches a GitHub release download URL. A private
+// githubAssetURL matches a GitHub release download URL, whose tag may hold
+// slashes. A private
 // repository's URL answers 404 even with a token, so gcx fetches those assets
 // through the REST API instead.
-var githubAssetURL = regexp.MustCompile(`^https://github\.com/([^/]+)/([^/]+)/releases/download/([^/]+)/([^/]+)$`)
+var githubAssetURL = regexp.MustCompile(`^https://github\.com/([^/]+)/([^/]+)/releases/download/(.+)/([^/]+)$`)
 
 // openGitHubAsset downloads a release asset from a private GitHub repository.
 func (s *Store) openGitHubAsset(ctx context.Context, m []string) (io.ReadCloser, error) {
@@ -90,7 +91,10 @@ func githubToken(ctx context.Context) string {
 			return token
 		}
 	}
-	out, err := runGit(ctx, strings.NewReader("protocol=https\nhost=github.com\n\n"), "credential", "fill")
+	// A credential helper may open a dialog or browser sign-in, which would
+	// surprise a user who installed over SSH or from a public repository.
+	noPrompt := []string{"GIT_ASKPASS=true", "SSH_ASKPASS=true", "GCM_INTERACTIVE=never"}
+	out, err := runGit(ctx, strings.NewReader("protocol=https\nhost=github.com\n\n"), noPrompt, "credential", "fill")
 	if err != nil {
 		return ""
 	}
