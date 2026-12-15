@@ -37,7 +37,7 @@ func TestDoRequestScopesCustomHeadersToStackHost(t *testing.T) {
 	var serverGot string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		serverGot = r.Header.Get("X-Auth-Token")
-		http.Redirect(w, r, other.URL+r.URL.Path, http.StatusFound)
+		http.Redirect(w, r, other.URL+"/redirect-target", http.StatusFound)
 	}))
 	defer server.Close()
 
@@ -68,6 +68,26 @@ func TestDoRequestCanonicalizesCustomHeaderKeys(t *testing.T) {
 	resp.Body.Close()
 
 	assert.Equal(t, "second", got, "the last -H flag must win regardless of key case")
+}
+
+// An explicit -H Content-Type must win over the JSON default applied to a
+// request body: the default is set on the request only when the caller did
+// not pass a Content-Type flag.
+func TestDoRequestExplicitContentTypeWinsOverJSONDefault(t *testing.T) {
+	var got string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header.Get("Content-Type")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	cfg := config.NamespacedRESTConfig{Config: rest.Config{Host: server.URL}}
+	resp, err := doRequest(t.Context(), cfg, http.MethodPost, "/api/health", []byte("key: value"),
+		[]string{"Content-Type: application/yaml"})
+	require.NoError(t, err)
+	resp.Body.Close()
+
+	assert.Equal(t, "application/yaml", got, "an explicit -H Content-Type must override the JSON default")
 }
 
 func TestResolveBody_EmptyData(t *testing.T) {

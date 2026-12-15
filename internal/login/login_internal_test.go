@@ -224,7 +224,7 @@ func TestTLSawareClientScopesHeadersToServerHost(t *testing.T) {
 	var serverGot string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		serverGot = r.Header.Get("X-Auth-Token")
-		http.Redirect(w, r, other.URL+r.URL.Path, http.StatusFound)
+		http.Redirect(w, r, other.URL+"/redirect-target", http.StatusFound)
 	}))
 	defer server.Close()
 

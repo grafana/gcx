@@ -179,7 +179,7 @@ func TestGetVersionScopesHeadersToServerHostAcrossRedirect(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		serverGotToken = r.Header.Get("X-Auth-Token")
 		serverGotOrg = r.Header.Get(orgIDHeader)
-		http.Redirect(w, r, other.URL+r.URL.Path, http.StatusFound)
+		http.Redirect(w, r, other.URL+"/redirect-target", http.StatusFound)
 	}))
 	defer server.Close()
 

@@ -193,6 +193,17 @@ func doRequest(ctx context.Context, cfg config.NamespacedRESTConfig, method, pat
 		return nil, fmt.Errorf("failed to create HTTP client: %w", err)
 	}
 
+	// Ad-hoc headers are parsed up front so the JSON default below and the
+	// host-scoped transport can honor an explicit -H 'Content-Type: ...'.
+	scoped := make(map[string]string, len(headers))
+	for _, h := range headers {
+		parts := strings.SplitN(h, ":", 2)
+		if len(parts) != 2 {
+			return nil, fmt.Errorf("invalid header format %q: expected key:value (e.g. Content-Type:application/json)", h)
+		}
+		scoped[textproto.CanonicalMIMEHeaderKey(strings.TrimSpace(parts[0]))] = strings.TrimSpace(parts[1])
+	}
+
 	var reqBody io.Reader = http.NoBody
 	if body != nil {
 		reqBody = bytes.NewReader(body)
@@ -202,8 +213,13 @@ func doRequest(ctx context.Context, cfg config.NamespacedRESTConfig, method, pat
 		return nil, fmt.Errorf("failed to create request: %w", err)
 	}
 
+	// Bodies default to JSON, but only when the caller did not pass an
+	// explicit Content-Type: the host-scoped transport below leaves an
+	// existing header alone, so this default would otherwise clobber -H.
 	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
+		if _, ok := scoped["Content-Type"]; !ok {
+			req.Header.Set("Content-Type", "application/json")
+		}
 	}
 
 	// Ad-hoc headers are attached by a host-scoped transport instead of the
@@ -217,14 +233,6 @@ func doRequest(ctx context.Context, cfg config.NamespacedRESTConfig, method, pat
 	// 'Content-Type: ...') collapse into one map entry: the last flag wins
 	// deterministically instead of iterating the map in random order.
 	if len(headers) > 0 {
-		scoped := make(map[string]string, len(headers))
-		for _, h := range headers {
-			parts := strings.SplitN(h, ":", 2)
-			if len(parts) != 2 {
-				return nil, fmt.Errorf("invalid header format %q: expected key:value (e.g. Content-Type:application/json)", h)
-			}
-			scoped[textproto.CanonicalMIMEHeaderKey(strings.TrimSpace(parts[0]))] = strings.TrimSpace(parts[1])
-		}
 		var hosts []string
 		if parsed, err := url.Parse(cfg.Host); err == nil && parsed.Host != "" {
 			hosts = []string{strings.ToLower(parsed.Host)}
