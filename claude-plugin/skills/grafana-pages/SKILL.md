@@ -59,7 +59,9 @@ ask the user.
   Viewers can read everything under `src/`: no secrets, no whole data exports.
 - **No new dependencies.** The stack builds with what `package.json` lists.
 - Keep `PageProvider` and `pageReady()` in `src/main.tsx`; leave
-  `packages/pages-sdk/` alone unless the user asks.
+  `packages/pages-sdk/` alone unless the user asks, except for a style pack
+  of your own under `packages/pages-sdk/styles/<id>/`, as the SDK's
+  `docs/styles.md` describes.
 
 ## Working through gcx, not in the sandbox
 
@@ -107,8 +109,10 @@ files.
 needs; they match the SDK the page builds with. A pulled page has none of
 them: work from the SDK's types under `packages/pages-sdk/src/` and the page's
 own code instead. There is no `node_modules`
-locally, so rely on those docs for props, and on `push` to type-check. Test
-each query before you bind it:
+locally, so rely on those docs for props, and on `push` to type-check. With
+Node and pnpm installed, `pnpm install --frozen-lockfile` once and then
+`pnpm check` type-checks in about a second; push never sends `node_modules`,
+and it still runs the build. Test each query before you bind it:
 
 ```bash
 gcx datasources list -o json
@@ -116,8 +120,9 @@ gcx metrics query -d <prometheus-uid> 'sum(rate(http_requests_total{service="che
 gcx logs query -d <loki-uid> '{service="checkout"} |= "error"'
 ```
 
-**3. Write `pages.bindings.json`, then new modules, then `src/App.tsx`,** so
-every build sees what the next one imports.
+**3. Write `pages.bindings.json`, then new modules, then `src/App.tsx`.** Push
+sends them together in that order, so the build sees every module
+`App.tsx` imports.
 
 **4. Push to build.**
 
@@ -125,7 +130,7 @@ every build sees what the next one imports.
 gcx pages drafts push --dir ./checkout-health
 ```
 
-Push sends the changed files and the stack type-checks and builds the page.
+Push sends the changed files together and the stack type-checks and builds the page once.
 `status: built` means the build is the draft's version. A failed build fails
 the command with the compiler's errors and keeps the previous version; fix the
 named file and line and push again. `status: saved` means nothing sent changes

@@ -31,9 +31,13 @@ writes locally is a mirror of it.
 4. The output is a bundle, `{ version: 1, javascript, css, bindings, design? }`.
    It holds no HTML you wrote and no query results.
 
-Every file write builds, so gcx writes data and modules before the
-`src/App.tsx` that imports them. A failed type check or build keeps the last
-working version and returns the errors, which `push` prints.
+The sandbox builds after every write operation. `push` sends the changed
+files together in as few operations as fit, so a push builds once; a large file
+goes in chunks of its own. Data and modules go before the declaration in
+`pages.design.json` and the `src/App.tsx` that use them. An older Assistant
+takes one file per operation and builds after each. A failed type check or
+build keeps the last working version and returns the errors, which `push`
+prints.
 
 ## Release and versions
 

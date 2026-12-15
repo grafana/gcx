@@ -76,7 +76,7 @@ To build the page and check how it renders, follow these steps:
    gcx pages drafts push --dir ./checkout-health
    ```
 
-   Push sends the files that changed. If the page doesn't build, the command lists the type and build errors, and the draft keeps its previous version.
+   Push sends the files that changed together, so the stack builds the page once. If the page doesn't build, the command lists the type and build errors, and the draft keeps its previous version.
 
 1. Render the latest build, with live data, as an image:
 
@@ -153,7 +153,7 @@ gcx pages drafts push --dir ./checkout-health --context staging
 gcx pages drafts publish --dir ./checkout-health --context staging --folder FOLDER_UID
 ```
 
-The first push with another stack's context makes a draft there and writes the directory's files into it. The copy keeps that stack's Pages SDK and agent guidance. `.gcx-page.json` records the copy, so later pushes with that context send only the files you changed, and `publish` with that context publishes the copy as that stack's page.
+The first push with another stack's context makes a draft there and writes the directory's files into it. The copy keeps that stack's Pages SDK and agent guidance, and takes a style pack the page made itself under `packages/pages-sdk/styles/`, which no other stack has. `.gcx-page.json` records the copy, so later pushes with that context send only the files you changed, and `publish` with that context publishes the copy as that stack's page.
 
 A deck's presenter notes aren't part of its source, so `push` copies the page's files without them. Copy the notes after the first push with the other stack's context:
 

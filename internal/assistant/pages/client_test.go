@@ -24,8 +24,9 @@ import (
 const base = "/api/plugins/grafana-assistant-app/resources/api/v1"
 
 // fakeAssistant is enough of the Pages API for gcx's commands: one
-// conversation whose sandbox holds one page project and builds it on every
-// write. A file containing BROKEN fails to compile.
+// conversation whose sandbox holds one page project and builds it after every
+// write operation, which can write several files. A file containing BROKEN
+// fails to compile.
 type fakeAssistant struct {
 	t        *testing.T
 	mu       sync.Mutex
@@ -35,12 +36,14 @@ type fakeAssistant struct {
 	builds   int
 	requests []string
 	writes   []string
-	patches  []string
-	accepted []string
-	publish  map[string]any
-	catalog  pages.Entry
-	refuse   string
-	omitted  []string
+	// operations lists the files of each write operation, in order.
+	operations [][]string
+	patches    []string
+	accepted   []string
+	publish    map[string]any
+	catalog    pages.Entry
+	refuse     string
+	omitted    []string
 	// url is the fake's address, for a client of another stack.
 	url string
 	// noDownload makes it an Assistant without the whole-project download.
@@ -68,6 +71,10 @@ type fakeAssistant struct {
 	archiveStatus int
 	// archived lists the conversations archived.
 	archived []string
+	// oneFilePerWrite refuses a multi-file write with 422, as an Assistant
+	// that predates them refuses the unknown property.
+	oneFilePerWrite bool
+	refusedWrites   int
 	// notes is the draft's presenter notes; noteWrites records each bulk PUT.
 	notes      map[string]string
 	noteWrites []map[string]string
@@ -313,10 +320,28 @@ func (f *fakeAssistant) workspace(w http.ResponseWriter, body map[string]any) {
 				f.respond(w, map[string]any{"output": "", "error": f.writeError, "exitCode": 0, "pages": []any{}, "projects": []any{}})
 				return
 			}
-			name := str(file["path"])
-			f.writes = append(f.writes, strings.TrimPrefix(name, "/workspace/pages/"+project+"/"))
-			f.files[name] = []byte(str(file["content"]))
-			if strings.HasSuffix(name, "/AGENTS.md") {
+			writes := []any{map[string]any{"path": file["path"], "content": file["content"]}}
+			if list, ok := file["files"].([]any); ok {
+				if f.oneFilePerWrite {
+					f.refusedWrites++
+					http.Error(w, `{"title":"Unprocessable Entity","status":422,"detail":"validation failed","errors":[{"message":"unexpected property","location":"body.file.files"}]}`, http.StatusUnprocessableEntity)
+					return
+				}
+				assert.NotContains(f.t, file, "path", "a multi-file write names no single path")
+				writes = list
+			}
+			var names []string
+			guidanceOnly := true
+			for _, entry := range writes {
+				write := object(entry)
+				name := str(write["path"])
+				names = append(names, strings.TrimPrefix(name, "/workspace/pages/"+project+"/"))
+				f.files[name] = []byte(str(write["content"]))
+				guidanceOnly = guidanceOnly && strings.HasSuffix(name, "/AGENTS.md")
+			}
+			f.writes = append(f.writes, names...)
+			f.operations = append(f.operations, names)
+			if guidanceOnly {
 				// Guidance is saved with the page but isn't part of its build.
 				f.respond(w, map[string]any{"output": "", "exitCode": 0, "pages": []any{f.page("", "")}, "projects": []any{map[string]any{"uid": pageID, "directory": project, "status": "unchanged"}}})
 				return
@@ -453,6 +478,7 @@ func TestPushWritesChangesInBuildOrderAndAcceptsTheBuild(t *testing.T) {
 
 	assert.Equal(t, pages.StatusBuilt, result.Status)
 	assert.Equal(t, []string{"pages.bindings.json", "src/Chart.tsx", "src/App.tsx"}, f.writes, "data, then modules, then the entry point")
+	assert.Equal(t, [][]string{{"pages.bindings.json", "src/Chart.tsx", "src/App.tsx"}}, f.operations, "one operation, so one build")
 	assert.Equal(t, []string{"notes.txt"}, result.Ignored)
 	assert.Equal(t, f.release, result.ReleaseID)
 	assert.False(t, result.DraftCreated, "create made the draft")
@@ -462,6 +488,63 @@ func TestPushWritesChangesInBuildOrderAndAcceptsTheBuild(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, pages.StatusUnchanged, again.Status)
 	assert.Len(t, f.writes, 3, "an unchanged project sends nothing")
+}
+
+func TestPushWritesAStyleDeclarationAfterItsPack(t *testing.T) {
+	f, client := newFake(t)
+	dir := filepath.Join(t.TempDir(), "page")
+	_, err := client.Create(context.Background(), dir, "Checkout health", "")
+	require.NoError(t, err)
+	write(t, dir, "pages.design.json", `{"style":"arena"}`)
+	write(t, dir, "packages/pages-sdk/styles/arena/style.json", `{"id":"arena"}`)
+	write(t, dir, "src/App.tsx", "export const App = () => null; // styled\n")
+
+	_, err = client.Push(context.Background(), dir, mustLink(t, dir))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"packages/pages-sdk/styles/arena/style.json", "pages.design.json", "src/App.tsx"}, f.writes,
+		"a build never sees a declaration naming a pack it doesn't have yet")
+}
+
+func TestPushWritesALargeFileAloneAndTheRestTogether(t *testing.T) {
+	f, client := newFake(t)
+	dir := filepath.Join(t.TempDir(), "page")
+	_, err := client.Create(context.Background(), dir, "Checkout health", "")
+	require.NoError(t, err)
+	large := strings.Repeat("a,b,c\n", 40<<10)
+	write(t, dir, "assets/large.csv", large)
+	write(t, dir, "pages.bindings.json", "{}\n{}\n")
+	write(t, dir, "src/App.tsx", "export const App = () => 'with data';\n")
+
+	result, err := client.Push(context.Background(), dir, mustLink(t, dir))
+	require.NoError(t, err)
+	assert.Equal(t, pages.StatusBuilt, result.Status)
+	assert.Equal(t, [][]string{{"assets/large.csv"}, {"pages.bindings.json", "src/App.tsx"}}, f.operations,
+		"the large file starts in an operation of its own and goes on in chunks")
+	assert.Equal(t, large, string(f.files["/workspace/pages/"+project+"/assets/large.csv"]))
+	assert.Equal(t, []string{"assets/large.csv", "pages.bindings.json", "src/App.tsx"}, result.Written)
+}
+
+func TestPushWritesOneFileAtATimeToAnOlderAssistant(t *testing.T) {
+	f, client := newFake(t)
+	f.oneFilePerWrite = true
+	dir := filepath.Join(t.TempDir(), "page")
+	_, err := client.Create(context.Background(), dir, "Checkout health", "")
+	require.NoError(t, err)
+	write(t, dir, "src/App.tsx", "import { Chart } from './Chart';\nexport const App = () => <Chart />;\n")
+	write(t, dir, "src/Chart.tsx", "export const Chart = () => null;\n")
+
+	result, err := client.Push(context.Background(), dir, mustLink(t, dir))
+	require.NoError(t, err)
+	assert.Equal(t, pages.StatusBuilt, result.Status)
+	assert.Equal(t, [][]string{{"src/Chart.tsx"}, {"src/App.tsx"}}, f.operations)
+	assert.Equal(t, []string{"src/Chart.tsx", "src/App.tsx"}, result.Written)
+
+	write(t, dir, "src/Chart.tsx", "export const Chart = () => 'v2';\n")
+	write(t, dir, "src/App.tsx", "import { Chart } from './Chart';\nexport const App = () => <Chart />; // v2\n")
+	_, err = client.Push(context.Background(), dir, mustLink(t, dir))
+	require.NoError(t, err)
+	assert.Equal(t, [][]string{{"src/Chart.tsx"}, {"src/App.tsx"}, {"src/Chart.tsx"}, {"src/App.tsx"}}, f.operations)
+	assert.Equal(t, 1, f.refusedWrites, "the client remembers the refusal")
 }
 
 func TestPushReportsAFailedBuildAndSendsOnlyTheFixNext(t *testing.T) {
@@ -707,6 +790,28 @@ func TestPushToAnotherStackCopiesThePage(t *testing.T) {
 	_, err = client.Refresh(context.Background(), dir, link, true)
 	require.NoError(t, err)
 	assert.Contains(t, mustLink(t, dir).Copies, "https://staging.grafana.net", "downloading the page again keeps its copies")
+}
+
+func TestPushToAnotherStackTakesTheStylePackThePageMade(t *testing.T) {
+	_, client := newFake(t)
+	dir := filepath.Join(t.TempDir(), "page")
+	_, err := client.Pull(context.Background(), dir, "pub-1")
+	require.NoError(t, err)
+	require.NoError(t, os.Remove(filepath.Join(dir, "assets/logo.png")))
+	write(t, dir, "pages.design.json", `{"style":"arena"}`)
+	write(t, dir, "packages/pages-sdk/styles/index.json", `[{"id":"keynote"}]`)
+	write(t, dir, "packages/pages-sdk/styles/keynote/style.css", ":root { --style-accent: red; }\n")
+	write(t, dir, "packages/pages-sdk/styles/arena/style.json", `{"id":"arena"}`)
+	write(t, dir, "packages/pages-sdk/styles/arena/style.css", ":root { --style-accent: gold; }\n")
+	staging, _ := newFake(t)
+
+	result, err := staging.client("https://staging.grafana.net").Push(context.Background(), dir, mustLink(t, dir))
+	require.NoError(t, err)
+	assert.Contains(t, result.Written, "packages/pages-sdk/styles/arena/style.css", "no other stack has the page's own pack")
+	assert.Contains(t, result.Written, "packages/pages-sdk/styles/arena/style.json")
+	assert.Contains(t, result.Written, "pages.design.json")
+	assert.NotContains(t, result.Written, "packages/pages-sdk/styles/keynote/style.css", "the copy keeps its stack's built-in packs")
+	assert.NotContains(t, result.Written, "packages/pages-sdk/styles/index.json")
 }
 
 func TestOnlyThePagesOwnStackRefreshesIt(t *testing.T) {
