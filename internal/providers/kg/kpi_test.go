@@ -307,6 +307,15 @@ func TestKPIQuery_ValidatesBeforeCallingGrafana(t *testing.T) {
 	}
 }
 
+func TestKPIQuery_PointsWithTableIsRejected(t *testing.T) {
+	f := &kpiFakeGrafana{}
+	srv := f.serve(t)
+	_, err := runKPICommand(t, srv, "query", "RequestRate", "--cypher", "MATCH (n) RETURN n LIMIT 1", "--points")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "-o json")
+	assert.Zero(t, f.requests)
+}
+
 func TestKPICommandsAreExperimental(t *testing.T) {
 	cmd := kg.NewKPICommand(&kg.FakeWriteLoader{})
 	seen := 0

@@ -178,7 +178,7 @@ type kpiQueryOpts struct {
 func (o *kpiQueryOpts) setup(flags *pflag.FlagSet) {
 	flags.StringVar(&o.Cypher, "cypher", "", "Read-only Cypher query that returns the entities, such as \"MATCH (n:Service {namespace: 'shop'}) RETURN n LIMIT 100\"")
 	flags.StringVarP(&o.Datasource, "datasource", "d", "", "Knowledge Graph datasource UID")
-	flags.BoolVar(&o.Points, "points", false, "Include every sample of each series, not only the last one")
+	flags.BoolVar(&o.Points, "points", false, "Include every sample of each series (with -o json or -o yaml)")
 	o.window.setup(flags)
 	o.IO.RegisterCustomCodec("table", &KPIQueryTableCodec{})
 	o.IO.DefaultFormat("table")
@@ -193,6 +193,10 @@ func (o *kpiQueryOpts) Validate(kpi string) error {
 	}
 	if strings.TrimSpace(o.Cypher) == "" {
 		return errors.New("--cypher is required: a read-only Cypher query that returns the entities, such as \"MATCH (n:Service {name: '<name>'}) RETURN n LIMIT 10\"")
+	}
+	// The table shows one row per series, so it has no place for samples.
+	if o.Points && o.IO.OutputFormat == "table" {
+		return errors.New("--points needs structured output: add -o json or -o yaml; the table shows only the average, maximum and last value of each series")
 	}
 	start, end, err := o.window.resolve()
 	if err != nil {
@@ -213,7 +217,8 @@ Graph datasource computes it for KPI panels and Explore.
 The Cypher query must return entity nodes, such as RETURN n, not projected
 properties. Each series gets its entity, scope, and the average, maximum and
 last value of its samples in the window. Prefer avg and max: the last sample
-can be a partial bucket that reads low. --points adds every sample.
+can be a partial bucket that reads low. --points adds every sample; it
+needs -o json or -o yaml.
 
 Entities without data in the window are left out. The datasource can add
 notices, for example that the KPI isn't available for a type, but it doesn't
