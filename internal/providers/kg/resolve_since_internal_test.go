@@ -32,3 +32,15 @@ func TestResolveTimeEpochMs_Since(t *testing.T) {
 		})
 	}
 }
+
+// A zero or negative window used to be accepted: "-1d" produced a start in the
+// future and a day count too large for time.Duration wrapped to an unrelated
+// window.
+func TestResolveTimeEpochMsRejectsNonPositiveWindow(t *testing.T) {
+	for _, since := range []string{"0d", "0s", "-1d", "-1h", "-30m", "106751992d", "9999999999d", "999999999999999999d"} {
+		t.Run(since, func(t *testing.T) {
+			_, _, err := resolveTimeEpochMs(since)
+			require.Error(t, err)
+		})
+	}
+}

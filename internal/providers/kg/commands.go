@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -206,7 +207,15 @@ func resolveTimeEpochMs(since string) (int64, int64, error) {
 		if perr != nil {
 			return 0, 0, fmt.Errorf("invalid duration %q", since)
 		}
+		// A day count beyond what time.Duration holds would wrap to an
+		// unrelated window.
+		if n > int(math.MaxInt64/int64(24*time.Hour)) || n < -int(math.MaxInt64/int64(24*time.Hour)) {
+			return 0, 0, fmt.Errorf("invalid duration %q: day count out of range", since)
+		}
 		d = time.Duration(n) * 24 * time.Hour
+	}
+	if d <= 0 {
+		return 0, 0, fmt.Errorf("invalid duration %q: --since must be positive; for example --since 1h", since)
 	}
 	return now - d.Milliseconds(), now, nil
 }
