@@ -119,7 +119,10 @@ func TestSnapshotFailureLeadsWithTheStacksReason(t *testing.T) {
 		require.ErrorAs(t, snapshotFailure(refusal(test.status, test.message)), &failure, test.message)
 		assert.Equal(t, test.want, failure.Summary)
 		assert.Contains(t, failure.Details, test.details)
-		assert.NotContains(t, failure.Details, "canvas", "gcx users have no canvas")
+		shown := failure.Error()
+		assert.NotContains(t, shown, "canvas", "gcx users have no canvas")
+		assert.NotContains(t, shown, `"name"`, "the raw response isn't printed again")
+		assert.Contains(t, shown, fmt.Sprintf("HTTP %d, trace ID abc", test.status), "the trace ID stays for support")
 		assert.Contains(t, strings.Join(failure.Suggestions, "\n"), test.advice)
 	}
 

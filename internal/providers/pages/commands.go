@@ -3,6 +3,7 @@
 package pages
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -979,13 +980,19 @@ func snapshotFailure(err error) error {
 	}
 	var body struct {
 		Message string `json:"message"`
+		TraceID string `json:"traceId"`
 	}
 	if json.Unmarshal([]byte(status.ServerMessage), &body) != nil || body.Message == "" {
 		return err
 	}
 	// Written for the Assistant, which can open a page in its canvas.
 	message := strings.TrimSpace(strings.TrimSuffix(body.Message, " Opening the canvas is not required."))
-	failure := gcxerrors.DetailedError{Summary: "The page could not be captured", Details: message, Parent: err}
+	metadata := fmt.Sprintf("HTTP %d", status.Status)
+	if traceID := cmp.Or(body.TraceID, status.TraceID); traceID != "" {
+		metadata += ", trace ID " + traceID
+	}
+	// No parent: it would print the raw response again.
+	failure := gcxerrors.DetailedError{Summary: "The page could not be captured", Details: message + " (" + metadata + ")"}
 	switch {
 	case strings.HasPrefix(message, "The latest page build failed"):
 		failure.Summary = "The draft's latest build failed"
