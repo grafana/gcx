@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/grafana/gcx/internal/agent"
+	"github.com/grafana/gcx/internal/auth"
 	"github.com/grafana/gcx/internal/config"
 	"github.com/grafana/gcx/internal/format"
 	"github.com/grafana/gcx/internal/gcxerrors"
@@ -274,7 +275,8 @@ func (o *derivationsPushOpts) Validate(cmd *cobra.Command) error {
 type DerivationPushResult struct {
 	cmdio.SingleMutation `json:",inline" yaml:",inline"`
 
-	// SkipReason says why nothing was sent, when Action is "skipped".
+	// SkipReason says why nothing was sent, when Action is "skipped" or
+	// "checked".
 	SkipReason string `json:"skip_reason,omitempty" yaml:"skip_reason,omitempty"`
 	// Validated is false when --skip-validation was set.
 	Validated bool `json:"validated" yaml:"validated"`
@@ -414,6 +416,7 @@ func runDerivationsPush(cmd *cobra.Command, deps derivationDeps, opts *derivatio
 		// The dry-run guard sent nothing because kgatlas is not known to
 		// honor server-side dry run: gcx's checks are the only ones that ran.
 		result.SingleMutation = cmdio.NewSingleMutation(actionChecked, target)
+		result.SkipReason = notServerVerified
 	default:
 		result.SingleMutation = cmdio.NewSingleMutation("skipped", target)
 		result.SkipReason = "the manifest is marked as managed by another tool; pass --include-managed to push it"
@@ -433,10 +436,15 @@ const (
 	actionChecked = "checked"
 )
 
-// schemaReadError keeps the exit code of an auth failure: a DetailedError
-// without one stops the shared converter from classifying its parent.
+// schemaReadError leaves an auth failure to the shared converter, which gives
+// it exit code 3 and the re-authentication advice: wrapping it in a
+// DetailedError would stop the converter from classifying it.
 func schemaReadError(err error) error {
-	detailed := &gcxerrors.DetailedError{
+	if apierrors.IsUnauthorized(err) || apierrors.IsForbidden(err) ||
+		errors.Is(err, auth.ErrRefreshTokenExpired) || errors.Is(err, auth.ErrRefreshTokenMissing) {
+		return fmt.Errorf("read the stack's Knowledge Graph schemas to check the derivation: %w", err)
+	}
+	return &gcxerrors.DetailedError{
 		Summary: "could not read the stack's Knowledge Graph schemas to check the derivation",
 		Parent:  err,
 		Suggestions: []string{
@@ -444,11 +452,6 @@ func schemaReadError(err error) error {
 			"Pass --skip-validation to publish without the checks",
 		},
 	}
-	if apierrors.IsUnauthorized(err) || apierrors.IsForbidden(err) {
-		code := gcxerrors.ExitAuthFailure
-		detailed.ExitCode = &code
-	}
-	return detailed
 }
 
 // checkDerivationAgainstStack runs every check, reading the stack's schemas
@@ -524,8 +527,10 @@ func (*derivationPushTextCodec) Encode(w io.Writer, v any) error {
 		return fmt.Errorf("derivation push: unsupported type %T", v)
 	}
 	switch {
-	case r.Action == actionChecked:
+	case r.Action == actionChecked && r.Validated:
 		cmdio.Success(w, "Derivation %q passed gcx's checks (dry run, nothing sent; the server did not check it)", r.Target.Name)
+	case r.Action == actionChecked:
+		cmdio.Info(w, "Derivation %q is a KgRelationDerivation; its references were not checked (--skip-validation) and nothing was sent (dry run)", r.Target.Name)
 	case r.Action == "skipped":
 		cmdio.Info(w, "Derivation %q not pushed: %s", r.Target.Name, r.SkipReason)
 	case r.DryRun:

@@ -5,12 +5,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/grafana/gcx/cmd/gcx/fail"
+	"github.com/grafana/gcx/internal/auth"
 	"github.com/grafana/gcx/internal/config"
 	"github.com/grafana/gcx/internal/gcxerrors"
 	"github.com/grafana/gcx/internal/providers/native"
@@ -268,8 +271,10 @@ func TestDerivationsPushSchemaReadFailure(t *testing.T) {
 
 func TestDerivationsPushSchemaReadAuthFailureKeepsExitCode(t *testing.T) {
 	for name, readErr := range map[string]error{
-		"unauthorized": apierrors.NewUnauthorized("token expired"),
-		"forbidden":    apierrors.NewForbidden(schema.GroupResource{Group: derivationsGroup, Resource: tenantSchemasResource}, "", errors.New("no access")),
+		"unauthorized":          apierrors.NewUnauthorized("token expired"),
+		"forbidden":             apierrors.NewForbidden(schema.GroupResource{Group: derivationsGroup, Resource: tenantSchemasResource}, "", errors.New("no access")),
+		"refresh token expired": fmt.Errorf("list: %w", auth.ErrRefreshTokenExpired),
+		"refresh token missing": fmt.Errorf("list: %w", auth.ErrRefreshTokenMissing),
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFakeKGAtlas()
@@ -277,8 +282,9 @@ func TestDerivationsPushSchemaReadAuthFailureKeepsExitCode(t *testing.T) {
 			path := writeDerivationFile(t, testDerivation(nil))
 
 			_, _, err := runDerivations(t, newTestDerivationsCommand(f), "", "push", "-f", path)
-			var detailed *gcxerrors.DetailedError
-			require.ErrorAs(t, err, &detailed)
+			require.Error(t, err)
+			// The shared converter, not this command, classifies auth failures.
+			detailed := fail.ErrorToDetailedError(err)
 			require.NotNil(t, detailed.ExitCode)
 			assert.Equal(t, gcxerrors.ExitAuthFailure, *detailed.ExitCode)
 			assert.Empty(t, f.writes)
@@ -298,13 +304,20 @@ func TestDerivationsPushDryRunWritesNothing(t *testing.T) {
 	assert.Equal(t, actionChecked, result.Action)
 	assert.True(t, result.DryRun)
 	assert.True(t, result.Validated)
-	assert.Empty(t, result.SkipReason)
+	assert.Equal(t, "not server-verified", result.SkipReason)
 	assert.Empty(t, f.writes)
 
 	out, _, err = runDerivations(t, newTestDerivationsCommand(f), "", "push", "-f", path, "--dry-run")
 	require.NoError(t, err)
 	assert.Contains(t, out, `Derivation "checkout-component-service" passed gcx's checks (dry run, nothing sent; the server did not check it)`)
 	assert.NotContains(t, out, "not pushed")
+
+	// With --skip-validation only the kind was checked, and the text says so.
+	unknown := writeDerivationFile(t, testDerivation(func(s map[string]any) { specItem(s, "imports", 1)["domain"] = "nosuch" }))
+	out, _, err = runDerivations(t, newTestDerivationsCommand(f), "", "push", "-f", unknown, "--dry-run", "--skip-validation")
+	require.NoError(t, err)
+	assert.NotContains(t, out, "passed gcx's checks")
+	assert.Contains(t, out, "its references were not checked (--skip-validation)")
 
 	// When the context asserts kgatlas honors server-side dry run, the server
 	// checks it too.
