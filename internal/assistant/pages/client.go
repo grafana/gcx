@@ -538,13 +538,30 @@ func (c *Client) WriteFiles(ctx context.Context, chatID, project string, files [
 	}
 	op := map[string]any{"file": map[string]any{"tool": "sandbox_write", "files": writes}}
 	result, err := c.workspaceStarted(ctx, chatID, op, fmt.Sprintf("write %d files", len(files)))
-	var status *gcxerrors.HTTPStatusError
-	if errors.As(err, &status) && status.Status == http.StatusUnprocessableEntity {
-		// The Assistant rejects an unknown property before running anything.
+	if refusesMultiFileWrite(err) {
 		c.oneFilePerWrite.Store(true)
 		return nil, errOneFilePerWrite
 	}
 	return result, err
+}
+
+// refusesMultiFileWrite reports whether err is how an Assistant that predates
+// multi-file writes answers one, before writing anything. It ignores the
+// unknown files list and so refuses a write without a path. An Assistant
+// that validates the property itself refuses it with 422.
+func refusesMultiFileWrite(err error) bool {
+	var status *gcxerrors.HTTPStatusError
+	if !errors.As(err, &status) {
+		return false
+	}
+	switch status.Status {
+	case http.StatusBadRequest:
+		return strings.Contains(status.ServerMessage, "path is required")
+	case http.StatusUnprocessableEntity:
+		return true
+	default:
+		return false
+	}
 }
 
 // DeleteFiles removes files of a page project from the sandbox in one patch,

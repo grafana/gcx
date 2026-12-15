@@ -71,10 +71,13 @@ type fakeAssistant struct {
 	archiveStatus int
 	// archived lists the conversations archived.
 	archived []string
-	// oneFilePerWrite refuses a multi-file write with 422, as an Assistant
-	// that predates them refuses the unknown property.
+	// oneFilePerWrite refuses a multi-file write as an Assistant that
+	// predates them does: it ignores the files list and finds no path.
 	oneFilePerWrite bool
-	refusedWrites   int
+	// multiFileRefusal, when set, refuses a multi-file write with 400 and
+	// this message, as an Assistant that takes them refuses a bad one.
+	multiFileRefusal string
+	refusedWrites    int
 	// notes is the draft's presenter notes; noteWrites records each bulk PUT.
 	notes      map[string]string
 	noteWrites []map[string]string
@@ -324,9 +327,15 @@ func (f *fakeAssistant) workspace(w http.ResponseWriter, body map[string]any) {
 			}
 			writes := []any{map[string]any{"path": file["path"], "content": file["content"]}}
 			if list, ok := file["files"].([]any); ok {
-				if f.oneFilePerWrite {
+				if f.oneFilePerWrite || f.multiFileRefusal != "" {
+					message := "invalid Pages request: path is required"
+					if f.multiFileRefusal != "" {
+						message = f.multiFileRefusal
+					}
 					f.refusedWrites++
-					http.Error(w, `{"title":"Unprocessable Entity","status":422,"detail":"validation failed","errors":[{"message":"unexpected property","location":"body.file.files"}]}`, http.StatusUnprocessableEntity)
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusBadRequest)
+					_ = json.NewEncoder(w).Encode(map[string]any{"name": "BAD_REQUEST", "message": message, "statusCode": http.StatusBadRequest, "typeUri": "ga:bad-request"})
 					return
 				}
 				assert.NotContains(f.t, file, "path", "a multi-file write names no single path")
@@ -547,6 +556,22 @@ func TestPushWritesOneFileAtATimeToAnOlderAssistant(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, [][]string{{"src/Chart.tsx"}, {"src/App.tsx"}, {"src/Chart.tsx"}, {"src/App.tsx"}}, f.operations)
 	assert.Equal(t, 1, f.refusedWrites, "the client remembers the refusal")
+}
+
+func TestPushReportsARefusedMultiFileWriteWithoutWritingEachFile(t *testing.T) {
+	f, client := newFake(t)
+	dir := filepath.Join(t.TempDir(), "page")
+	_, err := client.Create(context.Background(), dir, "Checkout health", "")
+	require.NoError(t, err)
+	f.operations = nil
+	f.multiFileRefusal = "invalid Pages request: sandbox_write is limited to 1024 files"
+	write(t, dir, "src/App.tsx", "import { Chart } from './Chart';\nexport const App = () => <Chart />;\n")
+	write(t, dir, "src/Chart.tsx", "export const Chart = () => null;\n")
+
+	_, err = client.Push(context.Background(), dir, mustLink(t, dir))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "limited to 1024 files")
+	assert.Empty(t, f.operations, "only an Assistant without multi-file writes gets one file at a time")
 }
 
 func TestPushReportsAFailedBuildAndSendsOnlyTheFixNext(t *testing.T) {
