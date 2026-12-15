@@ -38,7 +38,7 @@ func (o *outlineOpts) Validate() error {
 }
 
 func (o *outlineOpts) validateExplicitFlags(cmd *cobra.Command) error {
-	if cmd.Flags().Changed("product") && strings.TrimSpace(o.product) == "" && !isLiteralURL(o.url) {
+	if cmd.Flags().Changed("product") && strings.TrimSpace(o.product) == "" && !isURLInput(o.url) {
 		return &gcxerrors.UsageError{Message: "--product must not be empty"}
 	}
 	return nil
@@ -96,11 +96,11 @@ func outlineCommand(loader *indexLoader, fetch docFetcher) *cobra.Command {
 				return err
 			}
 			rawInput := opts.url
-			resolved, alternatives, err := resolveIfShorthand(cmd.Context(), loader, opts.url, opts.product)
+			resolved, err := resolveIfShorthand(cmd, loader, opts.url, opts.product)
 			if err != nil {
 				return err
 			}
-			emitShorthandResolutionHint(cmd.ErrOrStderr(), cmd, rawInput, resolved, alternatives)
+			emitShorthandResolutionHint(cmd.ErrOrStderr(), "outline", rawInput, resolved)
 			opts.url = resolved
 			doc, err := fetch(cmd.Context(), opts.url)
 			if err != nil {
@@ -110,13 +110,15 @@ func outlineCommand(loader *indexLoader, fetch docFetcher) *cobra.Command {
 			// still return the headings of the page that was fetched.
 			children := []childPage{}
 			if idx, err := loader.get(cmd.Context()); err != nil {
-				cmdio.EmitWarn(cmd.ErrOrStderr(), "child pages unavailable: "+err.Error())
-			} else {
-				var inIndex bool
-				children, inIndex = findChildPages(idx, doc.URL)
-				if !inIndex && len(children) == 0 {
-					emitNotInIndexHint(cmd.ErrOrStderr(), doc.URL)
+				// err reads "loading docs index: <cause>"; the warning says that
+				// part in words, so it gives only the cause.
+				if cause := errors.Unwrap(err); cause != nil {
+					err = cause
 				}
+				cmdio.EmitWarn(cmd.ErrOrStderr(), "showing headings only; the docs index, which lists child pages, couldn't be loaded: "+
+					strings.ReplaceAll(err.Error(), "grafanadocs: ", ""))
+			} else {
+				children = findChildPages(idx, doc.URL)
 			}
 			result := outlineResult{
 				URL:        doc.URL,
@@ -131,14 +133,15 @@ func outlineCommand(loader *indexLoader, fetch docFetcher) *cobra.Command {
 }
 
 // findChildPages returns index entries that are direct children of the given
-// page URL, and whether the page itself is in the index. Query strings,
-// fragments, a ".md" suffix, and extra trailing slashes on pageURL are
-// ignored, matching what FetchDoc accepts.
-func findChildPages(idx *grafanadocs.Index, pageURL string) ([]childPage, bool) {
+// page URL. Query strings, fragments, a ".md" suffix, and extra trailing
+// slashes on pageURL are ignored, matching what FetchDoc accepts.
+func findChildPages(idx *grafanadocs.Index, pageURL string) []childPage {
 	base := pageURL
 	if u, err := url.Parse(pageURL); err == nil {
 		u.RawQuery = ""
+		u.ForceQuery = false
 		u.Fragment = ""
+		u.RawFragment = ""
 		base = u.String()
 	}
 	base = strings.TrimRight(base, "/")
@@ -146,31 +149,14 @@ func findChildPages(idx *grafanadocs.Index, pageURL string) ([]childPage, bool) 
 	prefix := strings.TrimRight(base, "/") + "/"
 
 	children := []childPage{}
-	inIndex := false
 	for _, e := range idx.Entries {
 		trimmed := strings.TrimSuffix(strings.TrimRight(e.URL, "/"), ".md")
-		if trimmed == base {
-			inIndex = true
-			continue
-		}
 		rest, ok := strings.CutPrefix(trimmed, prefix)
 		if ok && rest != "" && !strings.Contains(rest, "/") {
 			children = append(children, childPage{Title: e.Title, URL: e.URL})
 		}
 	}
-	return children, inIndex
-}
-
-// emitNotInIndexHint explains an empty child page list for a page the docs
-// index doesn't hold. The index lists latest docs only (mcp-doc-server
-// invariant I6), so for a non-latest page, such as a "next" page, the hint
-// gives that as the reason.
-func emitNotInIndexHint(w goio.Writer, pageURL string) {
-	if strings.Contains(pageURL, "/latest/") || strings.HasSuffix(pageURL, "/latest") {
-		cmdio.EmitHint(w, "page is not in the docs index, so child pages can't be listed", "")
-		return
-	}
-	cmdio.EmitHint(w, "page is not in the docs index, which lists latest docs only, so child pages can't be listed", "")
+	return children
 }
 
 // outlineTextCodec renders headings as a styled LVL/HEADING/LINE table,

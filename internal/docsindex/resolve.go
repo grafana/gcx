@@ -9,62 +9,50 @@ import (
 	"github.com/grafana/mcp-doc-server/pkg/grafanadocs"
 )
 
-// Alternatives is how many runner-up matches ResolveShorthand returns after
-// the top hit, so callers can offer them when the top hit is the wrong page.
-const Alternatives = 2
-
 // ResolveShorthand resolves a short input to a full grafana.com docs URL via
-// index search. It also returns up to Alternatives runner-up entries, best
-// first. The input must not contain a URL scheme; callers treat any
+// index search. The input must not contain a URL scheme; callers treat any
 // argument containing "://" as a literal URL before invoking this function.
 //
 // The returned URL comes from the index (which only contains
 // https://grafana.com/ entries per I11) and is re-validated by FetchDoc's
 // allowlist (I3/I21) before any network call.
-func ResolveShorthand(idx *grafanadocs.Index, input string, product string) (string, []grafanadocs.Entry, error) {
-	// Ask for a few spare hits so duplicate URLs can be dropped without
-	// returning fewer runner-ups than Alternatives.
+func ResolveShorthand(idx *grafanadocs.Index, input string, product string) (string, error) {
 	hits := grafanadocs.Search(idx, input, grafanadocs.SearchOpts{
 		Product: product,
-		Limit:   1 + 2*Alternatives,
+		Limit:   1,
 	})
 	if len(hits) == 0 {
+		return "", noMatchError(idx, input, product)
+	}
+	return hits[0].URL, nil
+}
+
+// noMatchError explains a query with no match. Search keeps a page that
+// matches any one word, so without a product filter no word matched any page:
+// fewer words or a product filter can't help. A search for the same words
+// would also come back empty, so it is suggested only when dropping the
+// product filter finds a page.
+func noMatchError(idx *grafanadocs.Index, input, product string) error {
+	if product == "" {
+		return &gcxerrors.DetailedError{
+			Summary:     gcxerrors.SummaryResourceNotFound,
+			Details:     fmt.Sprintf("no page in the docs index matches any word in %q", input),
+			Suggestions: []string{"Try different words, or list common documentation pages: gcx docs list-links"},
+		}
+	}
+	err := &gcxerrors.DetailedError{
+		Summary:     gcxerrors.SummaryResourceNotFound,
+		Details:     fmt.Sprintf("no %q page in the docs index matches %q", product, input),
+		Suggestions: []string{"Check the --product value against the product list: gcx docs list-products"},
+	}
+	if len(grafanadocs.Search(idx, input, grafanadocs.SearchOpts{Limit: 1})) > 0 {
 		argv := []string{"gcx", "docs", "search"}
-		if product != "" {
-			argv = append(argv, "--product", product)
+		if strings.HasPrefix(input, "-") {
+			// Without "--", the search command would parse the query as a flag.
+			argv = append(argv, "--")
 		}
 		argv = append(argv, input)
-		msg := fmt.Sprintf("no matching page found; try `%s` to browse results", cmdio.ShellCommand(argv))
-		if product != "" {
-			msg += "; run `gcx docs list-products` to see available products"
-		}
-		return "", nil, &gcxerrors.DetailedError{
-			Summary: gcxerrors.SummaryResourceNotFound,
-			Details: msg,
-		}
+		err.Suggestions = append(err.Suggestions, "Search all products: "+cmdio.ShellCommand(argv))
 	}
-	return hits[0].URL, distinctRunnerUps(hits), nil
-}
-
-// distinctRunnerUps returns up to Alternatives entries after the top hit,
-// skipping any whose URL repeats the top hit or an earlier runner-up. The
-// index can list one page under more than one section.
-func distinctRunnerUps(hits []grafanadocs.Entry) []grafanadocs.Entry {
-	seen := map[string]bool{pageKey(hits[0].URL): true}
-	var out []grafanadocs.Entry
-	for _, h := range hits[1:] {
-		if len(out) == Alternatives {
-			break
-		}
-		if key := pageKey(h.URL); !seen[key] {
-			seen[key] = true
-			out = append(out, h)
-		}
-	}
-	return out
-}
-
-// pageKey normalizes a docs URL so "/x/", "/x" and "/x.md" compare equal.
-func pageKey(u string) string {
-	return strings.TrimSuffix(strings.TrimRight(u, "/"), ".md")
+	return err
 }

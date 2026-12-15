@@ -6,6 +6,7 @@ import (
 
 	"github.com/grafana/gcx/internal/docsindex"
 	"github.com/grafana/gcx/internal/gcxerrors"
+	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/grafana/mcp-doc-server/pkg/grafanadocs"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -51,36 +52,36 @@ func TestResolveShorthand(t *testing.T) {
 		{
 			name:    "no match returns error with guidance",
 			input:   "zzzznotathing",
-			wantErr: "no matching page found",
+			wantErr: `no page in the docs index matches any word in "zzzznotathing"`,
 		},
 		{
-			name:    "no match with product includes product in hint",
+			name:    "no match suggests list-links",
+			input:   "zzzznotathing",
+			wantErr: "gcx docs list-links",
+		},
+		{
+			name:    "no match in product names the product",
 			input:   "zzzznotathing",
 			product: "tempo",
-			wantErr: "gcx docs search --product tempo zzzznotathing",
+			wantErr: `no "tempo" page in the docs index matches "zzzznotathing"`,
 		},
 		{
-			name:    "no match with product suggests list-products",
-			input:   "zzzznotathing",
+			name:    "match in another product suggests searching every product",
+			input:   "logql",
 			product: "tempo",
-			wantErr: "gcx docs list-products",
+			wantErr: "Search all products: gcx docs search logql",
 		},
 		{
-			name:    "no match with single-quote in input is safely quoted",
-			input:   "it's a trap",
-			wantErr: `'it'\''s a trap'`,
-		},
-		{
-			name:    "no match with single-quote in product is safely quoted",
-			input:   "zzzznotathing",
-			product: "o'reilly",
-			wantErr: `--product 'o'\''reilly'`,
+			name:    "single-quote in the suggested search is safely quoted",
+			input:   "logql it's",
+			product: "tempo",
+			wantErr: cmdio.ShellCommand([]string{"gcx", "docs", "search", "logql it's"}),
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, _, err := docsindex.ResolveShorthand(idx, tt.input, tt.product)
+			got, err := docsindex.ResolveShorthand(idx, tt.input, tt.product)
 			if tt.wantErr != "" {
 				require.Error(t, err)
 				assert.Contains(t, err.Error(), tt.wantErr)
@@ -94,64 +95,34 @@ func TestResolveShorthand(t *testing.T) {
 
 func TestResolveShorthandNoMatchIsResourceNotFound(t *testing.T) {
 	idx := &grafanadocs.Index{}
-	_, _, err := docsindex.ResolveShorthand(idx, "zzzznotathing", "")
+	_, err := docsindex.ResolveShorthand(idx, "zzzznotathing", "")
 	var detailed *gcxerrors.DetailedError
 	require.ErrorAs(t, err, &detailed)
 	assert.Equal(t, gcxerrors.SummaryResourceNotFound, detailed.Summary)
 }
 
-func TestResolveShorthandReturnsRunnerUps(t *testing.T) {
-	t.Run("runner-ups exclude the top hit", func(t *testing.T) {
-		got, alts, err := docsindex.ResolveShorthand(testIndex(t), "query", "")
-		require.NoError(t, err)
-		require.Len(t, alts, 1, "the fixture has two pages whose description mentions query")
-		assert.NotEqual(t, got, alts[0].URL)
-	})
-
-	t.Run("runner-ups are capped", func(t *testing.T) {
-		const fixture = `# Grafana documentation
-
-## Grafana Tempo Documentation
-- [Tempo one](https://grafana.com/docs/tempo/latest/one.md): Tempo page.
-- [Tempo two](https://grafana.com/docs/tempo/latest/two.md): Tempo page.
-- [Tempo three](https://grafana.com/docs/tempo/latest/three.md): Tempo page.
-- [Tempo four](https://grafana.com/docs/tempo/latest/four.md): Tempo page.
-- [Tempo five](https://grafana.com/docs/tempo/latest/five.md): Tempo page.
-`
-		idx, err := grafanadocs.LoadIndexFromReader(strings.NewReader(fixture))
-		require.NoError(t, err)
-		_, alts, err := docsindex.ResolveShorthand(idx, "tempo", "")
-		require.NoError(t, err)
-		assert.Len(t, alts, docsindex.Alternatives)
-	})
-
-	t.Run("a single match has no runner-ups", func(t *testing.T) {
-		_, alts, err := docsindex.ResolveShorthand(testIndex(t), "logql", "")
-		require.NoError(t, err)
-		assert.Empty(t, alts)
-	})
+func TestResolveShorthandNoMatchSeparatesDashQuery(t *testing.T) {
+	_, err := docsindex.ResolveShorthand(testIndex(t), "-logql", "tempo")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "gcx docs search -- -logql")
 }
 
-func TestResolveShorthandDropsDuplicateRunnerUps(t *testing.T) {
-	const fixture = `# Grafana documentation
-
-## Grafana Tempo Documentation
-- [Tempo one](https://grafana.com/docs/tempo/latest/one.md): Tempo page.
-- [Tempo two](https://grafana.com/docs/tempo/latest/two.md): Tempo page.
-
-## Grafana Cloud Documentation
-- [Tempo one](https://grafana.com/docs/tempo/latest/one.md): Tempo page.
-- [Tempo two](https://grafana.com/docs/tempo/latest/two.md): Tempo page.
-- [Tempo three](https://grafana.com/docs/tempo/latest/three.md): Tempo page.
-`
-	idx, err := grafanadocs.LoadIndexFromReader(strings.NewReader(fixture))
-	require.NoError(t, err)
-	top, alts, err := docsindex.ResolveShorthand(idx, "tempo", "")
-	require.NoError(t, err)
-	seen := map[string]bool{top: true}
-	for _, a := range alts {
-		assert.False(t, seen[a.URL], "runner-up repeats a page already offered: %s", a.URL)
-		seen[a.URL] = true
+func TestResolveShorthandNoMatchSkipsEmptySearch(t *testing.T) {
+	// A search for words no page matches would come back empty too, so it
+	// is not suggested, with or without a product filter.
+	for _, product := range []string{"", "tempo"} {
+		_, err := docsindex.ResolveShorthand(testIndex(t), "zzzznotathing", product)
+		require.Error(t, err)
+		assert.NotContains(t, err.Error(), "gcx docs search", "product %q", product)
 	}
-	assert.Len(t, alts, docsindex.Alternatives, "duplicates are skipped, not counted")
+}
+
+func TestResolveShorthandNoMatchKeepsProductOutOfCommands(t *testing.T) {
+	_, err := docsindex.ResolveShorthand(testIndex(t), "logql", "o'reilly")
+	var detailed *gcxerrors.DetailedError
+	require.ErrorAs(t, err, &detailed)
+	assert.Contains(t, detailed.Details, `"o'reilly"`)
+	for _, s := range detailed.Suggestions {
+		assert.NotContains(t, s, "reilly", "the product a search missed in isn't repeated in a command")
+	}
 }

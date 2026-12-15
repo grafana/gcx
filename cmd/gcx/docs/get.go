@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	goio "io"
+	"strconv"
 	"strings"
 
 	"github.com/grafana/gcx/internal/format"
@@ -53,7 +54,7 @@ func (o *getOpts) validateExplicitFlags(cmd *cobra.Command) error {
 	if cmd.Flags().Changed("section") && strings.TrimSpace(o.section) == "" {
 		return &gcxerrors.UsageError{Message: "--section must not be empty"}
 	}
-	if cmd.Flags().Changed("product") && strings.TrimSpace(o.product) == "" && !isLiteralURL(o.url) {
+	if cmd.Flags().Changed("product") && strings.TrimSpace(o.product) == "" && !isURLInput(o.url) {
 		return &gcxerrors.UsageError{Message: "--product must not be empty"}
 	}
 	return nil
@@ -99,11 +100,11 @@ func getCommand(loader *indexLoader, fetch docFetcher) *cobra.Command {
 				return err
 			}
 			rawInput := opts.url
-			resolved, alternatives, err := resolveIfShorthand(cmd.Context(), loader, opts.url, opts.product)
+			resolved, err := resolveIfShorthand(cmd, loader, opts.url, opts.product)
 			if err != nil {
 				return err
 			}
-			emitShorthandResolutionHint(cmd.ErrOrStderr(), cmd, rawInput, resolved, alternatives)
+			emitShorthandResolutionHint(cmd.ErrOrStderr(), "get", rawInput, resolved)
 			opts.url = resolved
 			doc, err := fetch(cmd.Context(), opts.url)
 			if err != nil {
@@ -119,7 +120,11 @@ func getCommand(loader *indexLoader, fetch docFetcher) *cobra.Command {
 				Limit:   effectiveLimit,
 			})
 			if res.Content == "" && opts.section != "" {
-				return fmt.Errorf("section %q not found; run `gcx docs outline %q` to see available headings", opts.section, opts.url)
+				return &gcxerrors.DetailedError{
+					Summary:     gcxerrors.SummaryResourceNotFound,
+					Details:     fmt.Sprintf("%s has no heading %q", opts.url, opts.section),
+					Suggestions: []string{"List the page's headings: " + cmdio.ShellCommand([]string{"gcx", "docs", "outline", opts.url})},
+				}
 			}
 			if err := opts.IO.Encode(cmd.OutOrStdout(), getResult{
 				Content:       res.Content,
@@ -157,8 +162,13 @@ func (c *getTextCodec) Decode(_ goio.Reader, _ any) error {
 	return errors.New("get text codec does not support decoding")
 }
 
+// emitGetPartialityHint tells the caller the page was cut off and gives the
+// command for the next lines.
 func emitGetPartialityHint(w goio.Writer, rawURL string, start, end, total, effectiveLimit int) {
 	summary := fmt.Sprintf("showing lines %d-%d of %d", start, end, total)
-	continuation := fmt.Sprintf("gcx docs get %q --offset %d --limit %d", rawURL, end, effectiveLimit)
+	continuation := cmdio.ShellCommand([]string{
+		"gcx", "docs", "get", rawURL,
+		"--offset", strconv.Itoa(end), "--limit", strconv.Itoa(effectiveLimit),
+	})
 	cmdio.EmitHint(w, summary, continuation)
 }
