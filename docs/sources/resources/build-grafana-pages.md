@@ -84,7 +84,15 @@ To build the page and check how it renders, follow these steps:
    gcx pages drafts snapshot --dir ./checkout-health --output-dir ./snapshots
    ```
 
+   The image covers the first 2,400 pixels of the page. To see a section further down, or the view after selecting a tab, pass `--scroll-to` or `--click` with a CSS selector, which captures the visible 1080 pixels there. Give each view its own `--name` so the images don't replace each other:
+
+   ```shell
+   gcx pages drafts snapshot --dir ./checkout-health --scroll-to '#errors' --name errors --output-dir ./snapshots
+   ```
+
 1. Open the image and check the layout and data. A page that builds can still render incorrectly.
+
+   If the stack can't capture the page, the command says why and what to do. For example, the snapshot fails after 60 seconds when page code keeps the browser busy, such as a loop that keeps changing the page after it has drawn.
 
 The output of `push` includes the draft's address in Grafana.
 
@@ -155,7 +163,7 @@ gcx pages drafts push --dir ./checkout-health --context staging
 gcx pages drafts publish --dir ./checkout-health --context staging --folder FOLDER_UID
 ```
 
-The first push with another stack's context makes a draft there and writes the directory's files into it. The copy keeps that stack's Pages SDK and agent guidance. `.gcx-page.json` records the copy, so later pushes with that context send only the files you changed, and `publish` with that context publishes the copy as that stack's page.
+The first push with another stack's context makes a draft there and writes the directory's files into it. The copy keeps that stack's Pages SDK and agent guidance, and takes a style pack the page made itself under `packages/pages-sdk/styles/`, which no other stack has. `.gcx-page.json` records the copy, so later pushes with that context send only the files you changed, and `publish` with that context publishes the copy as that stack's page.
 
 A deck's presenter notes aren't part of its source, so `push` copies the page's files without them. Copy the notes after the first push with the other stack's context:
 

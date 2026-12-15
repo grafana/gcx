@@ -3,7 +3,9 @@
 package pages
 
 import (
+	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -857,6 +859,7 @@ type snapshotOpts struct {
 	dirOpts
 
 	OutputDir string
+	Name      string
 	Width     int
 	Theme     string
 	Clicks    []string
@@ -875,10 +878,11 @@ type snapshotReceipt struct {
 func (o *snapshotOpts) setup(flags *pflag.FlagSet) {
 	o.dirOpts.setup(flags, renderSnapshot)
 	flags.StringVar(&o.OutputDir, "output-dir", ".", "Directory to write the image into")
+	flags.StringVar(&o.Name, "name", "", "File name of the image, without its extension, so captures of different views don't replace each other. Default: the page's directory name")
 	flags.IntVar(&o.Width, "width", 1200, "Page width in CSS pixels, 320 to 2400")
 	flags.StringVar(&o.Theme, "theme", "", "light or dark. Default: the renderer's default (dark)")
-	flags.StringArrayVar(&o.Clicks, "click", nil, "CSS selector to click before the capture, such as a tab; repeat for several, in order")
-	flags.StringVar(&o.ScrollTo, "scroll-to", "", "CSS selector to scroll to before the capture")
+	flags.StringArrayVar(&o.Clicks, "click", nil, "CSS selector to click before the capture, such as a tab; repeat for several, in order. The capture is then the 1080-pixel viewport at that point")
+	flags.StringVar(&o.ScrollTo, "scroll-to", "", "CSS selector to scroll to before the capture, to see a section below the first 2,400 pixels. The capture is then the 1080-pixel viewport there")
 }
 
 func (o *snapshotOpts) Validate() error {
@@ -891,8 +895,19 @@ func (o *snapshotOpts) Validate() error {
 	if len(o.Clicks) > 16 {
 		return errors.New("--click can be repeated at most 16 times")
 	}
+	for _, selector := range append(slices.Clone(o.Clicks), o.ScrollTo) {
+		if len(selector) > maxSelectorLength {
+			return fmt.Errorf("a --click or --scroll-to selector can have at most %d characters", maxSelectorLength)
+		}
+	}
+	if o.Name != "" && (o.Name != filepath.Base(o.Name) || o.Name == "." || o.Name == ".." || strings.ContainsAny(o.Name, `/\`)) {
+		return errors.New("--name must be a file name without a directory; use --output-dir for the directory")
+	}
 	return o.dirOpts.Validate()
 }
+
+// maxSelectorLength is the Assistant's limit on a capture's selectors.
+const maxSelectorLength = 300
 
 func newSnapshotCommand(loader *providers.ConfigLoader) *cobra.Command {
 	opts := &snapshotOpts{}
@@ -901,13 +916,18 @@ func newSnapshotCommand(loader *providers.ConfigLoader) *cobra.Command {
 		Short: "Render a Grafana Page's latest build as an image.",
 		Long: `Render the draft's latest build on the stack's server, with live data, and
 write the image (PNG or JPEG, at most 1568 pixels on its longer side) into
---output-dir. Look at the image after each meaningful push: a build that
-compiles can still render wrongly. A page that failed to render shows why
-in the image and fails the command.`,
+--output-dir. A capture covers the first 2,400 pixels of the page; with
+--click or --scroll-to it covers the 1080-pixel viewport after them instead,
+which is how to see a section further down. Look at the image after each
+meaningful push: a build that compiles can still render wrongly. A page that
+failed to render shows why in the image and fails the command. A capture the
+stack can't make, such as of a failed build or a page whose code keeps the
+browser busy, fails with the stack's reason.`,
 		Args: cobra.NoArgs,
 		Example: `  gcx pages drafts snapshot --dir ./checkout-health
   gcx pages drafts snapshot --dir ./checkout-health --theme light --width 800
-  gcx pages drafts snapshot --dir ./q3-review --click '[aria-label="Next slide"]'`,
+  gcx pages drafts snapshot --dir ./q3-review --click '[aria-label="Next slide"]' --name slide-2
+  gcx pages drafts snapshot --dir ./checkout-health --scroll-to '#errors' --name errors`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := opts.Validate(); err != nil {
 				return usageError(cmd, err)
@@ -926,12 +946,16 @@ in the image and fails the command.`,
 			}
 			shot, data, ext, err := client.Snapshot(cmd.Context(), link, clientpages.ScreenshotOptions{Width: opts.Width, ColorMode: opts.Theme, Clicks: opts.Clicks, ScrollTo: opts.ScrollTo})
 			if err != nil {
-				return err
+				return snapshotFailure(err)
 			}
 			if err := os.MkdirAll(opts.OutputDir, 0o755); err != nil {
 				return fmt.Errorf("create output directory: %w", err)
 			}
-			file := filepath.Join(opts.OutputDir, clientpages.Slug(target.Project)+"."+ext)
+			name := opts.Name
+			if name == "" {
+				name = clientpages.Slug(target.Project)
+			}
+			file := filepath.Join(opts.OutputDir, name+"."+ext)
 			if err := os.WriteFile(file, data, 0o600); err != nil {
 				return err
 			}
@@ -949,6 +973,50 @@ in the image and fails the command.`,
 	agent.MarkExperimental(cmd)
 	opts.setup(cmd.Flags())
 	return cmd
+}
+
+// snapshotFailure leads with the stack's own reason when it refuses or can't
+// make a capture: its message says what to fix, while the raw response
+// would print as a generic API error.
+func snapshotFailure(err error) error {
+	var status *gcxerrors.HTTPStatusError
+	if !errors.As(err, &status) || (status.Status != http.StatusBadRequest && status.Status != http.StatusConflict) {
+		return err
+	}
+	var body struct {
+		Message string `json:"message"`
+		TraceID string `json:"traceId"`
+	}
+	if json.Unmarshal([]byte(status.ServerMessage), &body) != nil || body.Message == "" {
+		return err
+	}
+	// Written for the Assistant, which can open a page in its canvas.
+	message := strings.TrimSpace(strings.TrimSuffix(body.Message, " Opening the canvas is not required."))
+	metadata := fmt.Sprintf("HTTP %d", status.Status)
+	if traceID := cmp.Or(body.TraceID, status.TraceID); traceID != "" {
+		metadata += ", trace ID " + traceID
+	}
+	// No parent: it would print the raw response again.
+	failure := gcxerrors.DetailedError{Summary: "The page could not be captured", Details: message + " (" + metadata + ")"}
+	switch {
+	case strings.HasPrefix(message, "The latest page build failed"):
+		failure.Summary = "The draft's latest build failed"
+		failure.Suggestions = []string{"Fix the errors the message names, push, then snapshot again"}
+	case strings.Contains(message, "no built version"):
+		failure.Summary = "The draft has no build yet"
+		failure.Suggestions = []string{"Push the page, then snapshot it"}
+	case strings.Contains(message, "changed during capture"):
+		failure.Summary = "The page changed during the capture"
+		failure.Suggestions = []string{"Snapshot again"}
+	case strings.Contains(message, "the renderer stopped"):
+		failure.Suggestions = []string{
+			"Stop loops that keep changing the page, such as a MutationObserver or a requestAnimationFrame loop, once it has drawn; push and snapshot again",
+			"If this build captured before, snapshot again once",
+		}
+	case strings.HasPrefix(message, "Server page capture failed"):
+		failure.Suggestions = []string{"Check the page's startup, its queries and the --click and --scroll-to selectors; push and snapshot again"}
+	}
+	return failure
 }
 
 func renderSnapshot(w io.Writer, value any) error {
