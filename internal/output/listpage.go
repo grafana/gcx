@@ -53,8 +53,8 @@ func IsListPage(v any) bool {
 	return ok
 }
 
-// ListMetadata is the state of a list page. Every key is always present except
-// Context; null means unknown or not applicable, never a sentinel value.
+// ListMetadata is the state of a list page. Every key is always present;
+// null means unknown or not applicable, never a sentinel value.
 type ListMetadata struct {
 	// Truncated is true when items matching the request were left out.
 	Truncated bool        `json:"truncated" yaml:"truncated"`
@@ -67,8 +67,9 @@ type ListMetadata struct {
 	// reported a partial answer. Always present; [] when there are none.
 	Warnings []string `json:"warnings" yaml:"warnings"`
 	// Context carries request data the command echoes back (for example a
-	// positional argument or the resolved time window). Omitted when empty.
-	Context map[string]any `json:"context,omitempty" yaml:"context,omitempty"`
+	// positional argument or the resolved time window). Always present; {}
+	// when there is none.
+	Context map[string]any `json:"context" yaml:"context"`
 }
 
 // ListLimits describes what bounded the fetch.
@@ -130,14 +131,15 @@ func (r ListResult) Cap() *int { return copyInt(r.hardcap) }
 func (r ListResult) Requested() *int { return copyInt(r.requested) }
 
 // WithTotal records an observed total for the full set. A complete page keeps
-// total == returned. On a truncated page, a total below the returned count is
-// inconsistent and is dropped, leaving the total unknown, because a total is
-// observed and never guessed.
+// total == returned. On a truncated page the total must exceed the returned
+// count, since something was left out; any other value is inconsistent and is
+// dropped, leaving the total unknown, because a total is observed and never
+// guessed.
 func (r ListResult) WithTotal(n int) ListResult {
 	if !r.truncated {
 		return r
 	}
-	if n < r.returned {
+	if n <= r.returned {
 		r.total = nil
 		return r
 	}
@@ -213,7 +215,10 @@ type ListOptions struct {
 	// Argv is the invocation next is derived from. Defaults to os.Args.
 	Argv []string
 	// Next overrides the generic continuation. It is called only for a
-	// truncated page; a nil result means no continuation.
+	// truncated page; a nil result means no continuation. The override is the
+	// caller's deliberate choice and applies even to a hardcap or
+	// [TruncatedList] page, where the generic rule gives no next (k6's
+	// max-limit continuation is the case). The stderr hint then names it too.
 	Next func(ListResult) *string
 	// Warnings becomes metadata.warnings.
 	Warnings []string
@@ -242,6 +247,10 @@ func NewListPage[T any](items []T, r ListResult, flags *pflag.FlagSet, opt ListO
 // the stderr hint (see [EmitListPageHint]).
 func NewListMetadata(r ListResult, flags *pflag.FlagSet, opt ListOptions) ListMetadata {
 	applied, available := listFilters(flags, opt)
+	ctx := opt.Context
+	if ctx == nil {
+		ctx = map[string]any{}
+	}
 	warnings := slices.Clone(opt.Warnings)
 	if warnings == nil {
 		warnings = []string{}
@@ -253,7 +262,7 @@ func NewListMetadata(r ListResult, flags *pflag.FlagSet, opt ListOptions) ListMe
 		Filters:   ListFilters{Applied: applied, Available: available},
 		Next:      listNext(r, opt),
 		Warnings:  warnings,
-		Context:   opt.Context,
+		Context:   ctx,
 	}
 }
 

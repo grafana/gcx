@@ -162,7 +162,7 @@ List commands must never truncate silently. A list command writes this envelope 
 | `filters.available` | The flags that narrow this list. `[]` when none. |
 | `next` | A runnable command that retrieves more, or `null`. |
 | `warnings` | Diagnostics about the result, always present (`[]`). |
-| `context` | Optional request data the command echoes back, such as a positional argument or resolved window. |
+| `context` | Request data the command echoes back, such as a positional argument or resolved window. `{}` when none. |
 
 Adding a key to `metadata` stays within version `1`; readers ignore keys they don't know. Items are always objects: wrap a list of scalars with `output.NamedItem`.
 

@@ -45,6 +45,9 @@ var listMetaSymbols = map[string]bool{ //nolint:gochecknoglobals // Read-only sy
 	"ListMetaKey":            true,
 }
 
+// ratchetAdvice ends the failure message for a new file or a raised count.
+const ratchetAdvice = "list_meta is deprecated (docs/design/output.md#disclose-bounded-lists-with-list_meta). Use the gcx.list helpers. If this PR must still add list_meta (a PR already in flight), raise the count in this map in the same diff so reviewers see it."
+
 const outputPkgPath = "github.com/grafana/gcx/internal/output"
 
 // frozenListMetaRefs is generated from the tree: run
@@ -111,9 +114,9 @@ func TestListMetaRatchet(t *testing.T) {
 		want, ok := frozenListMetaRefs[file]
 		switch {
 		case !ok:
-			problems = append(problems, fmt.Sprintf("%s references the deprecated list_meta API %d time(s) but is not in the ratchet map. Use the gcx.list helpers (output.NewListPage and output.EncodeList); do not add the file.", file, n))
+			problems = append(problems, fmt.Sprintf("%s references the deprecated list_meta API %d time(s) but is not in the ratchet map. %s", file, n, ratchetAdvice))
 		case n > want:
-			problems = append(problems, fmt.Sprintf("%s references the deprecated list_meta API %d time(s), up from %d. Use the gcx.list helpers instead of adding references.", file, n, want))
+			problems = append(problems, fmt.Sprintf("%s references the deprecated list_meta API %d time(s), up from %d. %s", file, n, want, ratchetAdvice))
 		case n < want:
 			problems = append(problems, fmt.Sprintf("%s now has %d list_meta reference(s), down from %d: lower the map entry in listmeta_ratchet_test.go to %d (delete it at zero).", file, n, want, n))
 		}

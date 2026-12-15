@@ -6,12 +6,14 @@ import (
 	"testing"
 
 	dsquery "github.com/grafana/gcx/internal/datasources/query"
+	"github.com/grafana/gcx/internal/format"
 	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/grafana/gcx/internal/query/athena"
 	"github.com/grafana/gcx/internal/query/tempo"
 	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"sigs.k8s.io/yaml"
 )
 
 func listIO(t *testing.T, format string) *cmdio.Options {
@@ -96,4 +98,33 @@ func TestQueryCodecsKeepListEnvelopeOrder(t *testing.T) {
 	assert.Less(t, strings.Index(s, `"type"`), strings.Index(s, `"schema_version"`))
 	assert.Less(t, strings.Index(s, `"schema_version"`), strings.Index(s, `"metadata"`))
 	assert.Less(t, strings.Index(s, `"metadata"`), strings.Index(s, `"items"`))
+}
+
+type wrapperYAMLItem struct {
+	Base
+
+	RootServiceName string
+	Note            string `json:"note"`
+}
+
+type Base struct {
+	ID string `json:"id"`
+}
+
+func TestQueryYAMLCodecListItemsMatchDefaultCodec(t *testing.T) {
+	items := []wrapperYAMLItem{{Base{"i1"}, "svc", "a\r\nb: c"}}
+	_, r := cmdio.CompleteList(items, 5)
+	page := cmdio.NewListPage(items, r, pflag.NewFlagSet("t", pflag.ContinueOnError), cmdio.ListOptions{})
+
+	var got bytes.Buffer
+	require.NoError(t, cmdio.EncodeList(listIO(t, "yaml"), &got, page, nil))
+
+	var def bytes.Buffer
+	require.NoError(t, format.NewYAMLCodec().Encode(&def, page))
+	var a, b any
+	require.NoError(t, yaml.Unmarshal(got.Bytes(), &a))
+	require.NoError(t, yaml.Unmarshal(def.Bytes(), &b))
+	assert.Equal(t, b, a)
+	assert.Contains(t, got.String(), "RootServiceName: svc")
+	assert.True(t, strings.HasPrefix(got.String(), "type: gcx.list\nschema_version: \"1\"\nmetadata:\n"), got.String())
 }

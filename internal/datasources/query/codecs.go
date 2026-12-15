@@ -269,7 +269,7 @@ func (c *queryYAMLCodec) Encode(w io.Writer, data any) error {
 	// The default yaml codec sorts keys. A gcx.list envelope keeps its order:
 	// type, schema_version, metadata, items.
 	if cmdio.IsListPage(data) {
-		return format.NewOrderedYAMLCodec().Encode(w, data)
+		return cmdio.WriteListPageYAML(w, data)
 	}
 	return c.inner.Encode(w, data)
 }

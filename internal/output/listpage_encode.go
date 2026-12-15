@@ -1,12 +1,15 @@
 package output
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
 	"strings"
 
 	"github.com/grafana/gcx/internal/agent"
 	"github.com/grafana/gcx/internal/format"
+	sigsyaml "sigs.k8s.io/yaml"
 )
 
 // EncodeList writes page for the resolved output format. The json, yaml and
@@ -17,9 +20,9 @@ import (
 // page.Items.
 //
 // The yaml envelope is written as type, schema_version, metadata, items. The
-// default yaml codec sorts keys, so it is replaced by the ordered codec for
-// the envelope; a command that registered its own yaml codec keeps it and must
-// preserve the order itself (see [IsListPage]).
+// default yaml codec sorts keys, so the envelope goes through
+// [WriteListPageYAML] instead; a command that registered its own yaml codec
+// keeps it and must preserve the order itself (see [IsListPage]).
 func EncodeList[T any](o *Options, w io.Writer, page ListPage[T], display any) error {
 	switch o.OutputFormat {
 	case string(format.JSON), string(format.YAML), string(agentsFormat):
@@ -30,7 +33,7 @@ func EncodeList[T any](o *Options, w io.Writer, page ListPage[T], display any) e
 				return err
 			}
 			if yc, ok := codec.(*format.YAMLCodec); ok && !yc.BytesAsBase64 {
-				return format.NewOrderedYAMLCodec().Encode(w, page)
+				return WriteListPageYAML(w, page)
 			}
 		}
 		return o.Encode(w, page)
@@ -61,7 +64,74 @@ func (p ListPage[T]) normalized() ListPage[T] {
 	if p.Metadata.Warnings == nil {
 		p.Metadata.Warnings = []string{}
 	}
+	if p.Metadata.Context == nil {
+		p.Metadata.Context = map[string]any{}
+	}
 	return p
+}
+
+// WriteListPageYAML writes a [ListPage] of any item type as YAML with the
+// top-level keys in the order type, schema_version, metadata, items. Each
+// value is the JSON encoding converted by the same JSON-to-YAML path as the
+// default yaml codec, so item keys, tags, embedded structs, marshalers and
+// string contents match the JSON output exactly. Only the four top-level keys
+// are ordered; keys inside a value are sorted like the default codec.
+func WriteListPageYAML(w io.Writer, page any) error {
+	data, err := json.Marshal(page)
+	if err != nil {
+		return err
+	}
+	var sections struct {
+		Type          json.RawMessage `json:"type"`
+		SchemaVersion json.RawMessage `json:"schema_version"`
+		Metadata      json.RawMessage `json:"metadata"`
+		Items         json.RawMessage `json:"items"`
+	}
+	if err := json.Unmarshal(data, &sections); err != nil {
+		return err
+	}
+	var out strings.Builder
+	for _, s := range []struct {
+		key string
+		raw json.RawMessage
+	}{
+		{"type", sections.Type},
+		{"schema_version", sections.SchemaVersion},
+		{"metadata", sections.Metadata},
+		{"items", sections.Items},
+	} {
+		if s.raw == nil {
+			s.raw = json.RawMessage("null")
+		}
+		y, err := sigsyaml.JSONToYAML(s.raw)
+		if err != nil {
+			return err
+		}
+		text := strings.TrimRight(string(y), "\n")
+		if isBlockValue(s.raw) {
+			out.WriteString(s.key + ":\n")
+			for line := range strings.SplitSeq(text, "\n") {
+				if line != "" {
+					out.WriteString("  ")
+				}
+				out.WriteString(line + "\n")
+			}
+			continue
+		}
+		out.WriteString(s.key + ": " + text + "\n")
+	}
+	_, err = io.WriteString(w, out.String())
+	return err
+}
+
+// isBlockValue reports whether raw is a non-empty JSON object or array, which
+// YAML writes as an indented block under its key.
+func isBlockValue(raw json.RawMessage) bool {
+	t := bytes.TrimSpace(raw)
+	if len(t) == 0 || (t[0] != '{' && t[0] != '[') {
+		return false
+	}
+	return string(t) != "{}" && string(t) != "[]"
 }
 
 // EmitListPageHint is like the package-level [EmitListPageHint] but stays
@@ -109,10 +179,21 @@ func EmitListPageHint(w io.Writer, m ListMetadata, opt ListOptions) {
 
 	switch {
 	case m.Limits.HardCap != nil:
+		base := fmt.Sprintf("showing %d, the most gcx fetches here; results were cut", n)
+		conn := ". See more with"
 		if narrow != "" {
-			EmitHint(w, fmt.Sprintf("showing %d, the most gcx fetches here. %s.", n, narrow), "")
-		} else {
-			EmitHint(w, fmt.Sprintf("showing %d, the most gcx fetches here; results were cut.", n), "")
+			base = fmt.Sprintf("showing %d, the most gcx fetches here. %s", n, narrow)
+			conn = ", or see more with"
+		}
+		switch {
+		case next == "":
+			EmitHint(w, base+".", "")
+		case agent.IsAgentMode():
+			EmitHint(w, base+".", next)
+		default:
+			// An explicit ListOptions.Next overrides the cap's "no next" rule;
+			// the hint names it so it and the payload agree.
+			EmitHint(w, base+conn, next)
 		}
 	case next != "":
 		base, conn := fmt.Sprintf("showing first %d; more results are available", n), "See more with"

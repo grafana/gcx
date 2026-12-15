@@ -157,7 +157,7 @@ Every key is always present. `null` means unknown or not applicable. There are n
 | `filters.available` | array of strings | Flags that narrow this list, with dashes, spelled as in `applied`. `[]` when the command has none. |
 | `next` | string or null | A runnable command that retrieves more. `null` when not truncated, or when `hardcap` was the bound. |
 | `warnings` | array of strings | Diagnostics about the result, such as a backend that reported a partial answer. Always present; `[]` when none. |
-| `context` | object | Request data the command echoes back. Omitted when the command has none. |
+| `context` | object | Request data the command echoes back. `{}` when none. |
 
 `metadata` is a superset of today's `list_meta`:
 
@@ -215,7 +215,7 @@ The page type implements the existing `output.ListEnvelope` interface with `List
 - `--json a,b` selects fields inside each item and keeps `type`, `schema_version` and `metadata` unchanged.
 - `--jq` runs on the whole envelope.
 - `--json list` / `--json ?` discovery samples the first item and never lists `metadata.*`, `type` or `schema_version`. An empty list falls back to the item type's fields.
-- An agent spill reference counts and previews `items`. Its `total_items` is the number of items written to the spill file, which equals `metadata.counts.returned`; the size of the complete set stays in `metadata.counts.total` inside the file.
+- An agent spill reference counts and previews `items`. Its `total_items` is the number of items written to the spill file, which usually equals `metadata.counts.returned` (they differ when the command counts another unit); the size of the complete set stays in `metadata.counts.total` inside the file.
 - The agent field-selection hint is unchanged.
 
 ### Transition from `list_meta`

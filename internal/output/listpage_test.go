@@ -7,10 +7,12 @@ import (
 	"testing"
 
 	"github.com/grafana/gcx/internal/agent"
+	"github.com/grafana/gcx/internal/format"
 	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"sigs.k8s.io/yaml"
 )
 
 type pageRow struct {
@@ -135,6 +137,26 @@ func TestListResultPopulationRules(t *testing.T) {
 			result:    func() cmdio.ListResult { return cmdio.PagedList(5, 5, true, 0).WithTotal(3) },
 			truncated: true, returned: 5, requested: new(5),
 			next: new("gcx things list --filter x -o json --limit 10"),
+		},
+		{
+			name:      "WithTotal equal to returned is dropped",
+			result:    func() cmdio.ListResult { return cmdio.PagedList(5, 5, true, 0).WithTotal(5) },
+			truncated: true, returned: 5, requested: new(5),
+			next: new("gcx things list --filter x -o json --limit 10"),
+		},
+		{
+			name:      "Next override on a hardcap page is kept",
+			result:    func() cmdio.ListResult { return cmdio.PagedList(5, 0, true, 5) },
+			opt:       cmdio.ListOptions{Next: func(cmdio.ListResult) *string { return new("gcx x --limit 5 --offset 5") }},
+			truncated: true, returned: 5, hardcap: new(5),
+			next: new("gcx x --limit 5 --offset 5"),
+		},
+		{
+			name:      "Next override on a TruncatedList page is kept",
+			result:    func() cmdio.ListResult { return cmdio.TruncatedList(7, nil) },
+			opt:       cmdio.ListOptions{Next: func(cmdio.ListResult) *string { return new("custom") }},
+			truncated: true, returned: 7,
+			next: new("custom"),
 		},
 		{
 			name:     "WithTotal on a complete page is a no-op",
@@ -280,9 +302,16 @@ func TestListMetadataWarningsAndContext(t *testing.T) {
 	assert.Equal(t, []string{"partial"}, m.Warnings)
 	assert.Equal(t, map[string]any{"pageId": "p1"}, m.Context)
 
-	b, err := json.Marshal(cmdio.NewListMetadata(cmdio.TruncatedList(1, nil), newPageFlags(), cmdio.ListOptions{}))
+	empty := cmdio.NewListMetadata(cmdio.TruncatedList(1, nil), newPageFlags(), cmdio.ListOptions{})
+	assert.NotNil(t, empty.Context)
+	b, err := json.Marshal(empty)
 	require.NoError(t, err)
-	assert.NotContains(t, string(b), "context")
+	assert.Contains(t, string(b), `"context":{}`)
+
+	var buf bytes.Buffer
+	opts := newListIO(t, "-o", "yaml")
+	require.NoError(t, cmdio.EncodeList(opts, &buf, cmdio.ListPage[pageRow]{}, nil))
+	assert.Contains(t, buf.String(), "context: {}")
 }
 
 func newTruncatedPage(t *testing.T) cmdio.ListPage[pageRow] {
@@ -480,13 +509,16 @@ func TestEncodeListAgentSpillCountsReturned(t *testing.T) {
 	setSpillTempDir(t, t.TempDir())
 	opts := newListIO(t, "-o", "agents")
 	var buf bytes.Buffer
-	page := newTruncatedPage(t)
+	items := []pageRow{{"a", "k1"}, {"b", "k2"}}
+	page := cmdio.NewListPage(items, cmdio.TruncatedList(40, nil), newPageFlags(), cmdio.ListOptions{})
 	require.NoError(t, cmdio.EncodeList(opts, &buf, page, nil))
 
 	var summary map[string]any
 	require.NoError(t, json.Unmarshal(buf.Bytes(), &summary))
 	require.Contains(t, summary, "spilled_to")
-	assert.EqualValues(t, page.Metadata.Counts.Returned, summary["total_items"])
+	// A spill counts the items it wrote, whatever unit counts.returned uses.
+	assert.EqualValues(t, len(page.Items), summary["total_items"])
+	assert.NotEqual(t, page.Metadata.Counts.Returned, len(page.Items))
 	preview, ok := summary["preview_sample"].([]any)
 	require.True(t, ok)
 	assert.Len(t, preview, 2)
@@ -560,6 +592,21 @@ func TestEmitListPageHint(t *testing.T) {
 			"showing 1000, the most gcx fetches here; results were cut.", "",
 		},
 		{
+			"cap, filters, next override", mk(true, 1000, nil, new(1000), next, filters),
+			"hint: showing 1000, the most gcx fetches here. Narrow with --a or --b, or see more with: gcx x list --limit 0\n",
+			"showing 1000, the most gcx fetches here. Narrow with --a or --b.", *next,
+		},
+		{
+			"cap, no filters, next override", mk(true, 1000, nil, new(1000), next, nil),
+			"hint: showing 1000, the most gcx fetches here; results were cut. See more with: gcx x list --limit 0\n",
+			"showing 1000, the most gcx fetches here; results were cut.", *next,
+		},
+		{
+			"cap with observed total", mk(true, 1000, new(4000), new(1000), nil, nil),
+			"hint: showing 1000, the most gcx fetches here; results were cut.\n",
+			"showing 1000, the most gcx fetches here; results were cut.", "",
+		},
+		{
 			"total known, no next", mk(true, 5, new(9), nil, nil, nil),
 			"hint: showing first 5 of 9.\n", "showing first 5 of 9.", "",
 		},
@@ -624,4 +671,64 @@ func TestEmitListPageHintOverrideAndDiscovery(t *testing.T) {
 	buf.Reset()
 	opts.EmitListPageHint(&buf, m, cmdio.ListOptions{})
 	assert.Empty(t, buf.String(), "no hint under --json list")
+}
+
+type yamlBase struct {
+	ID string `json:"id"`
+}
+
+type yamlStamp struct{ v string }
+
+func (s yamlStamp) MarshalText() ([]byte, error) { return []byte("ts:" + s.v), nil }
+
+// yamlItem has an untagged field, an embedded struct, a string with \r\n and
+// a TextMarshaler: the shapes goccy would encode differently from JSON.
+type yamlItem struct {
+	yamlBase
+
+	RootServiceName string
+	Note            string    `json:"note"`
+	Stamp           yamlStamp `json:"stamp"`
+}
+
+func TestEncodeListYAMLItemsMatchDefaultCodec(t *testing.T) {
+	items := []yamlItem{
+		{yamlBase{"i1"}, "svc", "line1\r\nline2: x", yamlStamp{"1"}},
+		{yamlBase{"i2"}, "svc2", "plain", yamlStamp{"2"}},
+	}
+	_, r := cmdio.CompleteList(items, 5)
+	page := cmdio.NewListPage(items, r, newPageFlags(), cmdio.ListOptions{})
+
+	opts := newListIO(t, "-o", "yaml")
+	var got bytes.Buffer
+	require.NoError(t, cmdio.EncodeList(opts, &got, page, nil))
+	assertYAMLTopLevelOrder(t, got.String())
+	assert.Contains(t, got.String(), "RootServiceName: svc")
+	assert.NotContains(t, got.String(), "rootservicename")
+
+	var want bytes.Buffer
+	require.NoError(t, format.NewYAMLCodec().Encode(&want, items))
+	var gotDoc struct {
+		Items any `json:"items"`
+	}
+	require.NoError(t, yaml.Unmarshal(got.Bytes(), &gotDoc))
+	var wantItems any
+	require.NoError(t, yaml.Unmarshal(want.Bytes(), &wantItems))
+	assert.Equal(t, wantItems, gotDoc.Items)
+
+	list, ok := wantItems.([]any)
+	require.True(t, ok)
+	first, ok := list[0].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "line1\r\nline2: x", first["note"])
+	assert.Equal(t, "i1", first["id"])
+	assert.Equal(t, "ts:1", first["stamp"])
+
+	// The whole document equals the default codec's output once sorted.
+	var defaultOut bytes.Buffer
+	require.NoError(t, format.NewYAMLCodec().Encode(&defaultOut, page))
+	var a, b any
+	require.NoError(t, yaml.Unmarshal(got.Bytes(), &a))
+	require.NoError(t, yaml.Unmarshal(defaultOut.Bytes(), &b))
+	assert.Equal(t, b, a)
 }
