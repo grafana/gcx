@@ -185,6 +185,8 @@ func TestListPagesReportsADegradedCatalogAsPartial(t *testing.T) {
 func TestInvalidFlagsAreUsageErrors(t *testing.T) {
 	for _, args := range [][]string{
 		{"drafts", "snapshot", "--width", "100"},
+		{"drafts", "serve", "--port", "70000"},
+		{"drafts", "serve", "--theme", "blue"},
 		{"catalog", "list", "--limit", "-1"},
 		{"catalog", "list-versions", "page-1", "--limit", "-1"},
 		{"catalog", "list-versions", ""},

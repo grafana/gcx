@@ -174,6 +174,8 @@ func (f *fakeAssistant) serve(w http.ResponseWriter, r *http.Request) {
 		f.respond(w, map[string]any{"page": f.page("", "")})
 	case r.Method == http.MethodGet && path == draft+"/releases/"+f.release+"/source":
 		f.source(w)
+	case r.Method == http.MethodGet && path == draft+"/releases/"+f.release:
+		f.respond(w, map[string]any{"bundle": map[string]any{"version": 1, "javascript": "document.body.append('built')", "css": "body{color:red}", "bindings": map[string]any{}}})
 	case r.Method == http.MethodGet && path == "/chats/"+chatID+"/pages":
 		f.respond(w, map[string]any{"pages": []any{f.page(f.candidate, "")}})
 	case r.Method == http.MethodPost && path == draft+"/screenshot":
