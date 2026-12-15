@@ -187,6 +187,8 @@ You need to [configure one context per environment](../../configuration#define-c
 {{< admonition type="note" >}}
 Resources are pulled and pushed from the `./resources` directory by default.
 Configure this path with the `--path`/`-p` flags.
+
+`gcx resources pull` only writes inside this directory. The directory itself can be a symbolic link, but `gcx` refuses to write through a symbolic link inside it that leads outside the directory.
 {{< /admonition >}}
 
 ### Keep references valid across environments

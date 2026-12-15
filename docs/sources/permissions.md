@@ -67,6 +67,8 @@ Dashboards, folders, and data sources use Grafana basic roles, or custom role-ba
 | Push and edit dashboards and folders | Editor basic role |
 | Manage data source configuration | Admin basic role |
 
+When you create a dashboard or folder with `gcx resources push` or `gcx dashboards create`, `gcx` asks Grafana to grant you the creator permissions, so you can read and update it afterward. Dashboards created with `gcx` 1.10 or earlier might have no permissions, so non-admin users get a `403` error on them. To fix this, delete the dashboard and create it again.
+
 On Grafana Cloud and Grafana Enterprise, you can use RBAC custom roles to scope query access more tightly, for example `datasources:read` plus `datasources:query` on specific data sources.
 
 To learn more about roles and permissions for dashboards, folders, and data sources, refer to [Manage dashboard permissions](https://grafana.com/docs/grafana/latest/administration/user-management/manage-dashboard-permissions/) and [Data source management](https://grafana.com/docs/grafana/latest/administration/data-source-management/).
@@ -76,6 +78,8 @@ To learn more about roles and permissions for dashboards, folders, and data sour
 Adaptive Metrics rules, the analyzed metrics catalog (`gcx metrics adaptive metrics`), `recommendations diff`, and `recommendations apply` use your Grafana sign-in by default. You need access to the Adaptive Metrics plugin and the **Rules Reader** role (`grafana-adaptive-metrics-app.rules:read`) for reads, or **Rules Editor** for writes. Creating, updating, or deleting a rule needs both `grafana-adaptive-metrics-app.rules:read` and `grafana-adaptive-metrics-app.rules:write`, because `gcx` reads the rule before it changes it. `gcx` uses the direct Cloud API if no usable Grafana credential is available, or if the plugin proxy denies access with a 403 and the configured Grafana server URL matches the stack URL returned by the Cloud API.
 
 Adaptive Metrics `recommendations list`, segments, and exemptions always use the direct Cloud API. Adaptive Logs, Logs Archive, and Adaptive Traces also use the direct Cloud API. These APIs use a Grafana Cloud credential.
+
+`gcx logs query --dropped-logs` (experimental) doesn't use the Cloud API. It reads the lines that Adaptive Logs dropped through your Loki data source, with your Grafana sign-in, so it needs the same access as other log queries.
 
 | Access or commands | Required role or permission |
 | --- | --- |
@@ -223,7 +227,7 @@ To learn more about roles and permissions for Grafana Assistant, refer to [Manag
 
 ### Grafana Cloud k6
 
-`gcx k6` permissions depend on whether you sign in with OAuth or a service account token. When you sign in with OAuth, commands go through the k6 plugin on your stack. When you sign in with a service account token, `gcx` exchanges the token with the k6 API directly and also uses a Grafana Cloud credential to look up your stack.
+`gcx k6` permissions depend on whether you sign in with OAuth or a service account token. When you sign in with OAuth, commands go through the k6 plugin on your stack, except `gcx k6 load-tests create` and `gcx k6 auth validate`. These two commands get your k6 API token through the plugin, then call the k6 API directly, at `https://api.k6.io` by default or the stack's `providers.k6.api-domain` setting. If your network only allows your Grafana stack, also allow the k6 API domain. When you sign in with a service account token, `gcx` exchanges the token with the k6 API directly and also uses a Grafana Cloud credential to look up your stack.
 
 | Access or commands | Required role or permission |
 | --- | --- |
