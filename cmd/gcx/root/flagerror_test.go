@@ -338,3 +338,51 @@ func TestCorrectionsRedactHeadersAndBodies(t *testing.T) {
 		}
 	}
 }
+
+func TestCorrectionsStripURLUserinfo(t *testing.T) {
+	const rawURL = "https://example-user:example-password@example.test/path?id=1"
+	const safeURL = "https://example.test/path?id=1"
+	for _, tt := range []struct {
+		name string
+		args []string
+		want []string
+	}{
+		{"positional", []string{rawURL}, []string{safeURL}},
+		{"long flag", []string{"--server", rawURL}, []string{"--server", safeURL}},
+		{"long equals", []string{"--server=" + rawURL}, []string{"--server=" + safeURL}},
+		{"short flag", []string{"-s", rawURL}, []string{"-s", safeURL}},
+		{"short equals", []string{"-s=" + rawURL}, []string{"-s=" + safeURL}},
+		{"short attached", []string{"-s" + rawURL}, []string{"-s" + safeURL}},
+		{"short cluster", []string{"-vs" + rawURL}, []string{"-vs" + safeURL}},
+		{"URL without user information", []string{"--server", safeURL}, []string{"--server", safeURL}},
+	} {
+		for _, kind := range []string{"flag", "command"} {
+			t.Run(kind+"/"+tt.name, func(t *testing.T) {
+				cmd := newFlagTestCommand(t)
+				cmd.Flags().StringP("server", "s", "", "Server URL")
+				cmd.Flags().BoolP("verbose", "v", false, "Verbose output")
+				args := append([]string{"resources", "get"}, tt.args...)
+				want := append([]string{"gcx", "resources", "get"}, tt.want...)
+
+				var err error
+				if kind == "flag" {
+					args = append(args, "--formt", "json")
+					want = append(want, "--format", "json")
+					err = root.FlagUsageErrorForTest(cmd, parseFlagError(t, cmd, args[2:]), args)
+				} else {
+					args[1] = "gte"
+					err = root.ValidateArgs(cmd.Root(), args)
+				}
+				usage := asUsageError(t, err)
+				require.Len(t, usage.Corrections, 1)
+				assert.Equal(t, cmdio.ShellCommand(want), usage.Corrections[0].Command)
+				assert.NotContains(t, usage.Error(), "example-user")
+				assert.NotContains(t, usage.Error(), "example-password")
+				for _, suggestion := range usage.Suggestions {
+					assert.NotContains(t, suggestion, "example-user")
+					assert.NotContains(t, suggestion, "example-password")
+				}
+			})
+		}
+	}
+}

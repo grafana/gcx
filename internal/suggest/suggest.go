@@ -6,6 +6,7 @@ package suggest
 import (
 	"sort"
 	"strings"
+	"unicode/utf8"
 )
 
 // maxCandidates caps the number of returned matches so error output stays
@@ -22,8 +23,9 @@ func Candidates(input string, vocabulary []string) []string {
 		return nil
 	}
 
-	maxDistance := 2
-	if len(input) > 8 {
+	inputLength := utf8.RuneCountInString(input)
+	maxDistance := min(2, inputLength-1)
+	if inputLength > 8 {
 		maxDistance = 3
 	}
 
@@ -42,7 +44,7 @@ func Candidates(input string, vocabulary []string) []string {
 		}
 
 		distance := editDistance(input, lower)
-		prefixed := len(input) >= 2 && strings.HasPrefix(lower, input)
+		prefixed := inputLength >= 2 && strings.HasPrefix(lower, input)
 		if distance > maxDistance && !prefixed {
 			continue
 		}

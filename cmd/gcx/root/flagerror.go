@@ -3,6 +3,7 @@ package root
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 
 	"github.com/grafana/gcx/cmd/gcx/fail"
@@ -122,73 +123,77 @@ var sensitiveFlagNames = map[string]struct{}{ //nolint:gochecknoglobals // const
 	"data":          {},
 }
 
-// redactSensitiveValues returns a copy of args with the value of any
-// sensitive flag (see sensitiveFlagNames) replaced by "<redacted>". Other
-// flags and positionals are left untouched so the correction stays runnable
-// as typed, minus the secret.
+// redactSensitiveValues returns a copy with known sensitive flag values
+// replaced by "<redacted>". It also removes user information from URLs.
 func redactSensitiveValues(cmd *cobra.Command, args []string) []string {
 	redacted := make([]string, len(args))
-	copy(redacted, args)
-
 	redactNext := false
-	for i, arg := range redacted {
+	for i, arg := range args {
 		if redactNext {
 			redacted[i] = "<redacted>"
 			redactNext = false
 			continue
 		}
-		prefix, sensitive := sensitiveFlagPrefix(cmd, arg)
-		if !sensitive {
-			continue
-		}
-		if len(prefix) < len(arg) {
+		prefix, name := flagValuePrefix(cmd, arg)
+		switch _, sensitive := sensitiveFlagNames[name]; {
+		case !sensitive:
+			redacted[i] = prefix + withoutURLUserinfo(arg[len(prefix):])
+		case len(prefix) < len(arg):
 			redacted[i] = prefix + "<redacted>"
-		} else if !strings.HasSuffix(prefix, "=") {
-			redactNext = true
+		default:
+			redacted[i] = arg
+			redactNext = !strings.HasSuffix(prefix, "=")
 		}
 	}
 	return redacted
 }
 
-// sensitiveFlagPrefix finds the part before a sensitive value. Short flags
-// use the command's registrations, including inherited flags and clusters.
-func sensitiveFlagPrefix(cmd *cobra.Command, arg string) (string, bool) {
+// flagValuePrefix returns the part before a flag value and the long flag
+// name. For shorthand clusters it finds the first flag that takes a value.
+func flagValuePrefix(cmd *cobra.Command, arg string) (string, string) {
 	if name, ok := strings.CutPrefix(arg, "--"); ok {
 		name, _, hasEquals := strings.Cut(name, "=")
-		_, sensitive := sensitiveFlagNames[name]
 		prefix := "--" + name
 		if hasEquals {
 			prefix += "="
 		}
-		return prefix, sensitive
+		return prefix, name
 	}
-	if cmd == nil || !strings.HasPrefix(arg, "-") {
-		return "", false
-	}
-	for i := 1; i < len(arg); i++ {
-		flag := cmd.Flags().ShorthandLookup(arg[i : i+1])
-		if flag == nil {
-			flag = cmd.InheritedFlags().ShorthandLookup(arg[i : i+1])
-		}
-		if flag == nil {
-			break
-		}
-		if _, sensitive := sensitiveFlagNames[flag.Name]; sensitive {
+	if cmd != nil && strings.HasPrefix(arg, "-") {
+		for i := 1; i < len(arg); i++ {
+			flag := cmd.Flags().ShorthandLookup(arg[i : i+1])
+			if flag == nil {
+				flag = cmd.InheritedFlags().ShorthandLookup(arg[i : i+1])
+			}
+			if flag == nil {
+				break
+			}
 			end := i + 1
 			if end < len(arg) && arg[end] == '=' {
-				end++
+				return arg[:end+1], flag.Name
 			}
-			return arg[:end], true
-		}
-		if flag.NoOptDefVal == "" {
-			break // The rest of this token is this flag's value.
+			if flag.NoOptDefVal == "" {
+				return arg[:end], flag.Name
+			}
 		}
 	}
-	return "", false
+	return "", ""
+}
+
+func withoutURLUserinfo(value string) string {
+	if !strings.Contains(value, "@") {
+		return value
+	}
+	u, err := url.Parse(value)
+	if err != nil || u.User == nil {
+		return value
+	}
+	u.User = nil
+	return u.String()
 }
 
 // correctionCommand omits config invocations because positional values can
-// contain credentials. Other commands redact known credential flags.
+// contain credentials. Other commands redact known credential flags and URLs.
 func correctionCommand(cmd *cobra.Command, args []string) (string, bool) {
 	for scope := cmd; scope.Parent() != nil; scope = scope.Parent() {
 		if scope.Name() == "config" && scope.Parent() == cmd.Root() {

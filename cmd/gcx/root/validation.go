@@ -60,32 +60,28 @@ func ValidateArgs(rootCmd *cobra.Command, args []string) error {
 		return nil
 	}
 
-	positionals := []string{}
-	if parseGroupFlags(cmd, remaining) {
-		positionals = cmd.Flags().Args()
-	} else {
-		// A valid leaf flag can appear before the misspelled command. The
-		// parent cannot parse it, but we can still identify a unique typo.
-		for _, token := range remaining {
-			if strings.HasPrefix(token, "-") || len(subcommandCandidates(cmd, token)) == 0 {
-				continue
-			}
-			if len(positionals) > 0 {
-				return nil // Ambiguous: do not offer a runnable correction.
-			}
-			positionals = []string{token}
+	parsed := parseGroupFlags(cmd, remaining)
+	var unknown string
+	if parsed {
+		positionals := cmd.Flags().Args()
+		if len(positionals) == 0 {
+			return nil
 		}
+		unknown = positionals[0]
+	} else {
+		// A leaf flag can prevent the group from parsing its arguments.
+		// Only check the first token that could be a subcommand.
+		unknown = firstGroupPositional(cmd.Flags(), remaining)
 	}
-	if len(positionals) == 0 {
+	candidates := subcommandCandidates(cmd, unknown)
+	if !parsed && len(candidates) == 0 {
 		return nil
 	}
-
-	candidates := subcommandCandidates(cmd, positionals[0])
 
 	suggestions := []string{}
 	corrections := []gcxerrors.Correction{}
 	for _, sub := range candidates {
-		if corrected, ok := substituteCommand(args, positionals[0], sub.Name()); ok {
+		if corrected, ok := substituteCommand(args, unknown, sub.Name()); ok {
 			invocation, safe := correctionCommand(sub, corrected)
 			if !safe {
 				continue
@@ -100,17 +96,43 @@ func ValidateArgs(rootCmd *cobra.Command, args []string) error {
 
 	commandPath := strings.TrimSpace(cmd.CommandPath())
 	if commandPath != "" {
-		for _, name := range cmd.SuggestionsFor(positionals[0]) {
-			suggestions = append(suggestions, fmt.Sprintf("Did you mean '%s %s'?", commandPath, name))
+		if len(corrections) == 0 {
+			for _, name := range cmd.SuggestionsFor(unknown) {
+				suggestions = append(suggestions, fmt.Sprintf("Did you mean '%s %s'?", commandPath, name))
+			}
 		}
 		suggestions = append(suggestions, fmt.Sprintf("Run '%s --help' for full usage and examples", commandPath))
 	}
 
 	return &fail.UsageError{
-		Message:     formatUnknownGroupCommand(cmd, positionals[0], candidates),
+		Message:     formatUnknownGroupCommand(cmd, unknown, candidates),
 		Suggestions: suggestions,
 		Corrections: corrections,
 	}
+}
+
+// firstGroupPositional follows Cobra's rule for a flag the group cannot
+// resolve. A long flag or single shorthand with no equals sign takes the
+// next token unless the group knows it has a value when used on its own.
+func firstGroupPositional(flags *pflag.FlagSet, args []string) string {
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		switch {
+		case arg == "--":
+			return ""
+		case strings.HasPrefix(arg, "--") && !strings.Contains(arg, "="):
+			if flag := flags.Lookup(arg[2:]); flag == nil || flag.NoOptDefVal == "" {
+				i++
+			}
+		case strings.HasPrefix(arg, "-") && len(arg) == 2:
+			if flag := flags.ShorthandLookup(arg[1:]); flag == nil || flag.NoOptDefVal == "" {
+				i++
+			}
+		case !strings.HasPrefix(arg, "-"):
+			return arg
+		}
+	}
+	return ""
 }
 
 // substituteCommand preserves every explicit flag and positional argument.

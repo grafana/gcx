@@ -53,6 +53,18 @@ func TestCandidates(t *testing.T) {
 			want:       nil,
 		},
 		{
+			name:       "one character does not match unrelated aliases",
+			input:      "5",
+			vocabulary: []string{"ls", "rm"},
+			want:       nil,
+		},
+		{
+			name:       "two characters do not match unrelated aliases",
+			input:      "ab",
+			vocabulary: []string{"ls", "rm"},
+			want:       nil,
+		},
+		{
 			name:       "empty input",
 			input:      "",
 			vocabulary: commands,
