@@ -136,6 +136,22 @@ For automation, supply `GRAFANA_PASSWORD` and add `--yes`.
 
 Refer to [Basic authentication](../login/#basic-authentication) for credential storage, auth switching, and validation behaviour.
 
+## Custom HTTP headers
+
+If your Grafana instance sits behind a gateway or proxy that requires a
+specific header, `gcx` can attach it to every request it sends to the Grafana
+server. Configure it per stack in `stacks.<name>.grafana.headers`, or pass
+`--header 'Name=Value'` to `gcx login`:
+
+```bash
+gcx login my-grafana --server https://your-instance.grafana.net --token glsa_xxx --header 'X-Auth-Token=abc123' --yes
+```
+
+Custom headers are gateway credentials: they are only sent to the configured
+Grafana server authority — never across cross-host redirects or to a different
+OAuth proxy endpoint — they are redacted in `gcx config view`, and header
+values never appear in error messages.
+
 ## Environment variables
 
 For CI/CD or if you're using an AI agent, you can authenticate using environment variables:

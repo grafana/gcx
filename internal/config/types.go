@@ -919,6 +919,7 @@ func ValidateHeaders(headers map[string]string, contextName string) error {
 		return nil
 	}
 	path := fmt.Sprintf("$.stacks.'%s'.grafana.headers", contextName)
+	seen := make(map[string]string, len(headers))
 	for name, value := range headers {
 		if name == "" {
 			return ValidationError{
@@ -929,6 +930,18 @@ func ValidateHeaders(headers map[string]string, contextName string) error {
 				},
 			}
 		}
+		// Names differing only by case would be applied in random map order by
+		// the transport, so reject them up front.
+		if other, dup := seen[strings.ToLower(name)]; dup {
+			return ValidationError{
+				Path:    path,
+				Message: fmt.Sprintf("header names %q and %q differ only by case", other, name),
+				Suggestions: []string{
+					"Use a single spelling per header name in stacks.<name>.grafana.headers",
+				},
+			}
+		}
+		seen[strings.ToLower(name)] = name
 		if strings.EqualFold(name, "Authorization") {
 			return ValidationError{
 				Path:    path,

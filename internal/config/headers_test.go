@@ -19,6 +19,8 @@ func TestGrafanaConfig_Validate_RejectsInvalidHeaders(t *testing.T) {
 		{"empty header name", map[string]string{"": "value"}},
 		{"CRLF in header name", map[string]string{"X-A\r\nB": "value"}},
 		{"CRLF in header value", map[string]string{"X-A": "value\r\nInjected"}},
+		// Names differing only by case would be applied in random map order.
+		{"case-differing header names", map[string]string{"x-a": "v1", "X-A": "v2"}},
 		// A name that is not a valid HTTP field token (RFC 7230) — e.g. from a
 		// `--header 'X-Auth-Token: a=b'` flag misspelled with ':' — would fail
 		// every request at the transport with "net/http: invalid header field".
