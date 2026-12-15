@@ -112,7 +112,7 @@ To build the page and check how it renders, follow these steps:
    gcx pages drafts snapshot --dir ./checkout-health --output-dir ./snapshots
    ```
 
-   The image covers the first 2,400 pixels of the page. To see a section further down, or the view after selecting a tab, pass `--scroll-to` or `--click` with a CSS selector, which captures the visible 1080 pixels there. Give each view its own `--name` so the images don't replace each other:
+   The image covers the first 2,400 pixels of the page. To see a section further down, or the view after selecting a tab, pass `--scroll-to` or `--click` with a CSS selector, which captures the visible 1,080 pixels there. Give each view its own `--name` so the images don't replace each other:
 
    ```shell
    gcx pages drafts snapshot --dir ./checkout-health --scroll-to '#errors' --name errors --output-dir ./snapshots
