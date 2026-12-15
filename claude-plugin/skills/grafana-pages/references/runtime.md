@@ -132,7 +132,7 @@ request a host lacks fails with "… is only available inside Grafana".
 | User storage | Values up to 64 KiB |
 | Page tools | 12 |
 | Startup | `pageReady()` within 15 seconds |
-| Snapshot | Up to 2,400 pixels of page, finished within about 25 seconds |
+| Snapshot | The first 2,400 pixels of page, or the 1080-pixel viewport after `--click` or `--scroll-to`, shrunk to at most 1568 pixels on its longer side; finished within about 25 seconds, or the renderer gives up at 60 |
 
 ## Symptoms and causes
 
