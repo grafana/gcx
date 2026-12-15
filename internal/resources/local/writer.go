@@ -2,6 +2,8 @@ package local
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -97,9 +99,18 @@ func (writer *FSWriter) Write(ctx context.Context, resources *resources.Resource
 	if err := ensureDirectoryExists(writer.Path); err != nil {
 		return err
 	}
+	rootAbs, err := filepath.Abs(writer.Path)
+	if err != nil {
+		return fmt.Errorf("could not resolve writer root path: %w", err)
+	}
+	root, err := os.OpenRoot(rootAbs)
+	if err != nil {
+		return fmt.Errorf("could not open writer root: %w", err)
+	}
+	defer root.Close()
 
 	for _, resource := range resources.AsList() {
-		if err := writer.writeSingle(resource); err != nil {
+		if err := writer.writeSingle(root, rootAbs, resource); err != nil {
 			if writer.StopOnError {
 				return err
 			}
@@ -114,7 +125,7 @@ func (writer *FSWriter) Write(ctx context.Context, resources *resources.Resource
 	return nil
 }
 
-func (writer *FSWriter) writeSingle(resource *resources.Resource) error {
+func (writer *FSWriter) writeSingle(root *os.Root, rootAbs string, resource *resources.Resource) error {
 	filename, err := writer.Namer(resource)
 	if err != nil {
 		return fmt.Errorf("could not generate resource path: %w", err)
@@ -126,10 +137,6 @@ func (writer *FSWriter) writeSingle(resource *resources.Resource) error {
 		return fmt.Errorf("resource filename must be relative, got %q", filename)
 	}
 
-	rootAbs, err := filepath.Abs(writer.Path)
-	if err != nil {
-		return fmt.Errorf("could not resolve writer root path: %w", err)
-	}
 	targetAbs, err := filepath.Abs(filepath.Join(rootAbs, filename))
 	if err != nil {
 		return fmt.Errorf("could not resolve target path: %w", err)
@@ -139,23 +146,42 @@ func (writer *FSWriter) writeSingle(resource *resources.Resource) error {
 		return fmt.Errorf("resource path %q escapes writer root", filename)
 	}
 
-	fullFileName := targetAbs
-	if err := ensureDirectoryExists(filepath.Dir(fullFileName)); err != nil {
-		return fmt.Errorf("could ensure resource directory exists: %w", err)
+	if err := root.MkdirAll(filepath.Dir(rel), 0755); err != nil {
+		return fmt.Errorf("could not ensure resource directory exists: %w", err)
 	}
 
-	file, err := os.OpenFile(fullFileName, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0644)
+	// Write to a temporary file and rename it into place: truncating the
+	// target would write through an existing hard link, and a failed encode
+	// would leave a truncated file behind.
+	existing, statErr := root.Lstat(rel)
+	replacingFile := statErr == nil && existing.Mode().IsRegular()
+	// Renaming would replace a read-only file that truncating refused to
+	// touch, and that Windows still refuses to rename over.
+	if replacingFile && existing.Mode().Perm()&0200 == 0 {
+		return fmt.Errorf("could not write resource: %q is read-only: %w", rel, fs.ErrPermission)
+	}
+	tmp, tmpName, err := createTemp(root, rel)
 	if err != nil {
-		return fmt.Errorf("could open resource file: %w", err)
+		return fmt.Errorf("could not create resource file: %w", err)
 	}
-	defer file.Close()
-
 	obj := resource.ToUnstructured()
 	// MarshalJSON() methods for [unstructured.UnstructuredList] and
 	// [unstructured.Unstructured] types are defined on pointer receivers,
 	// so we need to make sure we dereference `resource` before formatting it.
-	if err := writer.Encoder.Encode(file, &obj); err != nil {
-		return fmt.Errorf("could write resource: %w", err)
+	err = writer.Encoder.Encode(tmp, &obj)
+	// Keep the mode of a file being replaced, as truncating it in place did.
+	if err == nil && replacingFile {
+		err = tmp.Chmod(existing.Mode().Perm())
+	}
+	if closeErr := tmp.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil {
+		err = root.Rename(tmpName, rel)
+	}
+	if err != nil {
+		_ = root.Remove(tmpName)
+		return fmt.Errorf("could not write resource: %w", err)
 	}
 
 	if writer.OnWritten != nil {
@@ -163,6 +189,24 @@ func (writer *FSWriter) writeSingle(resource *resources.Resource) error {
 	}
 
 	return nil
+}
+
+// createTemp creates an exclusive temporary file next to rel inside root.
+func createTemp(root *os.Root, rel string) (*os.File, string, error) {
+	dir := filepath.Dir(rel)
+	for range 10 {
+		suffix := make([]byte, 8)
+		if _, err := rand.Read(suffix); err != nil {
+			return nil, "", err
+		}
+		// Fixed length, so a name the target can hold always fits.
+		name := filepath.Join(dir, ".gcx-"+hex.EncodeToString(suffix)+".tmp")
+		file, err := root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
+		if !errors.Is(err, fs.ErrExist) {
+			return file, name, err
+		}
+	}
+	return nil, "", errors.New("could not pick a temporary file name")
 }
 
 func ensureDirectoryExists(directory string) error {

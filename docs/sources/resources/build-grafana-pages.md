@@ -76,7 +76,7 @@ To build the page and check how it renders, follow these steps:
    gcx pages drafts push --dir ./checkout-health
    ```
 
-   Push sends the files that changed. If the page doesn't build, the command lists the type and build errors, and the draft keeps its previous version.
+   Push sends the files that changed together, so the stack builds the page once. If the page doesn't build, the command lists the type and build errors, and the draft keeps its previous version.
 
 1. Render the latest build, with live data, as an image:
 
@@ -189,6 +189,6 @@ The `grafana-pages` agent skill explains the page project, the SDK, query bindin
 
 ## Limits
 
-- `push` writes text files of up to 120 KiB. Use SVG for images you add, and for images in a page you copy to another stack.
+- `push` writes UTF-8 text files without NUL bytes, splitting large files across sandbox operations automatically. If an upload is interrupted, run `push` again to resend the incomplete file. The draft keeps its previous version until the completed upload builds successfully. Use SVG for images you add, and for images in a page you copy to another stack.
 - Pages build with the packages in the project's `package.json`; gcx can't install others.
 - A page runs in an isolated frame without network access. Its data comes from its queries, which run as each viewer.

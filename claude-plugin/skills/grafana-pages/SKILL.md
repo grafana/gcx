@@ -116,8 +116,9 @@ gcx metrics query -d <prometheus-uid> 'sum(rate(http_requests_total{service="che
 gcx logs query -d <loki-uid> '{service="checkout"} |= "error"'
 ```
 
-**3. Write `pages.bindings.json`, then new modules, then `src/App.tsx`,** so
-every build sees what the next one imports.
+**3. Write `pages.bindings.json`, then new modules, then `src/App.tsx`.** Push
+sends them together in that order, so the build sees every module
+`App.tsx` imports.
 
 **4. Push to build.**
 
@@ -125,7 +126,7 @@ every build sees what the next one imports.
 gcx pages drafts push --dir ./checkout-health
 ```
 
-Push sends the changed files and the stack type-checks and builds the page.
+Push sends the changed files together and the stack type-checks and builds the page once.
 `status: built` means the build is the draft's version. A failed build fails
 the command with the compiler's errors and keeps the previous version; fix the
 named file and line and push again. `status: saved` means nothing sent changes
@@ -198,9 +199,11 @@ bridge's messages and the limits.
 | `src/assets/`, `assets/`, `public/` | Imported files: images as data URLs, CSV and Markdown as strings, JSON as data |
 
 Only `page.json`, `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`,
-`tsconfig.json`, `pages.bindings.json`, `pages.design.json`, `AGENTS.md`,
-`src/`, `packages/`, `public/`, `assets/` and `.agents/skills/` are saved with
-a page. gcx pushes text files of up to 120 KiB; use SVG for new images.
+`tsconfig.json`, `pages.bindings.json`, `pages.design.json`,
+`pages.packages-lock.yaml`, `AGENTS.md`, `src/`, `packages/`, `public/`,
+`assets/` and `.agents/skills/` are saved with a page. gcx pushes UTF-8 text files without NUL bytes, splitting large files
+automatically; use SVG for new images. Retry an interrupted push to resend
+the incomplete file.
 
 ```tsx
 import { GrafanaPanel, TimeRangePicker, useQuery } from '@grafana/pages';
@@ -248,7 +251,7 @@ their controls when `usePageContext().presentationExport` is true.
 | `gcx.partial_result` from `list` (exit 4) | Grafana could not list the pages shared in folders | Retry; the other pages are complete |
 | `is at version N, and this draft was pulled at version M` | Someone published since you pulled | Pull into a new directory, reapply, push, publish |
 | `need a user identity` (401) | Publishing with a service account | Ask the user to publish, or to run `gcx login` |
-| `cannot be pushed: gcx writes text files` | A binary or large file | Use SVG, shrink it, or drop it |
+| `cannot be pushed: gcx writes UTF-8 text files` | A binary file, invalid UTF-8, or NUL bytes | Use SVG or UTF-8 text without NUL bytes, or drop it |
 | `has no copy on X yet` | Snapshot or publish on a stack the page wasn't copied to | Push with that `--context` first, which copies the page there |
 | `this directory follows its page on X` | `pull --dir` with a stack that holds a copy | Pull with the page's own stack, then push to the copy |
 

@@ -31,9 +31,13 @@ writes locally is a mirror of it.
 4. The output is a bundle, `{ version: 1, javascript, css, bindings, design? }`.
    It holds no HTML you wrote and no query results.
 
-Every file write builds, so gcx writes data and modules before the
-`src/App.tsx` that imports them. A failed type check or build keeps the last
-working version and returns the errors, which `push` prints.
+The sandbox builds after every write operation. `push` sends the changed
+files together in as few operations as fit, so a push builds once; a large file
+goes in chunks of its own. Data and modules go before the declaration in
+`pages.design.json` and the `src/App.tsx` that use them. An older Assistant
+takes one file per operation and builds after each. A failed type check or
+build keeps the last working version and returns the errors, which `push`
+prints.
 
 ## Release and versions
 
@@ -125,7 +129,7 @@ request a host lacks fails with "… is only available inside Grafana".
 |------|-------|
 | Project | 1,024 files (the SDK uses about 177), 10 MiB of source |
 | Built page | 16 MiB of script, styles and inlined assets |
-| One gcx push write | A text file of up to 120 KiB |
+| gcx push files | UTF-8 text without NUL bytes; large files are split automatically within the sandbox operation limit |
 | Queries and bindings | See [data.md](data.md#limits) |
 | Native panels | 32 mounted, 4096×2400 pixels each |
 | URL state | 2,000 URL-encoded characters |

@@ -21,16 +21,12 @@ const LinkFile = ".gcx-page.json"
 const (
 	filePerm = 0o600
 	dirPerm  = 0o750
-
-	// maxPushBytes keeps one file write under the sandbox's 128 KiB limit on
-	// an operation, with room for its JSON encoding.
-	maxPushBytes = 120 << 10
 )
 
 // savedRoots are the project paths the sandbox saves with a page; nothing
 // else survives a restart. Keep in sync with grafana-assistant-app's
 // sandbox/pages/export.mjs.
-var savedRoots = []string{"page.json", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "tsconfig.json", "pages.bindings.json", "pages.design.json", "AGENTS.md", "src", "packages", "public", "assets", ".agents/skills"} //nolint:gochecknoglobals // Mirrors the server's fixed list.
+var savedRoots = []string{"page.json", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "tsconfig.json", "pages.bindings.json", "pages.design.json", "pages.packages-lock.yaml", "AGENTS.md", "src", "packages", "public", "assets", ".agents/skills"} //nolint:gochecknoglobals // Mirrors the server's fixed list.
 
 // errNotLinked reports a directory without LinkFile.
 var errNotLinked = errors.New("not a page project directory")
@@ -50,6 +46,7 @@ type Link struct {
 	// draft's version; the next push finishes it.
 	PendingCandidate string `json:"pendingCandidate,omitempty"`
 	// Files maps each synced path to the SHA-256 of what was synced.
+	// An empty digest records a write that may be incomplete on the server.
 	Files map[string]string `json:"files"`
 	// Publication is the published page this directory updates, once there
 	// is one: the page pulled, or the page publish made.
@@ -311,8 +308,8 @@ func Changes(dir string, link *Link) (Diff, error) {
 		if link.Files[name] == digest(data) {
 			return nil
 		}
-		if len(data) > maxPushBytes || !utf8.Valid(data) || slices.Contains(data, 0) {
-			return fmt.Errorf("%s cannot be pushed: gcx writes text files of at most %d KiB. Shrink it, or use an SVG or text format", name, maxPushBytes>>10)
+		if !utf8.Valid(data) || slices.Contains(data, 0) {
+			return fmt.Errorf("%s cannot be pushed: gcx writes UTF-8 text files without NUL bytes. Use an SVG or text format", name)
 		}
 		diff.Changed = append(diff.Changed, Change{Path: name, Content: data})
 		return nil
@@ -331,13 +328,16 @@ func Changes(dir string, link *Link) (Diff, error) {
 }
 
 // writeRank orders writes so that every build sees the files the next one
-// imports: data and assets first, then modules, then the entry points.
+// imports: data and assets first, then modules, then the style declaration,
+// which can name a pack under packages/, then the entry points.
 func writeRank(name string) int {
 	switch name {
-	case "src/App.tsx":
+	case "pages.design.json":
 		return 3
-	case "src/main.tsx":
+	case "src/App.tsx":
 		return 4
+	case "src/main.tsx":
+		return 5
 	}
 	if strings.HasPrefix(name, "src/") || strings.HasPrefix(name, "packages/") {
 		return 2
