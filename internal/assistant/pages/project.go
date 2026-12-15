@@ -328,13 +328,16 @@ func Changes(dir string, link *Link) (Diff, error) {
 }
 
 // writeRank orders writes so that every build sees the files the next one
-// imports: data and assets first, then modules, then the entry points.
+// imports: data and assets first, then modules, then the style declaration,
+// which can name a pack under packages/, then the entry points.
 func writeRank(name string) int {
 	switch name {
-	case "src/App.tsx":
+	case "pages.design.json":
 		return 3
-	case "src/main.tsx":
+	case "src/App.tsx":
 		return 4
+	case "src/main.tsx":
+		return 5
 	}
 	if strings.HasPrefix(name, "src/") || strings.HasPrefix(name, "packages/") {
 		return 2

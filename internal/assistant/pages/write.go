@@ -14,6 +14,42 @@ import (
 // maxWriteOperationBytes matches the sandbox's limit on an encoded operation.
 const maxWriteOperationBytes = 128 << 10
 
+// writeGroups splits changes, in order, into write operations. Consecutive
+// files that fit one operation whole go together, so the sandbox builds once
+// for them; a file too large for that is a group of its own, which writeFile
+// sends in chunks. Groups leave room for page.json's own identity.
+func writeGroups(project string, changes []Change) [][]Change {
+	const slack = 1 << 10
+	limit := maxWriteOperationBytes - slack
+	envelope := encodedLen(map[string]any{"file": map[string]any{"tool": "sandbox_write", "files": []any{}}, "timeout": sandboxTimeout})
+	var groups [][]Change
+	size, open := 0, false
+	for _, change := range changes {
+		// The file's object and the comma before it.
+		cost := encodedLen(map[string]any{"path": "/workspace/pages/" + project + "/" + change.Path, "content": string(change.Content)}) + 1
+		if envelope+cost > limit {
+			groups = append(groups, []Change{change})
+			open = false
+			continue
+		}
+		if !open || size+cost > limit {
+			groups = append(groups, nil)
+			size, open = envelope, true
+		}
+		groups[len(groups)-1] = append(groups[len(groups)-1], change)
+		size += cost
+	}
+	return groups
+}
+
+func encodedLen(v any) int {
+	data, err := json.Marshal(v)
+	if err != nil {
+		return maxWriteOperationBytes
+	}
+	return len(data)
+}
+
 // writeFile uses a single write when it fits. Larger files are written with a
 // unique trailing marker, then extended by replacing that marker. Only the
 // final edit removes it and returns the build for Push to accept. Failed

@@ -116,8 +116,9 @@ gcx metrics query -d <prometheus-uid> 'sum(rate(http_requests_total{service="che
 gcx logs query -d <loki-uid> '{service="checkout"} |= "error"'
 ```
 
-**3. Write `pages.bindings.json`, then new modules, then `src/App.tsx`,** so
-every build sees what the next one imports.
+**3. Write `pages.bindings.json`, then new modules, then `src/App.tsx`.** Push
+sends them together in that order, so the build sees every module
+`App.tsx` imports.
 
 **4. Push to build.**
 
@@ -125,7 +126,7 @@ every build sees what the next one imports.
 gcx pages drafts push --dir ./checkout-health
 ```
 
-Push sends the changed files and the stack type-checks and builds the page.
+Push sends the changed files together and the stack type-checks and builds the page once.
 `status: built` means the build is the draft's version. A failed build fails
 the command with the compiler's errors and keeps the previous version; fix the
 named file and line and push again. `status: saved` means nothing sent changes

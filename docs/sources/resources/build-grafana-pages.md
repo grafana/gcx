@@ -76,7 +76,7 @@ To build the page and check how it renders, follow these steps:
    gcx pages drafts push --dir ./checkout-health
    ```
 
-   Push sends the files that changed. If the page doesn't build, the command lists the type and build errors, and the draft keeps its previous version.
+   Push sends the files that changed together, so the stack builds the page once. If the page doesn't build, the command lists the type and build errors, and the draft keeps its previous version.
 
 1. Render the latest build, with live data, as an image:
 
