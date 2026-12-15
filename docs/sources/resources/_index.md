@@ -17,7 +17,7 @@ weight: 7
 
 # Work with your resources
 
-`gcx` lets you manage resources across Grafana and Grafana Cloud, from dashboards and alert rules to SLOs, on-call schedules, and synthetic checks. To learn what a resource is, refer to [What is a resource in Grafana](https://grafana.com/docs/grafana/<GRAFANA_VERSION>/as-code/resources/#what-is-a-resource-in-grafana).
+`gcx` lets you manage resources across Grafana and Grafana Cloud, from dashboards and alert rules to SLOs, on-call schedules, and synthetic checks. To learn what a resource is, refer to [What is a resource in Grafana](https://grafana.com/docs/grafana/latest/as-code/resources/#what-is-a-resource-in-grafana).
 
 With `gcx` you can work with resources in two ways:
 
@@ -48,7 +48,7 @@ The following table lists the main Grafana areas and Grafana Cloud products you 
 | --- | --- | --- | --- |
 | **Adaptive Telemetry** | Rules, policies, and recommendations for Adaptive Metrics, Logs, Traces, and Profiles, the Adaptive Metrics analyzed metrics catalog, and log archiving (experimental) | [`gcx metrics adaptive`](../cli-reference/#gcx-metrics-adaptive), [`gcx logs adaptive`](../cli-reference/#gcx-logs-adaptive), [`gcx logs archive`](../cli-reference/#gcx-logs-archive), [`gcx traces adaptive`](../cli-reference/#gcx-traces-adaptive), [`gcx profiles adaptive`](../cli-reference/#gcx-profiles-adaptive) | <ul><li>[Use gcx to manage Adaptive Metrics resources](https://grafana.com/docs/grafana-cloud/observe-and-act/adaptive-telemetry/adaptive-metrics/manage-as-code/use-gcx-to-manage-adaptive-metrics-resources/)</li><li>[Adaptive Metrics rules behavior](./adaptive-metrics-rules/)</li></ul> |
 | **Agent Observability** | AI agents, conversations, evaluations, human review queues, model cards, and prompt templates | [`gcx agento11y`](../cli-reference/#gcx-agento11y) | |
-| **Alerting** | Alert rules, contact points, notification policies, related alerting configuration, and imported Alertmanager configurations (experimental) | [`gcx alert`](../cli-reference/#gcx-alert), [`gcx resources`](../cli-reference/#gcx-resources) | <ul><li>[Lint resources](./lint-resources/)</li><li>[Use gcx to manage alerting resources](https://grafana.com/docs/grafana/<GRAFANA_VERSION>/alerting/set-up/provision-alerting-resources/gcx-provisioning/)</li></ul> |
+| **Alerting** | Alert rules, contact points, notification policies, related alerting configuration, and imported Alertmanager configurations (experimental) | [`gcx alert`](../cli-reference/#gcx-alert), [`gcx resources`](../cli-reference/#gcx-resources) | <ul><li>[Lint resources](./lint-resources/)</li><li>[Use gcx to manage alerting resources](https://grafana.com/docs/grafana/latest/alerting/set-up/provision-alerting-resources/gcx-provisioning/)</li></ul> |
 | **Annotations** | Annotations on dashboards and panels, organization-wide annotations, and annotation tags | [`gcx annotations`](../cli-reference/#gcx-annotations) | |
 | **Application Observability** | Monitored services and their settings | [`gcx appo11y`](../cli-reference/#gcx-appo11y) | |
 | **Dashboards** | Dashboards, their version history, and rendered snapshots | [`gcx dashboards`](../cli-reference/#gcx-dashboards), [`gcx resources`](../cli-reference/#gcx-resources) | <ul><li>[Dashboards as code](./dashboards-as-code/)</li><li>[Install a dashboard from grafana.com or a file](./manage-resources/#install-a-dashboard-from-grafanacom-or-a-file)</li><li>[Lint resources](./lint-resources/)</li><li>[Linter rules](./linter-rules/)</li></ul> |
