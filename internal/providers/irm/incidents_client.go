@@ -357,10 +357,7 @@ func (c *IncidentClient) List(ctx context.Context, query IncidentQuery) ([]Incid
 		if len(all) >= limit {
 			return all[:limit], nil
 		}
-		// Stop when no further page can add results: the from-bound was
-		// crossed, the server reports no more pages, or it returns an empty
-		// page or cursor value (looping on those would re-fetch forever).
-		if pastFrom || !resp.Cursor.HasMore || resp.Cursor.NextValue == "" || len(resp.IncidentPreviews) == 0 {
+		if pastFrom || !*resp.Cursor.HasMore {
 			return all, nil
 		}
 		// The API contract is to pass previously returned cursor values back
@@ -859,6 +856,17 @@ func (c *IncidentClient) queryIncidentPreviews(ctx context.Context, query incide
 	if result.Error != "" {
 		return nil, fmt.Errorf("incidents: query: %s", result.Error)
 	}
+	// A malformed page must not turn a partial list into a successful result.
+	switch {
+	case result.IncidentPreviews == nil:
+		return nil, errors.New("incidents: query: missing incidentPreviews")
+	case result.Cursor.HasMore == nil:
+		return nil, errors.New("incidents: query: missing cursor.hasMore")
+	case *result.Cursor.HasMore && strings.TrimSpace(result.Cursor.NextValue) == "":
+		return nil, errors.New("incidents: query: empty cursor.nextValue with hasMore=true")
+	case *result.Cursor.HasMore && len(result.IncidentPreviews) == 0:
+		return nil, errors.New("incidents: query: empty incidentPreviews with hasMore=true")
+	}
 
 	return &result, nil
 }
@@ -869,6 +877,11 @@ func (c *IncidentClient) doRequest(ctx context.Context, path string, body io.Rea
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.host+path, body)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create request: %w", err)
+	}
+	if path == incCreatePath {
+		// A create may already have succeeded. Neither the retry transport nor
+		// a 307/308 redirect should replay its body.
+		req.GetBody = nil
 	}
 	req.Header.Set("Content-Type", "application/json")
 

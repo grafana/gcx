@@ -218,7 +218,7 @@ type IncidentLabel struct {
 
 // IncidentCursor represents a cursor for paginated query responses.
 type IncidentCursor struct {
-	HasMore   bool   `json:"hasMore"`
+	HasMore   *bool  `json:"hasMore"`
 	NextValue string `json:"nextValue"`
 }
 

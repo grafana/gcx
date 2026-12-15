@@ -263,6 +263,17 @@ Only `gcx resources get` reads cluster-scoped types:
 
 Whether `gcx` can see a type depends on the app manifest of the app that serves it.
 
+## Listing incidents
+
+If the IRM API returns an incomplete page or indicates more results without a usable cursor, `gcx irm incidents list` returns an error instead of a partial list.
+An empty final page is valid.
+
+## Retrying incident creation
+
+To avoid creating duplicate incidents, `gcx` sends each incident creation request only once.
+Unlike incident reads, creation requests aren't retried after HTTP 429 (Too Many Requests) or resent after HTTP 307 or 308 redirects.
+If the connection drops before you receive a response, check `gcx irm incidents list` before trying again. IRM might have already created the incident.
+
 ## Incident descriptions
 
 Incident descriptions remain visible in `gcx resources get` and

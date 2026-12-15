@@ -3,15 +3,19 @@ package irm_test
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"maps"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/grafana/gcx/internal/config"
 	"github.com/grafana/gcx/internal/providers/irm"
+	"github.com/grafana/gcx/internal/retry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"k8s.io/client-go/rest"
@@ -202,20 +206,6 @@ func TestClient_List(t *testing.T) {
 			wantCalls: 1,
 		},
 		{
-			name:  "stops on hasMore with empty cursor value",
-			query: irm.IncidentQuery{Limit: 50},
-			handler: func(t *testing.T, _ *[]listRequest) http.HandlerFunc {
-				t.Helper()
-				return func(w http.ResponseWriter, _ *http.Request) {
-					// A misbehaving server claims more pages but provides no
-					// cursor to fetch them; the client must not loop forever.
-					writeJSON(w, previewsPage("p1", 1, true, ""))
-				}
-			},
-			wantLen:   1,
-			wantCalls: 1,
-		},
-		{
 			name:  "limit zero defaults to one full page",
 			query: irm.IncidentQuery{},
 			handler: func(t *testing.T, calls *[]listRequest) http.HandlerFunc {
@@ -245,6 +235,45 @@ func TestClient_List(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) { runClientListCase(t, tt) })
+	}
+}
+
+func TestClient_ListRejectsIncompletePage(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		page    string
+		wantErr string
+	}{
+		{"missing previews", `{"cursor":{"hasMore":false}}`, "incidentPreviews"},
+		{"null previews", `{"incidentPreviews":null,"cursor":{"hasMore":false}}`, "incidentPreviews"},
+		{"missing cursor", `{"incidentPreviews":[]}`, "cursor.hasMore"},
+		{"missing hasMore", `{"incidentPreviews":[],"cursor":{}}`, "cursor.hasMore"},
+		{"null hasMore", `{"incidentPreviews":[],"cursor":{"hasMore":null}}`, "cursor.hasMore"},
+		{"empty cursor", `{"incidentPreviews":[{}],"cursor":{"hasMore":true,"nextValue":""}}`, "cursor.nextValue"},
+		{"blank cursor", `{"incidentPreviews":[{}],"cursor":{"hasMore":true,"nextValue":"  "}}`, "cursor.nextValue"},
+		{"empty non-final page", `{"incidentPreviews":[],"cursor":{"hasMore":true,"nextValue":"next"}}`, "incidentPreviews"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				calls++
+				switch calls {
+				case 1:
+					writeJSON(w, previewsPage("first", 1, true, "cursor-1"))
+				case 2:
+					_, _ = w.Write([]byte(tc.page))
+				default:
+					t.Error("continued after an incomplete page")
+					w.WriteHeader(http.StatusBadRequest)
+				}
+			}))
+			defer server.Close()
+
+			result, err := newTestClient(t, server).List(t.Context(), irm.IncidentQuery{Limit: 50})
+			require.ErrorContains(t, err, tc.wantErr)
+			assert.Nil(t, result, "must not return a partial list")
+			assert.Equal(t, 2, calls)
+		})
 	}
 }
 
@@ -742,6 +771,73 @@ func TestClient_Create(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "new-123", inc.IncidentID)
 	assert.Equal(t, "DB Outage", inc.Title)
+}
+
+func TestClient_CreateDoesNotReplay(t *testing.T) {
+	newClient := func(t *testing.T, server *httptest.Server) *irm.IncidentClient {
+		t.Helper()
+		cfg := config.NamespacedRESTConfig{Config: rest.Config{Host: server.URL}}
+		cfg.WrapTransport = func(base http.RoundTripper) http.RoundTripper {
+			return &retry.Transport{Base: base, MaxRetries: 1, MinBackoff: time.Millisecond}
+		}
+		c, err := irm.NewIncidentClient(cfg)
+		require.NoError(t, err)
+		return c
+	}
+
+	t.Run("connection reset after reading the body", func(t *testing.T) {
+		var calls atomic.Int32
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			body, err := io.ReadAll(r.Body)
+			assert.NoError(t, err)
+			assert.NotEmpty(t, body)
+			calls.Add(1)
+
+			// A normal close can return EOF instead of a retryable connection reset.
+			conn, _, err := http.NewResponseController(w).Hijack()
+			if !assert.NoError(t, err) {
+				return
+			}
+			tcp, ok := conn.(*net.TCPConn)
+			if assert.True(t, ok) {
+				assert.NoError(t, tcp.SetLinger(0))
+			}
+			assert.NoError(t, conn.Close())
+		}))
+		defer server.Close()
+
+		c := newClient(t, server)
+		inc, err := c.Create(t.Context(), &irm.Incident{Title: "DB Outage"})
+		var networkErr *net.OpError
+		require.ErrorAs(t, err, &networkErr)
+		assert.Nil(t, inc)
+		assert.EqualValues(t, 1, calls.Load())
+	})
+
+	for _, status := range []int{http.StatusTooManyRequests, http.StatusTemporaryRedirect, http.StatusPermanentRedirect} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			calls := 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls++
+				if calls > 1 {
+					t.Errorf("unexpected replay: %s %s", r.Method, r.URL.Path)
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				if status != http.StatusTooManyRequests {
+					w.Header().Set("Location", "/redirected")
+				}
+				w.WriteHeader(status)
+			}))
+			defer server.Close()
+
+			c := newClient(t, server)
+			inc, err := c.Create(t.Context(), &irm.Incident{Title: "DB Outage"})
+			require.ErrorContains(t, err, fmt.Sprintf("status %d", status))
+			assert.Nil(t, inc)
+			assert.Equal(t, 1, calls)
+		})
+	}
 }
 
 func TestClient_CreateRejectsDescriptionBeforeAnyRequest(t *testing.T) {
