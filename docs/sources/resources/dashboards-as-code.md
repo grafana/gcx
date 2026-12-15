@@ -55,7 +55,7 @@ To manage dashboards as code with `gcx` follow these steps:
 
 ## Choose the dashboard API version
 
-Write new dashboard manifests as `dashboard.grafana.app/v2`. Tabs and rows layouts (`TabsLayout`, `RowsLayout`) need v2. `gcx dev generate`, `gcx dev scaffold`, and `gcx dev import` use v2.
+Write new dashboard manifests as `dashboard.grafana.app/v2`. Tabs and rows layouts (`TabsLayout`, `RowsLayout`) need v2. `gcx dev generate` and `gcx dev scaffold` use v2. `gcx dev import` keeps the version your Grafana instance returns, which is v2 on current Grafana.
 
 `gcx dashboards create` and `gcx dashboards update` send a manifest to the API version in its `apiVersion` field if your Grafana instance serves it. Otherwise, they send it to the server's preferred version and print a warning. To choose the version yourself, add `--api-version`.
 

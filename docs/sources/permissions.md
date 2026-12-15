@@ -67,7 +67,7 @@ Dashboards, folders, and data sources use Grafana basic roles, or custom role-ba
 | Push and edit dashboards and folders | Editor basic role |
 | Manage data source configuration | Admin basic role |
 
-When you create a dashboard or folder with `gcx resources push` or `gcx dashboards create`, `gcx` asks Grafana to grant you the creator permissions, so you can read and update it afterward. Dashboards created with `gcx` 1.10 or earlier might have no permissions, so non-admin users get a `403` error on them. To fix this, delete the dashboard and create it again.
+When you create a dashboard or folder with `gcx resources push` or `gcx dashboards create`, `gcx` asks Grafana to grant you the creator permissions, so you can read and update it afterward. Dashboards and folders created with `gcx` 1.10 or earlier might have no permissions, so non-admin users get a `403` error on them. To fix this, ask an admin to add permissions in the dashboard or folder settings, or to delete it so you can push it again. Deleting a dashboard also deletes its version history.
 
 On Grafana Cloud and Grafana Enterprise, you can use RBAC custom roles to scope query access more tightly, for example `datasources:read` plus `datasources:query` on specific data sources.
 
@@ -227,7 +227,7 @@ To learn more about roles and permissions for Grafana Assistant, refer to [Manag
 
 ### Grafana Cloud k6
 
-`gcx k6` permissions depend on whether you sign in with OAuth or a service account token. When you sign in with OAuth, commands go through the k6 plugin on your stack, except `gcx k6 load-tests create` and `gcx k6 auth validate`. These two commands get your k6 API token through the plugin, then call the k6 API directly, at `https://api.k6.io` by default or the stack's `providers.k6.api-domain` setting. If your network only allows your Grafana stack, also allow the k6 API domain. When you sign in with a service account token, `gcx` exchanges the token with the k6 API directly and also uses a Grafana Cloud credential to look up your stack.
+`gcx k6` permissions depend on whether you sign in with OAuth or a service account token. When you sign in with OAuth, commands go through the k6 plugin on your stack, with two exceptions: creating a load test, with `gcx k6 load-tests create` or `gcx resources push`, and `gcx k6 auth validate`. For these, `gcx` gets your k6 API token through the plugin, then calls the k6 API directly, at `https://api.k6.io` by default or the stack's `providers.k6.api-domain` setting. If your network only allows your Grafana stack, also allow the k6 API domain. When you sign in with a service account token, `gcx` exchanges the token with the k6 API directly and also uses a Grafana Cloud credential to look up your stack.
 
 | Access or commands | Required role or permission |
 | --- | --- |
