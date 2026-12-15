@@ -20,13 +20,30 @@ A Grafana Page is a live web page on your Grafana data, such as a report, an inc
 Pages commands are experimental and require Grafana Cloud.
 {{< /admonition >}}
 
-`gcx pages catalog` finds and reads published pages. `gcx pages drafts` writes, builds, and publishes the pages you work on in a local directory. These commands don't run Grafana Assistant.
-
 ## Before you begin
 
 Before you begin, [Configure a gcx context](../../configuration/) for a Grafana Cloud stack with Grafana Pages enabled and a version of Grafana Assistant that accepts gcx's Pages commands. Commands use your selected context. To use another context, add `--context <CONTEXT>`.
 
 To publish or pull a published page, sign in with `gcx login`. A service account token can build new drafts, but can't publish or edit published pages.
+
+## What you can do with gcx
+
+`gcx pages` has two command groups:
+
+- `gcx pages catalog` finds and reads published pages.
+- `gcx pages drafts` writes, builds, and publishes the pages you work on in a local directory.
+
+You write the code, by hand or with a coding agent, and your stack builds and serves it. These commands don't run Grafana Assistant.
+
+With `gcx`, you can:
+
+- **[Start a page](#start-a-page):** `gcx pages drafts create` creates a private draft and writes its React project, including the Pages SDK and its docs, to a new directory.
+- **[Build and check the page](#build-and-check-the-page):** `gcx pages drafts push` uploads your changes and builds the page on your stack, and lists type and build errors if it fails. `gcx pages drafts snapshot` renders the latest build, with live data, as an image you can check.
+- **[Change a published page](#change-a-published-page):** `gcx pages catalog list` finds the page, `gcx pages drafts pull` downloads its source, and `push` builds your edits as a draft without changing the published version.
+- **[Publish the page](#publish-the-page):** `gcx pages drafts publish` shares the draft's last successful build in a folder, or as an unlisted page. `gcx pages catalog list-versions` shows who published each version and what changed.
+- **[Copy a page to another stack](#copy-a-page-to-another-stack):** Push the same directory with another stack's `--context`, for example to copy a page from production to a test stack and keep the two in sync.
+- **[Write a deck's presenter notes](#write-a-decks-presenter-notes):** `gcx pages drafts speaker-notes update` and `get` write and read a slide deck's notes, which change in the presenter view straight away, without a publish.
+- **[Use Pages with coding agents](#use-pages-with-coding-agents):** The `grafana-pages` agent skill teaches agents the page project, the SDK, and query bindings, so they build a Page that works.
 
 ## Start a page
 
