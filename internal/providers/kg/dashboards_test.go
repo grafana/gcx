@@ -297,6 +297,17 @@ func TestDashboardsDelete(t *testing.T) {
 		assert.Len(t, *got, 1)
 	})
 
+	t.Run("invalid GCX_AUTO_APPROVE with stdin input is not a usage error", func(t *testing.T) {
+		server, got := recordingServer(t)
+		pinHumanMode(t)
+		t.Setenv("GCX_AUTO_APPROVE", "yes")
+		_, _, err := execDashboards(t, server, "dashboardUri: /d/u1/u1\n", append(args, "-")...)
+		require.Error(t, err)
+		var usageErr *gcxerrors.UsageError
+		assert.NotErrorAs(t, err, &usageErr)
+		assert.Empty(t, *got)
+	})
+
 	t.Run("agent mode without --force reports the shared error as a usage error", func(t *testing.T) {
 		for name, input := range map[string][]string{
 			"stdin": {"-"},

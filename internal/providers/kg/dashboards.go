@@ -322,6 +322,9 @@ and removes nothing. Accepts the same input shapes as "dashboards upsert".`,
 			if err := deleteOpts.Validate(); err != nil {
 				return gcxerrors.NewCommandUsageError(cmd, err.Error(), err)
 			}
+			if err := deleteOpts.checkStdinBypass(cmd); err != nil {
+				return err
+			}
 			configs, err := deleteOpts.load(cmd)
 			if err != nil {
 				return err
@@ -435,21 +438,23 @@ func (o *dashboardsWriteOpts) Validate() error {
 	return o.IO.Validate()
 }
 
-// Validate adds the check that the confirmation prompt has a terminal to read
-// from: input read from stdin (-f - or no -f) drains it.
-func (o *dashboardsDeleteOpts) Validate() error {
-	if err := o.dashboardsWriteOpts.Validate(); err != nil {
-		return err
-	}
+// checkStdinBypass rejects stdin input (-f - or no -f) without a bypass: it
+// drains the terminal the confirmation prompt would read from. Only the
+// missing-bypass cases are usage errors; an invalid GCX_AUTO_APPROVE is not.
+func (o *dashboardsDeleteOpts) checkStdinBypass(cmd *cobra.Command) error {
 	if o.File != "-" && o.File != "" {
 		return nil
 	}
 	bypass, err := providers.CheckDestructiveBypass(o.Force)
+	if errors.Is(err, providers.ErrAgentModeRequiresForce) {
+		return gcxerrors.NewCommandUsageError(cmd, err.Error(), err)
+	}
 	if err != nil {
 		return err
 	}
 	if !bypass {
-		return errors.New("reading the configs from stdin leaves nothing for the confirmation prompt: pass --force or set GCX_AUTO_APPROVE, or use -f <file>")
+		msg := "reading the configs from stdin leaves nothing for the confirmation prompt: pass --force or set GCX_AUTO_APPROVE, or use -f <file>"
+		return gcxerrors.NewCommandUsageError(cmd, msg, errors.New(msg))
 	}
 	return nil
 }
