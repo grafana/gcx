@@ -1194,6 +1194,14 @@ func TestPageIDResolvesAReferenceOnlyWhenItIsNotAnID(t *testing.T) {
 	require.ErrorContains(t, err, `no published page "pub-1"`, "an entry without an ID is no page to read")
 }
 
+func TestGetReadsAPageByItsLink(t *testing.T) {
+	f, client := newFake(t)
+	entry, err := client.Get(context.Background(), "https://example.grafana.net/a/grafana-assistant-app/pages/pub-1")
+	require.NoError(t, err)
+	assert.Equal(t, "pub-1", entry.ID)
+	assert.Equal(t, []string{"GET /page-catalog/pub-1"}, f.requests, "the link names the page to read")
+}
+
 func TestShareSendsTheWholeSharingAndReadsThePageBack(t *testing.T) {
 	var got map[string]any
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

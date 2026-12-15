@@ -53,14 +53,20 @@ type sharingResult struct {
 	LinkSharing   bool       `json:"linkSharing"`
 	LinkExpiresAt *time.Time `json:"linkExpiresAt,omitempty"`
 	// SharedWith is left out for anyone but the page's author, who alone
-	// can see it; SharedRole is then the caller's own role.
+	// can see it; SharedRole is then the caller's own role, if the page is
+	// shared with them.
 	SharedWith []clientpages.Share `json:"sharedWith,omitzero"`
 	SharedRole string              `json:"sharedRole,omitempty"`
 	URL        string              `json:"url"`
+	// author is whether the caller wrote the page and so sees SharedWith.
+	author bool
 }
 
 func newSharingResult(e *clientpages.Entry) sharingResult {
-	r := sharingResult{PageID: e.ID, Title: e.Title, Audience: "folder", FolderUID: e.FolderUID, URL: e.URL, SharedWith: e.SharedWith}
+	// The catalog tells the author apart only by sending them the page's
+	// source: to anyone else an empty list means hidden, not shared with
+	// no one.
+	r := sharingResult{PageID: e.ID, Title: e.Title, Audience: "folder", FolderUID: e.FolderUID, URL: e.URL, author: e.SourcePageID != ""}
 	if e.Unlisted {
 		r.Audience, r.FolderUID = "unlisted", ""
 		r.LinkSharing = e.LinkSharing
@@ -70,19 +76,32 @@ func newSharingResult(e *clientpages.Entry) sharingResult {
 			r.LinkExpiresAt = e.LinkExpiresAt
 		}
 	}
-	if e.SharedRole != "" {
-		r.SharedWith, r.SharedRole = nil, e.SharedRole
+	if !r.author {
+		r.SharedRole = e.SharedRole
 		return r
 	}
+	r.SharedWith = e.SharedWith
 	if r.SharedWith == nil {
 		r.SharedWith = []clientpages.Share{}
 	}
 	return r
 }
 
+// hidden says who an unlisted page is shared with to anyone but its author.
+func (r sharingResult) hidden() string {
+	if r.SharedRole == "" {
+		return "only the page's author can see who"
+	}
+	return "only the page's author can see who; it's shared with you as " + r.SharedRole
+}
+
 // authorOnly is the refusal for anyone but the page's author.
 func (r sharingResult) authorOnly() error {
-	return fmt.Errorf("only the author of %s can see or change who it's shared with; it's shared with you as %s", r.Title, r.SharedRole)
+	msg := fmt.Sprintf("only the author of %s can see or change who it's shared with", r.Title)
+	if r.SharedRole != "" {
+		msg += "; it's shared with you as " + r.SharedRole
+	}
+	return errors.New(msg)
 }
 
 func writeSharing(w io.Writer, r sharingResult) {
@@ -99,8 +118,8 @@ func writeSharing(w io.Writer, r sharingResult) {
 	default:
 		fmt.Fprintln(w, "Link sharing: on, no expiry")
 	}
-	if r.SharedRole != "" {
-		fmt.Fprintf(w, "Shared with: only the page's author can see who; it's shared with you as %s\n", r.SharedRole)
+	if !r.author {
+		fmt.Fprintf(w, "Shared with: %s\n", r.hidden())
 		return
 	}
 	if len(r.SharedWith) == 0 {
@@ -135,7 +154,7 @@ func newSharingGetCommand(loader *providers.ConfigLoader) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "get PAGE",
 		Short: "Show who can open a published Grafana Page.",
-		Long:  "Show a published page's audience by ID: its folder, or for an unlisted page, whether its link opens it and until when, and the people it is shared with and their roles. Only the page's author sees who it's shared with; someone it's shared with sees their own role.",
+		Long:  "Show a published page's audience by ID or link: its folder, or for an unlisted page, whether its link opens it and until when, and the people it is shared with and their roles. Only the page's author sees who it's shared with; someone it's shared with sees their own role, and anyone else sees neither.",
 		Args:  cobra.ExactArgs(1),
 		Example: `  gcx pages catalog sharing get q3-review-0a1b2c3d4e5f
   gcx pages catalog sharing get q3-review-0a1b2c3d4e5f -o json`,
@@ -351,15 +370,16 @@ type sharingChange struct {
 }
 
 // plan applies the flags to the page's current sharing. It refuses a page
-// in a folder and logins to remove that the page isn't shared with, and
-// looks up only the people to add who aren't shared yet.
+// in a folder, a caller who isn't the page's author and logins to remove
+// that the page isn't shared with, and looks up only the people to add who
+// aren't shared yet.
 func (o *sharingUpdateOpts) plan(ctx context.Context, current *clientpages.Entry, users userFinder) (sharingChange, error) {
 	before := newSharingResult(current)
 	change := sharingChange{Before: before, Added: []string{}, Removed: []string{}, RoleChanged: []string{}}
 	if before.Audience != "unlisted" {
 		return change, fmt.Errorf("%s is in folder %s; change who can open it with the folder's permissions in Grafana", current.Title, current.FolderUID)
 	}
-	if before.SharedRole != "" {
+	if !before.author {
 		return change, before.authorOnly()
 	}
 	shares := slices.Clone(before.SharedWith)
@@ -469,9 +489,9 @@ func newSharingUpdateCommand(loader *providers.ConfigLoader) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "update PAGE",
 		Short: "Change who can open an unlisted Grafana Page.",
-		Long: `Change an unlisted published page's sharing by ID: add or remove people by
-their Grafana login, turn link sharing on or off, and set when the link
-expires. People and settings the flags leave out keep their sharing. The
+		Long: `Change an unlisted published page's sharing by ID or link: add or remove
+people by their Grafana login, turn link sharing on or off, and set when the
+link expires. People and settings the flags leave out keep their sharing. The
 page's content and version don't change, and it doesn't need a publish.
 
 Sharing more widely lets more people open the page and run its queries as

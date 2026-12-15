@@ -78,6 +78,9 @@ type Entry struct {
 	// SharedRole is the caller's role on a page shared with them, which the
 	// catalog sends instead of SharedWith to anyone but the author.
 	SharedRole string `json:"sharedRole,omitempty"`
+	// SourcePageID is the draft a published page was published from. The
+	// catalog sends it only to the page's author.
+	SourcePageID string `json:"sourcePageId,omitempty"`
 	// LinkExpiresAt is when the shared link stops working; absent when it
 	// never expires.
 	LinkExpiresAt *time.Time `json:"linkExpiresAt,omitempty"`
@@ -356,7 +359,7 @@ func (c *Client) Get(ctx context.Context, ref string) (*Entry, error) {
 	var out struct {
 		Page Entry `json:"page"`
 	}
-	if err := c.do(ctx, http.MethodGet, catalogPath+"/"+url.PathEscape(ref), nil, &out, "get page"); err != nil {
+	if err := c.do(ctx, http.MethodGet, catalogPath+"/"+url.PathEscape(pageRef(ref)), nil, &out, "get page"); err != nil {
 		return nil, err
 	}
 	out.Page.URL = c.PageURL(out.Page.ID)

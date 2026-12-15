@@ -36,8 +36,18 @@ func (f *fakeUsers) FindUser(_ context.Context, login string) (clientpages.Share
 	return clientpages.Share{UserID: id, Login: login}, nil
 }
 
+// unlistedPage is an unlisted page as its author reads it: the catalog
+// sends only the author its source and who it's shared with.
 func unlistedPage() *clientpages.Entry {
-	return &clientpages.Entry{ID: "pub-1", Title: "Q3 review", Unlisted: true, SharedWith: []clientpages.Share{{UserID: 7, Login: "ana", Role: clientpages.RoleEditor}}}
+	return &clientpages.Entry{ID: "pub-1", Title: "Q3 review", Unlisted: true, SourcePageID: "draft-1", SharedWith: []clientpages.Share{{UserID: 7, Login: "ana", Role: clientpages.RoleEditor}}}
+}
+
+// othersView is an unlisted page as anyone but its author reads it, with
+// role their own role on it, if any.
+func othersView(role string) *clientpages.Entry {
+	page := unlistedPage()
+	page.SourcePageID, page.SharedWith, page.SharedRole = "", nil, role
+	return page
 }
 
 func sharingOpts(set func(*sharingUpdateOpts)) *sharingUpdateOpts {
@@ -290,7 +300,7 @@ func TestRenderSharing(t *testing.T) {
 			p.LinkSharing, p.LinkExpiresAt = true, at("2027-01-31T17:00:00Z")
 			return p
 		}(), []string{"Q3 review is unlisted.", "until 2027-01-31T17:00:00Z", "ana (editor)"}},
-		"no one": {&clientpages.Entry{Title: "Draft", Unlisted: true}, []string{"Link sharing: off", "Shared with: no one"}},
+		"no one": {&clientpages.Entry{Title: "Draft", Unlisted: true, SourcePageID: "draft-1"}, []string{"Link sharing: off", "Shared with: no one"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var out bytes.Buffer
@@ -319,8 +329,7 @@ func TestOrgUsersSaysWhenTheLookupIsFull(t *testing.T) {
 }
 
 func TestSharingIsTheAuthorsToSee(t *testing.T) {
-	page := unlistedPage()
-	page.SharedWith, page.SharedRole = nil, clientpages.RoleViewer
+	page := othersView(clientpages.RoleViewer)
 	result := newSharingResult(page)
 
 	data, err := json.Marshal(result)
@@ -342,6 +351,40 @@ func TestSharingIsTheAuthorsToSee(t *testing.T) {
 	data, err = json.Marshal(newSharingResult(unshared))
 	require.NoError(t, err)
 	assert.Contains(t, string(data), `"sharedWith":[]`, "the author sees an empty list as empty")
+}
+
+// TestSharingIsHiddenFromSomeoneNotSharedWith covers a caller who gets
+// neither who the page is shared with nor a role of their own, such as a
+// colleague who opens it by its link, or a service account.
+func TestSharingIsHiddenFromSomeoneNotSharedWith(t *testing.T) {
+	page := othersView("")
+	result := newSharingResult(page)
+
+	data, err := json.Marshal(result)
+	require.NoError(t, err)
+	var decoded map[string]any
+	require.NoError(t, json.Unmarshal(data, &decoded))
+	assert.NotContains(t, decoded, "sharedWith", "an empty list would read as shared with no one")
+	assert.NotContains(t, decoded, "sharedRole")
+	var out bytes.Buffer
+	require.NoError(t, renderSharing(&out, result))
+	assert.Contains(t, out.String(), "Shared with: only the page's author can see who\n")
+	assert.NotContains(t, out.String(), "no one")
+
+	for name, set := range map[string]func(*sharingUpdateOpts){
+		"remove":       func(o *sharingUpdateOpts) { o.RemoveUsers = []string{"ana"} },
+		"add":          func(o *sharingUpdateOpts) { o.AddUsers = []string{"ben"} },
+		"link sharing": func(o *sharingUpdateOpts) { o.LinkSharingSet, o.LinkSharing = true, true },
+	} {
+		t.Run(name, func(t *testing.T) {
+			users := &fakeUsers{ids: map[string]int64{"ben": 9}}
+			opts := sharingOpts(set)
+			require.NoError(t, opts.Validate())
+			_, err := opts.plan(context.Background(), page, users)
+			require.EqualError(t, err, "only the author of Q3 review can see or change who it's shared with")
+			assert.Empty(t, users.lookups, "refused before looking anyone up")
+		})
+	}
 }
 
 func TestSharingPlanLeavesAnExpiredLinkAlone(t *testing.T) {

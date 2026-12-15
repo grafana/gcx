@@ -198,7 +198,7 @@ An unlisted page opens for you, the people you share it with, and, with link sha
 gcx pages catalog sharing get <PAGE>
 ```
 
-Only the page's author sees who it's shared with. Someone it's shared with sees their own role instead.
+Only the page's author sees who it's shared with. Someone it's shared with sees their own role instead, and anyone else, such as someone who opens it by its link, sees neither.
 
 As the author, change the sharing by naming what changes; people and settings you leave out stay as they are:
 
@@ -208,7 +208,7 @@ gcx pages catalog sharing update <PAGE> --link-sharing --link-expires 2027-01-31
 gcx pages catalog sharing update <PAGE> --link-sharing=false --remove-user <LOGIN>
 ```
 
-Replace `<PAGE>` with the page's ID and `<LOGIN>` with a person's Grafana login. A viewer can open the page; an editor can also change its content. A link can expire within 365 days, or `never`. Add `--dry-run` to see the result without changing anything. Only the page's author can change its sharing, and the change takes effect without a publish. The folder's permissions share a page in a folder.
+Replace `<PAGE>` with the page's ID or link and `<LOGIN>` with a person's Grafana login. A viewer can open the page; an editor can also change its content. A link can expire within 365 days, or `never`. Add `--dry-run` to see the result without changing anything. Only the page's author can change its sharing, and the change takes effect without a publish. The folder's permissions share a page in a folder.
 
 To list a published page's versions, newest first, with who published each one and what changed, run:
 
