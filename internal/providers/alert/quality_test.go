@@ -156,7 +156,7 @@ func TestQualityListAllPagesThroughCap(t *testing.T) {
 		writeJSON(w, page)
 	})
 
-	stdout, _, err := runCmdSplit(t, alert.NewQualityListCommandForTest(loader), []string{"list", "--all", "--team", "t1", "-o", "json"}, "")
+	stdout, stderr, err := runCmdSplit(t, alert.NewQualityListCommandForTest(loader), []string{"list", "--all", "--team", "t1", "-o", "json"}, "")
 	require.NoError(t, err)
 
 	assert.Equal(t, []string{"", "500", "1000"}, offsets)
@@ -166,6 +166,38 @@ func TestQualityListAllPagesThroughCap(t *testing.T) {
 	require.True(t, ok)
 	assert.Len(t, rules, totalRules)
 	assert.InDelta(t, totalRules, doc["nonCompliant"], 0)
+	assert.NotContains(t, doc, "list_meta")
+	assert.Empty(t, stderr)
+}
+
+func TestQualityListAllDisclosesShortResult(t *testing.T) {
+	setAgentMode(t, true)
+
+	loader := newQualityFixture(t, func(w http.ResponseWriter, _ *http.Request) {
+		page := alert.QualityList{NonCompliant: 300, Total: 400, Matched: 250}
+		for i := range 100 {
+			page.Rules = append(page.Rules, alert.QualityRule{RuleUID: "rule-" + strconv.Itoa(i)})
+		}
+		writeJSON(w, page)
+	})
+
+	stdout, stderr, err := runCmdSplit(t, alert.NewQualityListCommandForTest(loader), []string{"list", "--all", "--team", "t1"}, "")
+	require.NoError(t, err)
+
+	doc, ok := decodeSingleJSONDocument(t, stdout).(map[string]any)
+	require.True(t, ok)
+	assert.Len(t, doc["rules"], 100)
+	meta, ok := doc["list_meta"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, true, meta["truncated"])
+	assert.InDelta(t, 100, meta["returned"], 0)
+	assert.NotContains(t, meta, "continue")
+
+	hint, ok := decodeSingleJSONDocument(t, stderr).(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "hint", hint["class"])
+	assert.Equal(t, "retrieved 100 of 250 matching rules", hint["summary"])
+	assert.NotContains(t, hint, "command")
 }
 
 func TestQualityListAllOnExactMultipleEndsOnEmptyPage(t *testing.T) {

@@ -133,7 +133,9 @@ Filters are applied by Grafana, and a rule must match all of them.
 Rules are ordered most missing fields first.
 
 Without --limit the endpoint returns its default page (50 rules). Use --all to
-page through every matching rule.`,
+page through every matching rule. If paging succeeds but retrieves fewer rules
+than Grafana reports matching, the command returns them with a partial-result
+hint.`,
 		Example: `  # List the first page of non-compliant rules
   gcx alert quality list
 
@@ -171,13 +173,15 @@ page through every matching rule.`,
 				list.Rules = []QualityRule{}
 			}
 
-			if !opts.All {
-				list.ListMeta = opts.listMeta(cmd, list)
-			}
+			list.ListMeta = opts.listMeta(cmd, list)
 			if err := opts.IO.Encode(cmd.OutOrStdout(), list); err != nil {
 				return err
 			}
-			cmdio.EmitListTruncationHint(cmd.ErrOrStderr(), list.ListMeta)
+			if opts.All && list.ListMeta != nil {
+				cmdio.EmitHint(cmd.ErrOrStderr(), fmt.Sprintf("retrieved %d of %d matching rules", list.ListMeta.Returned, list.Matched), "")
+			} else {
+				cmdio.EmitListTruncationHint(cmd.ErrOrStderr(), list.ListMeta)
+			}
 			return nil
 		},
 	}
@@ -188,8 +192,8 @@ page through every matching rule.`,
 func (o *qualityListOpts) listMeta(cmd *cobra.Command, list *QualityList) *cmdio.ListMeta {
 	n := len(list.Rules)
 	meta := cmdio.PagedListMeta(n, o.Limit, int64(n) < list.Matched, 0)
-	if meta == nil {
-		return nil
+	if meta == nil || o.All {
+		return meta
 	}
 
 	args := append([]string{os.Args[0]}, strings.Fields(cmd.CommandPath())[1:]...)
