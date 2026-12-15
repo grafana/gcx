@@ -316,6 +316,8 @@ func extensionError(cmd *cobra.Command, err error) error {
 		return gcxerrors.NewCommandUsageError(cmd, "", err)
 	case errors.Is(err, extensions.ErrInvalidManifest):
 		return &gcxerrors.DetailedError{Summary: "Invalid extension manifest", Parent: err}
+	case errors.Is(err, extensions.ErrDownload):
+		return &gcxerrors.DetailedError{Summary: "Extension download failed", Parent: err}
 	}
 	return err
 }

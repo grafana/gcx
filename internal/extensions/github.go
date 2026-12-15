@@ -1,0 +1,103 @@
+package extensions
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"regexp"
+	"strings"
+)
+
+// githubAssetURL matches a GitHub release download URL. A private
+// repository's URL answers 404 even with a token, so gcx fetches those assets
+// through the REST API instead.
+var githubAssetURL = regexp.MustCompile(`^https://github\.com/([^/]+)/([^/]+)/releases/download/([^/]+)/([^/]+)$`)
+
+// openGitHubAsset downloads a release asset from a private GitHub repository.
+func (s *Store) openGitHubAsset(ctx context.Context, m []string) (io.ReadCloser, error) {
+	owner, repo := m[1], m[2]
+	tag, err := url.PathUnescape(m[3])
+	if err != nil {
+		return nil, err
+	}
+	name, err := url.PathUnescape(m[4])
+	if err != nil {
+		return nil, err
+	}
+	token := githubToken(ctx)
+	if token == "" {
+		return nil, fmt.Errorf("404 Not Found; if %s/%s is private, set GH_TOKEN or run 'gh auth setup-git' so gcx can authenticate to GitHub", owner, repo)
+	}
+
+	release := "https://api.github.com/repos/" + owner + "/" + repo + "/releases/tags/" + url.PathEscape(tag)
+	resp, err := s.githubGet(ctx, release, token, "application/vnd.github+json")
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("find release %s of %s/%s: %s; check that it's published and your GitHub token can read the repository", tag, owner, repo, resp.Status)
+	}
+	var body struct {
+		Assets []struct {
+			Name string `json:"name"`
+			URL  string `json:"url"`
+		} `json:"assets"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		return nil, fmt.Errorf("read release %s of %s/%s: %w", tag, owner, repo, err)
+	}
+	for _, a := range body.Assets {
+		if a.Name != name {
+			continue
+		}
+		// The API redirects to a signed URL on another host, and the client
+		// drops the Authorization header when it follows the redirect.
+		resp, err := s.githubGet(ctx, a.URL, token, "application/octet-stream")
+		if err != nil {
+			return nil, err
+		}
+		if resp.StatusCode != http.StatusOK {
+			resp.Body.Close()
+			return nil, errors.New(resp.Status)
+		}
+		return resp.Body, nil
+	}
+	return nil, fmt.Errorf("release %s of %s/%s has no asset %s", tag, owner, repo, name)
+}
+
+func (s *Store) githubGet(ctx context.Context, url, token, accept string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Accept", accept)
+	return s.HTTPClient.Do(req)
+}
+
+// githubToken returns a GitHub token from the environment, as gh reads it, or
+// from the git credential helper that authenticated the clone. It returns ""
+// when there is none.
+func githubToken(ctx context.Context) string {
+	for _, env := range []string{"GH_TOKEN", "GITHUB_TOKEN"} {
+		if token := os.Getenv(env); token != "" {
+			return token
+		}
+	}
+	out, err := runGit(ctx, strings.NewReader("protocol=https\nhost=github.com\n\n"), "credential", "fill")
+	if err != nil {
+		return ""
+	}
+	for line := range strings.Lines(out) {
+		if token, ok := strings.CutPrefix(strings.TrimSpace(line), "password="); ok {
+			return token
+		}
+	}
+	return ""
+}

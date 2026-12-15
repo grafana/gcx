@@ -37,6 +37,8 @@ gcx ext install https://github.com/example/gcx-hello.git
 
 Installing from a repository requires git. `gcx` accepts `https://`, `ssh://`, `file://`, and `user@host:path` URLs. For a private repository, use a git credential helper or an SSH URL. `gcx` rejects URLs that contain credentials, such as `https://user:token@...`.
 
+To download release assets from a private GitHub repository, `gcx` uses the `GH_TOKEN` or `GITHUB_TOKEN` environment variable, or your git credential helper for `github.com`, such as the one `gh auth setup-git` configures. `gcx` downloads artifacts hosted anywhere else without credentials.
+
 ## Run extensions
 
 Run an extension with `gcx ext <EXTENSION_NAME>`.
