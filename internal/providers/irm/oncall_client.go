@@ -1045,16 +1045,8 @@ func (c *OnCallClient) CreateDirectPaging(ctx context.Context, input DirectPagin
 
 // --- Plugin ---
 
-// SyncPlugin asks the IRM plugin to refresh its copy of the Grafana users and
-// teams.
-//
-// IRM keeps its own copy and refreshes it on a schedule. Until that refresh
-// lands, an IRM object that references a new team or user fails with
-// "Object does not exist". This call starts the refresh. It does not prove
-// that the copy is current when the call returns.
-//
-// Nobody has verified the response body. This method ignores it, like
-// deleteResource does, and treats every 2xx status code as a success.
+// SyncPlugin sends a background refresh request for Grafana users and teams.
+// A 2xx response reports request success. IRM can still have an older copy.
 func (c *OnCallClient) SyncPlugin(ctx context.Context) error {
 	resp, err := c.DoRequest(ctx, http.MethodPost, pluginSyncPath, nil)
 	if err != nil {

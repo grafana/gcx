@@ -13,10 +13,12 @@ import (
 func TestSyncPluginRequest(t *testing.T) {
 	t.Parallel()
 
-	var gotMethod, gotPath string
+	var gotMethod, gotPath, gotQuery string
 	client := newTestOnCallClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotMethod = r.Method
 		gotPath = r.URL.Path
+		gotQuery = r.URL.RawQuery
+		w.WriteHeader(http.StatusOK)
 		io.WriteString(w, "opaque response") //nolint:errcheck
 	}))
 
@@ -30,12 +32,13 @@ func TestSyncPluginRequest(t *testing.T) {
 	if gotPath != wantPath {
 		t.Errorf("got path %q, want %q", gotPath, wantPath)
 	}
+	if gotQuery != "" {
+		t.Errorf("got query %q, want no query parameters", gotQuery)
+	}
 }
 
-// TestSyncPluginResponses covers status handling without making response-body
-// assumptions. Nobody verified the real body shape, so the client ignores the
-// body and treats every 2xx status code as a success. An error status code
-// carries the backend message.
+// TestSyncPluginResponses checks that the status code controls the result.
+// On error, the client reports the backend message.
 func TestSyncPluginResponses(t *testing.T) {
 	t.Parallel()
 

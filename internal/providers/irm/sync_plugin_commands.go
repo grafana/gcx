@@ -38,7 +38,7 @@ func (o *syncPluginOpts) setup(flags *pflag.FlagSet) {
 	// -o json/yaml gets the structured document.
 	o.IO.RegisterCustomCodec("text", &mutationResultTextCodec[cmdio.SingleMutation]{
 		render: func(w io.Writer, _ cmdio.SingleMutation) {
-			cmdio.Success(w, "Requested a sync of the IRM plugin. The refresh runs in the background, so a create can still need a retry.")
+			cmdio.Success(w, "Requested a sync of the IRM plugin. The IRM copy can still be out of date.")
 		},
 	})
 	o.IO.DefaultFormat("text")
@@ -70,11 +70,12 @@ a new user fails with "Object does not exist".
 Run this command after you create a Grafana team or user, before you create
 the IRM objects that reference it.
 
-The backend accepts the request and refreshes in the background, so a
-successful call does not prove that the copy is already current.`,
+IRM can return success before it updates its copy. If the IRM create returns
+"Object does not exist", wait before you retry the create.`,
 		Args: cobra.NoArgs,
 		Annotations: map[string]string{
-			agent.AnnotationStability: agent.StabilityExperimental,
+			agent.AnnotationStability:      agent.StabilityExperimental,
+			agent.AnnotationRequiredAction: "plugins.app:access",
 		},
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := opts.Validate(); err != nil {
@@ -91,8 +92,7 @@ successful call does not prove that the copy is already current.`,
 				return err
 			}
 
-			// Changed stays unset: the backend reports that it accepted the
-			// request, not whether the copy changed.
+			// A successful request can leave the IRM copy unchanged.
 			result := cmdio.NewSingleMutation("sync-requested", cmdio.MutationTarget{
 				Kind: "Plugin",
 				Name: "grafana-irm-app",
