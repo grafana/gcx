@@ -266,6 +266,11 @@ func (c *queryYAMLCodec) Encode(w io.Writer, data any) error {
 	if resp, ok := data.(*influxdb.QueryResponse); ok {
 		return c.inner.Encode(w, influxdb.FormatQueryJSON(resp))
 	}
+	// The default yaml codec sorts keys. A gcx.list envelope keeps its order:
+	// type, schema_version, metadata, items.
+	if cmdio.IsListPage(data) {
+		return format.NewOrderedYAMLCodec().Encode(w, data)
+	}
 	return c.inner.Encode(w, data)
 }
 
