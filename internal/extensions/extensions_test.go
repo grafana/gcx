@@ -542,7 +542,12 @@ func githubServer(t *testing.T, data []byte) *http.Client {
 		auth := r.Header.Get("Authorization")
 		switch r.Host + r.URL.Path {
 		case "api.github.com/repos/example/hello/releases/tags/v0.1.0":
-			if auth != "Bearer test-token" {
+			switch auth {
+			case "Bearer test-token":
+			case "Bearer expired-token":
+				http.Error(w, "Bad credentials", http.StatusUnauthorized)
+				return
+			default:
 				http.NotFound(w, r)
 				return
 			}
@@ -582,10 +587,12 @@ func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { re
 func TestGitInstallPrivateGitHubRelease(t *testing.T) {
 	tests := []struct {
 		name, token, err string
+		is               error
 	}{
 		{name: "with token", token: "test-token"},
-		{name: "without token", err: "if example/hello is private, set GH_TOKEN"},
-		{name: "token without access", token: "other-token", err: "find release v0.1.0 of example/hello: 404 Not Found"},
+		{name: "without token", err: "example/hello may be private", is: extensions.ErrNoGitHubToken},
+		{name: "token without access", token: "other-token", err: "find release v0.1.0 of example/hello: 404 Not Found", is: extensions.ErrDownload},
+		{name: "rejected token", token: "expired-token", err: "401 Unauthorized", is: extensions.ErrGitHubAuth},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -600,6 +607,7 @@ func TestGitInstallPrivateGitHubRelease(t *testing.T) {
 			ext, err := store.Install(t.Context(), repo.url())
 			if tt.err != "" {
 				require.ErrorIs(t, err, extensions.ErrDownload)
+				require.ErrorIs(t, err, tt.is)
 				require.ErrorContains(t, err, tt.err)
 				return
 			}
