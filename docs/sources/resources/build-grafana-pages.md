@@ -38,7 +38,7 @@ You write the code, by hand or with a coding agent, and your stack builds and se
 With `gcx`, you can:
 
 - **[Start a page](#start-a-page):** `gcx pages drafts create` creates a private draft and writes its React project, including the Pages SDK and its docs, to a new directory.
-- **[Build and check the page](#build-and-check-the-page):** `gcx pages drafts push` uploads your changes and builds the page on your stack, and lists type and build errors if it fails. `gcx pages drafts snapshot` renders the latest build, with live data, as an image you can check.
+- **[Build and check the page](#build-and-check-the-page):** `gcx pages drafts push` uploads your changes and builds the page on your stack, and lists type and build errors if it fails. `gcx pages drafts snapshot` renders the latest build, with live data, as an image you can check. To click through the build in your own browser, with its developer tools, [preview it locally](#preview-a-build-locally) with `gcx pages drafts serve`.
 - **[Change a published page](#change-a-published-page):** `gcx pages catalog list` finds the page, `gcx pages drafts pull` downloads its source, and `push` builds your edits as a draft without changing the published version.
 - **[Publish the page](#publish-the-page):** `gcx pages drafts publish` shares the draft's last successful build in a folder, or as an unlisted page. `gcx pages catalog list-versions` shows who published each version and what changed.
 - **[Copy a page to another stack](#copy-a-page-to-another-stack):** Push the same directory with another stack's `--context`, for example to copy a page from production to a test stack and keep the two in sync.
