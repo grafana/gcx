@@ -124,6 +124,10 @@ func newQualityListCommand(loader GrafanaConfigLoader) *cobra.Command {
 		Short: "List non-compliant rules with the compliance score.",
 		Long: `List the alert rules that miss a field the Alert Advisor policy requires.
 
+Requires Grafana Enterprise or Grafana Cloud with alert quality filters and
+pagination and the alerting.ruleQuality feature toggle enabled. Grafana OSS
+does not serve this endpoint.
+
 The output carries the compliance score (0 to 10, over all rules you can see,
 unaffected by filters), the unfiltered counts, the number of rules matching
 the filters across all pages, and the rules with their manager kind and

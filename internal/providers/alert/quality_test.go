@@ -490,7 +490,10 @@ func TestQualityListNotFoundHints(t *testing.T) {
 	_, _, err := runCmdSplit(t, alert.NewQualityListCommandForTest(loader), []string{"list"}, "")
 	require.Error(t, err)
 	d := fail.ErrorToDetailedError(err)
-	assert.Contains(t, strings.Join(d.Suggestions, " "), "alerting.ruleQuality")
+	suggestions := strings.Join(d.Suggestions, " ")
+	assert.Contains(t, suggestions, "Grafana Enterprise or Grafana Cloud")
+	assert.Contains(t, suggestions, "alerting.ruleQuality")
+	assert.NotContains(t, suggestions, "experimental APIs")
 }
 
 func TestQualityListFlagValidation(t *testing.T) {

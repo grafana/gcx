@@ -114,7 +114,7 @@ func (c *Client) ListNonCompliantRules(ctx context.Context, q QualityQuery) (*Qu
 	if err := json.Unmarshal(body, &keys); err != nil {
 		return nil, fmt.Errorf("failed to decode response: %w", err)
 	}
-	// The route existed before it honored filters and pagination.
+	// Older responses omit matched. Its presence does not guarantee support for every filter.
 	if matched := keys["matched"]; len(matched) == 0 || string(matched) == "null" {
 		return nil, &gcxerrors.DetailedError{
 			Summary:     gcxerrors.SummaryEndpointNotAvailable,
@@ -134,18 +134,19 @@ func (c *Client) ListNonCompliantRules(ctx context.Context, q QualityQuery) (*Qu
 	return &list, nil
 }
 
-// qualityStatusError wraps a non-2xx response with the operation. A 404 gets
-// a hint, since it usually means the feature or the experimental APIs are off.
 func qualityStatusError(resp *http.Response) error {
 	err := fmt.Errorf("list non-compliant rules: %w", providers.HandleErrorResponse(resp))
 	if resp.StatusCode != http.StatusNotFound {
 		return err
 	}
 	return &gcxerrors.DetailedError{
-		Summary:     gcxerrors.SummaryEndpointNotAvailable,
-		Details:     err.Error(),
-		Parent:      err,
-		Suggestions: []string{"Check that the alerting.ruleQuality feature toggle and the experimental APIs flag are enabled on this Grafana instance"},
+		Summary: gcxerrors.SummaryEndpointNotAvailable,
+		Details: err.Error(),
+		Parent:  err,
+		Suggestions: []string{
+			"Use a Grafana Enterprise or Grafana Cloud instance that supports alert quality filters and pagination",
+			"Check that the alerting.ruleQuality feature toggle is enabled on the instance",
+		},
 	}
 }
 
