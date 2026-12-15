@@ -198,9 +198,9 @@ bridge's messages and the limits.
 | `src/assets/`, `assets/`, `public/` | Imported files: images as data URLs, CSV and Markdown as strings, JSON as data |
 
 Only `page.json`, `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`,
-`tsconfig.json`, `pages.bindings.json`, `pages.design.json`, `AGENTS.md`,
-`src/`, `packages/`, `public/`, `assets/` and `.agents/skills/` are saved with
-a page. gcx pushes UTF-8 text files without NUL bytes, splitting large files
+`tsconfig.json`, `pages.bindings.json`, `pages.design.json`,
+`pages.packages-lock.yaml`, `AGENTS.md`, `src/`, `packages/`, `public/`,
+`assets/` and `.agents/skills/` are saved with a page. gcx pushes UTF-8 text files without NUL bytes, splitting large files
 automatically; use SVG for new images. Retry an interrupted push to resend
 the incomplete file.
 

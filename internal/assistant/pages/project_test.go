@@ -16,6 +16,7 @@ func TestSavedPath(t *testing.T) {
 		"page.json":                           true,
 		"pages.bindings.json":                 true,
 		"pages.design.json":                   true,
+		"pages.packages-lock.yaml":            true,
 		"src/App.tsx":                         true,
 		"src/assets/logo.svg":                 true,
 		"packages/pages-sdk/docs/queries.md":  true,
@@ -35,6 +36,21 @@ func TestSavedPath(t *testing.T) {
 	} {
 		assert.Equal(t, want, pages.SavedPath(name), name)
 	}
+}
+
+func TestChangesKeepsTheLockfileOfAPagesExtraPackages(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "page")
+	// A page that added packages saves their lockfile beside the template's.
+	link, err := pages.WriteProject(dir, pages.Link{ChatID: "c", PageID: "p", Project: "p"}, &pages.Source{Files: map[string][]byte{
+		"src/App.tsx":              []byte("a"),
+		"pages.packages-lock.yaml": []byte("lockfileVersion: '9.0'\n"),
+	}})
+	require.NoError(t, err)
+
+	diff, err := pages.Changes(dir, link)
+	require.NoError(t, err)
+	assert.True(t, diff.Empty(), "a pulled lockfile is neither ignored nor deleted on the next push: %+v", diff)
+	assert.Empty(t, diff.Ignored)
 }
 
 func TestWriteProjectReplacesAPreviousMirrorOfTheSamePage(t *testing.T) {

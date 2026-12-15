@@ -26,7 +26,7 @@ const (
 // savedRoots are the project paths the sandbox saves with a page; nothing
 // else survives a restart. Keep in sync with grafana-assistant-app's
 // sandbox/pages/export.mjs.
-var savedRoots = []string{"page.json", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "tsconfig.json", "pages.bindings.json", "pages.design.json", "AGENTS.md", "src", "packages", "public", "assets", ".agents/skills"} //nolint:gochecknoglobals // Mirrors the server's fixed list.
+var savedRoots = []string{"page.json", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "tsconfig.json", "pages.bindings.json", "pages.design.json", "pages.packages-lock.yaml", "AGENTS.md", "src", "packages", "public", "assets", ".agents/skills"} //nolint:gochecknoglobals // Mirrors the server's fixed list.
 
 // errNotLinked reports a directory without LinkFile.
 var errNotLinked = errors.New("not a page project directory")
