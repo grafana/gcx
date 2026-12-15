@@ -30,7 +30,7 @@ func TestSchemelessURLSuggestsFullURL(t *testing.T) {
 	var usage *gcxerrors.UsageError
 	require.ErrorAs(t, err, &usage)
 	require.Len(t, usage.Suggestions, 1)
-	require.Contains(t, usage.Suggestions[0], `"https://grafana.com/docs/tempo/latest/"`)
+	require.Equal(t, "pass the full URL: https://grafana.com/docs/tempo/latest/", usage.Suggestions[0])
 }
 
 func TestBlankProductIgnoredForFullURL(t *testing.T) {

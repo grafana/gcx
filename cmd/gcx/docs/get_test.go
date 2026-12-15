@@ -1,6 +1,7 @@
 package docs //nolint:testpackage // white-box tests call newDocsCommand without exported test constructors.
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/grafana/mcp-doc-server/pkg/grafanadocs"
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -219,4 +221,58 @@ func TestFetchErrorIsCleaned(t *testing.T) {
 	assert.Contains(t, err.Error(), "fetching "+url)
 	assert.Contains(t, err.Error(), "rejected host")
 	assert.NotContains(t, err.Error(), "grafanadocs:")
+}
+
+func TestResolutionHintRepeatsCallerFlags(t *testing.T) {
+	disableAgentMode(t)
+	_, stderr, err := testCommand(t, loadTestIndex(t), okDoc(), "get", "clustering", "--section", "Alpha", "--limit", "5", "-o", "json", "--product", "agent")
+	require.NoError(t, err)
+	assert.Contains(t, stderr, `gcx docs get https://grafana.com/docs/agent/latest/flow/concepts/clustering.md --limit=5 --output=json --section=Alpha`)
+	assert.NotContains(t, stderr, "--product", "--product is ignored for a full URL, so the suggestion leaves it out")
+}
+
+func TestResolutionHintSingleQuotesFlagValues(t *testing.T) {
+	disableAgentMode(t)
+	_, stderr, _ := testCommand(t, loadTestIndex(t), okDoc(), "get", "clustering", "--section", "$(touch /tmp/x) it's")
+	assert.Contains(t, stderr, `'--section=$(touch /tmp/x) it'\''s'`)
+}
+
+func TestResolutionHintSkipsGlobalAndBoolFlags(t *testing.T) {
+	disableAgentMode(t)
+	root := &cobra.Command{Use: "gcx"}
+	root.PersistentFlags().Bool("no-color", false, "")
+	root.PersistentFlags().CountP("verbose", "v", "")
+	loader := &indexLoader{idx: loadTestIndex(t)}
+	loader.once.Do(func() {})
+	root.AddCommand(newDocsCommand(loader, okDoc()))
+	var out, errOut bytes.Buffer
+	root.SetOut(&out)
+	root.SetErr(&errOut)
+	root.SetArgs([]string{"docs", "get", "clustering", "--no-color", "-vv", "--limit", "2"})
+	require.NoError(t, root.Execute())
+	assert.Contains(t, errOut.String(), "clustering.md --limit=2\n")
+	assert.NotContains(t, errOut.String(), "no-color")
+	assert.NotContains(t, errOut.String(), "verbose")
+}
+
+func TestResolutionHintListsOtherMatches(t *testing.T) {
+	disableAgentMode(t)
+	_, stderr, err := testCommand(t, loadTestIndex(t), okDoc(), "get", "grafana", "--limit", "5")
+	require.NoError(t, err)
+	assert.Equal(t, 1, strings.Count(stderr, "hint: resolved \"grafana\""))
+	assert.Equal(t, 2, strings.Count(stderr, "hint: other match "), stderr)
+	for line := range strings.SplitSeq(stderr, "\n") {
+		if strings.HasPrefix(line, "hint: other match ") {
+			assert.Contains(t, line, "gcx docs get https://grafana.com/docs")
+			assert.True(t, strings.HasSuffix(line, " --limit=5"), "other matches repeat the caller's flags: %s", line)
+		}
+	}
+}
+
+func TestFullURLHasNoMatchHints(t *testing.T) {
+	disableAgentMode(t)
+	_, stderr, err := testCommand(t, loadTestIndex(t), okDoc(), "get", "https://grafana.com/docs/tempo/latest/")
+	require.NoError(t, err)
+	assert.NotContains(t, stderr, "other match")
+	assert.NotContains(t, stderr, "resolved")
 }

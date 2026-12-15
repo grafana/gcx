@@ -131,7 +131,8 @@ func TestFindChildPages(t *testing.T) {
 		"extra trailing slashes": "https://grafana.com/docs/tempo/latest//",
 	} {
 		t.Run(name, func(t *testing.T) {
-			got := findChildPages(idx, in)
+			got, inIndex := findChildPages(idx, in)
+			assert.True(t, inIndex)
 			require.Len(t, got, 1, "only direct children, not nested or sibling pages")
 			assert.Equal(t, "Config", got[0].Title)
 		})
@@ -178,4 +179,46 @@ func TestOutline_InvalidInputsAreUsageErrors(t *testing.T) {
 			require.ErrorAs(t, err, &usage, "want usage error (exit 2)")
 		})
 	}
+}
+
+func TestOutlineNotInIndexHint(t *testing.T) {
+	disableAgentMode(t)
+	idx := loadTestIndex(t)
+
+	_, stderr, err := testCommand(t, idx, okDoc(), "outline", "https://grafana.com/docs/tempo/next/", "-o", "json")
+	require.NoError(t, err)
+	assert.Contains(t, stderr, "page is not in the docs index")
+
+	_, stderr, err = testCommand(t, idx, okDoc(), "outline", "https://grafana.com/docs/tempo/latest/", "-o", "json")
+	require.NoError(t, err)
+	assert.NotContains(t, stderr, "not in the docs index", "a page the index holds gets no hint")
+}
+
+func TestOutlineNotInIndexHintWording(t *testing.T) {
+	disableAgentMode(t)
+	idx := loadTestIndex(t)
+
+	t.Run("section page with indexed children gets no hint", func(t *testing.T) {
+		stdout, stderr, err := testCommand(t, idx, okDoc(), "outline", "https://grafana.com/docs/tempo/", "-o", "json")
+		require.NoError(t, err)
+		var res struct {
+			ChildPages []struct{} `json:"child_pages"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(stdout), &res))
+		require.NotEmpty(t, res.ChildPages)
+		assert.NotContains(t, stderr, "not in the docs index")
+	})
+
+	t.Run("latest page missing from the index", func(t *testing.T) {
+		_, stderr, err := testCommand(t, idx, okDoc(), "outline", "https://grafana.com/docs/tempo/latest/new-page/", "-o", "json")
+		require.NoError(t, err)
+		assert.Contains(t, stderr, "page is not in the docs index")
+		assert.NotContains(t, stderr, "latest docs only", "a latest page isn't missing because of its version")
+	})
+
+	t.Run("next page names the latest-only reason", func(t *testing.T) {
+		_, stderr, err := testCommand(t, idx, okDoc(), "outline", "https://grafana.com/docs/tempo/next/new-page/", "-o", "json")
+		require.NoError(t, err)
+		assert.Contains(t, stderr, "latest docs only")
+	})
 }

@@ -99,11 +99,11 @@ func getCommand(loader *indexLoader, fetch docFetcher) *cobra.Command {
 				return err
 			}
 			rawInput := opts.url
-			resolved, err := resolveIfShorthand(cmd.Context(), loader, opts.url, opts.product)
+			resolved, alternatives, err := resolveIfShorthand(cmd.Context(), loader, opts.url, opts.product)
 			if err != nil {
 				return err
 			}
-			emitShorthandResolutionHint(cmd.ErrOrStderr(), "get", rawInput, resolved)
+			emitShorthandResolutionHint(cmd.ErrOrStderr(), cmd, rawInput, resolved, alternatives)
 			opts.url = resolved
 			doc, err := fetch(cmd.Context(), opts.url)
 			if err != nil {

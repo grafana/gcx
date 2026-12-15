@@ -13,6 +13,7 @@ import (
 	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/grafana/mcp-doc-server/pkg/grafanadocs"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 )
 
 // docFetcher fetches a documentation page as bounded Markdown. It is
@@ -100,31 +101,55 @@ func schemelessDocsURL(input string) string {
 // without a scheme is a usage error, so it is never searched as keywords.
 // Otherwise the docs index is loaded and the shorthand query is resolved via
 // search, optionally scoped to a product.
-func resolveIfShorthand(ctx context.Context, loader *indexLoader, input, product string) (string, error) {
+func resolveIfShorthand(ctx context.Context, loader *indexLoader, input, product string) (string, []grafanadocs.Entry, error) {
 	if isLiteralURL(input) {
-		return input, nil
+		return input, nil, nil
 	}
 	if want := schemelessDocsURL(input); want != "" {
-		return "", &gcxerrors.UsageError{
+		return "", nil, &gcxerrors.UsageError{
 			Message:     fmt.Sprintf("%q looks like a documentation URL without a scheme", input),
-			Suggestions: []string{fmt.Sprintf("pass the full URL: %q", want)},
+			Suggestions: []string{"pass the full URL: " + cmdio.ShellCommand([]string{want})},
 		}
 	}
 	idx, err := loader.get(ctx)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	return docsindex.ResolveShorthand(idx, input, product)
 }
 
-func emitShorthandResolutionHint(w goio.Writer, subcommand, original, resolved string) {
+// emitShorthandResolutionHint tells the caller which URL a shorthand query
+// resolved to, then lists the runner-up matches so the caller can switch
+// pages without a separate search. Each suggested command repeats the flags
+// the caller set, so running it gives the same kind of output.
+func emitShorthandResolutionHint(w goio.Writer, cmd *cobra.Command, original, resolved string, alternatives []grafanadocs.Entry) {
 	if original == resolved {
 		return
 	}
-	cmdio.EmitHint(w,
-		fmt.Sprintf("resolved %q to documentation URL", original),
-		fmt.Sprintf("gcx docs %s %q", subcommand, resolved),
-	)
+	cmdio.EmitHint(w, fmt.Sprintf("resolved %q to documentation URL", original), rerunCommand(cmd, resolved))
+	for _, alt := range alternatives {
+		cmdio.EmitHint(w, fmt.Sprintf("other match %q", alt.Title), rerunCommand(cmd, alt.URL))
+	}
+}
+
+// rerunCommand builds a "gcx docs <subcommand> <url>" command that repeats
+// the command's own flags the caller set. Global flags such as --agent or -v
+// don't change which page or format is returned, so they are left out, and
+// so is --product, which is ignored for a full URL. Each flag is written as
+// --name=value, which parses the same for every flag type, and the command is
+// quoted for the user's shell by cmdio.ShellCommand.
+func rerunCommand(cmd *cobra.Command, pageURL string) string {
+	argv := []string{"gcx", "docs", cmd.Name(), pageURL}
+	// LocalFlags() returns a fresh set that doesn't record which flags were
+	// set, so walk the set flags and keep the command's own.
+	local := cmd.LocalFlags()
+	cmd.Flags().Visit(func(f *pflag.Flag) {
+		if f.Name == "product" || local.Lookup(f.Name) == nil {
+			return
+		}
+		argv = append(argv, "--"+f.Name+"="+f.Value.String())
+	})
+	return cmdio.ShellCommand(argv)
 }
 
 func newDocsCommand(loader *indexLoader, fetch docFetcher) *cobra.Command {
