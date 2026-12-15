@@ -78,8 +78,11 @@ type LodestoneInvestigationSummary struct {
 	CompletionQuality *string                `json:"completionQuality,omitempty"`
 	DegradedReason    *string                `json:"degradedReason,omitempty"`
 	Labels            map[string]string      `json:"labels,omitempty"`
-	OwnerUserID       string                 `json:"ownerUserId,omitempty"`
-	ActiveLoopCount   int                    `json:"activeLoopCount,omitempty"`
+	// SourceLabels are read-only: the labels copied from what started the
+	// investigation, or its labels when it kept no copy.
+	SourceLabels    map[string]string `json:"sourceLabels,omitempty"`
+	OwnerUserID     string            `json:"ownerUserId,omitempty"`
+	ActiveLoopCount int               `json:"activeLoopCount,omitempty"`
 }
 
 // LodestoneSource identifies what created an investigation

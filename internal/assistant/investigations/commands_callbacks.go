@@ -26,7 +26,7 @@ const callbackKind = "InvestigationCallback"
 
 //nolint:gochecknoglobals // constant-like lookup tables for flag validation
 var (
-	callbackSources = []string{CallbackSourceAlert, CallbackSourceIncident, CallbackSourceWatcher, CallbackSourceAPI}
+	callbackSources = []string{CallbackSourceAlert, CallbackSourceIncident, CallbackSourceWatcher, CallbackSourceAgent, CallbackSourceAPI}
 	callbackNotify  = []string{CallbackNotifyFirstCompletion, CallbackNotifyEveryFinish}
 )
 
@@ -41,12 +41,19 @@ func newCallbacksCommand(loader *providers.ConfigLoader) *cobra.Command {
 		Long: `Manage the stack-wide callbacks that receive an investigation's result when it
 finishes. Assistant POSTs a versioned JSON body to each callback's HTTPS
 endpoint, signed when the callback has a signing secret. A callback chooses
-investigations by what started them: alerts, incidents, watchers or the API.
-The api source covers investigations a service account starts. Investigations
-people start themselves, including with gcx under a user login, are never
-sent; attach a per-request callback to those instead. Source label rules
-narrow a callback further: --source-label team=payments matches only
-investigations whose source carried that label.
+investigations by what started them: alerts, incidents, watchers, team Grots
+(agent) or other service accounts calling the API (api). Investigations people
+start themselves, including with gcx under a user login or with their private
+Grot, are never sent; attach a per-request callback to those instead.
+
+Source label rules narrow a callback further. An investigation's sources are
+what started it and any alert groups that joined it later; a callback checks
+them one source at a time, and one source must have every rule label. Labels
+from different sources are never combined. Each source's labels are copied
+when it starts or joins, so editing the investigation's labels doesn't change
+matching, except for investigations started through the API or by a team Grot,
+and older ones, which have no copy and match on the investigation's own
+labels.
 
 Callback URLs, signing secrets and bearer tokens are write-only: the server
 returns only the URL's scheme and host and whether each credential is saved.
@@ -185,7 +192,13 @@ func normalizeNotify(flag, raw string) (string, error) {
 const includeReportUsage = "Include the model-written report (status, summary and scope labels) in completed deliveries"
 
 // sourceLabelUsage describes the repeatable --source-label flag.
-const sourceLabelUsage = "Source label rule as NAME=VALUE, for example team=payments (repeatable). Repeat a name to accept several values; every name must match"
+const sourceLabelUsage = "Source label rule as NAME=VALUE, for example team=payments (repeatable). Repeat a name to accept several values; one source must match every name"
+
+// sourceUsage describes --source on create, update and preview.
+const sourceUsage = "Launch source to match: alert, incident, watcher, agent (team Grots) or api (other service accounts); repeatable or comma-separated"
+
+// notifyUsage describes --notify on create and update.
+const notifyUsage = "When to send: firstCompletion (server default: failed or canceled runs this callback matches until the first completion it matches, then that one) or everyFinish (every finished run it matches)"
 
 // parseSourceLabels turns --source-label NAME=VALUE values into rules: a
 // name repeated with other values accepts any of them. Names and values are
@@ -464,9 +477,9 @@ func (o *callbackEditOpts) setup(flags *pflag.FlagSet, create bool) {
 	o.IO.BindFlags(flags)
 	o.Endpoint = newEndpointFlags("", !create)
 	flags.StringVar(&o.Name, "name", "", "Callback name, shown in settings and sent in each delivery")
-	flags.StringSliceVar(&o.Sources, "source", nil, "Launch source to match: alert, incident, watcher or api (started by a service account); repeatable or comma-separated")
+	flags.StringSliceVar(&o.Sources, "source", nil, sourceUsage)
 	flags.StringArrayVar(&o.SourceLabelArgs, "source-label", nil, sourceLabelUsage)
-	flags.StringVar(&o.Notify, "notify", "", "When to send: firstCompletion (server default) or everyFinish")
+	flags.StringVar(&o.Notify, "notify", "", notifyUsage)
 	flags.BoolVar(&o.IncludeSummary, "include-summary", true, includeReportUsage)
 	if create {
 		flags.BoolVar(&o.Enabled, "enabled", true, "Create the callback turned on")
@@ -527,19 +540,22 @@ func newCallbacksCreateCommand(loader *providers.ConfigLoader) *cobra.Command {
 		Short: "Create a stack-wide investigation callback.",
 		Long: `Create a callback that receives finished investigations from the chosen
 launch sources. --name, --source and a URL are required. New callbacks are on,
-send the first completion (with any failed or canceled runs before it), and
-include the report summary, unless flags say otherwise. A stack can have at
-most 10 callbacks. There is no --dry-run; use preview to see what would match.
+send the first completion they match (with any failed or canceled runs they
+match before it), and include the report summary, unless flags say otherwise.
+That isn't always the investigation's first completion: an alert group that
+joins later can make the callback match a later run. A stack can have at most
+10 callbacks. There is no --dry-run; use preview to see what would match.
 
---source-label NAME=VALUE narrows the callback to investigations whose source
-carried that label. Repeat a name to accept several values; every name given
-must match. Automatic investigations copy their source's labels once, when
-they start.
+--source-label NAME=VALUE narrows the callback to investigations with a source
+that has the label. Repeat a name to accept several values. One source, what
+started the investigation or an alert group that joined it, must have every
+label given; labels from different sources are never combined. A callback can
+have up to 20 labels, each with up to 20 values.
 
 The signing secret and bearer token are optional and come only from a file,
 standard input or an environment variable. Send the bearer token without the
 "Bearer " prefix; Assistant adds it.`,
-		Example: `  # Send investigations that service accounts start through the API
+		Example: `  # Send investigations that other service accounts start through the API
   gcx assistant investigations callbacks create --name "CI results" --source api \
     --url https://ci.example.com/hooks/assistant
 
@@ -946,7 +962,7 @@ func (o *callbacksPreviewOpts) setup(flags *pflag.FlagSet) {
 	o.IO.RegisterCustomCodec(cmdio.FormatText, &CallbackPreviewTextCodec{})
 	o.IO.DefaultFormat(cmdio.FormatText)
 	o.IO.BindFlags(flags)
-	flags.StringSliceVar(&o.Sources, "source", nil, "Launch source to match: alert, incident, watcher or api (started by a service account); repeatable or comma-separated")
+	flags.StringSliceVar(&o.Sources, "source", nil, sourceUsage)
 	flags.StringArrayVar(&o.SourceLabelArgs, "source-label", nil, sourceLabelUsage)
 }
 

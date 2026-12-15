@@ -907,3 +907,12 @@ func TestCallbacks_SourceLabelsOnOlderAssistant(t *testing.T) {
 		assert.Empty(t, fake.recorded(http.MethodPut, "/new-id/enabled"))
 	})
 }
+
+func TestCallbacksCreate_AcceptsTeamGrotSource(t *testing.T) {
+	setAgentMode(t, false)
+	fake := seededCallbacks()
+	_, _, err := runWithStdin(t, fake, "", "callbacks", "create", "--name", "Grots", "--source", "Agent,api",
+		"--url", "https://hooks.example.com/a")
+	require.NoError(t, err)
+	assert.Equal(t, []any{"agent", "api"}, fake.recorded(http.MethodPost, "")[0].Body["sources"])
+}

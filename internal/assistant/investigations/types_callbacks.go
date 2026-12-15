@@ -15,7 +15,8 @@ const (
 	CallbackSourceAlert    = "alert"
 	CallbackSourceIncident = "incident"
 	CallbackSourceWatcher  = "watcher"
-	CallbackSourceAPI      = "api"
+	CallbackSourceAgent    = "agent" // team Grots
+	CallbackSourceAPI      = "api"   // other service accounts
 )
 
 // Delivery modes.
@@ -27,8 +28,9 @@ const (
 // InvestigationCallback is a saved stack-wide callback. The server returns
 // only the URL's scheme and host and whether credentials are saved.
 //
-// SourceLabels are the callback's source label rules: for every label, an
-// investigation's source label must have one of the listed values. The API
+// SourceLabels are the callback's source label rules: one of an
+// investigation's sources (what started it, or an alert group that joined
+// later) must have every label, with one of the listed values. The API
 // returns {} when there are none, so nil means an Assistant from before
 // source label rules (grafana-assistant-app#20875), which ignores them.
 type InvestigationCallback struct {
