@@ -405,7 +405,10 @@ func TestSharingPlanLeavesAnExpiredLinkAlone(t *testing.T) {
 	assert.Nil(t, change.After.LinkExpiresAt)
 }
 
-func TestSharingUpdateDryRunSendsNothing(t *testing.T) {
+// runSharingUpdate runs sharing update against a fake stack whose catalog
+// answers with page, and returns the requests sent and the JSON result.
+func runSharingUpdate(t *testing.T, page func(method string) *clientpages.Entry, args ...string) ([]string, map[string]any) {
+	t.Helper()
 	var requests []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasPrefix(r.URL.Path, "/api/plugins/") {
@@ -414,7 +417,7 @@ func TestSharingUpdateDryRunSendsNothing(t *testing.T) {
 		}
 		requests = append(requests, r.Method+" "+r.URL.Path)
 		w.Header().Set("Content-Type", "application/json")
-		assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"page": unlistedPage()}}))
+		assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"page": page(r.Method)}}))
 	}))
 	t.Cleanup(server.Close)
 	cfgFile := filepath.Join(t.TempDir(), "config.yaml")
@@ -434,13 +437,34 @@ current-context: dev
 
 	cmd := Commands()
 	var out bytes.Buffer
-	cmd.SetArgs([]string{"catalog", "sharing", "update", "pub-1", "--link-sharing", "--dry-run", "-o", "json", "--config", cfgFile})
+	cmd.SetArgs(append([]string{"catalog", "sharing", "update", "pub-1", "-o", "json", "--config", cfgFile}, args...))
 	cmd.SetOut(&out)
 	cmd.SetErr(io.Discard)
 	require.NoError(t, cmd.Execute())
-	assert.Equal(t, []string{"GET /api/plugins/grafana-assistant-app/resources/api/v1/page-catalog/pub-1"}, requests, "a dry run reads the page and sends no PUT")
 	var result map[string]any
 	require.NoError(t, json.Unmarshal(out.Bytes(), &result))
+	return requests, result
+}
+
+func TestSharingUpdateDryRunSendsNothing(t *testing.T) {
+	requests, result := runSharingUpdate(t, func(string) *clientpages.Entry { return unlistedPage() }, "--link-sharing", "--dry-run")
+	assert.Equal(t, []string{"GET /api/plugins/grafana-assistant-app/resources/api/v1/page-catalog/pub-1"}, requests, "a dry run reads the page and sends no PUT")
 	assert.Equal(t, true, result["dry_run"])
 	assert.Equal(t, false, result["changed"])
+}
+
+func TestSharingUpdateShowsTheAuthorThePageItShared(t *testing.T) {
+	requests, result := runSharingUpdate(t, func(method string) *clientpages.Entry {
+		page := unlistedPage()
+		if method == http.MethodPut {
+			page.LinkSharing, page.SourcePageID = true, "" // a response without the page's source
+		}
+		return page
+	}, "--link-sharing")
+	assert.Equal(t, []string{"GET /api/plugins/grafana-assistant-app/resources/api/v1/page-catalog/pub-1", "PUT /api/plugins/grafana-assistant-app/resources/api/v1/page-catalog/pub-1/sharing"}, requests)
+	assert.Equal(t, true, result["changed"])
+	after, ok := result["after"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, true, after["linkSharing"])
+	assert.Equal(t, []any{map[string]any{"userId": float64(7), "login": "ana", "role": "editor"}}, after["sharedWith"], "only the author can share, so the list stays theirs to see")
 }

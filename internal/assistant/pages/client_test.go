@@ -1210,7 +1210,7 @@ func TestShareSendsTheWholeSharingAndReadsThePageBack(t *testing.T) {
 		assert.Equal(t, pages.ClientVersion, r.Header.Get(pages.ClientHeader))
 		assert.NoError(t, json.NewDecoder(r.Body).Decode(&got))
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"status":"success","data":{"page":{"id":"` + pageID + `","title":"Q3 review","unlisted":true,"linkSharing":true,"linkExpiresAt":"2027-01-31T00:00:00Z","sharedWith":[{"userId":7,"login":"ana","role":"editor"}]}}}`))
+		_, _ = w.Write([]byte(`{"status":"success","data":{"page":{"id":"` + pageID + `","title":"Q3 review","unlisted":true,"sourcePageId":"draft-1","linkSharing":true,"linkExpiresAt":"2027-01-31T00:00:00Z","sharedWith":[{"userId":7,"login":"ana","role":"editor"}]}}}`))
 	}))
 	t.Cleanup(server.Close)
 	baseClient, err := assistanthttp.NewClient(config.NamespacedRESTConfig{Config: rest.Config{Host: server.URL}})
@@ -1221,5 +1221,6 @@ func TestShareSendsTheWholeSharingAndReadsThePageBack(t *testing.T) {
 	assert.Equal(t, map[string]any{"users": []any{map[string]any{"userId": float64(7), "login": "ana", "role": "editor"}}, "linkSharing": true, "linkExpiresAt": "2027-01-31T00:00:00Z"}, got)
 	require.NotNil(t, entry.LinkExpiresAt)
 	assert.True(t, expires.Equal(*entry.LinkExpiresAt))
+	assert.Equal(t, "draft-1", entry.SourcePageID, "the page read back is the author's view, which sharing needs to show the list")
 	assert.Equal(t, "https://example.grafana.net/a/grafana-assistant-app/pages/"+pageID, entry.URL)
 }

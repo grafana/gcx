@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -534,6 +535,9 @@ expires within 365 days, or never.`,
 				if err != nil {
 					return err
 				}
+				// Only the author can share a page, so the page read back is
+				// the author's to see even without its source.
+				shared.SourcePageID = cmp.Or(shared.SourcePageID, current.SourcePageID)
 				change.After = newSharingResult(shared)
 			}
 			return opts.IO.Encode(cmd.OutOrStdout(), newSharingUpdateResult(change, opts.DryRun))
