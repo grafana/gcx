@@ -97,11 +97,15 @@ func TestChangesAcceptsLargeTextAndRejectsBinaryFiles(t *testing.T) {
 
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, "src/assets"), 0o750))
 	for _, data := range [][]byte{{0x89, 'P', 'N', 'G'}, {'a', 0, 'b'}} {
-		require.NoError(t, os.WriteFile(filepath.Join(dir, "src/assets/logo.png"), data, 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "src/assets/font.woff2"), data, 0o600))
 		_, err = pages.Changes(dir, link)
-		require.ErrorContains(t, err, "src/assets/logo.png cannot be pushed: gcx writes UTF-8 text files without NUL bytes")
+		require.ErrorContains(t, err, "src/assets/font.woff2 cannot be pushed: gcx writes UTF-8 text files without NUL bytes")
 	}
-	require.NoError(t, os.Remove(filepath.Join(dir, "src/assets/logo.png")))
+	require.NoError(t, os.Remove(filepath.Join(dir, "src/assets/font.woff2")))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "src/assets/logo.PNG"), make([]byte, 1400<<10+1), 0o600))
+	_, err = pages.Changes(dir, link)
+	require.ErrorContains(t, err, "src/assets/logo.PNG cannot be pushed: gcx writes images of at most 1400 KiB")
+	require.NoError(t, os.Remove(filepath.Join(dir, "src/assets/logo.PNG")))
 	content := strings.Repeat("x", 121<<10)
 	write(t, dir, "src/atlas3d.js", content)
 	diff, err := pages.Changes(dir, link)

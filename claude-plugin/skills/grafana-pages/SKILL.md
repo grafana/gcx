@@ -219,7 +219,7 @@ Only `page.json`, `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`,
 `tsconfig.json`, `pages.bindings.json`, `pages.design.json`,
 `pages.packages-lock.yaml`, `AGENTS.md`, `src/`, `packages/`, `public/`,
 `assets/` and `.agents/skills/` are saved with a page. gcx pushes UTF-8 text files without NUL bytes, splitting large files
-automatically; use SVG for new images. Retry an interrupted push to resend
+automatically, and PNG, JPEG, GIF, WebP and AVIF images up to 1400 KiB each. Retry an interrupted push to resend
 the incomplete file.
 
 ```tsx
@@ -273,6 +273,8 @@ their controls when `usePageContext().presentationExport` is true.
 | `is at version N, and this draft was pulled at version M` | Someone published since you pulled | Pull into a new directory, reapply, push, publish |
 | `need a user identity` (401) | Publishing with a service account | Ask the user to publish, or to run `gcx login` |
 | `cannot be pushed: gcx writes UTF-8 text files` | A binary file, invalid UTF-8, or NUL bytes | Use SVG or UTF-8 text without NUL bytes, or drop it |
+| `cannot be pushed: gcx writes images of at most 1400 KiB` | An image too large for one write | Shrink it: smaller dimensions, or JPEG or WebP |
+| `can't take image files yet` | The stack's Assistant predates image writes | Use SVG, or attach the image in the page's Assistant chat in Grafana |
 | `has no copy on X yet` | Snapshot or publish on a stack the page wasn't copied to | Push with that `--context` first, which copies the page there |
 | `this directory follows its page on X` | `pull --dir` with a stack that holds a copy | Pull with the page's own stack, then push to the copy |
 
