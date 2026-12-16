@@ -21,8 +21,12 @@ import (
 // in a second. See grafana-assistant-app's
 // internal/docs/assistant-internals/pages-html.md.
 
-// RuntimeHTML is the runtime of an HTML Page, as the Assistant reports it.
-const RuntimeHTML = "html"
+// The runtimes a page is created with. RuntimeHTML is also how the Assistant
+// reports an HTML Page's runtime; a React page is the default.
+const (
+	RuntimeReact = "react"
+	RuntimeHTML  = "html"
+)
 
 const (
 	htmlEntry    = "index.html"

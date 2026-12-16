@@ -46,14 +46,14 @@ ask the user.
 ## HTML Pages: an artifact without a build
 
 For a page plain web code can draw, such as a report, an incident summary, an
-explainer or a small interactive app, start an HTML Page with `--html`. It is
+explainer or a small interactive app, start an HTML Page with `--runtime html`. It is
 an `index.html` with any scripts, styles and data files it loads. The stack
 saves it without a sandbox or a build, so each push takes a second, and it
 keeps everything else a Page has: live queries as the viewer, native panels,
 the theme, versions, snapshots and publishing.
 
 ```bash
-gcx pages drafts create --title "Checkout incident" --html --dir ./checkout-incident
+gcx pages drafts create --title "Checkout incident" --runtime html --dir ./checkout-incident
 ```
 
 Add `--style <id>`, such as `--style keynote`, when the request names a style
