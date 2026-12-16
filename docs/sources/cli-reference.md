@@ -8518,7 +8518,7 @@ gcx dashboards snapshot <name> [name...] [flags]
   -o, --output string        Output format. One of: agents, json, table, yaml (default "table")
       --output-dir string    Directory to write PNG files to (created if it does not exist) (default ".")
       --panel int            Panel number to render a single panel instead of the full dashboard
-      --since string         Duration before now (e.g. '1h', '7d'); expands to --from now-{since} --to now; mutually exclusive with --from/--to
+      --since string         Duration before now (e.g. '1h', '7d', '1M', '1d/d'); expands to --from now-{since} --to now, with a compound value such as '1h30m' sent as whole seconds; mutually exclusive with --from/--to
       --theme string         Grafana theme (light or dark) (default "dark")
       --timeout duration     Maximum time for each render as a positive whole-second duration (e.g. 30s, 3m)
       --to string            End time (relative like 'now', RFC3339, Unix seconds, or Unix milliseconds)
