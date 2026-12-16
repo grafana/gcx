@@ -181,15 +181,24 @@ func flagValuePrefix(cmd *cobra.Command, arg string) (string, string) {
 }
 
 func withoutURLUserinfo(value string) string {
-	if !strings.Contains(value, "@") {
+	beforeAt, _, hasAt := strings.CutLast(value, "@")
+	if !hasAt {
 		return value
 	}
 	u, err := url.Parse(value)
-	if err != nil || u.User == nil {
-		return value
+	if err == nil && u.User != nil {
+		u.User = nil
+		if sanitized := u.String(); !strings.Contains(sanitized, "@") {
+			return sanitized
+		}
 	}
-	u.User = nil
-	return u.String()
+	// A delimiter in user information can make the parser treat credentials
+	// as a path, query, fragment, or opaque value. Redact the whole value
+	// when it can be a URL and we cannot safely isolate its user information.
+	if strings.Contains(beforeAt, ":") || strings.HasPrefix(value, "//") {
+		return "<redacted>"
+	}
+	return value
 }
 
 // correctionCommand omits config invocations because positional values can

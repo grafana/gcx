@@ -305,10 +305,12 @@ For a mistyped command or flag, `error.corrections` can contain ranked
 invocations. Each entry has a `command` and may have a `hint`. Review the
 command and replace any `<redacted>` credential, header, or request-body value
 before running it. This also applies to values passed with short flags.
-Corrections remove user information from URLs. Restore any necessary URL
+Corrections remove user information from URLs. If the CLI cannot safely
+identify user information in a value that can contain URL credentials, it
+replaces the full value with `<redacted>`. Restore any necessary URL
 credentials before you run the command. Windows corrections use PowerShell
-quoting. Config commands and root flag failures omit complete corrections when
-the invocation cannot be suggested safely.
+quoting. Config commands and root flag failures omit `error.corrections` and
+can still return `error.suggestions`.
 
 Agents use the process exit code to decide what to do next:
 

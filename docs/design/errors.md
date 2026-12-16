@@ -73,7 +73,9 @@ Before a stream opens or file production begins, a command fails through ordinar
 Corrections preserve the original context, flags, and arguments. Credential
 flag values, headers, and request bodies use `<redacted>`, including values
 passed with registered short flags. Corrections remove user information from
-URLs. Restore any necessary credentials before you run a correction. Quoting
+URLs. If a value can contain URL credentials and the CLI cannot safely
+identify the user information, the correction replaces the full value with
+`<redacted>`. Restore any necessary credentials before you run a correction. Quoting
 follows the current platform. Windows corrections use PowerShell quoting.
 
 Omit complete corrections for config commands because positional values can

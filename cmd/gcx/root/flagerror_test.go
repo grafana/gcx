@@ -355,6 +355,16 @@ func TestCorrectionsStripURLUserinfo(t *testing.T) {
 		{"short attached", []string{"-s" + rawURL}, []string{"-s" + safeURL}},
 		{"short cluster", []string{"-vs" + rawURL}, []string{"-vs" + safeURL}},
 		{"URL without user information", []string{"--server", safeURL}, []string{"--server", safeURL}},
+		{"unescaped slash", []string{"https://example-user:example-password/part@example.test"}, []string{"<redacted>"}},
+		{"unescaped hash", []string{"--server", "https://example-user:example-password#part@example.test"}, []string{"--server", "<redacted>"}},
+		{"unescaped question mark", []string{"--server=https://example-user:example-password?part@example.test"}, []string{"--server=<redacted>"}},
+		{"unescaped space", []string{"-s", "https://example-user:example-password part@example.test"}, []string{"-s", "<redacted>"}},
+		{"invalid percent escape", []string{"-s=https://example-user:example-password%zz@example.test"}, []string{"-s=<redacted>"}},
+		{"no scheme", []string{"-sexample-user:example-password@example.test"}, []string{"-s<redacted>"}},
+		{"network path with unescaped slash", []string{"//example-user/part@example.test"}, []string{"<redacted>"}},
+		{"ambiguous at sign", []string{"https://example-user:part@part/example-password@example.test"}, []string{"<redacted>"}},
+		{"escaped delimiters", []string{"https://example-user:example-password%2F%23%3F%20%25@example.test/path?id=1"}, []string{safeURL}},
+		{"email address", []string{"demo@example.test"}, []string{"demo@example.test"}},
 	} {
 		for _, kind := range []string{"flag", "command"} {
 			t.Run(kind+"/"+tt.name, func(t *testing.T) {
