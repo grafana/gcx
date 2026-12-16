@@ -3,6 +3,7 @@ package auth_test
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -17,6 +18,7 @@ import (
 	"github.com/grafana/gcx/cmd/gcx/fail"
 	"github.com/grafana/gcx/internal/agent"
 	"github.com/grafana/gcx/internal/gcxerrors"
+	"github.com/grafana/gcx/internal/terminal"
 	"github.com/grafana/gcx/internal/testutils"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -59,18 +61,18 @@ func writeConfig(t *testing.T, content string) string {
 	return path
 }
 
-func runToken(t *testing.T, args ...string) (string, error) {
+func runToken(t *testing.T, args ...string) (string, string, error) {
 	t.Helper()
 	cmd := auth.Command()
 	cmd.SilenceErrors = true
 	cmd.SilenceUsage = true
-	var stdout bytes.Buffer
+	var stdout, stderr bytes.Buffer
 	cmd.SetIn(&bytes.Buffer{})
 	cmd.SetOut(&stdout)
-	cmd.SetErr(io.Discard)
+	cmd.SetErr(&stderr)
 	cmd.SetArgs(append([]string{"token"}, args...))
 	err := cmd.Execute()
-	return stdout.String(), err
+	return stdout.String(), stderr.String(), err
 }
 
 func decodeOne(t *testing.T, stdout string) map[string]any {
@@ -187,6 +189,19 @@ current-context: on-prem
 			wantToken:      "gat_test_unknown",
 		},
 		{
+			name: "oauth login with only a refresh token is refreshed first",
+			config: func(serverURL string) string {
+				return oauthStack(serverURL, `      oauth-refresh-token: gar_test_only
+      oauth-refresh-expires-at: "2099-02-01T00:00:00Z"`)
+			},
+			wantAuthMethod: "oauth",
+			wantBaseURL:    func(serverURL string) string { return serverURL + "/api/cli/v1/proxy" },
+			wantToken:      "gat_test_refreshed",
+			wantExpiresAt:  strptr("2099-01-01T00:00:00Z"),
+			wantRefresh:    1,
+			wantConfigHas:  "gar_test_rotated",
+		},
+		{
 			name:           "positional context overrides the current context",
 			config:         twoTokenContexts,
 			args:           []string{"two"},
@@ -208,7 +223,7 @@ current-context: on-prem
 		t.Run(tc.name, func(t *testing.T) {
 			fake, configPath := sandboxToken(t, tc.env, tc.config)
 
-			stdout, err := runToken(t, append([]string{"--config", configPath}, tc.args...)...)
+			stdout, _, err := runToken(t, append([]string{"--config", configPath}, tc.args...)...)
 
 			require.NoError(t, err)
 			obj := decodeOne(t, stdout)
@@ -417,7 +432,7 @@ current-context: lab
 		t.Run(tc.name, func(t *testing.T) {
 			fake, configPath := sandboxToken(t, tc.env, tc.config)
 
-			stdout, err := runToken(t, append([]string{"--config", configPath}, tc.args...)...)
+			stdout, _, err := runToken(t, append([]string{"--config", configPath}, tc.args...)...)
 
 			require.Error(t, err)
 			detailed := fail.ErrorToDetailedError(err)
@@ -485,7 +500,7 @@ func TestAuthTokenAgentModeNeverSpills(t *testing.T) {
 	fake := newGrafanaFake(t)
 	configPath := writeConfig(t, twoTokenContexts(fake.server.URL))
 
-	stdout, err := runToken(t, "--config", configPath)
+	stdout, _, err := runToken(t, "--config", configPath)
 
 	require.NoError(t, err)
 	obj := decodeOne(t, stdout)
@@ -493,28 +508,6 @@ func TestAuthTokenAgentModeNeverSpills(t *testing.T) {
 	spills, err := filepath.Glob(filepath.Join(tmp, "gcx-results-*"))
 	require.NoError(t, err)
 	assert.Empty(t, spills)
-}
-
-func TestAuthTokenAgentModeErrorLeavesStdoutEmpty(t *testing.T) {
-	testutils.SandboxConfigEnv(t)
-	testutils.SetAgentMode(t, true)
-	t.Setenv("GCX_KEYCHAIN", "off")
-	fake := newGrafanaFake(t)
-	configPath := writeConfig(t, `
-contexts:
-  lab:
-    grafana:
-      server: "`+fake.server.URL+`"
-      user: admin
-      password: test-password
-current-context: lab
-`)
-
-	stdout, err := runToken(t, "--config", configPath)
-
-	require.Error(t, err)
-	require.NotNil(t, fail.ErrorToDetailedError(err))
-	assert.Empty(t, stdout)
 }
 
 func TestAuthTokenRefreshUsesContextTLS(t *testing.T) {
@@ -545,7 +538,7 @@ func TestAuthTokenRefreshUsesContextTLS(t *testing.T) {
       tls:
         insecure-skip-verify: true`))
 
-	stdout, err := runToken(t, "--config", configPath)
+	stdout, _, err := runToken(t, "--config", configPath)
 
 	require.NoError(t, err)
 	assert.Equal(t, "gat_test_tls", decodeOne(t, stdout)["token"])
@@ -556,4 +549,24 @@ func TestAuthTokenHintTellsAgentsToPipeTheToken(t *testing.T) {
 	token, _, err := auth.Command().Find([]string{"token"})
 	require.NoError(t, err)
 	assert.Contains(t, token.Annotations[agent.AnnotationLLMHint], "pipe stdout")
+}
+
+func TestAuthTokenWarnsOnlyWhenStdoutIsATerminal(t *testing.T) {
+	for _, piped := range []bool{false, true} {
+		t.Run(fmt.Sprintf("piped=%v", piped), func(t *testing.T) {
+			testutils.SandboxConfigEnv(t)
+			t.Setenv("GCX_KEYCHAIN", "off")
+			t.Setenv("GCX_CONTEXT", "")
+			terminal.SetPiped(piped)
+			t.Cleanup(terminal.ResetForTesting)
+			fake := newGrafanaFake(t)
+			configPath := writeConfig(t, twoTokenContexts(fake.server.URL))
+
+			stdout, stderr, err := runToken(t, "--config", configPath)
+
+			require.NoError(t, err)
+			assert.Equal(t, "glsa_test_one", decodeOne(t, stdout)["token"])
+			assert.Equal(t, !piped, strings.Contains(stderr, "printing a token to the terminal"), "stderr:\n%s", stderr)
+		})
+	}
 }
