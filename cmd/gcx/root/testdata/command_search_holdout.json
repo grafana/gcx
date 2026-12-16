@@ -1,0 +1,632 @@
+[
+  {
+    "id": "H-01",
+    "stratum": "area_coverage",
+    "area": "agent",
+    "query": "remove old spilled agent result files",
+    "accepted": [
+      "gcx agent prune"
+    ],
+    "expect_empty": false
+  },
+  {
+    "id": "H-02",
+    "stratum": "area_coverage",
+    "area": "agento11y",
+    "query": "debug llm agent conversation generations",
+    "accepted": [
+      "gcx agento11y generations get",
+      "gcx agento11y conversations get",
+      "gcx agento11y conversations list",
+      "gcx agento11y conversations search"
+    ],
+    "expect_empty": false
+  },
+  {
+    "id": "H-03",
+    "stratum": "area_coverage",
+    "area": "alert",
+    "query": "see which alert instances are firing",
+    "accepted": [
+      "gcx alert instances list",
+      "gcx alert rules list"
+    ],
+    "expect_empty": false
+  },
+  {
+    "id": "H-04",
+    "stratum": "area_coverage",
+    "area": "annotations",
+    "query": "list deploy annotations on dashboards",
+    "accepted": [
+      "gcx annotations list"
+    ],
+    "expect_empty": false
+  },
+  {
+    "id": "H-05",
+    "stratum": "area_coverage",
+    "area": "api",
+    "query": "call a raw grafana http endpoint directly",
+    "accepted": [
+      "gcx api"
+    ],
+    "expect_empty": false
+  },
+  {
+    "id": "H-06",
+    "stratum": "area_coverage",
+    "area": "appo11y",
+    "query": "list services reporting application telemetry",
+    "accepted": [
+      "gcx appo11y services list"
+    ],
+    "expect_empty": false
+  },
+  {
+    "id": "H-07",
+    "stratum": "area_coverage",
+    "area": "assistant",
+    "query": "start an ai assistant investigation for an outage",
+    "accepted": [
+      "gcx assistant investigations create"
+    ],
+    "expect_empty": false
+  },
+  {
+    "id": "H-08",
+    "stratum": "area_coverage",
+    "area": "cloud",
+    "query": "list grafana cloud stacks in my org",
+    "accepted": [
+      "gcx cloud stacks list"
+    ],
+    "expect_empty": false
+  },
+  {
+    "id": "H-09",
+    "stratum": "area_coverage",
+    "area": "config",
+    "query": "switch active grafana stack context",
+    "accepted": [
+      "gcx config use-context"
+    ],
+    "expect_empty": false
+  },
+  {
+    "id": "H-10",
+    "stratum": "area_coverage",
+    "area": "dashboards",
+    "query": "save a static shareable image of a dashboard",
+    "accepted": [
+      "gcx dashboards snapshot"
+    ],
+    "expect_empty": false
+  },
+  {
+    "id": "H-11",
+    "stratum": "area_coverage",
+    "area": "datasources",
+    "query": "check if configured datasources are healthy",
+    "accepted": [
+      "gcx datasources health"
+    ],
+    "expect_empty": false
+  },
+  {
+    "id": "H-12",
+    "stratum": "area_coverage",
+    "area": "dbo11y",
+    "query": "list monitored database instances",
+    "accepted": [
+      "gcx dbo11y instances list"
+    ],
+    "expect_empty": false
+  },
+  {
+    "id": "H-13",
+    "stratum": "area_coverage",
+    "area": "dev",
+    "query": "lint local dashboard json files for errors",
+    "accepted": [
+      "gcx dev lint run"
+    ],
+    "expect_empty": false
+  },
+  {
+    "id": "H-14",
+    "stratum": "area_coverage",
+    "area": "docs",
+    "query": "search official grafana product documentation",
+    "accepted": [
+      "gcx docs search"
+    ],
+    "expect_empty": false
+  },
+  {
+    "id": "H-15",
+    "stratum": "area_coverage",
+    "area": "error-tracking",
+    "query": "list recent application errors from sentry sdk",
+    "accepted": [
+      "gcx error-tracking errors list"
+    ],
+    "expect_empty": false
+  },
+  {
+    "id": "H-16",
+    "stratum": "area_coverage",
+    "area": "ext",
+    "query": "install a third-party gcx plugin extension",
+    "accepted": [
+      "gcx ext install"
+    ],
+    "expect_empty": false
+  },
+  {
+    "id": "H-17",
+    "stratum": "area_coverage",
+    "area": "fleet",
+    "query": "list registered alloy collectors in fleet",
+    "accepted": [
+      "gcx fleet collectors list"
+    ],
+    "expect_empty": false
+  },
+  {
+    "id": "H-18",
+    "stratum": "area_coverage",
+    "area": "frontend",
+    "query": "inspect frontend rum web user session",
+    "accepted": [
+      "gcx frontend sessions get"
+    ],
+    "expect_empty": false
+  },
+  {
+    "id": "H-19",
+    "stratum": "area_coverage",
+    "area": "help-tree",
+    "query": "browse the full command hierarchy tree",
+    "accepted": [
+      "gcx help-tree"
+    ],
+    "expect_empty": false
+  },
+  {
+    "id": "H-20",
+    "stratum": "area_coverage",
+    "area": "instrumentation",
+    "query": "check local opentelemetry sdk setup",
+    "accepted": [
+      "gcx instrumentation check"
+    ],
+    "expect_empty": false
+  },
+  {
+    "id": "H-21",
+    "stratum": "area_coverage",
+    "area": "irm",
+    "query": "who is on call right now",
+    "accepted": [
+      "gcx irm oncall schedules list-final-shifts",
+      "gcx irm oncall schedules list"
+    ],
+    "expect_empty": false
+  },
+  {
+    "id": "H-22",
+    "stratum": "area_coverage",
+    "area": "k6",
+    "query": "list k6 cloud performance load tests",
+    "accepted": [
+      "gcx k6 load-tests list"
+    ],
+    "expect_empty": false
+  },
+  {
+    "id": "H-23",
+    "stratum": "area_coverage",
+    "area": "kg",
+    "query": "inspect service dependency entity graph",
+    "accepted": [
+      "gcx kg entities inspect",
+      "gcx kg entities list",
+      "gcx kg graph query",
+      "gcx kg diagnose service"
+    ],
+    "expect_empty": false
+  },
+  {
+    "id": "H-24",
+    "stratum": "area_coverage",
+    "area": "login",
+    "query": "authenticate gcx to a grafana stack",
+    "accepted": [
+      "gcx login"
+    ],
+    "expect_empty": false
+  },
+  {
+    "id": "H-25",
+    "stratum": "area_coverage",
+    "area": "logs",
+    "query": "search container logs for timeout errors",
+    "accepted": [
+      "gcx logs query"
+    ],
+    "expect_empty": false
+  },
+  {
+    "id": "H-26",
+    "stratum": "area_coverage",
+    "area": "metrics",
+    "query": "reduce adaptive metrics cardinality cost",
+    "accepted": [
+      "gcx metrics adaptive recommendations list",
+      "gcx metrics cardinality label-names",
+      "gcx metrics adaptive rules list"
+    ],
+    "expect_empty": false
+  },
+  {
+    "id": "H-27",
+    "stratum": "area_coverage",
+    "area": "ml",
+    "query": "list machine learning anomaly outlier detectors",
+    "accepted": [
+      "gcx ml outlier-detectors list",
+      "gcx ml jobs list"
+    ],
+    "expect_empty": false
+  },
+  {
+    "id": "H-28",
+    "stratum": "area_coverage",
+    "area": "org",
+    "query": "create a service account token in grafana",
+    "accepted": [
+      "gcx org service-accounts create-token"
+    ],
+    "expect_empty": false
+  },
+  {
+    "id": "H-29",
+    "stratum": "area_coverage",
+    "area": "pages",
+    "query": "create a new grafana page react draft",
+    "accepted": [
+      "gcx pages drafts create"
+    ],
+    "expect_empty": false
+  },
+  {
+    "id": "H-30",
+    "stratum": "area_coverage",
+    "area": "profiles",
+    "query": "compare two continuous cpu profiles for regressions",
+    "accepted": [
+      "gcx profiles diff",
+      "gcx profiles query"
+    ],
+    "expect_empty": false
+  },
+  {
+    "id": "H-31",
+    "stratum": "area_coverage",
+    "area": "providers",
+    "query": "show which providers are compiled into gcx",
+    "accepted": [
+      "gcx providers list"
+    ],
+    "expect_empty": false
+  },
+  {
+    "id": "H-32",
+    "stratum": "area_coverage",
+    "area": "resources",
+    "query": "export dashboard manifests to local files",
+    "accepted": [
+      "gcx resources pull"
+    ],
+    "expect_empty": false
+  },
+  {
+    "id": "H-33",
+    "stratum": "area_coverage",
+    "area": "scim",
+    "query": "deactivate a scim provisioned user",
+    "accepted": [
+      "gcx scim users deactivate"
+    ],
+    "expect_empty": false
+  },
+  {
+    "id": "H-34",
+    "stratum": "area_coverage",
+    "area": "setup",
+    "query": "check whether gcx setup is complete",
+    "accepted": [
+      "gcx setup status"
+    ],
+    "expect_empty": false
+  },
+  {
+    "id": "H-35",
+    "stratum": "area_coverage",
+    "area": "signup",
+    "query": "create a brand new grafana cloud account",
+    "accepted": [
+      "gcx signup"
+    ],
+    "expect_empty": false
+  },
+  {
+    "id": "H-36",
+    "stratum": "area_coverage",
+    "area": "slo",
+    "query": "check slo compliance status and error budget",
+    "accepted": [
+      "gcx slo definitions status"
+    ],
+    "expect_empty": false
+  },
+  {
+    "id": "H-37",
+    "stratum": "area_coverage",
+    "area": "synthetic-monitoring",
+    "query": "monitor an external http endpoint from multiple regions",
+    "accepted": [
+      "gcx synthetic-monitoring checks create"
+    ],
+    "expect_empty": false
+  },
+  {
+    "id": "H-38",
+    "stratum": "area_coverage",
+    "area": "traces",
+    "query": "find slow distributed traces by service",
+    "accepted": [
+      "gcx traces query"
+    ],
+    "expect_empty": false
+  },
+  {
+    "id": "H-39",
+    "stratum": "unseen_nl",
+    "area": "dashboards",
+    "query": "revert a panel layout back to an earlier revision",
+    "accepted": [
+      "gcx dashboards versions restore"
+    ],
+    "expect_empty": false
+  },
+  {
+    "id": "H-40",
+    "stratum": "unseen_nl",
+    "area": "irm",
+    "query": "declare a new production outage",
+    "accepted": [
+      "gcx irm incidents create"
+    ],
+    "expect_empty": false
+  },
+  {
+    "id": "H-41",
+    "stratum": "unseen_nl",
+    "area": "irm",
+    "query": "mute a noisy paging notification temporarily",
+    "accepted": [
+      "gcx irm oncall alert-groups silence"
+    ],
+    "expect_empty": false
+  },
+  {
+    "id": "H-42",
+    "stratum": "unseen_nl",
+    "area": "alert",
+    "query": "where are alert notifications sent",
+    "accepted": [
+      "gcx alert contact-points list",
+      "gcx alert notification-policies get"
+    ],
+    "expect_empty": false
+  },
+  {
+    "id": "H-43",
+    "stratum": "unseen_nl",
+    "area": "frontend",
+    "query": "upload source maps for a browser web app",
+    "accepted": [
+      "gcx frontend apps apply-sourcemap"
+    ],
+    "expect_empty": false
+  },
+  {
+    "id": "H-44",
+    "stratum": "unseen_nl",
+    "area": "datasources",
+    "query": "inspect which database tables exist in postgres",
+    "accepted": [
+      "gcx datasources postgres list-tables"
+    ],
+    "expect_empty": false
+  },
+  {
+    "id": "H-45",
+    "stratum": "unseen_nl",
+    "area": "kg",
+    "query": "find which service owns a firing alert",
+    "accepted": [
+      "gcx kg entities correlate"
+    ],
+    "expect_empty": false
+  },
+  {
+    "id": "H-46",
+    "stratum": "unseen_nl",
+    "area": "assistant",
+    "query": "check monthly ai token consumption quota",
+    "accepted": [
+      "gcx assistant usage get"
+    ],
+    "expect_empty": false
+  },
+  {
+    "id": "H-47",
+    "stratum": "typo",
+    "area": "dashboards",
+    "query": "dashbaords search",
+    "accepted": [
+      "gcx dashboards search"
+    ],
+    "expect_empty": false
+  },
+  {
+    "id": "H-48",
+    "stratum": "typo",
+    "area": "datasources",
+    "query": "list dataosources",
+    "accepted": [
+      "gcx datasources list"
+    ],
+    "expect_empty": false
+  },
+  {
+    "id": "H-49",
+    "stratum": "typo",
+    "area": "alert",
+    "query": "list alert rulos",
+    "accepted": [
+      "gcx alert rules list"
+    ],
+    "expect_empty": false
+  },
+  {
+    "id": "H-50",
+    "stratum": "typo",
+    "area": "metrics",
+    "query": "query prometehus metrics",
+    "accepted": [
+      "gcx metrics query",
+      "gcx datasources prometheus query"
+    ],
+    "expect_empty": false
+  },
+  {
+    "id": "H-51",
+    "stratum": "typo",
+    "area": "fleet",
+    "query": "list fleet colectors",
+    "accepted": [
+      "gcx fleet collectors list"
+    ],
+    "expect_empty": false
+  },
+  {
+    "id": "H-52",
+    "stratum": "negation_read_write",
+    "area": "resources",
+    "query": "validate dashboard manifest without uploading",
+    "accepted": [
+      "gcx resources validate"
+    ],
+    "forbidden": [
+      "gcx resources push"
+    ],
+    "expect_empty": false
+  },
+  {
+    "id": "H-53",
+    "stratum": "negation_read_write",
+    "area": "dashboards",
+    "query": "find the command to delete a dashboard",
+    "accepted": [
+      "gcx dashboards delete"
+    ],
+    "expect_empty": false
+  },
+  {
+    "id": "H-54",
+    "stratum": "negation_read_write",
+    "area": "synthetic-monitoring",
+    "query": "list checks",
+    "accepted": [
+      "gcx synthetic-monitoring checks list"
+    ],
+    "forbidden": [
+      "gcx synthetic-monitoring checks create",
+      "gcx synthetic-monitoring checks update",
+      "gcx synthetic-monitoring checks delete"
+    ],
+    "expect_empty": false
+  },
+  {
+    "id": "H-55",
+    "stratum": "negation_read_write",
+    "area": "alert",
+    "query": "list alert contact points not delete",
+    "accepted": [
+      "gcx alert contact-points list"
+    ],
+    "forbidden": [
+      "gcx alert contact-points delete"
+    ],
+    "expect_empty": false
+  },
+  {
+    "id": "H-56",
+    "stratum": "negation_read_write",
+    "area": "datasources",
+    "query": "show datasources without modifying anything",
+    "accepted": [
+      "gcx datasources list"
+    ],
+    "forbidden": [
+      "gcx datasources create",
+      "gcx datasources update",
+      "gcx datasources delete"
+    ],
+    "expect_empty": false
+  },
+  {
+    "id": "H-57",
+    "stratum": "out_of_scope",
+    "area": "",
+    "query": "reserve a hotel room in tokyo",
+    "accepted": [],
+    "expect_empty": true
+  },
+  {
+    "id": "H-58",
+    "stratum": "out_of_scope",
+    "area": "",
+    "query": "order pizza for the engineering team",
+    "accepted": [],
+    "expect_empty": true
+  },
+  {
+    "id": "H-59",
+    "stratum": "out_of_scope",
+    "area": "",
+    "query": "compile a rust cargo workspace",
+    "accepted": [],
+    "expect_empty": true
+  },
+  {
+    "id": "H-60",
+    "stratum": "out_of_scope",
+    "area": "",
+    "query": "reset my laptop wifi password",
+    "accepted": [],
+    "expect_empty": true
+  },
+  {
+    "id": "H-61",
+    "stratum": "out_of_scope",
+    "area": "",
+    "query": "translate french paragraph into spanish",
+    "accepted": [],
+    "expect_empty": true
+  }
+]
