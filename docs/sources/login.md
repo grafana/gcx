@@ -437,6 +437,9 @@ Scope the access policy to what you manage. `stacks:read` is the required baseli
 | `metrics:write`, `logs:write`, `traces:write` | Synthetic Monitoring (`gcx sm`). These write verbs are needed to mint the Synthetic Monitoring token. |
 | `stacks:write` | Creating or updating stacks |
 | `stacks:delete` | Deleting stacks (`gcx cloud stacks delete`) |
+| `accesspolicies:read` | Listing and getting access policies (`gcx cloud access-policies list`, `get`) |
+| `accesspolicies:write` | Creating or updating access policies |
+| `accesspolicies:delete` | Deleting access policies (`gcx cloud access-policies delete`) |
 | `set:alloy-data-write`, `metrics:read` | Instrumentation Hub setup (`gcx instrumentation setup`). These are for the token you add to the Helm command it prints, not the `gcx` Cloud credential. |
 
 `gcx fleet` and `gcx instrumentation` need no scope here. Fleet Management reaches its API through the `grafana-collector-app` plugin proxy on your stack, so your Grafana login alone is enough. Refer to the [Fleet via collector-app proxy RFC](https://github.com/grafana/gcx/tree/main/docs/rfcs).
