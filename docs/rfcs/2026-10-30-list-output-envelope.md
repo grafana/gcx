@@ -155,7 +155,7 @@ Every key is always present. `null` means unknown or not applicable. There are n
 | `counts.total` | int or null | Size of the complete set after the command's filters, only when actually observed. Never estimated. |
 | `filters.applied` | object | The effective filters, keyed by flag name with dashes (`--schema`): those the user set, plus defaults that narrow the list (for example a default `--status`). Values follow the flag's type: a string, number or bool, an array for a repeated flag, an object for a map flag. `{}` when none. |
 | `filters.available` | array of strings | Flags that narrow this list, with dashes, spelled as in `applied`. `[]` when the command has none. |
-| `next` | string or null | A runnable command that retrieves more. `null` when not truncated, or when `hardcap` was the bound. |
+| `next` | string or null | A runnable command that retrieves more. `null` when not truncated, or by default when `hardcap` was the bound (see the population rules for the one exception). |
 | `warnings` | array of strings | Diagnostics about the result, such as a backend that reported a partial answer. Always present; `[]` when none. |
 | `context` | object | Request data the command echoes back. `{}` when none. |
 
@@ -173,38 +173,36 @@ Every key is always present. `null` means unknown or not applicable. There are n
 The population rules carry over from `list_meta`, plus one rule for complete pages, which `list_meta` never described because it was omitted there:
 
 - **`total` is observed, never guessed.** When `truncated` is `false`, `counts.total` equals `counts.returned` for every source: the command saw the whole set. On a truncated page, a fully fetched source reports the total, and a paginated or over-fetched source reports `null`.
-- **`next` is derived from the real invocation.** It is built from the process argv with any prior `--limit` removed, so the user's filters survive. With a known total it suggests `--limit 0`; with an unknown total it suggests double the number returned; on a hardcap page it is `null`, because no `--limit` can beat the cap.
-- **`hardcap` wins over `requested`.** When the cap was the bound, the page is truncated, `next` is `null`, and the hint tells the reader to narrow with filters.
+- **`next` is derived from the real invocation.** It is built from the process argv with any prior `--limit` removed, so the user's filters survive. With a known total it suggests `--limit 0`; with an unknown total it suggests double the number returned; on a hardcap page it is `null`, because no `--limit` can beat the cap. The one exception is a command whose own continuation is runnable despite the cap (for example k6 project limits, where `--limit <total>` works up to the API's maximum). It may supply `next` explicitly, and the hint then names it.
+- **`hardcap` wins over `requested`.** When the cap was the bound, the page is truncated, `next` is `null` unless the command supplied its own as described above, and the hint tells the reader to narrow with filters.
 - **`filters` comes from the command's declared filter flags.** A command names its filter flags once; `available` lists all of them. `applied` is the effective filters: the declared flags the user changed, plus defaults that narrow the list and positional arguments the command passes in. Non-filter flags (output, datasource, context, sort order, scope) never appear.
 
 ### Shared helpers
 
-The envelope is produced by one typed helper in `internal/output`, built on the existing `list_meta` constructors. The names below are provisional; the contract is the output, not the Go API:
+The envelope is produced by typed helpers in `internal/output` that sit beside the `list_meta` helpers and replace them in the migration. The Go API below is the shape the helpers have; the contract is the output, not the Go API:
 
 ```go
-page := cmdio.NewListPage(items, cmdio.ListState{
-    Limit:       opts.Limit,
-    Total:       total,          // *int; nil when unknown
-    Truncated:   truncated,
-    HardCap:     0,              // set only when a safety cap bound the fetch
+items, r := cmdio.OverFetchedList(rows, opts.Limit)
+page := cmdio.NewListPage(items, r, cmd.Flags(), cmdio.ListOptions{
     FilterFlags: []string{"filter", "schema"},
-}, cmd.Flags(), os.Args)
+})
 
-if err := opts.IO.EncodeList(cmd.OutOrStdout(), page); err != nil { ... }
-cmdio.EmitListTruncationHint(cmd.ErrOrStderr(), page.Metadata)
+if err := cmdio.EncodeList(&opts.IO, cmd.OutOrStdout(), page, resp); err != nil { ... }
+opts.IO.EmitListPageHint(cmd.ErrOrStderr(), page.Metadata, listOpts)
 ```
 
-The existing constructors keep their roles and return list state for the page instead of a `*ListMeta`:
+A constructor decides the page's state from the source's shape:
 
 | Source shape | Constructor | `total` when truncated |
 |---|---|---|
-| Fully fetched | `TruncateCompleteList(items, limit)` | observed |
-| Paginated, server reports more pages | `PagedListMeta(returned, limit, serverHasMore, safetyCap)` | `null` |
-| Paginated or SQL, no more-pages signal | request `limit+1`, then `TruncatePagedList(items, limit)` | `null` |
+| Fully fetched | `CompleteList(items, limit)` | observed |
+| Paginated, server reports more pages | `PagedList(returned, limit, serverHasMore, safetyCap)` | `null`, or observed via `WithTotal` |
+| Paginated or SQL, no more-pages signal | request `limit+1`, then `OverFetchedList(items, limit)` | `null` |
+| Cut short by the server, no limit can fetch more | `TruncatedList(returned, cap)` | `null` |
 
 On a complete page every constructor reports `total` equal to `returned`.
 
-`EncodeList` writes the envelope for `json`, `yaml` and `agents`, and passes the bare `items` to the command's other codecs (table, wide, text, csv), so human and CSV output are unchanged.
+`EncodeList` writes the envelope for `json`, `yaml` and `agents`. For the command's other codecs (table, wide, text, csv) it passes the value the command renders today, usually its existing result type, so human and CSV output are unchanged.
 
 The stderr hint is derived from `metadata` only, so the hint and the payload cannot disagree. It goes through the shared hint helper, as the `list_meta` hint does today, so agent mode gets the structured hint event with `next` as its command. When `filters.available` is non-empty the hint names those flags before suggesting `next`.
 
