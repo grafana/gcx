@@ -13,6 +13,7 @@ import (
 	"github.com/go-logr/logr"
 	agentcmd "github.com/grafana/gcx/cmd/gcx/agent"
 	"github.com/grafana/gcx/cmd/gcx/api"
+	authcmd "github.com/grafana/gcx/cmd/gcx/auth"
 	cloudcmd "github.com/grafana/gcx/cmd/gcx/cloud"
 	"github.com/grafana/gcx/cmd/gcx/commands"
 	"github.com/grafana/gcx/cmd/gcx/config"
@@ -265,6 +266,7 @@ func newCommand(version string, pp []providers.Provider) *cobra.Command {
 
 	rootCmd.AddCommand(agentcmd.Command())
 	rootCmd.AddCommand(api.Command())
+	rootCmd.AddCommand(authcmd.Command())
 	rootCmd.AddCommand(cloudcmd.Command())
 	rootCmd.AddCommand(logincmd.Command())
 	rootCmd.AddCommand(logincmd.SignupCommand())

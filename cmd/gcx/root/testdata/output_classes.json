@@ -212,6 +212,7 @@
  "gcx assistant github-account link": "finite",
  "gcx assistant github-account status": "finite",
  "gcx assistant github-account unlink": "finite",
+ "gcx auth token": "finite",
  "gcx pages catalog get": "finite",
  "gcx pages catalog list": "finite",
  "gcx pages catalog list-versions": "finite",

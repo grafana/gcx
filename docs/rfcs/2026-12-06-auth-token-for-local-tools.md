@@ -1,6 +1,7 @@
 # Auth token for local tools
 
 **Status**: open
+**Implementation**: [`cmd/gcx/auth/token.go`](../../cmd/gcx/auth/token.go)
 
 ## Summary
 
@@ -78,7 +79,7 @@ A context with basic authentication gets an error and no credential. In human mo
 
 ```text
 $ gcx auth token lab
-Error: Invalid configuration
+Error: Authentication failed
 
 Context "lab" uses basic authentication. gcx auth token needs an OAuth login or a token.
 
@@ -86,13 +87,13 @@ Suggestions:
   Log in with OAuth: gcx login lab --oauth
 ```
 
-In agent mode, the same error is one `gcx.error` document on stdout. The exit code is 1 in both modes.
+In agent mode, the same error is one `gcx.error` document on stdout. The exit code is 3 in both modes.
 
 ## Technical design
 
 ### Flow
 
-The command calls no namespaced API, so it does not resolve the namespace. It loads the configuration with `LoadConfigTolerant` and selects the authentication method with `EffectiveGrafanaAuthMethod()`, as the assistant provider does. A basic, mTLS or unauthenticated context then fails before any network call. A token context also makes no network call.
+The command calls no namespaced API, so it does not resolve the namespace. It loads the configuration with `LoadConfigTolerant` and selects the authentication method with `EffectiveGrafanaAuthMethod()`, as the assistant provider does. A basic, mTLS or unauthenticated context then fails before any network call. For an OAuth or token context, the command then runs the offline checks of `Context.Validate` through a new variant, `ValidateWithoutNamespace`. One of these checks is `server is required`. A token context also makes no network call.
 
 For an OAuth context, the command builds the REST config of the context with a new variant of `ToRESTConfig`. This variant skips namespace resolution, which sends whoami and `/bootdata` requests when `stack-id` is 0. Next, the command calls `WireTokenPersistence`, which connects the OAuth transport to the lock, the reload and the compare-and-swap write of the configuration file. The command then asks the transport for a fresh credential through a new, expiry-aware variant of `FreshOAuthToken`.
 
@@ -148,13 +149,14 @@ The command uses the summary vocabulary in [errors](../design/errors.md) and add
 
 | Case | Summary | Exit code |
 | --- | --- | --- |
-| A context with basic authentication or mTLS | `Invalid configuration` | 1 |
+| A context with basic authentication or mTLS | `Authentication failed` | 3 |
 | A context with no authentication | `Authentication failed` | 3 |
 | An OAuth access token that needs renewal, with no refresh token or an expired one | `Authentication failed` | 3 |
+| An OAuth or token context that fails an offline check of `Context.Validate`, for example a context with no `server` | `Invalid configuration` | 1 |
 | `CONTEXT_NAME` and `--context` together | `Invalid command usage` | 2 |
 | `-o` with a format other than `json` | `Invalid command usage` | 2 |
 
-A basic or mTLS context has no bearer credential, and this command requires one. That is a missing required setting, so the summary is `Invalid configuration`. The refresh errors use the existing converter, which suggests `gcx login`. Other refresh failures also use the existing converters, for example `Network error` or `Keychain locked`.
+A basic or mTLS context has no bearer credential, and this command requires one. That is a missing credential, so the summary is `Authentication failed` with exit code 3, as for a context with no authentication. A context with no `server` has a credential but no base URL. That is a missing setting that is not a credential, so the summary is `Invalid configuration`. The refresh errors use the existing converter, which suggests `gcx login`. Other refresh failures also use the existing converters, for example `Network error` or `Keychain locked`.
 
 `gcx login` also rejects a positional context together with `--context`. It uses the summary `conflicting context specification`, which is not in the vocabulary, and exit code 1. This command does not copy that behaviour. It reports the pair as `Invalid command usage` with exit code 2, as [errors](../design/errors.md) requires. Every case gives a suggestion. The command never writes a partial credential to stdout.
 
@@ -172,7 +174,7 @@ gcx already has `gcx k6 auth token`, which prints a k6 API token as raw text. Th
 
 ### Secret handling
 
-The command prints a raw secret on purpose, like `gcx config view --raw`. It writes the token only to stdout, and never to a spill file. It adds no log line and no telemetry attribute that holds the token. When stdout is a terminal, the command also writes a warning to stderr, as `gcx k6 auth token` does.
+The command prints a raw secret on purpose, like `gcx config view --raw`. It writes the token only to stdout, and never to a spill file. It adds no log line and no telemetry attribute that holds the token. When stdout is a terminal, the command also writes a warning to stderr, as `gcx k6 auth token` does. In agent mode, stdout is a pipe, so the warning does not show. The `agent.llm_hint` of the command tells an agent to pipe stdout into the tool that needs it and not to print the output.
 
 ## Drawbacks
 
@@ -200,7 +202,7 @@ This design takes its name from `gh` and its JSON object with an expiry from `az
 ## Unresolved questions
 
 1. The name and placement. The options are a new `auth` area with a `token` leaf, `gcx auth token get`, or `gcx config get-credentials`. `gcx k6 auth token` already uses the `token` leaf with raw output. The two `auth` options restore the top-level `auth` group, which [Login & Config Consolidation](2026-04-23-login-config-consolidation.md) removed. A maintainer decision resolves this question.
-2. The headers that the CLI proxy requires from a direct caller. gcx sends `Authorization: Bearer`, a `User-Agent` and `X-Grafana-Caller-Id: gcx` on every request. If the proxy requires a header other than `Authorization`, the output gets a `headers` object. `X-Grafana-Caller-Id: gcx` attributes a request to gcx, so that object must not copy it. `gcloud` documents a similar case. Some Google APIs need an `X-Goog-User-Project` header together with the token. An answer from the proxy owners resolves this question.
+2. The headers that the CLI proxy requires from a direct caller. gcx sends `Authorization: Bearer`, a `User-Agent` and `X-Grafana-Caller-Id: gcx` on every request. When the context has a non-zero `org-id`, gcx also sends `X-Grafana-Org-Id`. If the proxy requires a header other than `Authorization`, the output gets a `headers` object. `X-Grafana-Caller-Id: gcx` attributes a request to gcx, so that object must not copy it. `gcloud` documents a similar case. Some Google APIs need an `X-Goog-User-Project` header together with the token. An answer from the proxy owners resolves this question.
 3. A forced refresh, or a longer minimum lifetime. The command refreshes only when the token has 5 minutes or less left. In two cases, a caller that runs the command again gets the same token. In the first case, gcx has no expiry for the OAuth token. In the second case, the server rejects the token with a 401 response before its expiry. A caller with a long job also has no way to ask for more time. A flag that forces a refresh, or a flag for a minimum lifetime, solves these cases. `gcloud auth print-access-token` has a `--lifetime` flag, but only for service account impersonation. A maintainer decision on such a flag resolves this question.
 
 ## Future possibilities

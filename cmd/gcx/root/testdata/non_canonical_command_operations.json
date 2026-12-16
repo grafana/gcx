@@ -28,6 +28,7 @@
   "gcx assistant investigations pause",
   "gcx assistant investigations resume",
   "gcx assistant investigations share",
+  "gcx auth token",
   "gcx pages drafts publish",
   "gcx pages drafts serve",
   "gcx pages drafts snapshot",
