@@ -53,7 +53,7 @@ func Command() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "assistant",
 		Short: "Interact with Grafana Assistant",
-		Long: `Send prompts to Grafana Assistant and receive streaming responses via the A2A protocol.
+		Long: `Send prompts to Grafana Assistant and stream the responses.
 
 Requires Grafana Cloud. Conversational commands use OAuth authentication
 (gcx login with browser flow). Management reads use the selected context
@@ -147,8 +147,10 @@ func promptCommand(configOpts *providers.ConfigLoader) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "prompt <message>",
 		Short: "Send a single message to Grafana Assistant",
-		Long: `Send a single message to Grafana Assistant and stream the response via
-the A2A (Agent-to-Agent) protocol over Server-Sent Events.
+		Long: `Send a single message to Grafana Assistant and stream the response.
+
+Use --continue to resume the last completed conversation or --context-id to
+select one. If a conversation cannot be resumed here, open it in Grafana.
 
 Use it when the user requests Grafana Assistant or continues an authorized
 Assistant workflow. Discovery, queries, and resource operations have direct gcx
@@ -226,23 +228,6 @@ func runPrompt(cmd *cobra.Command, message string, opts *promptOpts, configOpts 
 	}
 	c := assistant.New(clientOpts)
 
-	// Validate context ID if provided
-	if contextID != "" {
-		notice, err := c.ValidateCLIContext(ctx, contextID)
-		if engineErr, ok := errors.AsType[*assistant.UnsupportedEngineError](err); ok {
-			return gcxerrors.DetailedError{
-				Summary: "Unsupported conversation",
-				Details: fmt.Sprintf("Conversation %s runs on the %q chat engine. gcx sends prompts over A2A, "+
-					"which adds replies only to legacy conversations today.", contextID, engineErr.Engine),
-				Suggestions: []string{`Start a new conversation instead: gcx assistant prompt "<message>"`},
-			}
-		}
-		if err != nil {
-			return err
-		}
-		em.notice(notice)
-	}
-
 	// Human mode gets prose progress logging on stderr; the machine modes
 	// keep stderr for typed diagnostics emitted by the emitter itself.
 	var logger assistant.Logger
@@ -257,7 +242,17 @@ func runPrompt(cmd *cobra.Command, message string, opts *promptOpts, configOpts 
 		OnEvent:   em.onEvent(),
 	}
 
-	result := c.ChatWithApproval(ctx, message, streamOpts, em.approvalHandler(logger))
+	result, err := c.Prompt(ctx, message, streamOpts, em.approvalHandler(logger), em.notice)
+	if engineErr, ok := errors.AsType[*assistant.UnsupportedEngineError](err); ok {
+		return gcxerrors.DetailedError{
+			Summary:     "Unsupported conversation",
+			Details:     fmt.Sprintf("Conversation %s uses the %q engine and cannot be continued with this agent or connection.", engineErr.ContextID, engineErr.Engine),
+			Suggestions: []string{"Continue in Grafana or start a new conversation without --continue or --context-id."},
+		}
+	}
+	if err != nil {
+		return err
+	}
 
 	return em.finish(result, opts.timeout)
 }

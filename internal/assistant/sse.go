@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -22,6 +23,21 @@ type ApprovalHandler interface {
 	HandleApproval(req ApprovalRequest) bool
 }
 
+func approvalDecision(ctx context.Context, handler ApprovalHandler, req ApprovalRequest) (bool, error) {
+	if _, interactive := handler.(*InteractiveApprovalHandler); !interactive {
+		return handler.HandleApproval(req), nil
+	}
+	// A terminal read may still be waiting when the prompt deadline expires.
+	decision := make(chan bool, 1)
+	go func() { decision <- handler.HandleApproval(req) }()
+	select {
+	case approved := <-decision:
+		return approved, nil
+	case <-ctx.Done():
+		return false, ctx.Err()
+	}
+}
+
 // InteractiveApprovalHandler prompts the user via stdin for approval.
 type InteractiveApprovalHandler struct {
 	Logger Logger
@@ -29,9 +45,18 @@ type InteractiveApprovalHandler struct {
 
 // HandleApproval prompts the user for approval via stdin.
 func (h *InteractiveApprovalHandler) HandleApproval(req ApprovalRequest) bool {
-	prompt := "Approve " + req.ToolName
+	prompt := "Approve " + strconv.QuoteToASCII(req.ToolName)
 	if req.Description != "" {
-		prompt += " - " + req.Description
+		prompt += " - " + strconv.QuoteToASCII(req.Description)
+	}
+	if len(req.ToolInput) > 4096 {
+		if h.Logger != nil {
+			h.Logger.Warning("Declining tool request because the input is too long to display")
+		}
+		return false
+	}
+	if len(req.ToolInput) > 0 {
+		prompt += " " + strconv.QuoteToASCII(string(req.ToolInput))
 	}
 	prompt += "? [y/n]: "
 
@@ -238,6 +263,12 @@ func (s *streamState) handleStatusDefault(statusUpdate A2AStatusUpdate) {
 
 // handleArtifactUpdate processes an artifact-update event.
 func (s *streamState) handleArtifactUpdate(ctx context.Context, artifactUpdate A2AArtifactUpdate) {
+	if artifactUpdate.TaskID != "" {
+		s.result.TaskID = artifactUpdate.TaskID
+	}
+	if artifactUpdate.ContextID != "" {
+		s.result.ContextID = artifactUpdate.ContextID
+	}
 	switch artifactUpdate.Artifact.Name {
 	case "step.message":
 		s.handleArtifactMessage(artifactUpdate)
@@ -307,13 +338,19 @@ func (s *streamState) handleArtifactApproval(ctx context.Context, artifactUpdate
 
 		approved := false
 		if s.approvalHandler != nil {
-			approved = s.approvalHandler.HandleApproval(approvalReq)
+			var err error
+			approved, err = approvalDecision(ctx, s.approvalHandler, approvalReq)
+			if err != nil {
+				return
+			}
 		} else {
 			s.logger.Warning(fmt.Sprintf("Approval required for %s but no handler available - auto-denying", approvalReq.ToolName))
 		}
 
 		if err := SubmitApproval(ctx, s.baseURL, s.token, approvalReq.ID, approvalReq.ChatID, approvalReq.TenantID, approvalReq.UserID, approved, s.httpClient); err != nil {
-			s.logger.Warning(fmt.Sprintf("Failed to submit approval: %v", err))
+			s.result.Failed = true
+			s.result.ErrorMessage = fmt.Sprintf("failed to submit approval: %v", err)
+			return
 		} else if approved {
 			s.logger.Info("Approved - continuing...")
 		} else {
@@ -483,6 +520,9 @@ func processA2ASSEStream(ctx context.Context, body io.Reader, timeout int, logge
 				continue
 			}
 			s.handleArtifactUpdate(ctx, artifactUpdate)
+			if s.result.Failed {
+				return s.result
+			}
 
 		case "task":
 			var task A2ATask
@@ -494,31 +534,23 @@ func processA2ASSEStream(ctx context.Context, body io.Reader, timeout int, logge
 		}
 	}
 
-	if err := scanner.Err(); err != nil {
-		if ctx.Err() == context.DeadlineExceeded {
-			logger.Warning(fmt.Sprintf("Timeout after %ds", timeout))
-			return StreamResult{TimedOut: true}
-		}
-		logger.Warning(fmt.Sprintf("SSE error: %v", err))
-		return StreamResult{Failed: true, ErrorMessage: err.Error()}
-	}
-
+	s.result.Response = strings.Join(s.responseTexts, "\n")
 	if !s.result.Completed && !s.result.Failed && !s.result.Canceled {
-		if len(s.responseTexts) > 0 {
-			s.result.Completed = true
+		switch ctx.Err() {
+		case context.DeadlineExceeded:
+			s.result.TimedOut = true
+		case context.Canceled:
+			s.result.Canceled = true
 			if onEvent != nil {
-				onEvent(StreamEvent{
-					Type:      "status",
-					TaskID:    s.result.TaskID,
-					ContextID: s.result.ContextID,
-					State:     "completed",
-					Final:     true,
-				})
+				onEvent(StreamEvent{Type: "status", State: "canceled", Final: true, TaskID: s.result.TaskID, ContextID: s.result.ContextID})
+			}
+		default:
+			s.result.ErrorMessage = "stream ended before the task finished"
+			if err := scanner.Err(); err != nil {
+				s.result.ErrorMessage += ": " + err.Error()
 			}
 		}
 	}
-
-	s.result.Response = strings.Join(s.responseTexts, "\n")
 	return s.result
 }
 

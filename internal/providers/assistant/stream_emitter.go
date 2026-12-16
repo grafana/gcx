@@ -355,7 +355,7 @@ func (e *streamEmitter) finishUnknown(result assistant.StreamResult) error {
 	err := errors.New("request ended in unknown state")
 	switch e.mode {
 	case modeJSONStream:
-		return emittedAfter(jsonLine(e.w, assistant.StreamEvent{Type: "error", Error: "stream ended unexpectedly"}), err)
+		return emittedAfter(jsonLine(e.w, assistant.StreamEvent{Type: "error", TaskID: result.TaskID, ContextID: result.ContextID, Error: "stream ended unexpectedly"}), err)
 	case modeJSONDoc:
 		return emittedAfter(jsonPretty(e.w, promptResult{
 			TaskID:    result.TaskID,
@@ -367,6 +367,9 @@ func (e *streamEmitter) finishUnknown(result assistant.StreamResult) error {
 	case modeHuman:
 	}
 	cmdio.Warning(e.errW, "Request ended unexpectedly. The stream closed without a completion signal.")
+	if result.ContextID != "" {
+		cmdio.Info(e.errW, "Check conversation %s in Grafana before retrying.", result.ContextID)
+	}
 	if result.TaskID != "" {
 		cmdio.Info(e.errW, "Task ID: %s", result.TaskID)
 	}
