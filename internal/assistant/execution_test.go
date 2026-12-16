@@ -3,10 +3,12 @@ package assistant_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -168,4 +170,150 @@ func discoverPrompt(w http.ResponseWriter, r *http.Request, id string) bool {
 		return false
 	}
 	return true
+}
+
+func TestPromptRecoversWithoutReplayingOutput(t *testing.T) {
+	id := uuid.NewString()
+	var calls int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if discoverPrompt(w, r, id) {
+			return
+		}
+		calls++
+		if calls == 1 {
+			assert.Equal(t, http.MethodPost, r.Method)
+			fmt.Fprintln(w, `data: {"sequence":1,"chunks":[{"type":"start","messageId":"m"},{"type":"text-delta","delta":"old"},{"type":"text-end"}]}`)
+			return
+		}
+		assert.Equal(t, http.MethodGet, r.Method)
+		if calls == 2 {
+			http.Error(w, "try again", http.StatusServiceUnavailable)
+			return
+		}
+		assert.Equal(t, strconv.Itoa(calls-2), r.URL.Query().Get("after"))
+		switch calls {
+		case 3:
+			fmt.Fprintln(w, `data: {"sequence":2,"chunks":[{"type":"start","messageId":"m"},{"type":"text-delta","delta":"one"},{"type":"text-end"}]}`)
+		case 4:
+			fmt.Fprintln(w, `data: {"sequence":3,"chunks":[{"type":"text-delta","delta":"two"},{"type":"text-end"}]}`)
+		default:
+			fmt.Fprintln(w, `data: {"sequence":4,"chunks":[{"type":"finish"}]}`)
+			fmt.Fprintln(w, "data: [DONE]")
+		}
+	}))
+	defer server.Close()
+	var messages []string
+	c := assistant.New(assistant.ClientOptions{APIEndpoint: server.URL, HTTPClient: server.Client()})
+	result, err := c.Prompt(t.Context(), "hello", assistant.StreamOptions{ContextID: id, OnEvent: func(e assistant.StreamEvent) {
+		if e.Type == "message" {
+			messages = append(messages, e.Text)
+		}
+	}}, nil, nil)
+	require.NoError(t, err)
+	require.True(t, result.Completed, result.ErrorMessage)
+	require.Equal(t, "one\ntwo", result.Response)
+	require.Equal(t, []string{"one", "two"}, messages)
+}
+
+func TestPromptTimeoutLeavesTurnRunning(t *testing.T) {
+	id := uuid.NewString()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if discoverPrompt(w, r, id) {
+			return
+		}
+		if !strings.HasSuffix(r.URL.Path, "/execution") {
+			t.Errorf("unexpected request on timeout: %s", r.URL)
+			return
+		}
+		_, _ = io.Copy(io.Discard, r.Body)
+		fmt.Fprintln(w, ": heartbeat")
+		assert.NoError(t, http.NewResponseController(w).Flush())
+		<-r.Context().Done()
+	}))
+	defer server.Close()
+	c := assistant.New(assistant.ClientOptions{APIEndpoint: server.URL, HTTPClient: server.Client()})
+	result, err := c.Prompt(t.Context(), "hello", assistant.StreamOptions{ContextID: id, Timeout: 1}, nil, nil)
+	require.NoError(t, err)
+	require.True(t, result.TimedOut)
+	require.False(t, result.Canceled)
+	require.Equal(t, id, result.ContextID)
+}
+
+func TestPromptRefreshFailureBeforeSubmit(t *testing.T) {
+	id := uuid.NewString()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !discoverPrompt(w, r, id) {
+			t.Errorf("unexpected submission: %s", r.URL)
+		}
+	}))
+	defer server.Close()
+	var calls int
+	c := assistant.New(assistant.ClientOptions{APIEndpoint: server.URL, HTTPClient: server.Client(), TokenRefresher: func(context.Context) (string, error) {
+		calls++
+		if calls > 2 {
+			return "", errors.New("sign in again")
+		}
+		return "token", nil
+	}})
+	result, err := c.Prompt(t.Context(), "hello", assistant.StreamOptions{ContextID: id}, nil, nil)
+	require.NoError(t, err)
+	require.True(t, result.Failed)
+	require.Contains(t, result.ErrorMessage, "sign in again")
+	require.Equal(t, 3, calls)
+}
+
+func TestPromptServerErrorPreservesCause(t *testing.T) {
+	for _, onSubmit := range []bool{true, false} {
+		t.Run(fmt.Sprintf("onSubmit=%t", onSubmit), func(t *testing.T) {
+			id := uuid.NewString()
+			var posts, reads int
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if discoverPrompt(w, r, id) {
+					return
+				}
+				if r.Method == http.MethodPost {
+					posts++
+					if !onSubmit {
+						return
+					}
+				} else {
+					reads++
+				}
+				http.Error(w, "unavailable", http.StatusServiceUnavailable)
+			}))
+			defer server.Close()
+			c := assistant.New(assistant.ClientOptions{APIEndpoint: server.URL, HTTPClient: server.Client()})
+			result, err := c.Prompt(t.Context(), "hello", assistant.StreamOptions{ContextID: id}, nil, nil)
+			require.NoError(t, err)
+			require.Contains(t, result.ErrorMessage, "HTTP 503")
+			require.Equal(t, 1, posts)
+			if onSubmit {
+				require.Zero(t, reads)
+			} else {
+				require.Equal(t, 3, reads)
+			}
+		})
+	}
+}
+
+func TestPromptAmbiguousSubmission(t *testing.T) {
+	id := uuid.NewString()
+	var posts int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if discoverPrompt(w, r, id) {
+			return
+		}
+		if r.Method == http.MethodPost {
+			posts++
+			panic(http.ErrAbortHandler)
+		}
+		http.NotFound(w, r)
+	}))
+	defer server.Close()
+	c := assistant.New(assistant.ClientOptions{APIEndpoint: server.URL, HTTPClient: server.Client()})
+	result, err := c.Prompt(t.Context(), "hello", assistant.StreamOptions{ContextID: id}, nil, nil)
+	require.NoError(t, err)
+	require.Equal(t, 1, posts)
+	require.Contains(t, result.ErrorMessage, "send prompt request")
+	require.Contains(t, result.ErrorMessage, "HTTP 404")
 }

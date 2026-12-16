@@ -572,3 +572,13 @@ func TestFinishPersistsContextIDDespiteWriteFailure(t *testing.T) {
 	assert.Equal(t, "ctx-42", saved, "context ID must persist despite the write failure")
 	assert.Empty(t, stdout.String(), "broken stdout carries no further output")
 }
+
+func TestInputRequiredSavesConversation(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	em := newStreamEmitter(&stdout, &stderr, &promptOpts{jsonOut: true, noStream: true})
+	var saved string
+	em.saveContextID = func(id string) error { saved = id; return nil }
+	require.NoError(t, em.finish(assistant.StreamResult{ContextID: "chat", InputRequired: true, Response: "Which service?"}, 30))
+	require.Equal(t, "chat", saved)
+	require.JSONEq(t, `{"contextId":"chat","status":"input-required","response":"Which service?"}`, stdout.String())
+}

@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 )
 
 var errTurnStopped = errors.New("turn stopped")
+var errFollowInterrupted = errors.New("stream ended unexpectedly")
 
 type promptTurn struct {
 	client  *Client
@@ -51,10 +53,26 @@ func (t *promptTurn) stop(ctx context.Context) {
 	}
 }
 
+func localTimeZone() string {
+	name := time.Now().Location().String()
+	if name == "Local" {
+		// On Unix, Local often points to the system zoneinfo file.
+		path, _ := filepath.EvalSymlinks("/etc/localtime")
+		_, name, _ = strings.Cut(path, "/zoneinfo/")
+	}
+	if name != "" && name != "Local" {
+		if _, err := time.LoadLocation(name); err == nil {
+			return name
+		}
+	}
+	return "UTC"
+}
+
 func (t *promptTurn) run(ctx context.Context, text string) error {
 	body := map[string]any{
 		"type": "user", "message": map[string]any{"id": newUUID(), "role": "user", "parts": []map[string]string{{"type": "text", "text": text}}},
 	}
+	zone := localTimeZone()
 	requestID := newUUID()
 	t.emit(StreamEvent{Type: "status", State: "working"})
 	for {
@@ -65,20 +83,19 @@ func (t *promptTurn) run(ctx context.Context, text string) error {
 			body["action"] = "continue"
 			body["mode"] = "assistant"
 			body["thread"] = "main"
-			body["browserExecutionContext"] = map[string]any{"browserless": true, "timeZone": "UTC", "language": "en"}
+			body["browserExecutionContext"] = map[string]any{"browserless": true, "timeZone": zone, "language": "en"}
 		}
 		seg := segment{tools: make(map[string]ApprovalRequest)}
-		for {
-			if err := t.follow(ctx, requestID, body, &seg); err != nil {
-				return err
-			}
-			if seg.next != "" || len(seg.approvals) > 0 || len(seg.tools) == 0 {
+		err := t.follow(ctx, requestID, body, &seg)
+		for err == nil && seg.next == "" && len(seg.approvals) == 0 && len(seg.tools) > 0 {
+			if err = t.confirmTools(ctx, requestID, &seg); err != nil {
 				break
 			}
-			if err := t.confirmTools(ctx, requestID, &seg); err != nil {
-				return err
-			}
-			body = nil
+			err = t.follow(ctx, requestID, nil, &seg)
+		}
+		seg.flush(t)
+		if err != nil {
+			return err
 		}
 		if seg.next != "" {
 			if id, err := uuid.Parse(seg.next); err != nil || id == uuid.Nil || seg.next == requestID {
@@ -190,6 +207,7 @@ type segment struct {
 	sequence        uint64
 	messageID, next string
 	text            strings.Builder
+	messages        []string
 	tools           map[string]ApprovalRequest
 	approvals       []ApprovalRequest
 	finished        bool
@@ -211,25 +229,50 @@ type executionChunk struct {
 
 // A dropped subscriber only reads the existing request again. Never post a second prompt.
 func (t *promptTurn) follow(ctx context.Context, requestID string, body map[string]any, seg *segment) error {
-	for range 3 {
+	const maxRetries = 3
+	var sendErr error
+	for retries := 0; ; retries++ {
 		url := t.endpoint()
 		if body == nil {
 			url += fmt.Sprintf("/%s/events?after=%d", requestID, seg.sequence)
 		}
+		before := seg.sequence
 		resp, err := t.client.promptRequest(ctx, url, body)
-		if err == nil {
+		switch {
+		case err == nil:
 			err = t.readEvents(resp, seg)
 			_ = resp.Body.Close()
-			if !errors.Is(err, io.ErrUnexpectedEOF) {
+			if sendErr != nil && seg.sequence == 0 && resp.StatusCode == http.StatusNotFound {
+				return fmt.Errorf("%w (could not confirm delivery: %w)", sendErr, err)
+			}
+			retryRead := body == nil && resp.StatusCode >= 500
+			if !retryRead && !errors.Is(err, io.ErrUnexpectedEOF) {
 				return err
 			}
+		case !errors.Is(err, errPromptTransport):
+			return err
+		case body != nil:
+			sendErr = err
 		}
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+		if seg.sequence > before {
+			retries = 0
+		}
+		if retries >= maxRetries {
+			if errors.Is(err, io.ErrUnexpectedEOF) {
+				return errFollowInterrupted
+			}
+			return err
+		}
 		body = nil
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(100 * time.Millisecond << retries):
+		}
 	}
-	return io.ErrUnexpectedEOF
 }
 
 func (t *promptTurn) readEvents(resp *http.Response, seg *segment) error {
@@ -245,7 +288,6 @@ func (t *promptTurn) readEvents(resp *http.Response, seg *segment) error {
 		}
 		line = strings.TrimSpace(line)
 		if line == "[DONE]" {
-			seg.flush(t)
 			return nil
 		}
 		var batch struct {
@@ -279,33 +321,33 @@ func (t *promptTurn) readEvents(resp *http.Response, seg *segment) error {
 	return io.ErrUnexpectedEOF
 }
 
+func (s *segment) endText() {
+	if s.text.Len() > 0 {
+		s.messages = append(s.messages, s.text.String())
+		s.text.Reset()
+	}
+}
+
 func (s *segment) flush(t *promptTurn) {
-	if s.text.Len() == 0 {
-		return
+	s.endText()
+	for _, text := range s.messages {
+		if t.result.Response != "" {
+			t.result.Response += "\n"
+		}
+		t.result.Response += text
+		t.emit(StreamEvent{Type: "message", Text: text})
 	}
-	text := s.text.String()
-	if t.result.Response != "" {
-		t.result.Response += "\n"
-	}
-	t.result.Response += text
-	t.emit(StreamEvent{Type: "message", Text: text})
-	s.text.Reset()
 }
 
 func (s *segment) apply(t *promptTurn, c executionChunk) error {
 	switch c.Type {
 	case "start":
-		if s.messageID != "" {
-			s.text.Reset()
-			clear(s.tools)
-			s.approvals = nil
-			s.finished = false
-		}
-		s.messageID = c.MessageID
+		// A retry replaces this request, including text parts that already ended.
+		*s = segment{sequence: s.sequence, messageID: c.MessageID, tools: make(map[string]ApprovalRequest)}
 	case "text-delta":
 		s.text.WriteString(c.Delta)
 	case "text-end":
-		s.flush(t)
+		s.endText()
 	case "tool-input-available":
 		s.tools[c.ToolCallID] = ApprovalRequest{ChatID: t.result.ContextID, ToolName: c.ToolName, ToolInput: c.Input}
 		t.emit(StreamEvent{Type: "tool_call", ToolName: c.ToolName})

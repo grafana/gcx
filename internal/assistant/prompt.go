@@ -143,6 +143,8 @@ func (c *Client) createConversation(ctx context.Context) (*promptConversation, e
 	return &response.Data, nil
 }
 
+var errPromptTransport = errors.New("send prompt request")
+
 func (c *Client) promptRequest(ctx context.Context, url string, body map[string]any) (*http.Response, error) {
 	method := http.MethodGet
 	var payload io.Reader
@@ -166,7 +168,11 @@ func (c *Client) promptRequest(ctx context.Context, url string, body map[string]
 	req.Header.Set("X-App-Source", "cli")
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
-	return c.httpClient.Do(req)
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errPromptTransport, err)
+	}
+	return resp, nil
 }
 
 func promptHTTPError(action string, resp *http.Response) error {
@@ -190,15 +196,17 @@ func (c *Client) executePrompt(ctx context.Context, chatID, text string, opts St
 	case err == nil:
 		turn.result.Completed = true
 		turn.emit(StreamEvent{Type: "status", State: "completed", Final: true})
-	case errors.Is(err, io.ErrUnexpectedEOF):
+	case errors.Is(err, errFollowInterrupted):
 		// The server may still be working. Leave the outcome unknown.
 		turn.result.ErrorMessage = err.Error()
 	case errors.Is(err, errTurnStopped):
 		turn.result.Canceled = true
 	case ctx.Err() != nil:
 		turn.result.TimedOut = ctx.Err() == context.DeadlineExceeded
-		turn.result.Canceled = !turn.result.TimedOut
-		turn.stop(ctx)
+		if !turn.result.TimedOut {
+			turn.result.Canceled = true
+			turn.stop(ctx)
+		}
 	default:
 		turn.result.Failed = true
 		turn.result.ErrorMessage = fmt.Sprintf("%v. Check conversation %s in Grafana before retrying.", err, chatID)

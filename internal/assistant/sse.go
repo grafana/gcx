@@ -159,6 +159,13 @@ func (s *streamState) handleStatusUpdate(statusUpdate A2AStatusUpdate) bool {
 	s.logger.Debug(fmt.Sprintf("Status: %s (final: %v)", statusUpdate.Status.State, statusUpdate.Final))
 
 	switch statusUpdate.Status.State {
+	case "input-required":
+		if !statusUpdate.Final {
+			s.handleStatusDefault(statusUpdate)
+			return false
+		}
+		s.handleTask(A2ATask{ID: statusUpdate.TaskID, ContextID: statusUpdate.ContextID, Status: statusUpdate.Status})
+		return true
 	case "completed":
 		return s.handleStatusCompleted(statusUpdate)
 	case "failed":
@@ -175,18 +182,7 @@ func (s *streamState) handleStatusUpdate(statusUpdate A2AStatusUpdate) bool {
 func (s *streamState) handleStatusCompleted(statusUpdate A2AStatusUpdate) bool {
 	s.result.Completed = true
 	if statusUpdate.Status.Message != nil {
-		text := ExtractTextFromParts(statusUpdate.Status.Message.Parts)
-		if text != "" && !containsText(s.responseTexts, text) {
-			s.responseTexts = append(s.responseTexts, text)
-			if s.onEvent != nil {
-				s.onEvent(StreamEvent{
-					Type:      "message",
-					TaskID:    statusUpdate.TaskID,
-					ContextID: statusUpdate.ContextID,
-					Text:      text,
-				})
-			}
-		}
+		s.addReply(statusUpdate.Status.Message.Parts)
 	}
 	if s.onEvent != nil && (!s.completedStatusEmitted || statusUpdate.Final) {
 		s.onEvent(StreamEvent{
@@ -202,7 +198,6 @@ func (s *streamState) handleStatusCompleted(statusUpdate A2AStatusUpdate) bool {
 	}
 	if statusUpdate.Final {
 		s.logger.Info("Task completed!")
-		s.result.Response = strings.Join(s.responseTexts, "\n")
 		return true
 	}
 	return false
@@ -348,8 +343,10 @@ func (s *streamState) handleArtifactApproval(ctx context.Context, artifactUpdate
 		}
 
 		if err := SubmitApproval(ctx, s.baseURL, s.token, approvalReq.ID, approvalReq.ChatID, approvalReq.TenantID, approvalReq.UserID, approved, s.httpClient); err != nil {
-			s.result.Failed = true
-			s.result.ErrorMessage = fmt.Sprintf("failed to submit approval: %v", err)
+			if ctx.Err() == nil {
+				s.result.Failed = true
+				s.result.ErrorMessage = fmt.Sprintf("failed to submit approval: %v", err)
+			}
 			return
 		} else if approved {
 			s.logger.Info("Approved - continuing...")
@@ -369,8 +366,8 @@ func (s *streamState) handleTask(task A2ATask) {
 	}
 
 	switch task.Status.State {
-	case "completed":
-		s.handleTaskCompleted(task)
+	case "completed", "input-required":
+		s.handleTaskReply(task)
 	case "failed":
 		s.handleTaskFailed(task)
 	case "canceled":
@@ -378,30 +375,34 @@ func (s *streamState) handleTask(task A2ATask) {
 	}
 }
 
-func (s *streamState) handleTaskCompleted(task A2ATask) {
-	s.result.Completed = true
+func (s *streamState) addReply(parts []A2APart) {
+	text := ExtractTextFromParts(parts)
+	if text == "" || containsText(s.responseTexts, text) {
+		return
+	}
+	s.responseTexts = append(s.responseTexts, text)
+	if s.onEvent != nil {
+		s.onEvent(StreamEvent{Type: "message", TaskID: s.result.TaskID, ContextID: s.result.ContextID, Text: text})
+	}
+}
+
+func (s *streamState) handleTaskReply(task A2ATask) {
+	s.result.Completed = task.Status.State == "completed"
+	s.result.InputRequired = task.Status.State == "input-required"
 	for _, artifact := range task.Artifacts {
 		if artifact.Name == "step.message" {
-			text := ExtractTextFromParts(artifact.Parts)
-			if text != "" && !containsText(s.responseTexts, text) {
-				s.responseTexts = append(s.responseTexts, text)
-				if s.onEvent != nil {
-					s.onEvent(StreamEvent{
-						Type:      "message",
-						TaskID:    task.ID,
-						ContextID: task.ContextID,
-						Text:      text,
-					})
-				}
-			}
+			s.addReply(artifact.Parts)
 		}
+	}
+	if s.result.InputRequired && task.Status.Message != nil {
+		s.addReply(task.Status.Message.Parts)
 	}
 	if s.onEvent != nil && !s.completedStatusEmitted {
 		s.onEvent(StreamEvent{
 			Type:      "status",
 			TaskID:    task.ID,
 			ContextID: task.ContextID,
-			State:     "completed",
+			State:     task.Status.State,
 			Final:     true,
 		})
 		s.completedStatusEmitted = true
@@ -453,6 +454,7 @@ func processA2ASSEStream(ctx context.Context, body io.Reader, logger Logger, bas
 	scanner := bufio.NewScanner(body)
 	scanner.Buffer(make([]byte, 64*1024), 1024*1024)
 
+stream:
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 
@@ -484,11 +486,10 @@ func processA2ASSEStream(ctx context.Context, body io.Reader, logger Logger, bas
 				errorEventEmitted = true
 			}
 			logger.Warning("JSON-RPC error: " + event.Error.Message)
-			return StreamResult{
-				Failed:            true,
-				ErrorMessage:      event.Error.Message,
-				ErrorEventEmitted: errorEventEmitted,
-			}
+			s.result.Failed = true
+			s.result.ErrorMessage = event.Error.Message
+			s.result.ErrorEventEmitted = errorEventEmitted
+			break
 		}
 
 		if event.Result == nil {
@@ -510,7 +511,7 @@ func processA2ASSEStream(ctx context.Context, body io.Reader, logger Logger, bas
 				continue
 			}
 			if s.handleStatusUpdate(statusUpdate) {
-				return s.result
+				break stream
 			}
 
 		case "artifact-update":
@@ -520,8 +521,8 @@ func processA2ASSEStream(ctx context.Context, body io.Reader, logger Logger, bas
 				continue
 			}
 			s.handleArtifactUpdate(ctx, artifactUpdate)
-			if s.result.Failed {
-				return s.result
+			if s.result.Failed || ctx.Err() != nil {
+				break stream
 			}
 
 		case "task":
@@ -531,11 +532,14 @@ func processA2ASSEStream(ctx context.Context, body io.Reader, logger Logger, bas
 				continue
 			}
 			s.handleTask(task)
+			if s.result.InputRequired {
+				break stream
+			}
 		}
 	}
 
 	s.result.Response = strings.Join(s.responseTexts, "\n")
-	if !s.result.Completed && !s.result.Failed && !s.result.Canceled {
+	if !s.result.Completed && !s.result.InputRequired && !s.result.Failed && !s.result.Canceled {
 		switch ctx.Err() {
 		case context.DeadlineExceeded:
 			s.result.TimedOut = true

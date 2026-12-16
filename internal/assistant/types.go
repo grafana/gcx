@@ -233,6 +233,7 @@ type StreamResult struct {
 	TaskID            string
 	ContextID         string
 	Completed         bool
+	InputRequired     bool
 	TimedOut          bool
 	Failed            bool
 	Canceled          bool

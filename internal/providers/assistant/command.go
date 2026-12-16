@@ -149,8 +149,9 @@ func promptCommand(configOpts *providers.ConfigLoader) *cobra.Command {
 		Short: "Send a single message to Grafana Assistant",
 		Long: `Send a single message to Grafana Assistant and stream the response.
 
-Use --continue to resume the last completed conversation or --context-id to
-select one. If a conversation cannot be resumed here, open it in Grafana.
+Use --continue to resume the last conversation after a reply or a request for input.
+Use --context-id to select a conversation. If it cannot be resumed here, open it in Grafana.
+A timeout stops waiting for a reply. The task may still be running.
 
 Use it when the user requests Grafana Assistant or continues an authorized
 Assistant workflow. Discovery, queries, and resource operations have direct gcx

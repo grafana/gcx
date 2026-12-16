@@ -213,10 +213,10 @@ func (h agentDenyApprovalHandler) HandleApproval(req assistant.ApprovalRequest) 
 // itself — finish returns the write error instead: the EmittedError sentinel
 // may only report a complete, successfully written result.
 func (e *streamEmitter) finish(result assistant.StreamResult, timeoutSeconds int) error {
-	// A completed task's context ID persists regardless of stdout health:
+	// A conversation's context ID persists regardless of stdout health:
 	// --continue must keep working after a broken pipe — the conversation
 	// happened whether or not the consumer read the tail of the stream.
-	if result.Completed && result.ContextID != "" && e.saveContextID != nil {
+	if (result.Completed || result.InputRequired) && result.ContextID != "" && e.saveContextID != nil {
 		_ = e.saveContextID(result.ContextID)
 	}
 	if e.writeErr != nil {
@@ -225,9 +225,13 @@ func (e *streamEmitter) finish(result assistant.StreamResult, timeoutSeconds int
 		// error is the honest outcome and carries the non-zero exit.
 		return e.writeErr
 	}
+	if e.mode == modeHuman && !result.Completed && !result.InputRequired && result.Response != "" {
+		cmdio.Warning(e.errW, "Partial response")
+		fmt.Fprintln(e.w, result.Response)
+	}
 	switch {
-	case result.Completed:
-		return e.finishCompleted(result)
+	case result.Completed, result.InputRequired:
+		return e.finishReply(result)
 	case result.TimedOut:
 		return e.finishTimedOut(result, timeoutSeconds)
 	case result.Failed:
@@ -239,7 +243,11 @@ func (e *streamEmitter) finish(result assistant.StreamResult, timeoutSeconds int
 	}
 }
 
-func (e *streamEmitter) finishCompleted(result assistant.StreamResult) error {
+func (e *streamEmitter) finishReply(result assistant.StreamResult) error {
+	status := "completed"
+	if result.InputRequired {
+		status = "input-required"
+	}
 	switch e.mode {
 	case modeJSONDoc:
 		// A failed terminal write surfaces as the command error: the
@@ -247,14 +255,18 @@ func (e *streamEmitter) finishCompleted(result assistant.StreamResult) error {
 		return jsonPretty(e.w, promptResult{
 			TaskID:    result.TaskID,
 			ContextID: result.ContextID,
-			Status:    "completed",
+			Status:    status,
 			Response:  result.Response,
 		})
 	case modeAgent:
 		// Same contract for the terminal gcx.stream_end line.
 		return e.end(nil)
 	case modeHuman:
-		cmdio.Success(e.errW, "Completed!")
+		if result.InputRequired {
+			cmdio.Info(e.errW, "Assistant needs your input. Reply with --continue.")
+		} else {
+			cmdio.Success(e.errW, "Completed!")
+		}
 		fmt.Fprintln(e.w)
 		fmt.Fprintln(e.w, "--- Response ---")
 		fmt.Fprintln(e.w)
@@ -262,7 +274,7 @@ func (e *streamEmitter) finishCompleted(result assistant.StreamResult) error {
 		fmt.Fprintln(e.w)
 		fmt.Fprintln(e.w, "----------------")
 	case modeJSONStream:
-		// Events were already streamed; the final completed status event is
+		// Events were already streamed; the final status event is
 		// the terminal signal in the legacy NDJSON shape.
 	}
 	return nil
@@ -282,6 +294,7 @@ func (e *streamEmitter) finishTimedOut(result assistant.StreamResult, timeoutSec
 			TaskID:    result.TaskID,
 			ContextID: result.ContextID,
 			Status:    "timeout",
+			Response:  result.Response,
 			Timeout:   timeoutSeconds,
 		}), err)
 	case modeAgent:
@@ -289,6 +302,9 @@ func (e *streamEmitter) finishTimedOut(result assistant.StreamResult, timeoutSec
 	case modeHuman:
 	}
 	cmdio.Warning(e.errW, "Request timed out after %ds. Task may still be processing.", timeoutSeconds)
+	if result.ContextID != "" {
+		cmdio.Info(e.errW, "Conversation ID: %s", result.ContextID)
+	}
 	if result.TaskID != "" {
 		cmdio.Info(e.errW, "Task ID: %s", result.TaskID)
 	}
@@ -313,6 +329,7 @@ func (e *streamEmitter) finishFailed(result assistant.StreamResult) error {
 			TaskID:    result.TaskID,
 			ContextID: result.ContextID,
 			Status:    "failed",
+			Response:  result.Response,
 			Error:     result.ErrorMessage,
 		}), err)
 	case modeAgent:
@@ -335,6 +352,7 @@ func (e *streamEmitter) finishCanceled(result assistant.StreamResult) error {
 			TaskID:    result.TaskID,
 			ContextID: result.ContextID,
 			Status:    "canceled",
+			Response:  result.Response,
 		}), err)
 	case modeAgent:
 		// Cancellation carries ExitCancelled, matching the repo-wide
@@ -361,6 +379,7 @@ func (e *streamEmitter) finishUnknown(result assistant.StreamResult) error {
 			TaskID:    result.TaskID,
 			ContextID: result.ContextID,
 			Status:    "unknown",
+			Response:  result.Response,
 		}), err)
 	case modeAgent:
 		return emittedAfter(e.end(&streamEndError{Reason: "unknown", Summary: "stream ended unexpectedly", ExitCode: gcxerrors.ExitGeneralError}), err)
