@@ -68,6 +68,7 @@ func TestRequestOriginPreviewNavigation(t *testing.T) {
 		{"link to root", "cross-site", "navigate", "document", "/", true},
 		{"link to preview page", "same-site", "navigate", "document", "/gcx/dashboard.grafana.app/v1/Dashboard/x", true},
 		{"link to proxied route", "cross-site", "navigate", "document", "/d/uid/slug", false},
+		{"link to preview page with a query", "cross-site", "navigate", "document", "/gcx/dashboard.grafana.app/v1/Dashboard/x?var-ds=other", false},
 		{"framed preview page", "cross-site", "navigate", "iframe", "/gcx/dashboard.grafana.app/v1/Dashboard/x", false},
 		{"subresource", "cross-site", "no-cors", "script", "/gcx/assets/app.js", false},
 	}

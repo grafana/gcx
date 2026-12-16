@@ -116,8 +116,10 @@ func checkRequestOrigin(listenAddr string, logger logging.Logger) func(http.Hand
 				return
 			}
 			// Browsers omit Origin on cross-site GETs, but send Sec-Fetch-Site.
-			// Following a link to the preview page itself is fine: it carries no
-			// credentials, and frame-ancestors stops other sites framing it.
+			// A link to the preview page is let through so it opens, but only
+			// without a query: the page loads proxied Grafana routes with the
+			// configured credentials, so another site must not choose its
+			// parameters. frame-ancestors stops other sites framing it.
 			switch site := r.Header.Get("Sec-Fetch-Site"); site {
 			case "cross-site", "same-site":
 				if isPreviewNavigation(r) {
@@ -151,7 +153,7 @@ func logValue(s string) string {
 }
 
 func isPreviewNavigation(r *http.Request) bool {
-	return r.Method == http.MethodGet &&
+	return r.Method == http.MethodGet && r.URL.RawQuery == "" &&
 		r.Header.Get("Sec-Fetch-Mode") == "navigate" &&
 		r.Header.Get("Sec-Fetch-Dest") == "document" &&
 		(r.URL.Path == "/" || strings.HasPrefix(r.URL.Path, "/gcx/"))
