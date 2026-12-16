@@ -220,6 +220,21 @@ func TestListResultAccessors(t *testing.T) {
 	assert.Nil(t, r.Requested())
 }
 
+func TestListResultWithRequested(t *testing.T) {
+	// A server cut the page short while the user asked for --limit 5.
+	r := cmdio.TruncatedList(3, nil).WithRequested(5)
+	assert.True(t, r.Truncated())
+	assert.Equal(t, new(5), r.Requested())
+	m := cmdio.NewListMetadata(r, newPageFlags(), cmdio.ListOptions{Argv: testArgv()})
+	assert.Equal(t, new(5), m.Limits.Requested)
+	assert.Nil(t, m.Next, "a server-cut page still has no generic next")
+
+	assert.Nil(t, cmdio.TruncatedList(3, nil).WithRequested(0).Requested(), "unbounded stays null")
+
+	_, complete := cmdio.CompleteList([]string{"a"}, 5)
+	assert.Equal(t, complete.Requested(), complete.WithRequested(9).Requested(), "no-op outside TruncatedList")
+}
+
 func TestNewListPageCountsComeFromResult(t *testing.T) {
 	p := cmdio.NewListPage([]string{"a"}, cmdio.TruncatedList(40, nil), newPageFlags(), cmdio.ListOptions{Argv: testArgv()})
 	assert.Equal(t, 40, p.Metadata.Counts.Returned)

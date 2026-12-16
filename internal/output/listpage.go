@@ -147,6 +147,19 @@ func (r ListResult) WithTotal(n int) ListResult {
 	return r
 }
 
+// WithRequested records the effective --limit the caller asked for on a
+// [TruncatedList] page, whose bound was something else (a server that cut the
+// page short). effectiveLimit <= 0 means unbounded and leaves requested null.
+// The other constructors take the limit themselves, so on any other page this
+// is a no-op and cannot make the result inconsistent.
+func (r ListResult) WithRequested(effectiveLimit int) ListResult {
+	if !r.noNext {
+		return r
+	}
+	r.requested = limitPtr(effectiveLimit)
+	return r
+}
+
 // CompleteList applies a client-side limit to a fully fetched list. When items
 // are dropped the page is truncated and the total is the observed size.
 // effectiveLimit <= 0 means unbounded.
