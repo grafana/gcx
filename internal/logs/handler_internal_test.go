@@ -45,6 +45,7 @@ func TestHandlerSanitisesMessages(t *testing.T) {
 		{"CSI with intermediate and final byte", "a\x1b[1 qb", "ab"},
 		{"bidi override", "file \u202egnp.exe", "file gnp.exe"},
 		{"bidi isolate", "a\u2066b\u2069c", "abc"},
+		{"bidi marks", "a\u200eb\u200fc\u061cd", "abcd"},
 	}
 	for _, tt := range tests {
 		for _, withReplace := range []bool{false, true} {
