@@ -336,6 +336,33 @@ func TestUpdateReplacesConditions(t *testing.T) {
 	}, req.Body, "name, id and orgId are not sent; omitted conditions are cleared")
 }
 
+func TestUpdateRejectsUnknownKeys(t *testing.T) {
+	for name, tc := range map[string]struct {
+		file, field string
+	}{
+		"label policy typo":   {"scopes: [a]\nrealms: [{type: stack, identifier: \"1\", labelPolicy: [{selector: '{env=\"prod\"}'}]}]\n", "labelPolicy"},
+		"allowed subnet typo": {"scopes: [a]\nrealms: [{type: stack, identifier: \"1\"}]\nconditions: {allowedSubnet: [10.0.0.0/8]}\n", "allowedSubnet"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake, url := newFakeGCOM(t)
+			_, err := run(t, url, "", "update", "p1", "-f", writeFile(t, tc.file), "--region", "us", "--dry-run")
+			requireUsageError(t, err, `unknown field "`+tc.field+`"`)
+			assert.Empty(t, fake.requests)
+		})
+	}
+}
+
+func TestGetOutputRoundTripsIntoUpdate(t *testing.T) {
+	full := `{"id":"p1","orgId":"7","name":"my-policy","displayName":"My policy","scopes":["metrics:read"],` +
+		`"realms":[{"type":"stack","identifier":"42","labelPolicies":[{"selector":"{env=\"prod\"}"}]}],` +
+		`"conditions":{"allowedSubnets":["10.0.0.0/8"]},"status":"active","createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-02T00:00:00Z"}`
+	_, url := newFakeGCOM(t, full)
+	out, err := run(t, url, "", "get", "p1", "--region", "us")
+	require.NoError(t, err)
+	_, err = run(t, url, "", "update", "p1", "-f", writeFile(t, out), "--region", "us", "--dry-run")
+	require.NoError(t, err)
+}
+
 func TestUpdateDryRunDoesNotReportFileName(t *testing.T) {
 	fake, url := newFakeGCOM(t)
 	file := writeFile(t, strings.Replace(policyJSON, `"id":"p1",`, "", 1))

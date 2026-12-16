@@ -236,7 +236,7 @@ func (o *writeOpts) Validate() error {
 
 func (o *writeOpts) readPolicy(cmd *cobra.Command) (cloud.AccessPolicy, error) {
 	var policy cloud.AccessPolicy
-	if err := providers.ReadFileOrStdin(o.File, cmd.InOrStdin(), &policy); err != nil {
+	if err := providers.ReadFileOrStdinStrict(o.File, cmd.InOrStdin(), &policy); err != nil {
 		return policy, err
 	}
 	return policy, validatePolicyBody(policy)
