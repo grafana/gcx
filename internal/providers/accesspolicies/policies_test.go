@@ -215,6 +215,32 @@ func TestGet(t *testing.T) {
 	assert.Contains(t, out, "- metrics:read")
 }
 
+func TestOrgResolvesToOrgID(t *testing.T) {
+	fake, url := newFakeGCOM(t, `[{"id":12345,"login":"other-org","role":"Admin"},{"id":7,"login":"my-org","role":"Admin"}]`, policyJSON)
+	_, err := run(t, url, "", "get", "p1", "--region", "eu", "--org", "my-org")
+	require.NoError(t, err)
+	require.Len(t, fake.requests, 2)
+	assert.Equal(t, "/api/oauth2/user/orgs", fake.requests[0].Path)
+	assert.Equal(t, "/api/v1/accesspolicies/p1", fake.requests[1].Path)
+	assert.Equal(t, map[string]string{"region": "eu", "orgId": "7"}, fake.requests[1].Query)
+}
+
+func TestOrgRejected(t *testing.T) {
+	for name, tc := range map[string]struct {
+		orgs, want string
+	}{
+		"not a member":        {`[{"id":12345,"login":"other-org","role":"Admin"}]`, `not a member of organisation "my-org"`},
+		"access policy token": {`null`, "--org needs a sign-in with gcx cloud login"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake, url := newFakeGCOM(t, tc.orgs)
+			_, err := run(t, url, "", "get", "p1", "--region", "eu", "--org", "my-org")
+			requireUsageError(t, err, tc.want)
+			require.Len(t, fake.requests, 1)
+		})
+	}
+}
+
 func TestCreateSendsOnlyWritableFields(t *testing.T) {
 	fake, url := newFakeGCOM(t, policyJSON)
 	file := writeFile(t, `id: ignored

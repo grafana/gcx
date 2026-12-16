@@ -49,7 +49,12 @@ policy authenticate with those scopes.
 
 Every command needs --region, the region the policy lives in. List regions with
 gcx cloud stacks list-regions; a stack's region is the regionSlug field of
-gcx cloud stacks get <stack-slug>.`,
+gcx cloud stacks get <stack-slug>.
+
+When signed in with gcx cloud login, every command also needs --org, the slug
+of the organisation the policies belong to; list slugs with gcx cloud orgs
+list. An access policy token belongs to one organisation, so omit --org with
+one.`,
 	}
 	loader.BindFlags(cmd.PersistentFlags())
 	cmd.AddCommand(

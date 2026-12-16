@@ -52,7 +52,7 @@ func policyListTable() cmdio.TableAdapter[policyListResult, cloud.AccessPolicy] 
 
 type listOpts struct {
 	IO     cmdio.Options
-	Region string
+	Loc    locationFlags
 	Filter cloud.AccessPolicyFilter
 	Limit  int
 }
@@ -64,7 +64,7 @@ func (o *listOpts) setup(flags *pflag.FlagSet) {
 	o.IO.DefaultFormat(cmdio.FormatTable)
 	o.IO.BindFlags(flags)
 	o.IO.BindListLimit(flags, &o.Limit, "access policies", 50)
-	bindRegion(flags, &o.Region)
+	o.Loc.bind(flags)
 	flags.StringVar(&o.Filter.Name, "name", "", "Filter by policy name; omit to list all")
 	flags.StringVar(&o.Filter.RealmType, "realm-type", "", "Only list policies with a realm of this type: org or stack; omit to list all")
 	flags.StringVar(&o.Filter.RealmIdentifier, "realm-identifier", "", "Only list policies with a realm of this ID, an org ID or a stack ID (requires --realm-type)")
@@ -72,7 +72,7 @@ func (o *listOpts) setup(flags *pflag.FlagSet) {
 }
 
 func (o *listOpts) Validate(flags *pflag.FlagSet) error {
-	if err := validateRegion(&o.Region); err != nil {
+	if err := o.Loc.validate(); err != nil {
 		return err
 	}
 	for _, name := range []string{"name", "realm-type", "realm-identifier", "status"} {
@@ -104,6 +104,9 @@ hand; --limit 0 reads every page.`,
 		Example: `  # List access policies in a region
   gcx cloud access-policies list --region prod-us-central-0
 
+  # List access policies when signed in with gcx cloud login
+  gcx cloud access-policies list --region prod-us-central-0 --org my-org
+
   # List policies that grant access to one stack
   gcx cloud access-policies list --region prod-us-central-0 --realm-type stack --realm-identifier 123456
 
@@ -113,17 +116,17 @@ hand; --limit 0 reads every page.`,
 		Annotations: map[string]string{
 			agent.AnnotationRequiredScope: "accesspolicies:read",
 			agent.AnnotationTokenCost:     "medium",
-			agent.AnnotationLLMHint:       "Lists policies with their scopes and realms. Narrow with --name, --realm-type/--realm-identifier or --status, and use --json id,name to drop scopes and realms. --region is required.",
+			agent.AnnotationLLMHint:       "Lists policies with their scopes and realms. Narrow with --name, --realm-type/--realm-identifier or --status, and use --json id,name to drop scopes and realms. --region is required, and so is --org when signed in with gcx cloud login.",
 		},
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := opts.Validate(cmd.Flags()); err != nil {
 				return gcxerrors.NewCommandUsageError(cmd, "", err)
 			}
-			cfg, err := loader.LoadCloudTokenConfig(cmd.Context())
+			client, loc, err := opts.Loc.load(cmd, loader)
 			if err != nil {
 				return err
 			}
-			policies, hasMore, err := cfg.Client.ListAccessPolicies(cmd.Context(), opts.Region, opts.Filter, opts.Limit)
+			policies, hasMore, err := client.ListAccessPolicies(cmd.Context(), loc, opts.Filter, opts.Limit)
 			if err != nil {
 				return fmt.Errorf("failed to list access policies: %w", err)
 			}
@@ -145,18 +148,18 @@ hand; --limit 0 reads every page.`,
 // ---------------------------------------------------------------------------
 
 type getOpts struct {
-	IO     cmdio.Options
-	Region string
+	IO  cmdio.Options
+	Loc locationFlags
 }
 
 func (o *getOpts) setup(flags *pflag.FlagSet) {
 	o.IO.DefaultFormat("yaml")
 	o.IO.BindFlags(flags)
-	bindRegion(flags, &o.Region)
+	o.Loc.bind(flags)
 }
 
 func (o *getOpts) Validate() error {
-	if err := validateRegion(&o.Region); err != nil {
+	if err := o.Loc.validate(); err != nil {
 		return err
 	}
 	return o.IO.Validate()
@@ -188,11 +191,11 @@ The YAML output can be edited and passed to gcx cloud access-policies update -f.
 			if err := validateID("access policy", args[0], policyListCommand); err != nil {
 				return gcxerrors.NewCommandUsageError(cmd, "", err)
 			}
-			cfg, err := loader.LoadCloudTokenConfig(cmd.Context())
+			client, loc, err := opts.Loc.load(cmd, loader)
 			if err != nil {
 				return err
 			}
-			policy, err := cfg.Client.GetAccessPolicy(cmd.Context(), opts.Region, args[0])
+			policy, err := client.GetAccessPolicy(cmd.Context(), loc, args[0])
 			if err != nil {
 				return fmt.Errorf("failed to get access policy: %w", err)
 			}
@@ -209,20 +212,20 @@ The YAML output can be edited and passed to gcx cloud access-policies update -f.
 
 type writeOpts struct {
 	IO     cmdio.Options
-	Region string
+	Loc    locationFlags
 	File   string
 	DryRun bool
 }
 
 func (o *writeOpts) setup(flags *pflag.FlagSet) {
 	bindMutationOutput(&o.IO, flags)
-	bindRegion(flags, &o.Region)
+	o.Loc.bind(flags)
 	flags.StringVarP(&o.File, "filename", "f", "", "File containing the access policy as JSON or YAML (required; - for stdin)")
 	flags.BoolVar(&o.DryRun, "dry-run", false, "Validate the policy locally without sending a request")
 }
 
 func (o *writeOpts) Validate() error {
-	if err := validateRegion(&o.Region); err != nil {
+	if err := o.Loc.validate(); err != nil {
 		return err
 	}
 	if strings.TrimSpace(o.File) == "" {
@@ -253,7 +256,7 @@ func validatePolicyBody(p cloud.AccessPolicy) error {
 			return fmt.Errorf("realms[%d] has invalid type %q: use org or stack", i, r.Type)
 		}
 		if strings.TrimSpace(r.Identifier) == "" {
-			return fmt.Errorf("realms[%d] has no identifier: use the org ID or stack ID", i)
+			return fmt.Errorf("realms[%d] has no identifier: use the org ID (gcx cloud orgs list --json slug,id) or stack ID", i)
 		}
 	}
 	return validateOneOf("status", p.Status, "active", "inactive")
@@ -316,11 +319,11 @@ request.`,
 				result.DryRun = true
 				return opts.IO.Encode(cmd.OutOrStdout(), result)
 			}
-			cfg, err := loader.LoadCloudTokenConfig(cmd.Context())
+			client, loc, err := opts.Loc.load(cmd, loader)
 			if err != nil {
 				return err
 			}
-			created, err := cfg.Client.CreateAccessPolicy(cmd.Context(), opts.Region, policy)
+			created, err := client.CreateAccessPolicy(cmd.Context(), loc, policy)
 			if err != nil {
 				return fmt.Errorf("failed to create access policy: %w", err)
 			}
@@ -385,7 +388,7 @@ request.`,
 				result.DryRun = true
 				return opts.IO.Encode(cmd.OutOrStdout(), result)
 			}
-			cfg, err := loader.LoadCloudTokenConfig(cmd.Context())
+			client, loc, err := opts.Loc.load(cmd, loader)
 			if err != nil {
 				return err
 			}
@@ -394,7 +397,7 @@ request.`,
 				// The API documents an empty object as removing conditions.
 				conditions = &cloud.AccessPolicyConditions{}
 			}
-			updated, err := cfg.Client.UpdateAccessPolicy(cmd.Context(), opts.Region, id, cloud.UpdateAccessPolicyRequest{
+			updated, err := client.UpdateAccessPolicy(cmd.Context(), loc, id, cloud.UpdateAccessPolicyRequest{
 				DisplayName: policy.DisplayName,
 				Scopes:      policy.Scopes,
 				Realms:      policy.Realms,
@@ -419,20 +422,20 @@ request.`,
 
 type deleteOpts struct {
 	IO     cmdio.Options
-	Region string
+	Loc    locationFlags
 	Force  bool
 	DryRun bool
 }
 
 func (o *deleteOpts) setup(flags *pflag.FlagSet) {
 	bindMutationOutput(&o.IO, flags)
-	bindRegion(flags, &o.Region)
+	o.Loc.bind(flags)
 	flags.BoolVar(&o.Force, "force", false, "Skip the confirmation prompt")
 	flags.BoolVar(&o.DryRun, "dry-run", false, "Show the deletion without sending a request")
 }
 
 func (o *deleteOpts) Validate() error {
-	if err := validateRegion(&o.Region); err != nil {
+	if err := o.Loc.validate(); err != nil {
 		return err
 	}
 	return o.IO.Validate()
@@ -474,11 +477,11 @@ Prompts for confirmation unless --force is passed. --dry-run sends no request.`,
 			if err := confirmDelete(cmd, opts.Force, fmt.Sprintf("Delete access policy %s and revoke all its tokens?", id)); err != nil {
 				return err
 			}
-			cfg, err := loader.LoadCloudTokenConfig(cmd.Context())
+			client, loc, err := opts.Loc.load(cmd, loader)
 			if err != nil {
 				return err
 			}
-			if err := cfg.Client.DeleteAccessPolicy(cmd.Context(), opts.Region, id); err != nil {
+			if err := client.DeleteAccessPolicy(cmd.Context(), loc, id); err != nil {
 				return fmt.Errorf("failed to delete access policy: %w", err)
 			}
 			result.Changed = changed()

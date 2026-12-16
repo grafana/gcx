@@ -60,6 +60,7 @@ func convertAccessPolicyErrors(err error) (*gcxerrors.DetailedError, bool) {
 				"  accesspolicies:read   - for list, get",
 				"  accesspolicies:write  - for create, update",
 				"  accesspolicies:delete - for delete",
+				"Signed in with gcx cloud login? Pass --org <org-slug>, and sign in again if the consent page did not grant those scopes",
 			},
 		}, true
 	case http.StatusNotFound:

@@ -34,7 +34,7 @@ func orgsCommand() *cobra.Command {
 		Use: "list", Short: "List your Grafana Cloud organisations.",
 		Long: `List all organisation memberships returned by the Grafana Cloud.
 
-Returns organisation slugs and membership roles. To list stacks within
+Returns organisation IDs, slugs and membership roles. To list stacks within
 an organisation, use gcx cloud stacks list --org <slug>.`,
 		Example: "  gcx cloud orgs list\n  gcx cloud orgs list -o json\n  gcx cloud orgs list --json slug,role",
 		Args:    cobra.NoArgs,

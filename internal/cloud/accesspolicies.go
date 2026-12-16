@@ -59,6 +59,14 @@ type UpdateAccessPolicyRequest struct {
 	Status      string                  `json:"status,omitempty"`
 }
 
+// AccessPolicyLocation addresses access policy requests: the region the
+// policies live in and the numeric org ID. A user OAuth login must send the org
+// ID; an access policy token belongs to one org, so OrgID stays zero for one.
+type AccessPolicyLocation struct {
+	Region string
+	OrgID  int
+}
+
 // AccessPolicyFilter narrows an access policy list. Empty fields are omitted.
 type AccessPolicyFilter struct {
 	Name            string
@@ -67,28 +75,28 @@ type AccessPolicyFilter struct {
 	Status          string
 }
 
-// ListAccessPolicies returns the policies in region matching filter. It
+// ListAccessPolicies returns the policies at loc matching filter. It
 // follows pages until it holds more than limit policies or the last page is
 // read; limit <= 0 reads every page. hasMore reports that unread pages remain.
-func (c *GCOMClient) ListAccessPolicies(ctx context.Context, region string, filter AccessPolicyFilter, limit int) ([]AccessPolicy, bool, error) {
+func (c *GCOMClient) ListAccessPolicies(ctx context.Context, loc AccessPolicyLocation, filter AccessPolicyFilter, limit int) ([]AccessPolicy, bool, error) {
 	query := url.Values{}
 	setIfNotEmpty(query, "name", filter.Name)
 	setIfNotEmpty(query, "realmType", filter.RealmType)
 	setIfNotEmpty(query, "realmIdentifier", filter.RealmIdentifier)
 	setIfNotEmpty(query, "status", filter.Status)
-	return listPages[AccessPolicy](ctx, c, accessPoliciesPath, region, query, limit)
+	return listPages[AccessPolicy](ctx, c, accessPoliciesPath, loc, query, limit)
 }
 
 // GetAccessPolicy returns one policy by ID.
-func (c *GCOMClient) GetAccessPolicy(ctx context.Context, region, id string) (AccessPolicy, error) {
+func (c *GCOMClient) GetAccessPolicy(ctx context.Context, loc AccessPolicyLocation, id string) (AccessPolicy, error) {
 	var policy AccessPolicy
-	err := c.doRegional(ctx, http.MethodGet, accessPoliciesPath+"/"+url.PathEscape(id), region, nil, nil, &policy)
+	err := c.doRegional(ctx, http.MethodGet, accessPoliciesPath+"/"+url.PathEscape(id), loc, nil, nil, &policy)
 	return policy, err
 }
 
 // CreateAccessPolicy creates a policy. Server-assigned fields in policy are
 // not sent.
-func (c *GCOMClient) CreateAccessPolicy(ctx context.Context, region string, policy AccessPolicy) (AccessPolicy, error) {
+func (c *GCOMClient) CreateAccessPolicy(ctx context.Context, loc AccessPolicyLocation, policy AccessPolicy) (AccessPolicy, error) {
 	body := struct {
 		Name        string                  `json:"name"`
 		DisplayName string                  `json:"displayName,omitempty"`
@@ -97,23 +105,23 @@ func (c *GCOMClient) CreateAccessPolicy(ctx context.Context, region string, poli
 		Conditions  *AccessPolicyConditions `json:"conditions,omitempty"`
 	}{policy.Name, policy.DisplayName, policy.Scopes, policy.Realms, policy.Conditions}
 	var created AccessPolicy
-	err := c.doRegional(ctx, http.MethodPost, accessPoliciesPath, region, nil, body, &created)
+	err := c.doRegional(ctx, http.MethodPost, accessPoliciesPath, loc, nil, body, &created)
 	return created, err
 }
 
 // UpdateAccessPolicy replaces a policy's mutable fields.
-func (c *GCOMClient) UpdateAccessPolicy(ctx context.Context, region, id string, r UpdateAccessPolicyRequest) (AccessPolicy, error) {
+func (c *GCOMClient) UpdateAccessPolicy(ctx context.Context, loc AccessPolicyLocation, id string, r UpdateAccessPolicyRequest) (AccessPolicy, error) {
 	var updated AccessPolicy
-	err := c.doRegional(ctx, http.MethodPost, accessPoliciesPath+"/"+url.PathEscape(id), region, nil, r, &updated)
+	err := c.doRegional(ctx, http.MethodPost, accessPoliciesPath+"/"+url.PathEscape(id), loc, nil, r, &updated)
 	return updated, err
 }
 
 // DeleteAccessPolicy deletes a policy and every token issued for it.
-func (c *GCOMClient) DeleteAccessPolicy(ctx context.Context, region, id string) error {
-	return c.doRegional(ctx, http.MethodDelete, accessPoliciesPath+"/"+url.PathEscape(id), region, nil, nil, nil)
+func (c *GCOMClient) DeleteAccessPolicy(ctx context.Context, loc AccessPolicyLocation, id string) error {
+	return c.doRegional(ctx, http.MethodDelete, accessPoliciesPath+"/"+url.PathEscape(id), loc, nil, nil, nil)
 }
 
-func listPages[T any](ctx context.Context, c *GCOMClient, path, region string, query url.Values, limit int) ([]T, bool, error) {
+func listPages[T any](ctx context.Context, c *GCOMClient, path string, loc AccessPolicyLocation, query url.Values, limit int) ([]T, bool, error) {
 	items := []T{}
 	query.Set("pageSize", strconv.Itoa(maxPageSize))
 	for {
@@ -125,7 +133,7 @@ func listPages[T any](ctx context.Context, c *GCOMClient, path, region string, q
 				} `json:"pagination"`
 			} `json:"metadata"`
 		}
-		if err := c.doRegional(ctx, http.MethodGet, path, region, query, nil, &page); err != nil {
+		if err := c.doRegional(ctx, http.MethodGet, path, loc, query, nil, &page); err != nil {
 			return nil, false, err
 		}
 		items = append(items, page.Items...)
@@ -152,14 +160,17 @@ func listPages[T any](ctx context.Context, c *GCOMClient, path, region string, q
 
 // doRegional sends a request to a regional endpoint, which every access policy
 // and token route requires. A nil out discards the response body.
-func (c *GCOMClient) doRegional(ctx context.Context, method, path, region string, query url.Values, body, out any) error {
+func (c *GCOMClient) doRegional(ctx context.Context, method, path string, loc AccessPolicyLocation, query url.Values, body, out any) error {
 	endpoint, err := c.buildURL(path)
 	if err != nil {
 		return err
 	}
 	q := url.Values{}
 	maps.Copy(q, query)
-	q.Set("region", region)
+	q.Set("region", loc.Region)
+	if loc.OrgID != 0 {
+		q.Set("orgId", strconv.Itoa(loc.OrgID))
+	}
 	endpoint += "?" + q.Encode()
 
 	var reader io.Reader

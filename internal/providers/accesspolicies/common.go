@@ -8,25 +8,68 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/grafana/gcx/internal/cloud"
+	"github.com/grafana/gcx/internal/gcxerrors"
 	cmdio "github.com/grafana/gcx/internal/output"
+	"github.com/grafana/gcx/internal/providers"
+	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 )
 
 // nameRe matches the names the API accepts for policies and tokens.
 var nameRe = regexp.MustCompile(`^[a-z0-9_-]{1,255}$`)
 
-const regionHelp = "Region of the access policy, for example prod-us-central-0 or us (required; list with gcx cloud stacks list-regions)"
+const (
+	regionHelp = "Region of the access policy, for example prod-us-central-0 or us (required; list with gcx cloud stacks list-regions)"
+	orgHelp    = "Organisation slug, required when signed in with gcx cloud login; omit with an access policy token (list with gcx cloud orgs list)"
+)
 
-func bindRegion(flags *pflag.FlagSet, region *string) {
-	flags.StringVar(region, "region", "", regionHelp)
+// locationFlags are the --region and --org flags every command takes.
+type locationFlags struct {
+	Region string
+	Org    string
 }
 
-func validateRegion(region *string) error {
-	*region = strings.TrimSpace(*region)
-	if *region == "" {
+func (l *locationFlags) bind(flags *pflag.FlagSet) {
+	flags.StringVar(&l.Region, "region", "", regionHelp)
+	flags.StringVar(&l.Org, "org", "", orgHelp)
+}
+
+func (l *locationFlags) validate() error {
+	l.Region = strings.TrimSpace(l.Region)
+	l.Org = strings.TrimSpace(l.Org)
+	if l.Region == "" {
 		return errors.New("--region must not be empty: use --region prod-us-central-0, or list regions with gcx cloud stacks list-regions")
 	}
 	return nil
+}
+
+// load returns the cloud client and the location to send requests to. The API
+// takes a numeric org ID, so --org is resolved through the user's org
+// memberships.
+func (l *locationFlags) load(cmd *cobra.Command, loader *providers.ConfigLoader) (*cloud.GCOMClient, cloud.AccessPolicyLocation, error) {
+	loc := cloud.AccessPolicyLocation{Region: l.Region}
+	cfg, err := loader.LoadCloudTokenConfig(cmd.Context())
+	if err != nil {
+		return nil, loc, err
+	}
+	if l.Org == "" {
+		return cfg.Client, loc, nil
+	}
+	orgs, err := cfg.Client.ListOrgs(cmd.Context())
+	if errors.Is(err, cloud.ErrUserOAuthRequired) {
+		return nil, loc, gcxerrors.NewCommandUsageError(cmd, "--org needs a sign-in with gcx cloud login: an access policy token belongs to one organisation, so omit --org", nil)
+	}
+	if err != nil {
+		return nil, loc, fmt.Errorf("failed to look up organisation %q: %w", l.Org, err)
+	}
+	for _, org := range orgs {
+		if org.Slug == l.Org {
+			loc.OrgID = org.ID
+			return cfg.Client, loc, nil
+		}
+	}
+	return nil, loc, gcxerrors.NewCommandUsageError(cmd, fmt.Sprintf("you are not a member of organisation %q: list your organisations with gcx cloud orgs list", l.Org), nil)
 }
 
 func validateName(kind, name string) error {
