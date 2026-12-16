@@ -150,6 +150,8 @@ func TestPushImages(t *testing.T) {
 	assert.Equal(t, pages.StatusBuilt, result.Status)
 	assert.Equal(t, photo, f.files["/workspace/pages/"+project+"/src/assets/photo.png"])
 	assert.Zero(t, f.fileEdits, "an image is written whole, in one operation")
+	assert.Equal(t, []string{"src/assets/photo.png"}, f.operations[len(f.operations)-2], "images go first, so the code importing them builds once")
+	assert.Equal(t, []string{"src/App.tsx"}, f.operations[len(f.operations)-1])
 
 	t.Run("an Assistant without base64 files", func(t *testing.T) {
 		f, client := newFake(t)

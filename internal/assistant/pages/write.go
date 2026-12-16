@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -15,17 +16,22 @@ import (
 // maxWriteOperationBytes matches the sandbox's limit on an encoded operation.
 const maxWriteOperationBytes = 128 << 10
 
-// writeGroups splits changes, in order, into write operations. Consecutive
-// files that fit one operation whole go together, so the sandbox builds once
-// for them; a text file too large for that is a group of its own, which
-// writeFile sends in chunks. Images go in groups of their own, in base64, up
-// to maxImageOperationBytes. Groups leave room for page.json's own identity.
+// writeGroups splits changes into write operations. Images go first, in
+// groups of their own up to maxImageOperationBytes, so the code that imports
+// them builds once they exist; text follows in order. Consecutive files that
+// fit one operation whole go together, so the sandbox builds once for them; a
+// text file too large for that is a group of its own, which writeFile sends in
+// chunks. Groups leave room for page.json's own identity.
 func writeGroups(project string, changes []Change) [][]Change {
 	const slack = 1 << 10
 	envelope := encodedLen(map[string]any{"file": map[string]any{"tool": "sandbox_write", "files": []any{}}, "timeout": sandboxTimeout})
+	ordered := slices.Clone(changes)
+	slices.SortStableFunc(ordered, func(a, b Change) int {
+		return compareBool(isImage(b.Path), isImage(a.Path))
+	})
 	var groups [][]Change
 	size, open, images := 0, false, false
-	for _, change := range changes {
+	for _, change := range ordered {
 		image := isImage(change.Path)
 		limit := maxWriteOperationBytes - slack
 		if image {
@@ -59,6 +65,17 @@ func writeEntry(project string, file WriteRequest) map[string]any {
 		entry["content"] = string(file.Content)
 	}
 	return entry
+}
+
+// compareBool orders false before true.
+func compareBool(a, b bool) int {
+	switch {
+	case a == b:
+		return 0
+	case a:
+		return 1
+	}
+	return -1
 }
 
 func encodedLen(v any) int {
