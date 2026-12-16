@@ -2,8 +2,9 @@
 
 An HTML Page is `index.html` plus any `.js`, `.mjs`, `.css`, `.json`, `.csv`,
 `.tsv`, `.md`, `.txt`, `.svg` and image (`.png`, `.jpg`, `.gif`, `.webp`,
-`.avif`) files it loads, at most 64 files and 2 MiB each. The stack writes its
-`page.json`; a push never sends it. There is no `package.json`, no TypeScript
+`.avif`) files it loads, at most 64 files and 2 MiB each; gcx pushes images of
+at most 1400 KiB, as for React pages. The stack writes its `page.json`; a push
+never sends it. There is no `package.json`, no TypeScript
 and no build.
 
 ## How it runs

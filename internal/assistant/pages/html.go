@@ -143,9 +143,6 @@ func (c *Client) CreateHTML(ctx context.Context, dir, title, style string) (*Loc
 	}
 	files := []WriteRequest{{Path: htmlEntry, Content: htmlStarter(title)}}
 	if style != "" {
-		if !stylePackID.MatchString(style) {
-			return nil, fmt.Errorf("--style %q is no style pack id; use one such as keynote or newsroom", style)
-		}
 		design, err := htmlDesign(style)
 		if err != nil {
 			return nil, err

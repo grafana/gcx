@@ -42,9 +42,6 @@ func TestCreateHTMLDeclaresAStylePack(t *testing.T) {
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"style":"keynote"}`, string(design))
 	assert.JSONEq(t, `{"style":"keynote"}`, string(f.files["/workspace/pages/"+project+"/pages.design.json"]), "saved with the starter")
-
-	_, err = client.CreateHTML(context.Background(), filepath.Join(t.TempDir(), "other"), "Launch review", "Key Note")
-	require.ErrorContains(t, err, "no style pack id")
 }
 
 func TestPushSavesAnHTMLPageAsOneVersion(t *testing.T) {

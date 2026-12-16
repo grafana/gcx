@@ -537,6 +537,9 @@ func (o *createOpts) Validate() error {
 	if o.Title == "" || len([]rune(o.Title)) > 256 {
 		return errors.New("--title is required and must be at most 256 characters; try --title \"Checkout health\"")
 	}
+	if o.Style != "" && !clientpages.IsStylePackID(o.Style) {
+		return fmt.Errorf("--style %q is no style pack id; use one such as keynote or newsroom", o.Style)
+	}
 	return o.IO.Validate()
 }
 
@@ -578,6 +581,9 @@ The draft is private to you until you publish it. No Assistant turn runs.`,
 			var draft *clientpages.LocalPage
 			if opts.HTML {
 				draft, err = client.CreateHTML(cmd.Context(), dir, opts.Title, opts.Style)
+				if errors.Is(err, clientpages.ErrNoHTMLPages) {
+					return fmt.Errorf("%w. Drop --html to create a React page", err)
+				}
 			} else {
 				draft, err = client.Create(cmd.Context(), dir, opts.Title, opts.Style)
 			}

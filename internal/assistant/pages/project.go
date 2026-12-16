@@ -94,6 +94,10 @@ func copied(name string) bool {
 // stylePackID is the form of a style pack's id.
 var stylePackID = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 
+// IsStylePackID reports whether id has a style pack's form, such as keynote or
+// grafana-native. Whether the stack has the pack is the Assistant's to say.
+func IsStylePackID(id string) bool { return stylePackID.MatchString(id) }
+
 // customStylePack is the directory, such as packages/pages-sdk/styles/arena/,
 // of the style pack pages.design.json declares when the page made it itself:
 // the SDK's styles/index.json, which lists the packs the template ships,

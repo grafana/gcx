@@ -57,7 +57,7 @@ var (
 	// ErrUnavailable reports a stack without Pages.
 	ErrUnavailable = errors.New("grafana Pages is not enabled on this stack")
 	// ErrNoHTMLPages reports a stack whose Pages don't take HTML Pages yet.
-	ErrNoHTMLPages = errors.New("this stack doesn't offer HTML Pages yet; create a React page without --html")
+	ErrNoHTMLPages = errors.New("this stack doesn't offer HTML Pages yet")
 	// errNoDownload reports that the Assistant won't download a published
 	// page's whole project: it predates the download, or the caller is a
 	// reader or a service account, since the download needs a person who can

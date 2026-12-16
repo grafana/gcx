@@ -152,6 +152,7 @@ func TestSnapshotAndListFlagValidation(t *testing.T) {
 	require.NoError(t, bound(&listVersionsOpts{}, func(o *listVersionsOpts) { o.Page, o.Limit = "pub-1", 0 }).Validate())
 
 	require.ErrorContains(t, (&createOpts{Title: "  "}).Validate(), "--title is required")
+	require.ErrorContains(t, (&createOpts{Title: "Launch review", Style: "Key Note", HTML: true}).Validate(), "no style pack id")
 }
 
 type fakeLister []clientpages.ListBatch
