@@ -26,13 +26,15 @@ const (
 
 // locationFlags are the --region and --org flags every command takes.
 type locationFlags struct {
-	Region string
-	Org    string
+	Region  string
+	Org     string
+	orgFlag *pflag.Flag
 }
 
 func (l *locationFlags) bind(flags *pflag.FlagSet) {
 	flags.StringVar(&l.Region, "region", "", regionHelp)
 	flags.StringVar(&l.Org, "org", "", orgHelp)
+	l.orgFlag = flags.Lookup("org")
 }
 
 func (l *locationFlags) validate() error {
@@ -40,6 +42,9 @@ func (l *locationFlags) validate() error {
 	l.Org = strings.TrimSpace(l.Org)
 	if l.Region == "" {
 		return errors.New("--region must not be empty: use --region prod-us-central-0, or list regions with gcx cloud stacks list-regions")
+	}
+	if l.Org == "" && l.orgFlag.Changed {
+		return errors.New("--org must not be empty: use --org <org-slug>, or omit it with an access policy token")
 	}
 	return nil
 }
@@ -61,10 +66,13 @@ func (l *locationFlags) load(cmd *cobra.Command, loader *providers.ConfigLoader)
 		return nil, loc, gcxerrors.NewCommandUsageError(cmd, "--org needs a sign-in with gcx cloud login: an access policy token belongs to one organisation, so omit --org", nil)
 	}
 	if err != nil {
-		return nil, loc, fmt.Errorf("failed to look up organisation %q: %w", l.Org, err)
+		return nil, loc, fmt.Errorf("failed to list cloud organisations: %w", err)
 	}
 	for _, org := range orgs {
 		if org.Slug == l.Org {
+			if org.ID <= 0 {
+				return nil, loc, fmt.Errorf("the organisation list returned %q without an ID, so --org cannot be resolved: use an access policy token until Grafana Cloud returns organisation IDs", l.Org)
+			}
 			loc.OrgID = org.ID
 			return cfg.Client, loc, nil
 		}

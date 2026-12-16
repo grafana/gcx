@@ -3,6 +3,7 @@ package accesspolicies
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"strings"
 
@@ -234,12 +235,20 @@ func (o *writeOpts) Validate() error {
 	return o.IO.Validate()
 }
 
+// readPolicy reports a file that cannot be opened as is, so it keeps its own
+// error class, and a policy that does not parse or validate as a usage error.
 func (o *writeOpts) readPolicy(cmd *cobra.Command) (cloud.AccessPolicy, error) {
 	var policy cloud.AccessPolicy
 	if err := providers.ReadFileOrStdinStrict(o.File, cmd.InOrStdin(), &policy); err != nil {
-		return policy, err
+		if _, ok := errors.AsType[*fs.PathError](err); ok {
+			return policy, err
+		}
+		return policy, gcxerrors.NewCommandUsageError(cmd, "", err)
 	}
-	return policy, validatePolicyBody(policy)
+	if err := validatePolicyBody(policy); err != nil {
+		return policy, gcxerrors.NewCommandUsageError(cmd, "", err)
+	}
+	return policy, nil
 }
 
 // validatePolicyBody checks what the API would reject, so a mistake fails
@@ -306,7 +315,7 @@ request.`,
 			}
 			policy, err := opts.readPolicy(cmd)
 			if err != nil {
-				return gcxerrors.NewCommandUsageError(cmd, "", err)
+				return err
 			}
 			if err := validateName("policy", policy.Name); err != nil {
 				return gcxerrors.NewCommandUsageError(cmd, "", err)
@@ -376,7 +385,7 @@ request.`,
 			}
 			policy, err := opts.readPolicy(cmd)
 			if err != nil {
-				return gcxerrors.NewCommandUsageError(cmd, "", err)
+				return err
 			}
 			if policy.ID != "" && policy.ID != id {
 				return gcxerrors.NewCommandUsageError(cmd, fmt.Sprintf("the file is for access policy %q, not %q: remove id from the file or pass the matching ID", policy.ID, id), nil)

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 
 	"github.com/grafana/gcx/internal/agent"
 	cloudapi "github.com/grafana/gcx/internal/cloud"
@@ -71,9 +72,9 @@ func (*orgTableCodec) Encode(w io.Writer, v any) error {
 	if !ok {
 		return errors.New("invalid organisation table data")
 	}
-	table := style.NewTable("SLUG", "ROLE")
+	table := style.NewTable("ID", "SLUG", "ROLE")
 	for _, org := range orgs {
-		table.Row(org.Slug, org.Role)
+		table.Row(strconv.Itoa(org.ID), org.Slug, org.Role)
 	}
 	return table.Render(w)
 }

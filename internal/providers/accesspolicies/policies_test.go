@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,7 +13,9 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/grafana/gcx/internal/cloud"
 	"github.com/grafana/gcx/internal/gcxerrors"
+	"github.com/grafana/gcx/internal/providers"
 	"github.com/grafana/gcx/internal/providers/accesspolicies"
 	"github.com/grafana/gcx/internal/testutils"
 	"github.com/stretchr/testify/assert"
@@ -63,6 +66,13 @@ func newFakeGCOM(t *testing.T, responses ...string) (*fakeGCOM, string) {
 func run(t *testing.T, apiURL, stdin string, args ...string) (string, error) {
 	t.Helper()
 	testutils.SandboxConfigEnv(t)
+	return execute(t, apiURL, stdin, args...)
+}
+
+// execute runs the command in the current environment; call
+// testutils.SandboxConfigEnv first.
+func execute(t *testing.T, apiURL, stdin string, args ...string) (string, error) {
+	t.Helper()
 	cfg := filepath.Join(t.TempDir(), "config.yaml")
 	require.NoError(t, os.WriteFile(cfg, []byte("version: 1\ncontexts:\n  default:\n    cloud: example\ncloud:\n  example:\n    token: example-token\n    api-url: "+apiURL+"\ncurrent-context: default\n"), 0600))
 	cmd := accesspolicies.NewCommand()
@@ -241,6 +251,40 @@ func TestOrgRejected(t *testing.T) {
 	}
 }
 
+func TestOrgLookupFailures(t *testing.T) {
+	t.Run("missing id", func(t *testing.T) {
+		fake, url := newFakeGCOM(t, `[{"login":"my-org","role":"Admin"}]`)
+		_, err := run(t, url, "", "get", "p1", "--region", "eu", "--org", "my-org")
+		require.ErrorContains(t, err, `returned "my-org" without an ID`)
+		require.Len(t, fake.requests, 1)
+	})
+	t.Run("unauthorised", func(t *testing.T) {
+		fake, url := newFakeGCOM(t, `{}`)
+		fake.status = http.StatusUnauthorized
+		_, err := run(t, url, "", "get", "p1", "--region", "eu", "--org", "my-org")
+		// The cloud orgs error converter keys on this prefix.
+		require.ErrorContains(t, err, "failed to list cloud organisations: ")
+		var httpErr *cloud.GCOMHTTPError
+		require.ErrorAs(t, err, &httpErr)
+		require.Len(t, fake.requests, 1)
+	})
+	t.Run("explicit empty org", func(t *testing.T) {
+		fake, url := newFakeGCOM(t)
+		_, err := run(t, url, "", "get", "p1", "--region", "eu", "--org", "")
+		requireUsageError(t, err, "--org must not be empty")
+		assert.Empty(t, fake.requests)
+	})
+}
+
+func TestMissingPolicyFileIsNotAUsageError(t *testing.T) {
+	fake, url := newFakeGCOM(t)
+	_, err := run(t, url, "", "create", "-f", filepath.Join(t.TempDir(), "missing.yaml"), "--region", "us")
+	require.ErrorIs(t, err, fs.ErrNotExist)
+	var usage *gcxerrors.UsageError
+	assert.NotErrorAs(t, err, &usage)
+	assert.Empty(t, fake.requests)
+}
+
 func TestCreateSendsOnlyWritableFields(t *testing.T) {
 	fake, url := newFakeGCOM(t, policyJSON)
 	file := writeFile(t, `id: ignored
@@ -396,6 +440,15 @@ func TestDelete(t *testing.T) {
 		var detailed *gcxerrors.DetailedError
 		require.ErrorAs(t, err, &detailed)
 		assert.Equal(t, gcxerrors.ExitCancelled, *detailed.ExitCode)
+		assert.Empty(t, fake.requests)
+	})
+	t.Run("agent mode requires force", func(t *testing.T) {
+		testutils.SandboxConfigEnv(t)
+		testutils.SetAgentMode(t, true)
+		t.Setenv("GCX_AUTO_APPROVE", "")
+		fake, url := newFakeGCOM(t)
+		_, err := execute(t, url, "y\n", "delete", "p1", "--region", "us")
+		require.ErrorIs(t, err, providers.ErrAgentModeRequiresForce)
 		assert.Empty(t, fake.requests)
 	})
 	t.Run("dry run", func(t *testing.T) {
