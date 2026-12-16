@@ -65,6 +65,19 @@ Named queries go in `pages.bindings.json`, as in a React page (see
 
 ## Styles
 
+An HTML Page starts in the `grafana-native` style pack: Grafana's colours,
+Inter and JetBrains Mono, and an element kit of `.gn-*` classes. For a look of
+its own, declare another pack in `pages.design.json`, such as
+`{"style": "keynote"}` or `{"style": "keynote", "palette": "paper"}`, or
+create the page with `--style <id>`, which writes it. The stack applies the
+pack's fonts, palettes and kit when it saves the page, and refuses a pack it
+doesn't have with the ones it has. Take colours and fonts from the pack's
+tokens: `--style-bg`, `--style-surface`, `--style-ink`, `--style-muted`,
+`--style-line`, `--style-accent`, `--style-on-accent`, `--style-series-1` to
+`-6`, `--style-good`, `--style-warn`, `--style-bad`, `--style-font-display`,
+`--style-font-body` and `--style-font-mono`. `{"style": "none"}` keeps the
+host theme alone, with the variables below.
+
 Plain elements look like Grafana in light and dark mode: headings, text,
 links, tables, `<button>` (with `class="primary"`, `"secondary"` or
 `"danger"`), inputs, `<select>`, `<code>`, `<pre>` and `<details>`. Helper

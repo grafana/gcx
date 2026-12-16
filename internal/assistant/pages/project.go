@@ -103,7 +103,7 @@ func customStylePack(root *os.Root) string {
 	var design struct {
 		Style string `json:"style"`
 	}
-	data, err := root.ReadFile("pages.design.json")
+	data, err := root.ReadFile(designFile)
 	if err != nil || json.Unmarshal(data, &design) != nil || !stylePackID.MatchString(design.Style) {
 		return ""
 	}
@@ -391,7 +391,7 @@ func Changes(dir string, link *Link) (Diff, error) {
 // which can name a pack under packages/, then the entry points.
 func writeRank(name string) int {
 	switch name {
-	case "pages.design.json":
+	case designFile:
 		return 3
 	case "src/App.tsx":
 		return 4

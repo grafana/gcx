@@ -15,7 +15,7 @@ func TestCreateHTMLSavesTheStarterWithoutASandbox(t *testing.T) {
 	f, client := newFake(t)
 	dir := filepath.Join(t.TempDir(), "incident")
 
-	draft, err := client.CreateHTML(context.Background(), dir, "Incident <summary>")
+	draft, err := client.CreateHTML(context.Background(), dir, "Incident <summary>", "")
 	require.NoError(t, err)
 
 	assert.False(t, f.started, "no sandbox starts")
@@ -30,10 +30,27 @@ func TestCreateHTMLSavesTheStarterWithoutASandbox(t *testing.T) {
 	assert.Equal(t, f.release, link.ReleaseID)
 }
 
+func TestCreateHTMLDeclaresAStylePack(t *testing.T) {
+	f, client := newFake(t)
+	dir := filepath.Join(t.TempDir(), "launch")
+
+	draft, err := client.CreateHTML(context.Background(), dir, "Launch review", "keynote")
+	require.NoError(t, err)
+
+	assert.Equal(t, 3, draft.Files, "index.html, page.json and pages.design.json")
+	design, err := os.ReadFile(filepath.Join(dir, "pages.design.json"))
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"style":"keynote"}`, string(design))
+	assert.JSONEq(t, `{"style":"keynote"}`, string(f.files["/workspace/pages/"+project+"/pages.design.json"]), "saved with the starter")
+
+	_, err = client.CreateHTML(context.Background(), filepath.Join(t.TempDir(), "other"), "Launch review", "Key Note")
+	require.ErrorContains(t, err, "no style pack id")
+}
+
 func TestPushSavesAnHTMLPageAsOneVersion(t *testing.T) {
 	f, client := newFake(t)
 	dir := filepath.Join(t.TempDir(), "incident")
-	_, err := client.CreateHTML(context.Background(), dir, "Incident summary")
+	_, err := client.CreateHTML(context.Background(), dir, "Incident summary", "")
 	require.NoError(t, err)
 	write(t, dir, "index.html", "<h1>Incident</h1><script src=\"app.js\"></script>")
 	write(t, dir, "app.js", "grafana.subscribe('errors', () => {});")
@@ -63,7 +80,7 @@ func TestPushSavesAnHTMLPageAsOneVersion(t *testing.T) {
 func TestPushReportsARefusedHTMLSaveAndSendsTheChangesAgain(t *testing.T) {
 	f, client := newFake(t)
 	dir := filepath.Join(t.TempDir(), "incident")
-	_, err := client.CreateHTML(context.Background(), dir, "Incident summary")
+	_, err := client.CreateHTML(context.Background(), dir, "Incident summary", "")
 	require.NoError(t, err)
 	write(t, dir, "app.js", "BROKEN")
 
@@ -85,7 +102,7 @@ func TestCreateHTMLNamesAStackWithoutHTMLPages(t *testing.T) {
 	f, client := newFake(t)
 	f.htmlDisabled = true
 
-	_, err := client.CreateHTML(context.Background(), filepath.Join(t.TempDir(), "page"), "Incident summary")
+	_, err := client.CreateHTML(context.Background(), filepath.Join(t.TempDir(), "page"), "Incident summary", "")
 
 	require.ErrorIs(t, err, pages.ErrNoHTMLPages)
 	assert.Equal(t, []string{chatID}, f.archived, "the conversation the draft would have used is archived")

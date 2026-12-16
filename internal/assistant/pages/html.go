@@ -3,6 +3,7 @@ package pages
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"html"
@@ -26,6 +27,8 @@ const RuntimeHTML = "html"
 const (
 	htmlEntry    = "index.html"
 	htmlManifest = "page.json"
+	// designFile declares a page's style pack, in a React or an HTML Page.
+	designFile = "pages.design.json"
 )
 
 // htmlTextExtensions and htmlBinaryExtensions are the files an HTML Page can
@@ -129,18 +132,38 @@ func (c *Client) ChangeHTMLPage(ctx context.Context, chatID, pageID string, file
 	return page, noHTMLPages(err)
 }
 
+// htmlDesign is a new HTML Page's pages.design.json: the style pack it
+// declares, which the Assistant applies when it saves the page.
+func htmlDesign(style string) ([]byte, error) {
+	data, err := json.Marshal(map[string]string{"style": style})
+	return append(data, '\n'), err
+}
+
 // CreateHTML starts a draft HTML Page in a new conversation, saves its
-// starter and mirrors it into dir, which must be missing or empty. No
-// sandbox starts. When the draft can't start, it archives the conversation.
-func (c *Client) CreateHTML(ctx context.Context, dir, title string) (*LocalPage, error) {
+// starter and mirrors it into dir, which must be missing or empty. A style
+// declares a style pack in pages.design.json; the Assistant refuses one it
+// doesn't have, with the packs it has. No sandbox starts. When the draft
+// can't start, it archives the conversation.
+func (c *Client) CreateHTML(ctx context.Context, dir, title, style string) (*LocalPage, error) {
 	if err := checkEmpty(dir); err != nil {
 		return nil, err
+	}
+	files := []WriteRequest{{Path: htmlEntry, Content: htmlStarter(title)}}
+	if style != "" {
+		if !stylePackID.MatchString(style) {
+			return nil, fmt.Errorf("--style %q is no style pack id; use one such as keynote or newsroom", style)
+		}
+		design, err := htmlDesign(style)
+		if err != nil {
+			return nil, err
+		}
+		files = append(files, WriteRequest{Path: designFile, Content: design})
 	}
 	chatID, err := c.CreateChat(ctx, title)
 	if err != nil {
 		return nil, err
 	}
-	page, err := c.saveHTMLDraft(ctx, chatID, title, []WriteRequest{{Path: htmlEntry, Content: htmlStarter(title)}})
+	page, err := c.saveHTMLDraft(ctx, chatID, title, files)
 	if err != nil {
 		return nil, c.archiveFailed(ctx, chatID, err)
 	}

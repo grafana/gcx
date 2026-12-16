@@ -528,7 +528,7 @@ func (o *createOpts) setup(flags *pflag.FlagSet) {
 	bindIO(&o.IO, flags, renderCreated)
 	flags.StringVar(&o.Title, "title", "", "The page's title (required)")
 	flags.StringVar(&o.Dir, "dir", "", "Directory to write the page's project into; must be new or empty. Default: a folder named after the title")
-	flags.StringVar(&o.Style, "style", "", "A style pack from the SDK, such as keynote, newsroom or grafana-native")
+	flags.StringVar(&o.Style, "style", "", "A style pack, such as keynote, newsroom or grafana-native; an HTML Page declares it in pages.design.json")
 	flags.BoolVar(&o.HTML, "html", false, "Start an HTML Page: plain HTML, CSS and JavaScript in index.html, saved without a sandbox or a build")
 }
 
@@ -536,9 +536,6 @@ func (o *createOpts) Validate() error {
 	o.Title = strings.TrimSpace(o.Title)
 	if o.Title == "" || len([]rune(o.Title)) > 256 {
 		return errors.New("--title is required and must be at most 256 characters; try --title \"Checkout health\"")
-	}
-	if o.HTML && o.Style != "" {
-		return errors.New("--style is for React pages; style an HTML page with its own CSS, or drop --html")
 	}
 	return o.IO.Validate()
 }
@@ -556,14 +553,16 @@ When the draft can't start, gcx archives its new conversation.
 
 With --html, the draft is an HTML Page instead: plain HTML, CSS and
 JavaScript in index.html and the files it loads, which the stack saves
-without a sandbox or a build. gcx writes index.html and page.json; push
-saves the page in a second.
+without a sandbox or a build. gcx writes index.html and page.json, and
+with --style pages.design.json, which applies the style pack's fonts,
+palettes and element kit; push saves the page in a second.
 
 The draft is private to you until you publish it. No Assistant turn runs.`,
 		Args: cobra.NoArgs,
 		Example: `  gcx pages drafts create --title "Checkout health"
   gcx pages drafts create --title "Q3 review" --dir ./q3-review --style keynote
-  gcx pages drafts create --title "Incident summary" --html`,
+  gcx pages drafts create --title "Incident summary" --html
+  gcx pages drafts create --title "Launch review" --html --style keynote`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := opts.Validate(); err != nil {
 				return usageError(cmd, err)
@@ -578,7 +577,7 @@ The draft is private to you until you publish it. No Assistant turn runs.`,
 			}
 			var draft *clientpages.LocalPage
 			if opts.HTML {
-				draft, err = client.CreateHTML(cmd.Context(), dir, opts.Title)
+				draft, err = client.CreateHTML(cmd.Context(), dir, opts.Title, opts.Style)
 			} else {
 				draft, err = client.Create(cmd.Context(), dir, opts.Title, opts.Style)
 			}

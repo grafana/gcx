@@ -56,12 +56,15 @@ the theme, versions, snapshots and publishing.
 gcx pages drafts create --title "Checkout incident" --html --dir ./checkout-incident
 ```
 
+Add `--style <id>`, such as `--style keynote`, when the request names a style
+pack, as for a React page: gcx declares it in `pages.design.json`.
+
 Write `index.html` (and `pages.bindings.json` for named queries), push,
 snapshot and publish as below. A push that would break the page, such as a
 script syntax error or a file `index.html` names but the page doesn't have,
 saves nothing and fails with each problem's file and line. Read
 [references/html.md](references/html.md) for `window.grafana`,
-`<grafana-panel>` and the default styles before you write one. Make a React
+`<grafana-panel>`, style packs and the default styles before you write one. Make a React
 page instead when it needs packages from `package.json`, Grafana's React
 components or many views, or when `create` says the stack doesn't offer HTML
 Pages yet.
