@@ -55,6 +55,8 @@ func TestTestrunK8sManifestsKeepsScriptContained(t *testing.T) {
 		{"paragraph separator", "// a\u2029  extra: x\nexport default function () {}", ""},
 		{"C1 control", "// a\u009f b\nexport default function () {}", ""},
 		{"document separator", "// a\n---\nextra: x\nexport default function () {}", ""},
+		{"leading blank line", "\n\nx\nexport default function () {}", ""},
+		{"tab first line", "\tx()\nexport default function () {}", ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

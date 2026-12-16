@@ -2300,6 +2300,17 @@ func injectCloudOptions(script string, projectID int, name string) string {
 // serviceAccountPlaceholder stands in for the token in an emitted Secret stub.
 const serviceAccountPlaceholder = "<YOUR_GRAFANA_STACK_SERVICE_ACCOUNT_TOKEN>"
 
+// scriptNode encodes a script as a string. yaml.v3's literal block style drops
+// a leading line break and can't express a first line that starts with a tab,
+// so those scripts are double-quoted instead.
+func scriptNode(script string) *yaml.Node {
+	node := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: script}
+	if strings.HasPrefix(script, "\n") || strings.HasPrefix(script, "\t") {
+		node.Style = yaml.DoubleQuotedStyle
+	}
+	return node
+}
+
 // testrunK8sManifests generates Kubernetes YAML for a k6 TestRun and its script ConfigMap.
 func testrunK8sManifests(namespace, secretName, testName, script string, parallelism, projectID int, emitSecret bool) (string, error) {
 	k8sName := slugifyK8sName(testName)
@@ -2330,15 +2341,15 @@ func testrunK8sManifests(namespace, secretName, testName, script string, paralle
 	annotations := map[string]string{"k6.io/test-name": testName}
 	docs := []any{
 		struct {
-			APIVersion string            `yaml:"apiVersion"`
-			Kind       string            `yaml:"kind"`
-			Metadata   metadata          `yaml:"metadata"`
-			Data       map[string]string `yaml:"data"`
+			APIVersion string                `yaml:"apiVersion"`
+			Kind       string                `yaml:"kind"`
+			Metadata   metadata              `yaml:"metadata"`
+			Data       map[string]*yaml.Node `yaml:"data"`
 		}{
 			APIVersion: "v1",
 			Kind:       "ConfigMap",
 			Metadata:   metadata{Name: k8sName + "-script", Namespace: namespace, Annotations: annotations},
-			Data:       map[string]string{"test.js": injectCloudOptions(script, projectID, testName)},
+			Data:       map[string]*yaml.Node{"test.js": scriptNode(injectCloudOptions(script, projectID, testName))},
 		},
 		struct {
 			APIVersion string      `yaml:"apiVersion"`
