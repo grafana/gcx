@@ -37,7 +37,7 @@ func TestResolveTimeEpochMs_Since(t *testing.T) {
 // future and a day count too large for time.Duration wrapped to an unrelated
 // window.
 func TestResolveTimeEpochMsRejectsNonPositiveWindow(t *testing.T) {
-	for _, since := range []string{"0d", "0s", "-1d", "-1h", "-30m", "106751992d", "9999999999d", "999999999999999999d"} {
+	for _, since := range []string{"0d", "0s", "-1d", "-1h", "-30m", "106751992d", "9999999999d", "999999999999999999d", "50000d", "500us", "1ns", "900us"} {
 		t.Run(since, func(t *testing.T) {
 			_, _, err := resolveTimeEpochMs(since)
 			require.Error(t, err)

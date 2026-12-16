@@ -214,8 +214,13 @@ func resolveTimeEpochMs(since string) (int64, int64, error) {
 		}
 		d = time.Duration(n) * 24 * time.Hour
 	}
-	if d <= 0 {
-		return 0, 0, fmt.Errorf("invalid duration %q: --since must be positive; for example --since 1h", since)
+	if d < time.Millisecond {
+		return 0, 0, fmt.Errorf("invalid duration %q: --since must be at least 1ms; for example --since 1h", since)
+	}
+	// Same guard as `kg graph query`: the window must not start at or before
+	// the epoch.
+	if now-d.Milliseconds() <= 0 {
+		return 0, 0, fmt.Errorf("invalid duration %q: --since reaches before 1970", since)
 	}
 	return now - d.Milliseconds(), now, nil
 }
