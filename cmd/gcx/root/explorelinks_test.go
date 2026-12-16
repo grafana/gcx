@@ -31,9 +31,18 @@ var unlinkedTimeRangedCommands = map[string]string{
 	"gcx datasources tempo diff":                     "undecided",
 }
 
+// datasourceQueriesElsewhere are datasource query commands outside
+// 'gcx datasources', which the check would otherwise skip.
+//
+//nolint:gochecknoglobals // constant-like lookup table for test validation
+var datasourceQueriesElsewhere = map[string]bool{
+	"gcx kg kpi query": true,
+}
+
 // TestConsistency_QueryCommandsHaveExploreLinks fails when a time-ranged
-// datasource command has no --share-link/--open Explore link and is not
-// listed in unlinkedTimeRangedCommands. DESIGN.md § Choose the result and its protocol requires
+// datasource command, under 'gcx datasources' or in datasourceQueriesElsewhere,
+// has no --share-link/--open Explore link and is not listed in
+// unlinkedTimeRangedCommands. DESIGN.md § Choose the result and its protocol requires
 // every query command to link to Grafana Explore, so a user can see the same
 // query in Grafana. The check keys off the time range rather than the command
 // name, so a query command named anything but "query" is still covered.
@@ -41,8 +50,9 @@ func TestConsistency_QueryCommandsHaveExploreLinks(t *testing.T) {
 	seen := map[string]bool{}
 	agent.WalkCommands(buildRootCmd(), func(cmd *cobra.Command) {
 		path := cmd.CommandPath()
+		inScope := strings.HasPrefix(path, "gcx datasources ") || datasourceQueriesElsewhere[path]
 		// The auto-detecting "datasources query" dispatches to typed commands.
-		if !isLeaf(cmd) || cmd.Hidden || !strings.HasPrefix(path, "gcx datasources ") ||
+		if !isLeaf(cmd) || cmd.Hidden || !inScope ||
 			path == "gcx datasources query" || cmd.Flags().Lookup("from") == nil {
 			return
 		}
@@ -61,4 +71,5 @@ func TestConsistency_QueryCommandsHaveExploreLinks(t *testing.T) {
 		t.Fatal("found no time-ranged datasource commands; the walk is broken")
 	}
 	reportStale(t, seen, unlinkedTimeRangedCommands, "unlinkedTimeRangedCommands entry %q no longer names a time-ranged datasource command; remove it")
+	reportStale(t, seen, datasourceQueriesElsewhere, "datasourceQueriesElsewhere entry %q no longer names a time-ranged command; remove it or update its path")
 }

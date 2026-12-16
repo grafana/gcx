@@ -633,6 +633,8 @@
  "gcx kg entities query": "finite",
  "gcx kg entities upsert": "finite",
  "gcx kg graph query": "finite",
+ "gcx kg kpi list": "finite",
+ "gcx kg kpi query": "finite",
  "gcx kg insights chart": "finite",
  "gcx kg insights sources": "finite",
  "gcx kg meta all": "finite",
