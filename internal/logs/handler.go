@@ -112,10 +112,9 @@ func (h *handler) Handle(_ context.Context, r slog.Record) error {
 		buf.WriteString(prepareMessage(r.Message))
 		buf.WriteByte(' ')
 	} else if a := rep(nil /* groups */, slog.String(slog.MessageKey, r.Message)); a.Key != "" {
-		if a.Value.Kind() == slog.KindString {
-			a.Value = slog.StringValue(prepareMessage(a.Value.String()))
-		}
-		h.appendValue(buf, a.Value, false)
+		msg := &bytes.Buffer{}
+		h.appendValue(msg, a.Value, false)
+		buf.WriteString(prepareMessage(msg.String()))
 		buf.WriteByte(' ')
 	}
 
@@ -290,6 +289,7 @@ func stripANSI(s string) string {
 		text = iota
 		escape
 		csi
+		csiIntermediate
 	)
 	state := text
 	return cut(s, func(r rune) bool {
@@ -308,9 +308,14 @@ func stripANSI(s string) string {
 				return true
 			}
 			state = text
-		case csi:
+		case csi, csiIntermediate:
+			// Parameter bytes can't follow an intermediate byte, so one ends
+			// the sequence rather than swallowing the text after it.
 			switch {
-			case r >= 0x20 && r <= 0x3f: // parameter and intermediate bytes
+			case r >= 0x30 && r <= 0x3f && state == csi: // parameter byte
+				return true
+			case r >= 0x20 && r <= 0x2f: // intermediate byte
+				state = csiIntermediate
 				return true
 			case r >= 0x40 && r <= 0x7e: // final byte
 				state = text
@@ -331,12 +336,18 @@ func stripANSI(s string) string {
 }
 
 // prepareMessage sanitises a log message without quoting it, since messages
-// can carry server text: escape sequences and control characters other than
-// newlines and tabs are dropped.
+// can carry server text: escape sequences, bidi controls and control
+// characters other than newlines and tabs are dropped.
 func prepareMessage(s string) string {
 	return cut(stripANSI(s), func(r rune) bool {
-		return unicode.IsControl(r) && r != '\n' && r != '\t'
+		return unicode.IsControl(r) && r != '\n' && r != '\t' || isBidiControl(r)
 	})
+}
+
+// isBidiControl reports embedding, override and isolate controls, which can
+// reorder the text a terminal shows.
+func isBidiControl(r rune) bool {
+	return r >= '\u202a' && r <= '\u202e' || r >= '\u2066' && r <= '\u2069'
 }
 
 func appendString(buf *bytes.Buffer, s string, quote bool) {
