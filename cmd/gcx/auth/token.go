@@ -30,14 +30,20 @@ func (opts *tokenOpts) setup(flags *pflag.FlagSet) {
 
 func (opts *tokenOpts) Validate(args []string) error {
 	if len(args) == 1 && opts.Config.Context != "" {
-		return &gcxerrors.UsageError{Message: fmt.Sprintf(
-			"positional argument %q and --context=%q both specified: use one", args[0], opts.Config.Context,
-		)}
+		return &gcxerrors.UsageError{
+			Message: fmt.Sprintf(
+				"positional argument %q and --context=%q both specified: use one", args[0], opts.Config.Context,
+			),
+			Suggestions: []string{"Name the context once: gcx auth token " + args[0]},
+		}
 	}
 	if opts.IO.OutputFormat != "json" {
-		return &gcxerrors.UsageError{Message: fmt.Sprintf(
-			"output format %q cannot be used with auth token: the only format is json", opts.IO.OutputFormat,
-		)}
+		return &gcxerrors.UsageError{
+			Message: fmt.Sprintf(
+				"output format %q cannot be used with auth token: the only format is json", opts.IO.OutputFormat,
+			),
+			Suggestions: []string{"Run 'gcx auth token --help' for full usage and examples"},
+		}
 	}
 	return opts.IO.Validate()
 }

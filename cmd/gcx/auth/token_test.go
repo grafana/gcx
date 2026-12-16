@@ -428,6 +428,7 @@ current-context: lab
 				exit = *detailed.ExitCode
 			}
 			assert.Equal(t, tc.wantExit, exit)
+			assert.NotEmpty(t, detailed.Suggestions, "every failure gives a suggestion")
 			assert.NotContains(t, stdout, "token")
 			assert.Zero(t, fake.refreshCalls.Load())
 			assert.Zero(t, fake.otherCalls.Load())
