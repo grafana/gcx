@@ -14,6 +14,7 @@ import (
 	"github.com/grafana/gcx/cmd/gcx/fail"
 	feedbackcmd "github.com/grafana/gcx/cmd/gcx/feedback"
 	"github.com/grafana/gcx/internal/gcxerrors"
+	"github.com/grafana/gcx/internal/testutils"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -70,6 +71,7 @@ type wirePayload struct {
 // telemetry settings.
 func isolate(t *testing.T, telemetry string) string {
 	t.Helper()
+	testutils.SetAgentMode(t, false)
 	dir := t.TempDir()
 	t.Setenv("GCX_CONFIG", filepath.Join(dir, "missing.yaml"))
 	t.Setenv("XDG_STATE_HOME", filepath.Join(dir, "state"))

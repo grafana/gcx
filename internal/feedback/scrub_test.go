@@ -101,9 +101,24 @@ func TestScrub(t *testing.T) {
 			want: "token <redacted:token> expired",
 		},
 		{
+			name: "custom authorization scheme",
+			in:   "Authorization: Custom abcdef123456\nnext line",
+			want: "Authorization: <redacted:auth>\nnext line",
+		},
+		{
+			name: "quoted API key",
+			in:   `"Authorization": "ApiKey abc123", "next": "ok"`,
+			want: `"Authorization": <redacted:auth>, "next": "ok"`,
+		},
+		{
+			name: "digest authorization",
+			in:   `Authorization: Digest username="test", response="abc123"`,
+			want: "Authorization: <redacted:auth>",
+		},
+		{
 			name: "authorization header",
 			in:   "request had Authorization: Bearer abc.def-ghi_123 and was rejected",
-			want: "request had Authorization: <redacted:auth> and was rejected",
+			want: "request had Authorization: <redacted:auth>",
 		},
 		{
 			name: "bearer and basic credentials",
@@ -172,5 +187,16 @@ func TestScrub(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			assert.Equal(t, tc.want, feedback.Scrub(tc.in))
 		})
+	}
+}
+
+func TestScrubFieldSensitiveNames(t *testing.T) {
+	for _, key := range []string{
+		"cookies", "session_cookie", "cookie_header", "x-authorization", "authorization_header",
+		"auth_header", "credentials", "session", "client.session.id", "X-Credential-ID",
+	} {
+		gotKey, value := feedback.ScrubField(key, "synthetic value")
+		assert.Equal(t, key, gotKey)
+		assert.Equal(t, "<redacted:secret>", value, key)
 	}
 }

@@ -30,7 +30,8 @@ type scrubRule struct {
 var scrubRules = []scrubRule{
 	{re: regexp.MustCompile(`(?i)\bhttps?://[^\s"'<>` + "`" + `]+`), repl: "<redacted:url>"},
 	{re: regexp.MustCompile(`(?i)\b([a-z][a-z0-9+.-]*://)[^\s/@:]+:[^\s/@]*@`), repl: "${1}<redacted:userinfo>@"},
-	{re: regexp.MustCompile(`(?i)(\bauthorization"?\s*[:=]\s*"?)(?:(?:bearer|basic|token)\s+)?[^\s"',;]+`), repl: "${1}<redacted:auth>"},
+	// Digest and custom schemes can include spaces and quoted parameters.
+	{re: regexp.MustCompile(`(?i)(\bauthorization"?[ \t]*[:=][ \t]*)(?:"(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*'|[^\r\n]+)`), repl: "${1}<redacted:auth>"},
 	{re: regexp.MustCompile(`(?i)\b(bearer|basic)(\s+)([A-Za-z0-9\-._~+/]{8,}=*)`), replace: redactAuthScheme},
 	// Consume the rest of an unquoted line since a cookie list can contain spaces.
 	{re: regexp.MustCompile(`(?i)\b((?:set-)?cookie"?\s*[:=]\s*)(?:"(?:[^"\\]|\\.)*"|[^\r\n"]+)`), repl: "${1}<redacted:secret>"},
@@ -58,7 +59,7 @@ var scrubRules = []scrubRule{
 
 // secretFieldName matches a --field key that names a secret. Keys and
 // values are scrubbed separately, so key=value rules never see the pair.
-var secretFieldName = regexp.MustCompile(`(?i)^(?:(?:set-)?cookie|(?:proxy-)?authorization|` + secretKey + `)$`)
+var secretFieldName = regexp.MustCompile(`(?i)^(?:[a-z0-9_.-]*(?:cookie|auth|credential|session)[a-z0-9_.-]*|` + secretKey + `)$`)
 
 // secretKey matches a key name that holds a secret, with any prefix or suffix
 // (GRAFANA_TOKEN, cloud-token, access_token, db_password).

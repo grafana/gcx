@@ -132,9 +132,9 @@ Every key and value is scrubbed before `--dry-run` prints it and before it is se
 
 - `url`: every `http` or `https` URL, whole. Paths can carry dashboard UIDs and stack names, and the host can name a stack or a company.
 - `userinfo`: credentials in other URLs, such as `postgres://user:pass@host`.
-- `auth`: `Authorization` header values and `Bearer` or `Basic` credentials. A credential must look like one (a digit, base64 punctuation or mixed case), so prose such as "basic authentication" survives.
+- `auth`: `Authorization` header values and `Bearer` or `Basic` credentials. Unquoted authorization headers are scrubbed through the end of the line. A standalone Bearer or Basic credential must look like one (a digit, base64 punctuation or mixed case), so prose such as "basic authentication" survives.
 - `token`: Grafana Cloud access policy and service account tokens (`glc_`, `glsa_`), JWTs, and the token formats of common source hosting, chat and cloud providers.
-- `secret`: values of `key=value`, `key: value` and `--key value` pairs whose key contains `token`, `secret`, `password`, `passwd`, `api_key`, `access_key` or `private_key`, in any case and with any prefix, such as `GRAFANA_TOKEN=`. Cookie and authorization fields are also redacted in full.
+- `secret`: values of `key=value`, `key: value` and `--key value` pairs whose key contains `token`, `secret`, `password`, `passwd`, `api_key`, `access_key` or `private_key`, in any case and with any prefix, such as `GRAFANA_TOKEN=`. Fields whose names contain `cookie`, `auth`, `credential` or `session` are also redacted in full.
 - `email`: email addresses.
 - `host`: bare Grafana Cloud stack hostnames under `grafana.net`, `grafana-dev.net` and `grafana-ops.net`.
 - `ip`: IPv4 and IPv6 addresses. IPv6 candidates must parse as addresses, so clock times and MAC addresses survive.
