@@ -12,6 +12,7 @@ func TestPrepareStringDoesNotIntroduceEscape(t *testing.T) {
 		{"literal escape with quotes", `"\x1b[31mfailed\x1b[0m"`, `"\"\\x1b[31mfailed\\x1b[0m\""`},
 		{"actual escape", "remote says \x1b[2J", `"remote says "`},
 		{"single-byte CSI", "remote says \u009b2J", `"remote says "`},
+		{"bare escape", "remote says \x1b", `"remote says "`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -39,6 +40,11 @@ func TestHandlerSanitisesMessages(t *testing.T) {
 		{"newline and tab kept", "line one\n\tline two", "line one\n\tline two"},
 		{"invalid byte kept", "body \xff after", "body \ufffd after"},
 		{"replacement character kept", "body \ufffd after", "body \ufffd after"},
+		{"trailing escape", "end\x1b", "end"},
+		{"parameter after intermediate", "p \x1b[ 100% 200 / 300 done", "p 100% 200 / 300 done"},
+		{"CSI with intermediate and final byte", "a\x1b[1 qb", "ab"},
+		{"bidi override", "file \u202egnp.exe", "file gnp.exe"},
+		{"bidi isolate", "a\u2066b\u2069c", "abc"},
 	}
 	for _, tt := range tests {
 		for _, withReplace := range []bool{false, true} {
@@ -61,5 +67,22 @@ func TestHandlerSanitisesMessages(t *testing.T) {
 				t.Fatalf("%s (replace=%t): output %q, want %q", tt.name, withReplace, got, want)
 			}
 		}
+	}
+}
+
+func TestHandlerSanitisesReplacedMessage(t *testing.T) {
+	var buf bytes.Buffer
+	opts := &Options{ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
+		switch a.Key {
+		case slog.LevelKey:
+			return slog.Attr{}
+		case slog.MessageKey:
+			return slog.Any(a.Key, []string{a.Value.String()})
+		}
+		return a
+	}}
+	slog.New(NewHandler(&buf, opts)).Info("a\x1b[2Jb\u202ec")
+	if got, want := buf.String(), "[abc] \n"; got != want {
+		t.Fatalf("output %q, want %q", got, want)
 	}
 }
