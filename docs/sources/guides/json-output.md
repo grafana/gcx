@@ -14,7 +14,7 @@ keywords:
 weight: 50
 ---
 
-# JSON output
+# Understand JSON output
 
 Many `gcx` commands accept a `--json` flag to select which fields to print,
 for example:
@@ -25,7 +25,7 @@ gcx irm incidents list --json spec.title,spec.status
 
 ## Output shapes
 
-Field selection does not change the shape of the result: `--json` keeps
+Field selection doesn't change the shape of the result: `--json` keeps
 whatever shape the command already emits, and different commands emit
 different shapes.
 
@@ -67,7 +67,7 @@ You can also discover the field paths a command offers with `--json list`:
 gcx irm incidents list --json list
 ```
 
-## Piping to `jq`
+## Pipe to `jq`
 
 Match the filter to the shape the command returns:
 
