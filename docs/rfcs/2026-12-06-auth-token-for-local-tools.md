@@ -93,7 +93,7 @@ In agent mode, the same error is one `gcx.error` document on stdout. The exit co
 
 ### Flow
 
-The command calls no namespaced API, so it does not resolve the namespace. It loads the configuration with `LoadConfigTolerant` and selects the authentication method with `EffectiveGrafanaAuthMethod()`, as the assistant provider does. A basic, mTLS or unauthenticated context then fails before any network call. For an OAuth or token context, the command then runs the offline checks of `Context.Validate` through a new variant, `ValidateWithoutNamespace`. One of these checks is `server is required`. A token context also makes no network call.
+The command calls no namespaced API, so it does not resolve the namespace. It loads the configuration with `LoadConfigTolerant` and runs the offline checks of `Context.Validate` through a new variant, `ValidateWithoutNamespace`. One of these checks is `server is required`. The command then selects the authentication method with `EffectiveGrafanaAuthMethod()`, as the assistant provider does. A basic, mTLS or unauthenticated context then fails before any network call. A token context also makes no network call.
 
 For an OAuth context, the command builds the REST config of the context with a new variant of `ToRESTConfig`. This variant skips namespace resolution, which sends whoami and `/bootdata` requests when `stack-id` is 0. Next, the command calls `WireTokenPersistence`, which connects the OAuth transport to the lock, the reload and the compare-and-swap write of the configuration file. The command then asks the transport for a fresh credential through a new, expiry-aware variant of `FreshOAuthToken`.
 
@@ -152,7 +152,7 @@ The command uses the summary vocabulary in [errors](../design/errors.md) and add
 | A context with basic authentication or mTLS | `Authentication failed` | 3 |
 | A context with no authentication | `Authentication failed` | 3 |
 | An OAuth access token that needs renewal, with no refresh token or an expired one | `Authentication failed` | 3 |
-| An OAuth or token context that fails an offline check of `Context.Validate`, for example a context with no `server` | `Invalid configuration` | 1 |
+| A context that fails an offline check of `Context.Validate`, for example a context with no `server` or with an undefined stack | `Invalid configuration` | 1 |
 | `CONTEXT_NAME` and `--context` together | `Invalid command usage` | 2 |
 | `-o` with a format other than `json` | `Invalid command usage` | 2 |
 

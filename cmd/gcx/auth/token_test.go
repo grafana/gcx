@@ -348,6 +348,20 @@ current-context: on-prem
 			wantExit:    gcxerrors.ExitGeneralError,
 		},
 		{
+			name: "context that names an undefined stack fails as invalid configuration",
+			config: func(string) string {
+				return `
+version: 1
+contexts:
+  typo:
+    stack: nosuch
+current-context: typo
+`
+			},
+			wantSummary: gcxerrors.SummaryInvalidConfiguration,
+			wantExit:    gcxerrors.ExitGeneralError,
+		},
+		{
 			name: "context with no authentication fails",
 			config: func(serverURL string) string {
 				return `

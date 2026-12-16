@@ -106,16 +106,15 @@ func (opts *tokenOpts) credential(ctx context.Context) (tokenResult, error) {
 	contextName := cfg.CurrentContext
 	current := cfg.GetCurrentContext()
 
+	if err := current.ValidateWithoutNamespace(ctx); err != nil {
+		return tokenResult{}, err
+	}
 	method, err := current.EffectiveGrafanaAuthMethod()
 	if err != nil {
 		return tokenResult{}, err
 	}
-
 	if method != "oauth" && method != "token" {
 		return tokenResult{}, noBearerError(contextName, method)
-	}
-	if err := current.ValidateWithoutNamespace(ctx); err != nil {
-		return tokenResult{}, err
 	}
 	restCfg, err := current.ToRESTConfigWithoutNamespace(ctx)
 	if err != nil {
