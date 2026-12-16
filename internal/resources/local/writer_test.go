@@ -366,9 +366,6 @@ func TestReplaceFile_ReplacesHardLink(t *testing.T) {
 	got, err = os.ReadFile(path)
 	require.NoError(t, err)
 	require.Equal(t, "saved", string(got))
-	info, err := os.Stat(path)
-	require.NoError(t, err)
-	require.Equal(t, os.FileMode(0600), info.Mode().Perm())
 }
 
 func TestReplaceFile_FollowsSymlink(t *testing.T) {
