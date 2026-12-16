@@ -1,6 +1,7 @@
 package pages_test
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"path/filepath"
@@ -132,4 +133,34 @@ func TestPushReconcilesFilesAfterAnInterruptedUpload(t *testing.T) {
 			assert.Len(t, f.accepted, 2, "accept only the reconciled project")
 		})
 	}
+}
+
+func TestPushImages(t *testing.T) {
+	f, client := newFake(t)
+	dir := filepath.Join(t.TempDir(), "page")
+	_, err := client.Create(context.Background(), dir, "Checkout health", "")
+	require.NoError(t, err)
+	photo := append([]byte{0x89, 'P', 'N', 'G', 0}, bytes.Repeat([]byte{0xff}, 1<<20)...)
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "src/assets"), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "src/assets/photo.png"), photo, 0o600))
+	write(t, dir, "src/App.tsx", "import photo from './assets/photo.png';\n")
+
+	result, err := client.Push(context.Background(), dir, mustLink(t, dir))
+	require.NoError(t, err)
+	assert.Equal(t, pages.StatusBuilt, result.Status)
+	assert.Equal(t, photo, f.files["/workspace/pages/"+project+"/src/assets/photo.png"])
+	assert.Zero(t, f.fileEdits, "an image is written whole, in one operation")
+
+	t.Run("an Assistant without base64 files", func(t *testing.T) {
+		f, client := newFake(t)
+		f.noImages = true
+		dir := filepath.Join(t.TempDir(), "page")
+		_, err := client.Create(context.Background(), dir, "Checkout health", "")
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "src/logo.png"), []byte{0x89, 'P', 'N', 'G', 0}, 0o600))
+
+		_, err = client.Push(context.Background(), dir, mustLink(t, dir))
+		require.ErrorContains(t, err, "src/logo.png cannot be pushed: this stack's Grafana Assistant can't take image files yet")
+		assert.Zero(t, f.refusedWrites, "text files still go several to an operation")
+	})
 }

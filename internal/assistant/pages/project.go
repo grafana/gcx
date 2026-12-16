@@ -350,8 +350,13 @@ func Changes(dir string, link *Link) (Diff, error) {
 		if link.Files[name] == digest(data) {
 			return nil
 		}
-		if !utf8.Valid(data) || slices.Contains(data, 0) {
-			return fmt.Errorf("%s cannot be pushed: gcx writes UTF-8 text files without NUL bytes. Use an SVG or text format", name)
+		switch {
+		case isImage(name):
+			if len(data) > maxImageBytes {
+				return fmt.Errorf("%s cannot be pushed: gcx writes images of at most %d KiB. Shrink it", name, maxImageBytes>>10)
+			}
+		case !utf8.Valid(data) || slices.Contains(data, 0):
+			return fmt.Errorf("%s cannot be pushed: gcx writes UTF-8 text files without NUL bytes, and PNG, JPEG, GIF, WebP and AVIF images. Use an SVG or one of those formats", name)
 		}
 		diff.Changed = append(diff.Changed, Change{Path: name, Content: data})
 		return nil

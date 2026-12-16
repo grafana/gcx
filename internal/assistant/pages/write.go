@@ -3,6 +3,7 @@ package pages
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,30 +17,48 @@ const maxWriteOperationBytes = 128 << 10
 
 // writeGroups splits changes, in order, into write operations. Consecutive
 // files that fit one operation whole go together, so the sandbox builds once
-// for them; a file too large for that is a group of its own, which writeFile
-// sends in chunks. Groups leave room for page.json's own identity.
+// for them; a text file too large for that is a group of its own, which
+// writeFile sends in chunks. Images go in groups of their own, in base64, up
+// to maxImageOperationBytes. Groups leave room for page.json's own identity.
 func writeGroups(project string, changes []Change) [][]Change {
 	const slack = 1 << 10
-	limit := maxWriteOperationBytes - slack
 	envelope := encodedLen(map[string]any{"file": map[string]any{"tool": "sandbox_write", "files": []any{}}, "timeout": sandboxTimeout})
 	var groups [][]Change
-	size, open := 0, false
+	size, open, images := 0, false, false
 	for _, change := range changes {
+		image := isImage(change.Path)
+		limit := maxWriteOperationBytes - slack
+		if image {
+			limit = maxImageOperationBytes - slack
+		}
 		// The file's object and the comma before it.
-		cost := encodedLen(map[string]any{"path": "/workspace/pages/" + project + "/" + change.Path, "content": string(change.Content)}) + 1
+		cost := encodedLen(writeEntry(project, WriteRequest(change))) + 1
 		if envelope+cost > limit {
 			groups = append(groups, []Change{change})
 			open = false
 			continue
 		}
-		if !open || size+cost > limit {
+		if !open || image != images || size+cost > limit {
 			groups = append(groups, nil)
-			size, open = envelope, true
+			size, open, images = envelope, true, image
 		}
 		groups[len(groups)-1] = append(groups[len(groups)-1], change)
 		size += cost
 	}
 	return groups
+}
+
+// writeEntry is one file of a multi-file write: text as it is, an image in
+// base64.
+func writeEntry(project string, file WriteRequest) map[string]any {
+	entry := map[string]any{"path": "/workspace/pages/" + project + "/" + file.Path}
+	if isImage(file.Path) {
+		entry["content"] = base64.StdEncoding.EncodeToString(file.Content)
+		entry["encoding"] = "base64"
+	} else {
+		entry["content"] = string(file.Content)
+	}
+	return entry
 }
 
 func encodedLen(v any) int {
