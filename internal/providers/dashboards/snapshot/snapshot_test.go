@@ -77,6 +77,28 @@ func TestSnapshotOpts_Validate(t *testing.T) {
 			wantHeight: -1,
 		},
 		{
+			name:       "since in months passes through",
+			opts:       snapshot.SnapshotOptsForTest{Theme: "dark", Since: "1M"},
+			wantFrom:   "now-1M",
+			wantTo:     "now",
+			wantWidth:  1920,
+			wantHeight: -1,
+		},
+		{
+			name:       "since with rounding passes through",
+			opts:       snapshot.SnapshotOptsForTest{Theme: "dark", Since: "1d/d"},
+			wantFrom:   "now-1d/d",
+			wantTo:     "now",
+			wantWidth:  1920,
+			wantHeight: -1,
+		},
+		{
+			name:        "zero month since is an error",
+			opts:        snapshot.SnapshotOptsForTest{Theme: "dark", Since: "0M"},
+			wantErr:     true,
+			errContains: "--since",
+		},
+		{
 			name:        "since that is not a duration is an error",
 			opts:        snapshot.SnapshotOptsForTest{Theme: "dark", Since: "abc"},
 			wantErr:     true,
@@ -194,5 +216,16 @@ func TestSnapshotOpts_Validate_InvalidConcurrency(t *testing.T) {
 		if !strings.Contains(usageErr.Message, "--concurrency must be at least 1") {
 			t.Errorf("Concurrency=%d: message = %q", c, usageErr.Message)
 		}
+	}
+}
+
+func TestSnapshotOpts_ValidateSinceErrorsAreUsageErrors(t *testing.T) {
+	for _, since := range []string{"abc", "-1h", "0s", "0M", "1h/d"} {
+		t.Run(since, func(t *testing.T) {
+			err := (&snapshot.SnapshotOptsForTest{Theme: "dark", Since: since}).Validate()
+			if _, ok := errors.AsType[*gcxerrors.UsageError](err); !ok {
+				t.Fatalf("Validate() error = %v, want a *gcxerrors.UsageError", err)
+			}
+		})
 	}
 }
