@@ -773,7 +773,7 @@ func classify(err error) error {
 	case status.Status == http.StatusNotFound && strings.Contains(status.ServerMessage, "disabled"):
 		return fmt.Errorf("%w: %w", ErrUnavailable, err)
 	case status.Status == http.StatusConflict && strings.Contains(status.ServerMessage, "page-changed"):
-		return fmt.Errorf("%w (someone published a newer version; pull the page again, reapply your changes, push and publish)", err)
+		return fmt.Errorf("%w (someone published a newer version while this one was published; publish again, which merges it into your draft)", err)
 	case status.Status == http.StatusUnauthorized:
 		return fmt.Errorf("%w (publishing and editing published pages need a user identity; sign in with gcx login rather than a service account token)", err)
 	case status.Status == http.StatusNotFound:

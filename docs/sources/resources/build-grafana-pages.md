@@ -188,6 +188,8 @@ Everyone who can view the folder can open the page. To publish without a folder,
 
 `publish` uses the draft's last successful build, not your local files. If the directory has changes you haven't pushed, `publish` warns you and publishes the earlier build, so push first.
 
+If someone published a newer version of the page since your draft started, `publish` first merges it into your draft and into your directory, so neither version's changes are lost, and then publishes the merged build. Push your changes before you publish: `publish` won't merge into a directory with unpushed changes. Where you both changed the same lines, `publish` stops and lists the files, which hold both versions between `<<<<<<<` and `>>>>>>>` markers. Resolve them, push, and publish again. The stack must run a Grafana Assistant that can merge versions; otherwise pull the page into a new directory, reapply your changes, push, and publish.
+
 A page you pulled, or published before, keeps its folder and sharing, and earlier versions stay in its history. To change its folder or sharing, change them in Grafana, then publish without `--folder`, `--unlisted`, or `--link-sharing`.
 
 To list a published page's versions, newest first, with who published each one and what changed, run:

@@ -705,7 +705,9 @@ func (c *Client) Snapshot(ctx context.Context, root *Link, opts ScreenshotOption
 
 // PublishDraft publishes the draft's version: as the next version of its
 // publication when it has one, with that publication's details unless meta
-// overrides them, or else as a new page with meta.
+// overrides them, or else as a new page with meta. When the publication was
+// published again since the draft started, it first merges that version into
+// the draft and dir (see mergeNewer).
 func (c *Client) PublishDraft(ctx context.Context, dir string, root *Link, meta Metadata, sharing *Sharing) (*Entry, error) {
 	link, err := c.Stack(root)
 	if err != nil {
@@ -724,7 +726,12 @@ func (c *Client) PublishDraft(ctx context.Context, dir string, root *Link, meta 
 			return nil, err
 		}
 		if current.Version != link.Publication.Version {
-			return nil, fmt.Errorf("page %s is at version %d, and this draft was pulled at version %d; pull it into a new directory, reapply your changes, push and publish", current.Title, current.Version, link.Publication.Version)
+			// Someone published since the draft started: publishing it as it is
+			// would discard their version, so it takes their changes first.
+			if err := c.mergeNewer(ctx, dir, root, link, current); err != nil {
+				return nil, err
+			}
+			req.ReleaseID = link.ReleaseID
 		}
 		req.ID, req.Version = current.ID, current.Version
 		req.Metadata = mergeMetadata(*current, meta)

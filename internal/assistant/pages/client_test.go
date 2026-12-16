@@ -76,6 +76,8 @@ type fakeAssistant struct {
 	// that predates them refuses the unknown property.
 	oneFilePerWrite bool
 	refusedWrites   int
+	// merged answers merge-latest; nil answers it as an Assistant without the route.
+	merged map[string]any
 	// noImages refuses a base64 file with 422, as an Assistant that predates
 	// them refuses the unknown property.
 	noImages bool
@@ -225,6 +227,15 @@ func (f *fakeAssistant) serve(w http.ResponseWriter, r *http.Request) {
 			"pages.bindings.json": "{}\n",
 			"src/App.tsx":         "export const App = () => null;\n",
 		}, "omittedFiles": []string{"assets/logo.png"}})
+	case r.Method == http.MethodPost && path == "/page-catalog/pub-1/merge-latest":
+		if f.merged == nil {
+			// An Assistant that predates merges has no route.
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		assert.Equal(f.t, map[string]any{"chatId": chatID, "pageId": pageID, "includeFiles": true}, body)
+		f.candidate = "merged-release"
+		f.respond(w, f.merged)
 	case r.Method == http.MethodPost && path == "/page-catalog/pub-1/edit":
 		f.edit(w)
 	case r.Method == http.MethodPost && path == "/page-catalog":
@@ -1049,7 +1060,7 @@ func TestListReportsDegradedBatches(t *testing.T) {
 	assert.Empty(t, batch.Pages)
 }
 
-func TestPublishRefusesAStaleDraft(t *testing.T) {
+func TestPublishMergesANewerVersion(t *testing.T) {
 	f, client := newFake(t)
 	dir := filepath.Join(t.TempDir(), "page")
 	_, err := client.Pull(context.Background(), dir, "pub-1")
@@ -1059,9 +1070,43 @@ func TestPublishRefusesAStaleDraft(t *testing.T) {
 	require.NoError(t, err)
 	f.catalog.Version = 5
 
+	t.Run("an Assistant that can't merge refuses as before", func(t *testing.T) {
+		_, err := client.PublishDraft(context.Background(), dir, mustLink(t, dir), pages.Metadata{}, nil)
+		require.ErrorContains(t, err, "is at version 5, and this draft was pulled at version 3; this stack's Grafana Assistant can't merge")
+		assert.Nil(t, f.publish)
+	})
+
+	t.Run("unpushed changes are pushed first", func(t *testing.T) {
+		write(t, dir, "src/App.tsx", "export const App = () => 'unpushed';\n")
+		defer write(t, dir, "src/App.tsx", "export const App = () => 'faster';\n")
+		_, err := client.PublishDraft(context.Background(), dir, mustLink(t, dir), pages.Metadata{}, nil)
+		require.ErrorContains(t, err, "push your changes with gcx pages drafts push")
+	})
+
+	f.merged = map[string]any{"status": "merged", "rebuilt": true, "version": 5, "page": f.page("merged-release", ""), "files": []any{
+		map[string]any{"path": "src/App.tsx", "outcome": "combined", "content": "export const App = () => 'faster and theirs';\n"},
+		map[string]any{"path": "src/logo.png", "outcome": "added", "content": base64.StdEncoding.EncodeToString([]byte("\x89PNG\x00")), "encoding": "base64"},
+	}}
 	_, err = client.PublishDraft(context.Background(), dir, mustLink(t, dir), pages.Metadata{}, nil)
-	require.ErrorContains(t, err, "is at version 5, and this draft was pulled at version 3")
-	assert.Nil(t, f.publish)
+	require.NoError(t, err)
+	assert.Equal(t, "merged-release", f.publish["releaseId"], "the merged build is published")
+	assert.EqualValues(t, 5, f.publish["version"])
+	assert.Equal(t, "export const App = () => 'faster and theirs';\n", read(t, dir, "src/App.tsx"), "the directory holds the merge")
+	assert.Equal(t, "\x89PNG\x00", read(t, dir, "src/logo.png"))
+	diff, err := pages.Changes(dir, mustLink(t, dir))
+	require.NoError(t, err)
+	assert.True(t, diff.Empty(), "the merged files are recorded as synced")
+
+	t.Run("lines both changed stop the publish", func(t *testing.T) {
+		f.catalog.Version, f.publish = 7, nil
+		f.merged = map[string]any{"status": "conflicts", "rebuilt": true, "version": 7, "page": f.page("", "src/App.tsx(1,1): error TS1185: Merge conflict marker encountered."), "files": []any{
+			map[string]any{"path": "src/App.tsx", "outcome": "conflict", "conflicts": 1, "content": "<<<<<<< your changes\nmine\n||||||| version you started from\nbase\n=======\ntheirs\n>>>>>>> latest saved version\n"},
+		}}
+		_, err := client.PublishDraft(context.Background(), dir, mustLink(t, dir), pages.Metadata{}, nil)
+		require.ErrorIs(t, err, pages.ErrMergeConflicts)
+		assert.Contains(t, read(t, dir, "src/App.tsx"), "<<<<<<< your changes")
+		assert.Nil(t, f.publish)
+	})
 }
 
 func TestFirstPublishCreatesAPublication(t *testing.T) {
@@ -1135,6 +1180,13 @@ func write(t *testing.T, dir, name, content string) {
 	t.Helper()
 	require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600))
+}
+
+func read(t *testing.T, dir, name string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(dir, name))
+	require.NoError(t, err)
+	return string(data)
 }
 
 func mustLink(t *testing.T, dir string) *pages.Link {

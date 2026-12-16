@@ -298,7 +298,9 @@ their controls when `usePageContext().presentationExport` is true.
 | `has N unpushed change(s)` | `pull --dir` would overwrite local edits | Push first, or pass `--force` to discard them |
 | `not the draft's version yet` | A push built the page but stopped before making the build its version | Run `push` again, then publish |
 | `gcx.partial_result` from `list` (exit 4) | Grafana could not list the pages shared in folders | Retry; the other pages are complete |
-| `is at version N, and this draft was pulled at version M` | Someone published since you pulled | Pull into a new directory, reapply, push, publish |
+| `is at version N, and this draft was pulled at version M; push your changes` | Someone published since you pulled, and you have unpushed changes | Push, then publish again: publish merges their version into the draft and the directory |
+| `you and the newer version changed the same lines in …` | Publish merged a newer version and both changed the same lines | Resolve every `<<<<<<<` … `>>>>>>>` block in the files it names (keep what the page should have, remove all marker lines), push, publish again; tell the user what you kept |
+| `this stack's Grafana Assistant can't merge` | The stack predates merging | Pull into a new directory, reapply, push, publish |
 | `need a user identity` (401) | Publishing with a service account | Ask the user to publish, or to run `gcx login` |
 | `cannot be pushed: gcx writes UTF-8 text files` | A binary file, invalid UTF-8, or NUL bytes | Use SVG or UTF-8 text without NUL bytes, or drop it |
 | `cannot be pushed: gcx writes images of at most 1400 KiB` | An image too large for one write | Shrink it: smaller dimensions, or JPEG or WebP |
