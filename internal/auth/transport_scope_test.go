@@ -93,6 +93,8 @@ func TestRefreshTransportScopesStaleBearerRedirects(t *testing.T) {
 	}{
 		{"stale bearer redirected off the proxy", "https://proxy.invalid/start", "https://other.invalid/next", false},
 		{"stale bearer redirected to a proxy subdomain", "https://proxy.invalid/start", "https://sub.proxy.invalid/next", false},
+		{"stale bearer redirected to another port on the proxy host", "https://proxy.invalid/start", "https://proxy.invalid:8443/next", false},
+		{"stale bearer redirected to http on the proxy host", "https://proxy.invalid/start", "http://proxy.invalid/next", false},
 		{"stale bearer kept on the proxy", "https://proxy.invalid/start", "https://proxy.invalid/next", true},
 		{"foreign bearer outside the proxy", "https://api.k6.invalid/start", "https://api.k6.invalid/next", true},
 		{"foreign bearer redirected to a subdomain outside the proxy", "https://api.k6.invalid/start", "https://eu.api.k6.invalid/next", true},

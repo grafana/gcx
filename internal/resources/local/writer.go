@@ -170,15 +170,19 @@ func (writer *FSWriter) writeSingle(root *os.Root, rootAbs string, resource *res
 // writing through a hard link. A symlink at path is followed, since the caller
 // chose the path and expects its target to change.
 func ReplaceFile(path string, encode func(io.Writer) error) error {
+	target := path
 	if resolved, err := filepath.EvalSymlinks(path); err == nil {
-		path = resolved
+		target = resolved
 	}
-	root, err := os.OpenRoot(filepath.Dir(path))
+	root, err := os.OpenRoot(filepath.Dir(target))
 	if err != nil {
-		return err
+		return fmt.Errorf("could not write %s: %w", path, err)
 	}
 	defer root.Close()
-	return replaceFile(root, filepath.Base(path), encode)
+	if err := replaceFile(root, filepath.Base(target), encode); err != nil {
+		return fmt.Errorf("could not write %s: %w", path, err)
+	}
+	return nil
 }
 
 // replaceFile writes to a temporary file and renames it into place:
@@ -215,6 +219,18 @@ func replaceFile(root *os.Root, rel string, encode func(io.Writer) error) error 
 	return nil
 }
 
+const (
+	tempPrefix = ".gcx-"
+	tempSuffix = ".tmp"
+)
+
+// IsTempFile reports whether path is a temporary file this package writes
+// before renaming it into place.
+func IsTempFile(path string) bool {
+	name := filepath.Base(path)
+	return strings.HasPrefix(name, tempPrefix) && strings.HasSuffix(name, tempSuffix)
+}
+
 // createTemp creates an exclusive temporary file next to rel inside root.
 func createTemp(root *os.Root, rel string) (*os.File, string, error) {
 	dir := filepath.Dir(rel)
@@ -224,7 +240,7 @@ func createTemp(root *os.Root, rel string) (*os.File, string, error) {
 			return nil, "", err
 		}
 		// Fixed length, so a name the target can hold always fits.
-		name := filepath.Join(dir, ".gcx-"+hex.EncodeToString(suffix)+".tmp")
+		name := filepath.Join(dir, tempPrefix+hex.EncodeToString(suffix)+tempSuffix)
 		file, err := root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
 		if !errors.Is(err, fs.ErrExist) {
 			return file, name, err

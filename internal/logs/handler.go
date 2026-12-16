@@ -340,14 +340,8 @@ func stripANSI(s string) string {
 // characters other than newlines and tabs are dropped.
 func prepareMessage(s string) string {
 	return cut(stripANSI(s), func(r rune) bool {
-		return unicode.IsControl(r) && r != '\n' && r != '\t' || isBidiControl(r)
+		return unicode.IsControl(r) && r != '\n' && r != '\t' || unicode.Is(unicode.Bidi_Control, r)
 	})
-}
-
-// isBidiControl reports embedding, override and isolate controls, which can
-// reorder the text a terminal shows.
-func isBidiControl(r rune) bool {
-	return r >= '\u202a' && r <= '\u202e' || r >= '\u2066' && r <= '\u2069'
 }
 
 func appendString(buf *bytes.Buffer, s string, quote bool) {
