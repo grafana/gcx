@@ -42,6 +42,10 @@ func TestMain(m *testing.M) {
 			"capture package has a non-empty login stage default: logins that never started would report a stage")
 		os.Exit(1)
 	}
+	if capture.CurrentTargetKind() != "" {
+		fmt.Fprintln(os.Stderr, "capture package has a non-empty target kind default")
+		os.Exit(1)
+	}
 	os.Exit(m.Run())
 }
 
@@ -88,11 +92,13 @@ func TestResetClearsEverything(t *testing.T) {
 	capture.SetK8sReason("NotFound")
 	capture.SetGrafanaAuthMethod("token")
 	capture.SetLoginStage("browser")
+	capture.SetTargetKind("cloud")
 	require.NotNil(t, capture.CurrentBatch())
 	require.Equal(t, 503, capture.CurrentHTTPStatus())
 	require.Equal(t, "NotFound", capture.CurrentK8sReason())
 	require.Equal(t, "token", capture.CurrentGrafanaAuthMethod())
 	require.Equal(t, "browser", capture.CurrentLoginStage())
+	require.Equal(t, "cloud", capture.CurrentTargetKind())
 
 	capture.Reset()
 
@@ -101,6 +107,21 @@ func TestResetClearsEverything(t *testing.T) {
 	assert.Empty(t, capture.CurrentK8sReason())
 	assert.Empty(t, capture.CurrentGrafanaAuthMethod())
 	assert.Empty(t, capture.CurrentLoginStage())
+	assert.Empty(t, capture.CurrentTargetKind())
+}
+
+func TestSetTargetKindLastWinsAndClearsEmpty(t *testing.T) {
+	capture.Reset()
+	t.Cleanup(capture.Reset)
+
+	capture.SetTargetKind("cloud")
+	assert.Equal(t, "cloud", capture.CurrentTargetKind())
+
+	capture.SetTargetKind("self-hosted")
+	assert.Equal(t, "self-hosted", capture.CurrentTargetKind())
+
+	capture.SetTargetKind("")
+	assert.Empty(t, capture.CurrentTargetKind())
 }
 
 func TestSetLoginStageLastWinsAndIgnoresEmpty(t *testing.T) {
