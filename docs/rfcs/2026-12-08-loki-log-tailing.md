@@ -8,7 +8,7 @@ Add `gcx logs tail`, a command that streams newly arrived Loki log lines to the 
 
 ## Motivation
 
-`gcx logs query` runs one range query and exits. To watch logs live, callers re-run it in a shell loop. That costs one query per interval, adds seconds of latency, repeats lines that fall in overlapping windows, and has no ordering guarantee at window edges. `logcli query --tail` avoids this but needs its own Loki endpoint and credentials which means it cannot reuse a gcx OAuth login. Agents can also collect new lines without scripting a poll loop and de-duplication.
+`gcx logs query` runs one range query and exits. To watch logs live, callers re-run it in a shell loop. That costs one query per interval, adds seconds of latency, repeats lines that fall in overlapping windows, and has no ordering guarantee at window edges. `logcli query --tail` avoids this but needs its own Loki endpoint and credentials which means it cannot reuse a gcx OAuth login. Agents would also collect new lines without first building a custom poll loop and de-duplication.
 
 ## Scope
 
@@ -41,13 +41,13 @@ This is an exception to the [transport rule](../../ARCHITECTURE.md#transport-and
 
 In OAuth mode the REST host is a proxy endpoint with a path prefix. The tail path is appended to that prefix, as for ordinary requests, not substituted for it.
 
-Each frame is Loki's tail message: `{"streams":[{"stream":{...labels},"values":[["<ns-timestamp>","<line>"]]}],"dropped_entries":[...]}`. gcx maps `streams` into the existing `loki.StreamEntry` shape so formatters are shared with `logs query`. `dropped_entries` (lines Loki discarded because the tail could not keep up) is reported, not silently ignored.
+Each frame is Loki's tail message: `{"streams":[{"stream":{...labels},"values":[["<ns-timestamp>","<line>"]]}],"dropped_entries":[...]}`. gcx maps `streams` into the existing `loki.StreamEntry` shape so formatters are shared with `logs query`. `dropped_entries` (lines Loki discarded because the tail could not keep up) is reported.
 
 Loki pings tail clients about once a second (11 pings in 12 seconds were observed through the OAuth proxy on a tail with no matching lines). gcx treats a connection that delivers no frame, ping included, for 60 seconds as lost; a quiet tail held open for 80 seconds stayed connected.
 
 ### Evidence
 
-A throwaway probe inside the gcx module, using the same HTTP wrappers gcx applies for OAuth, opened that URL against a non-production Grafana Cloud stack. The upgrade returned `101 Switching Protocols` and frames arrived continuously for 75 seconds (about 1,300 frames) until the probe's own read deadline closed it; neither Grafana nor the proxy dropped the connection. The implemented command then streamed a busy selector (about 1,400 lines a second) and a quiet one over the same OAuth context, ended cleanly on interrupt, and was refused by the stack's guardrail for a catch-all selector. This establishes the path for one OAuth context, one Grafana and one Loki datasource. It does not cover service-account tokens or basic auth against a real Grafana (unit tests cover the headers), other Grafana versions, or a token expiring mid-stream.
+In a POC, using the same HTTP wrappers gcx applies for OAuth, opened that URL against a non-production Grafana Cloud stack. The upgrade returned `101 Switching Protocols` and frames arrived continuously for 75 seconds (about 1,300 frames) until the probe's own read deadline closed it; neither Grafana nor the proxy dropped the connection. The implemented command then streamed a busy selector (about 1,400 lines a second) and a quiet one over the same OAuth context, ended cleanly on interrupt, and was refused by the stack's guardrail for a catch-all selector. This establishes the path for one OAuth context, one Grafana and one Loki datasource. It does not cover service-account tokens or basic auth against a real Grafana (unit tests cover the headers), other Grafana versions, or a token expiring mid-stream.
 
 ### Starting position
 
@@ -131,14 +131,15 @@ A metric expression is refused before the guardrail or any connection, as a usag
 
 ## Rationale and alternatives
 
-- **Separate `logs tail` command, not `logs query --follow`.** gcx declares one output class per command. `logs query` is `finite` (one JSON value); a followed stream is `stream`. One command with two classes would not fit the catalogue or its conformance tests. The cost is a command name that is not `--follow`, mitigated by mirroring `logcli`'s `--tail` terminology.
-- **Fail when the upgrade is refused, not fall back to polling.** A silent fallback changes cost, latency and ordering without the caller knowing, and doubles the code to maintain. Callers who need polling already have `logs query`.
-- **Native tail over the proxy, not Grafana Live.** Grafana Live is what Explore uses, but needs a Centrifuge client and depends on Grafana-version-specific channel naming. The native endpoint reuses Loki's own frame format.
-- **Auto-reconnect with resume, not exit on disconnect.** A tail that dies every time an OAuth token expires is not useful for watching logs. Exiting would be simpler and never repeat lines, but pushes reconnect logic onto every caller.
+- **Separate `logs tail` command, rather than `logs query --follow`.** gcx declares one output class per command. `logs query` is `finite` (one JSON value); a followed stream is `stream`. One command with two classes would not fit the catalogue or its conformance tests. The cost is a command name that is not `--follow`, mitigated by mirroring `logcli`'s `--tail` terminology.
+- **Fail when the upgrade is refused, rather than fall back to polling.** A silent fallback changes cost, latency and ordering without the caller knowing, and doubles the code to maintain. Callers who need polling already have `logs query`.
+- **Native tail over the proxy, rather than Grafana Live.** Grafana Live is what Explore uses, but needs a Centrifuge client and depends on Grafana-version-specific channel naming. The native endpoint reuses Loki's own frame format.
+- **Auto-reconnect with resume, rather than exit on disconnection.** Exiting would be simpler and never repeat lines, but pushes reconnect logic onto every caller and still required a loop & dedupe logic outside of gcx.
 
 ## Prior art
 
 - `logcli query --tail` (Loki's own client) uses the same endpoint, `start`, `limit` and `delay_for` parameters.
+- `tail -f` is the defacto linux log file following command
 - `kubectl logs -f` is the behaviour most users expect from "follow": new lines only unless a replay is requested, exit on interrupt.
 - gcx's existing stream-class commands (such as `gcx assistant prompt`) provide the agent-mode `gcx.stream_event` / `gcx.stream_end` envelope this command reuses.
 
