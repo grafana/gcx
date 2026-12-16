@@ -77,7 +77,9 @@ func (c *Client) mergeNewer(ctx context.Context, dir string, root, link *Link, c
 		return err
 	}
 	if err := applyMerge(dir, link, result.Files); err != nil {
-		return fmt.Errorf("write the merged files into %s: %w", dir, err)
+		// The stack holds the merge; the directory only part of it.
+		link.MergePending = true
+		return errors.Join(fmt.Errorf("write the merged files into %s: %w; the draft on the stack holds the merge, so download it with gcx pages drafts pull --dir %s --force", dir, err, dir), WriteLink(dir, root))
 	}
 	// The draft now starts from the newer version.
 	link.Publication.Version = current.Version
@@ -88,6 +90,7 @@ func (c *Client) mergeNewer(ctx context.Context, dir string, root, link *Link, c
 		}
 	}
 	if len(conflicted) > 0 {
+		link.MergePending = true
 		if err := WriteLink(dir, root); err != nil {
 			return err
 		}
@@ -97,12 +100,16 @@ func (c *Client) mergeNewer(ctx context.Context, dir string, root, link *Link, c
 		page := result.Page
 		switch {
 		case page.CandidateID != "":
+			// Record the build first, as a push does: if accepting it fails,
+			// the next push finishes it.
+			link.PendingCandidate = page.CandidateID
 			accepted, err := c.Accept(ctx, link.ChatID, link.PageID, page.CandidateID)
 			if err != nil {
-				return err
+				return errors.Join(err, WriteLink(dir, root))
 			}
-			link.ReleaseID = accepted.ReleaseID
+			link.ReleaseID, link.PendingCandidate = accepted.ReleaseID, ""
 		case page.Error != "":
+			link.MergePending = true
 			if err := WriteLink(dir, root); err != nil {
 				return err
 			}

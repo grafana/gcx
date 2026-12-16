@@ -548,7 +548,8 @@ func (c *Client) Push(ctx context.Context, dir string, root *Link) (*PushResult,
 		if err != nil {
 			return nil, errors.Join(err, save())
 		}
-		link.ReleaseID, link.PendingCandidate = accepted.ReleaseID, ""
+		// A build of the pushed files resolves what a merge left.
+		link.ReleaseID, link.PendingCandidate, link.MergePending = accepted.ReleaseID, "", false
 		out.Status = StatusBuilt
 	default:
 		out.Status = StatusSaved
@@ -718,6 +719,9 @@ func (c *Client) PublishDraft(ctx context.Context, dir string, root *Link, meta 
 	}
 	if link.PendingCandidate != "" {
 		return nil, fmt.Errorf("the last push built a version that is not the draft's version yet; run gcx pages drafts push --dir %s to finish it, then publish", dir)
+	}
+	if link.MergePending {
+		return nil, fmt.Errorf("%w: the newer version merged into this draft left conflict markers or a build that failed; resolve them in %s, push, and publish again", ErrMergeConflicts, dir)
 	}
 	req := PublishRequest{PageID: link.PageID, ReleaseID: link.ReleaseID, Metadata: meta, Sharing: sharing}
 	if link.Publication != nil {

@@ -1106,6 +1106,18 @@ func TestPublishMergesANewerVersion(t *testing.T) {
 		require.ErrorIs(t, err, pages.ErrMergeConflicts)
 		assert.Contains(t, read(t, dir, "src/App.tsx"), "<<<<<<< your changes")
 		assert.Nil(t, f.publish)
+
+		// Publishing again straight away would send the build from before the merge.
+		_, err = client.PublishDraft(context.Background(), dir, mustLink(t, dir), pages.Metadata{}, nil)
+		require.ErrorIs(t, err, pages.ErrMergeConflicts)
+		assert.Nil(t, f.publish)
+
+		write(t, dir, "src/App.tsx", "export const App = () => 'mine and theirs';\n")
+		_, err = client.Push(context.Background(), dir, mustLink(t, dir))
+		require.NoError(t, err)
+		_, err = client.PublishDraft(context.Background(), dir, mustLink(t, dir), pages.Metadata{}, nil)
+		require.NoError(t, err, "a push that builds the resolved files lets it publish")
+		assert.EqualValues(t, 7, f.publish["version"])
 	})
 }
 
