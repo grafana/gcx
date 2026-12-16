@@ -24,7 +24,7 @@ const (
 	// scoreHardCap bounds the total rows fetched when no smaller user --limit
 	// applies. Both rule and generation score tables can grow large, so an
 	// unbounded --limit 0 could load an unbounded set into memory; the cap keeps
-	// that bounded and is disclosed to the caller via ListMeta.Cap.
+	// that bounded and is disclosed to the caller via metadata.limits.hardcap.
 	scoreHardCap = 1000
 )
 
@@ -85,7 +85,7 @@ func ruleScoreFetchCap(limit int) int {
 	return limit
 }
 
-// ScoreHardCap reports the safety cap for use as PagedListMeta's safetyCap and as
+// ScoreHardCap reports the safety cap for use as PagedList's safetyCap and as
 // a test assertion hook.
 func ScoreHardCap() int { return scoreHardCap }
 

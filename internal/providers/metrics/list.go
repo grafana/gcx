@@ -2,7 +2,6 @@ package metrics
 
 import (
 	"fmt"
-	"os"
 	"strings"
 
 	dsquery "github.com/grafana/gcx/internal/datasources/query"
@@ -90,7 +89,10 @@ func listCmd(loader *providers.ConfigLoader) *cobra.Command {
 		Long: "List metric names from a Prometheus datasource via the label values endpoint for `__name__`.\n" +
 			"Scope the server-side lookup with --match selectors; filter names client-side\n" +
 			"with --prefix, --suffix, and --contains, which combine with AND.\n" +
-			"Output is capped at 100 names by default; pass --limit 0 for the full list.",
+			"Output is capped at 100 names by default; pass --limit 0 for the full list.\n" +
+			"JSON and YAML output is a gcx.list envelope: the names are under .items[].name and\n" +
+			".metadata reports whether --limit cut the list (counts.total is the number of names\n" +
+			"left after the filters).",
 		Args: cobra.NoArgs,
 		Example: `
   # List metric names (first 100 by default; use datasource UID, not name)
@@ -157,15 +159,22 @@ func listCmd(loader *providers.ConfigLoader) *cobra.Command {
 			filtered := filterMetricNames(resp.Data, opts.Prefix, opts.Suffix, opts.Contains)
 
 			// Fully-fetched source, so the observed total is exact. Truncation
-			// is machine-legible (list_meta in the envelope) and human-legible
-			// (stderr hint), per the list truncation contract.
-			names, meta := cmdio.TruncateCompleteList(filtered, opts.Limit)
-			meta = cmdio.AttachListMeta(meta, os.Args)
+			// is machine-legible (metadata in the gcx.list envelope) and
+			// human-legible (stderr hint), per the list truncation contract.
+			names, result := cmdio.CompleteList(filtered, opts.Limit)
+			items := make([]cmdio.NamedItem, len(names))
+			for i, n := range names {
+				items[i] = cmdio.NamedItem{Name: n}
+			}
+			listOpt := cmdio.ListOptions{FilterFlags: []string{"match", "prefix", "suffix", "contains"}}
+			page := cmdio.NewListPage(items, result, cmd.Flags(), listOpt)
 
-			if err := opts.IO.Encode(cmd.OutOrStdout(), &metricNamesListResult{Data: names, ListMeta: meta}); err != nil {
+			// JSON/YAML get the envelope; the table codec extracts .Data from
+			// the display value.
+			if err := cmdio.EncodeList(&opts.IO, cmd.OutOrStdout(), page, &metricNamesListResult{Data: names}); err != nil {
 				return err
 			}
-			cmdio.EmitListTruncationHint(cmd.ErrOrStderr(), meta)
+			opts.IO.EmitListPageHint(cmd.ErrOrStderr(), page.Metadata, listOpt)
 			return nil
 		},
 	}
@@ -175,13 +184,9 @@ func listCmd(loader *providers.ConfigLoader) *cobra.Command {
 	return cmd
 }
 
-// metricNamesListResult is the single shape passed to every codec for
-// `gcx metrics list-names`. JSON/YAML serialize the envelope; the table codec
-// extracts .Data to render rows (Pattern 13: format-agnostic data).
+// metricNamesListResult is the display value `gcx metrics list-names` passes
+// to the table codec, which extracts .Data to render rows. JSON/YAML never see
+// it: they get the gcx.list envelope (see cmdio.EncodeList).
 type metricNamesListResult struct {
 	Data []string `json:"data" yaml:"data"`
-	// ListMeta is attached only when the output is a truncated page, so
-	// agents cannot mistake a page for the complete set. Reserved key;
-	// see docs/design/output.md#shape-and-bound-structured-results.
-	ListMeta *cmdio.ListMeta `json:"list_meta,omitempty" yaml:"list_meta,omitempty"`
 }

@@ -192,25 +192,39 @@ func TestListScores_Envelope(t *testing.T) {
 		args       []string
 		backendCut bool
 		wantIDs    []string
-		wantMeta   map[string]any
+		wantMeta   map[string]any // metadata keys, dotted for nested
 		wantStderr string
-		wantNoMeta bool
-		noWarning  bool
+		wantWarn   bool
+		wantNext   string // substring of metadata.next; empty means null
 	}{
-		{name: "complete", wantIDs: []string{"c1", "c2", "c3"}, wantNoMeta: true},
 		{
-			name: "backend row cap rides in the payload", backendCut: true, wantIDs: []string{"c1", "c2", "c3"},
-			wantMeta:   map[string]any{"truncated": true, "returned": 3.0, "cap": 3.0},
-			wantStderr: "safety cap", noWarning: true,
+			name: "complete", wantIDs: []string{"c1", "c2", "c3"},
+			wantMeta: map[string]any{"truncated": false, "counts.returned": 3.0, "counts.total": 3.0, "limits.requested": nil, "limits.hardcap": nil, "next": nil},
+		},
+		{
+			name: "backend row cap is a warning, not a gcx cap", backendCut: true, wantIDs: []string{"c1", "c2", "c3"},
+			wantMeta:   map[string]any{"truncated": true, "counts.returned": 3.0, "counts.total": nil, "limits.hardcap": nil, "limits.requested": nil, "next": nil},
+			wantStderr: "truncated by the backend row cap", wantWarn: true,
+		},
+		{
+			name: "limit equal to the backend cap offers no continuation", args: []string{"--limit", "3"}, backendCut: true, wantIDs: []string{"c1", "c2", "c3"},
+			wantMeta:   map[string]any{"truncated": true, "counts.returned": 3.0, "counts.total": nil, "limits.hardcap": nil, "limits.requested": 3.0, "next": nil},
+			wantStderr: "truncated by the backend row cap", wantWarn: true,
+		},
+		{
+			name: "limit above the backend cap offers no continuation", args: []string{"--limit", "50"}, backendCut: true, wantIDs: []string{"c1", "c2", "c3"},
+			wantMeta:   map[string]any{"truncated": true, "counts.returned": 3.0, "counts.total": nil, "limits.hardcap": nil, "limits.requested": 50.0, "next": nil},
+			wantStderr: "truncated by the backend row cap", wantWarn: true,
 		},
 		{
 			name: "limit trims a complete export", args: []string{"--limit", "2"}, wantIDs: []string{"c1", "c2"},
-			wantMeta: map[string]any{"truncated": true, "returned": 2.0, "total": 3.0},
+			wantMeta: map[string]any{"truncated": true, "counts.returned": 2.0, "counts.total": 3.0, "limits.requested": 2.0, "limits.hardcap": nil},
+			wantNext: "--limit 0",
 		},
 		{
 			name: "limit under a backend cap leaves the total unknown", args: []string{"--limit", "2"}, backendCut: true, wantIDs: []string{"c1", "c2"},
-			wantMeta:   map[string]any{"truncated": true, "returned": 2.0},
-			wantStderr: "truncated by the backend row cap",
+			wantMeta:   map[string]any{"truncated": true, "counts.returned": 2.0, "counts.total": nil, "limits.requested": 2.0, "limits.hardcap": nil},
+			wantStderr: "truncated by the backend row cap", wantWarn: true, wantNext: "--limit 4",
 		},
 	}
 	for _, tt := range tests {
@@ -229,32 +243,113 @@ func TestListScores_Envelope(t *testing.T) {
 			require.NoError(t, err, "stderr: %s", stderr)
 
 			var got struct {
+				Type     string                  `json:"type"`
 				Items    []reviewqueues.ScoreRow `json:"items"`
-				ListMeta map[string]any          `json:"list_meta"`
+				Metadata struct {
+					Truncated bool `json:"truncated"`
+					Limits    struct {
+						Requested *int `json:"requested"`
+						HardCap   *int `json:"hardcap"`
+					} `json:"limits"`
+					Counts struct {
+						Returned int  `json:"returned"`
+						Total    *int `json:"total"`
+					} `json:"counts"`
+					Filters struct {
+						Available []string `json:"available"`
+					} `json:"filters"`
+					Next     *string  `json:"next"`
+					Warnings []string `json:"warnings"`
+				} `json:"metadata"`
 			}
-			require.NoError(t, json.Unmarshal([]byte(stdout), &got), "stdout must be an items envelope: %s", stdout)
+			require.NoError(t, json.Unmarshal([]byte(stdout), &got), "stdout must be a gcx.list envelope: %s", stdout)
+			assert.Equal(t, "gcx.list", got.Type)
+			assert.Empty(t, got.Metadata.Filters.Available, "this command has no filters")
+			assert.Equal(t, tt.wantWarn, len(got.Metadata.Warnings) == 1, "backend cap warning in metadata")
+			ptr := func(p *int) any {
+				if p == nil {
+					return nil
+				}
+				return float64(*p)
+			}
+			gotMeta := map[string]any{
+				"truncated":        got.Metadata.Truncated,
+				"counts.returned":  float64(got.Metadata.Counts.Returned),
+				"counts.total":     ptr(got.Metadata.Counts.Total),
+				"limits.requested": ptr(got.Metadata.Limits.Requested),
+				"limits.hardcap":   ptr(got.Metadata.Limits.HardCap),
+				"next":             nil,
+			}
+			if got.Metadata.Next != nil {
+				gotMeta["next"] = *got.Metadata.Next
+			}
 			ids := make([]string, 0, len(got.Items))
 			for _, row := range got.Items {
 				ids = append(ids, row.ConversationID)
 			}
 			assert.Equal(t, tt.wantIDs, ids)
-			if tt.wantNoMeta {
-				assert.Nil(t, got.ListMeta)
+			for k, v := range tt.wantMeta {
+				assert.Equal(t, v, gotMeta[k], k)
+			}
+			if tt.wantNext == "" {
+				assert.Nil(t, got.Metadata.Next)
 			} else {
-				for k, v := range tt.wantMeta {
-					assert.Equal(t, v, got.ListMeta[k], k)
-				}
-				if tt.backendCut {
-					assert.NotContains(t, got.ListMeta, "total", "total must stay unknown when the backend cut the export")
-				}
+				require.NotNil(t, got.Metadata.Next)
+				assert.Contains(t, *got.Metadata.Next, tt.wantNext)
+			}
+			if tt.backendCut {
+				assert.Nil(t, got.Metadata.Counts.Total, "total must stay unknown when the backend cut the export")
 			}
 			if tt.wantStderr != "" {
 				assert.Contains(t, stderr, tt.wantStderr)
 			}
-			if tt.noWarning {
-				assert.NotContains(t, stderr, "truncated by the backend row cap", "the shared hint already discloses the cap")
-			}
 		})
+	}
+}
+
+func TestListScores_TableOutputIsUnchanged(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+		_, _ = io.WriteString(w, "conversation_id,value\nc1,4\n")
+	}))
+	t.Cleanup(srv.Close)
+
+	stdout, stderr, err := runCommand(t, srv, "", "list-scores", "col", "-o", "table")
+	require.NoError(t, err, "stderr: %s", stderr)
+	assert.Contains(t, stdout, "VALUE")
+	assert.Contains(t, stdout, "c1")
+	assert.NotContains(t, stdout, "gcx.list")
+	assert.NotContains(t, stdout, "metadata")
+}
+
+func TestListScores_EmptyExportEncodesEmptyItems(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+		_, _ = io.WriteString(w, "conversation_id,value\n")
+	}))
+	t.Cleanup(srv.Close)
+
+	stdout, stderr, err := runCommand(t, srv, "", "list-scores", "col", "-o", "json")
+	require.NoError(t, err, "stderr: %s", stderr)
+	var got map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal([]byte(stdout), &got))
+	assert.JSONEq(t, `[]`, string(got["items"]))
+}
+
+func TestListScores_YAMLKeyOrder(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+		_, _ = io.WriteString(w, "conversation_id,value\nc1,4\n")
+	}))
+	t.Cleanup(srv.Close)
+
+	stdout, stderr, err := runCommand(t, srv, "", "list-scores", "col", "-o", "yaml")
+	require.NoError(t, err, "stderr: %s", stderr)
+	last := -1
+	for _, key := range []string{"\ntype: ", "\nschema_version: ", "\nmetadata:", "\nitems:"} {
+		idx := strings.Index("\n"+stdout, key)
+		require.Greater(t, idx, last, "key %q out of order in:\n%s", key, stdout)
+		last = idx
 	}
 }
 
