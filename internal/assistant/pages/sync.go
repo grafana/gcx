@@ -598,8 +598,8 @@ func (c *Client) writeGroup(ctx context.Context, dir string, root, link *Link, g
 // writeChanges prepares files for the draft and persists the write intent
 // before uploading: even a new file may be left partially written. An empty
 // digest makes the next push rewrite it, or delete it if removed locally.
-// One change is written as WriteFile writes it, in chunks when it is large;
-// several are written whole in one operation. A written file's digest is
+// One text change is written as WriteFile writes it, in chunks when it is
+// large; several, or images, are written whole in one operation. A written file's digest is
 // recorded once the operation runs.
 func (c *Client) writeChanges(ctx context.Context, dir string, root, link *Link, changes []Change) (*WorkspaceResult, error) {
 	contents := make([][]byte, len(changes))
@@ -618,7 +618,7 @@ func (c *Client) writeChanges(ctx context.Context, dir string, root, link *Link,
 	}
 	var result *WorkspaceResult
 	var err error
-	if len(changes) == 1 {
+	if len(changes) == 1 && !isImage(changes[0].Path) {
 		result, err = c.WriteFile(ctx, link.ChatID, link.Project, changes[0].Path, contents[0])
 	} else {
 		files := make([]WriteRequest, len(changes))
@@ -626,6 +626,9 @@ func (c *Client) writeChanges(ctx context.Context, dir string, root, link *Link,
 			files[i] = WriteRequest{Path: change.Path, Content: contents[i]}
 		}
 		result, err = c.WriteFiles(ctx, link.ChatID, link.Project, files)
+		if errors.Is(err, errImagesUnsupported) {
+			return nil, fmt.Errorf("%s cannot be pushed: %w", writeName(changes), err)
+		}
 	}
 	if err != nil || result.ExitCode != 0 {
 		return result, err

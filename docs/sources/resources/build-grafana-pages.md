@@ -104,7 +104,7 @@ To build the page and check how it renders, follow these steps:
    gcx pages drafts push --dir ./checkout-health
    ```
 
-   `push` uploads the files that changed together, so the stack builds the page once, and prints the draft's address in Grafana. If the page doesn't build, the command lists the type and build errors, and the draft keeps its previous version.
+   `push` uploads the files that changed together, so the stack usually builds the page once, and prints the draft's address in Grafana. Large files, or an older version of Grafana Assistant, can trigger more than one build. If the page doesn't build, the command lists the type and build errors, and the draft keeps its previous version.
 
 1. Render the latest build, with live data, as an image:
 
@@ -222,7 +222,7 @@ To keep the stacks in sync, edit the directory, then push and publish with each 
 
 Data source UIDs are copied as they are. Check that each `datasourceUid` in `pages.bindings.json`, and any UID in the page's code, points to the intended data source on the other stack. If the data sources have the same UIDs on both stacks, the page needs no changes.
 
-gcx writes text files only, so it can't copy a page with images such as PNG files. Use SVG instead.
+gcx writes text files and PNG, JPEG, GIF, WebP and AVIF images of at most 1,400 KiB each. It can't copy a page with other binary files.
 
 ## Write a deck's presenter notes
 
@@ -260,7 +260,7 @@ The `grafana-pages` agent skill explains the page project, the SDK, query bindin
 
 The following limits apply:
 
-- `push` uploads UTF-8 text files without NUL bytes and splits large files automatically. If an upload is interrupted, run `push` again to resend the incomplete file. The draft keeps its previous version until the completed upload builds.
-- Use SVG for images you add, and for images in a page you copy to another stack.
+- `push` uploads UTF-8 text files without NUL bytes, splitting large files automatically, and PNG, JPEG, GIF, WebP and AVIF images. If an upload is interrupted, run `push` again to resend the incomplete file. The draft keeps its previous version until the completed upload builds.
+- Keep each image you add under 1,400 KiB. Use SVG on a stack whose Grafana Assistant can't take image files yet.
 - Pages build with the packages in the project's `package.json`. gcx can't install others.
 - A page runs in an isolated frame without network access. Its data comes from its queries, which run as each viewer.

@@ -76,6 +76,9 @@ type fakeAssistant struct {
 	// that predates them refuses the unknown property.
 	oneFilePerWrite bool
 	refusedWrites   int
+	// noImages refuses a base64 file with 422, as an Assistant that predates
+	// them refuses the unknown property.
+	noImages bool
 	// notes is the draft's presenter notes; noteWrites records each bulk PUT.
 	notes      map[string]string
 	noteWrites []map[string]string
@@ -363,8 +366,13 @@ func (f *fakeAssistant) workspace(w http.ResponseWriter, body map[string]any) {
 	case body["file"] != nil:
 		encoded, err := json.Marshal(body)
 		require.NoError(f.t, err)
-		if len(encoded) > 128<<10 {
-			f.t.Errorf("sandbox operation exceeds 128 KiB: %d bytes", len(encoded))
+		// Every Assistant that takes base64 files takes 2 MiB operations.
+		limit := 128 << 10
+		if strings.Contains(string(encoded), `"encoding":"base64"`) {
+			limit = 2 << 20
+		}
+		if len(encoded) > limit {
+			f.t.Errorf("sandbox operation exceeds %d KiB: %d bytes", limit>>10, len(encoded))
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
@@ -397,6 +405,16 @@ func (f *fakeAssistant) workspace(w http.ResponseWriter, body map[string]any) {
 				name := str(write["path"])
 				names = append(names, strings.TrimPrefix(name, "/workspace/pages/"+project+"/"))
 				f.files[name] = []byte(str(write["content"]))
+				if write["encoding"] != nil {
+					if f.noImages {
+						http.Error(w, `{"title":"Unprocessable Entity","status":422,"detail":"validation failed","errors":[{"message":"unexpected property","location":"body.file.files[0].encoding"}]}`, http.StatusUnprocessableEntity)
+						return
+					}
+					assert.Equal(f.t, "base64", write["encoding"])
+					data, err := base64.StdEncoding.DecodeString(str(write["content"]))
+					require.NoError(f.t, err)
+					f.files[name] = data
+				}
 				guidanceOnly = guidanceOnly && strings.HasSuffix(name, "/AGENTS.md")
 			}
 			f.writes = append(f.writes, names...)
@@ -810,20 +828,22 @@ func TestPushToAnotherStackCopiesThePage(t *testing.T) {
 	other := staging.client("https://staging.grafana.net")
 	pulled := len(prod.requests)
 
+	write(t, dir, "assets/font.woff2", "wOF2\x00")
 	_, err = other.Push(context.Background(), dir, mustLink(t, dir))
-	require.ErrorContains(t, err, "assets/logo.png cannot be pushed")
+	require.ErrorContains(t, err, "assets/font.woff2 cannot be pushed")
 	assert.Empty(t, staging.requests, "a file gcx cannot write fails before the copy is made")
 
-	require.NoError(t, os.Remove(filepath.Join(dir, "assets/logo.png")))
+	require.NoError(t, os.Remove(filepath.Join(dir, "assets/font.woff2")))
 	result, err := other.Push(context.Background(), dir, mustLink(t, dir))
 	require.NoError(t, err)
 	assert.Equal(t, pages.StatusBuilt, result.Status)
 	assert.True(t, result.DraftCreated)
 	assert.True(t, result.Copied, "the draft is the page's copy on another stack")
 	assert.Equal(t, "https://staging.grafana.net/a/grafana-assistant-app/pages/new/"+chatID+"?page="+pageID, result.URL)
-	assert.Equal(t, []string{"page.json", "src/App.css"}, result.Written, "the files that differ from the template")
+	assert.ElementsMatch(t, []string{"assets/logo.png", "page.json", "src/App.css"}, result.Written, "the files that differ from the template")
 	assert.Equal(t, []string{"src/main.tsx"}, result.Deleted, "the template's files the page doesn't have")
 	root := "/workspace/pages/" + project + "/"
+	assert.Equal(t, []byte("\x89PNG\x00"), staging.files[root+"assets/logo.png"], "an image is copied byte for byte")
 	assert.Equal(t, []byte("# Pages SDK\n"), staging.files[root+"packages/pages-sdk/README.md"], "the copy keeps its stack's SDK")
 	assert.NotContains(t, staging.files, root+"packages/pages-sdk/src/index.ts")
 	assert.JSONEq(t, `{"apiVersion":"grafana.ai/v0alpha1","kind":"Page","metadata":{"name":"Checkout health","uid":"`+pageID+`"}}`, string(staging.files[root+"page.json"]))

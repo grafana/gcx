@@ -31,16 +31,9 @@ const (
 	designFile = "pages.design.json"
 )
 
-// htmlTextExtensions and htmlBinaryExtensions are the files an HTML Page can
-// hold. Keep in sync with grafana-assistant-app's api/internal/pages/htmlpage.go.
-var (
-	htmlTextExtensions   = []string{".html", ".js", ".mjs", ".css", ".json", ".svg", ".md", ".txt", ".csv", ".tsv"} //nolint:gochecknoglobals // Mirrors the server's fixed list.
-	htmlBinaryExtensions = []string{".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif"}                              //nolint:gochecknoglobals // Mirrors the server's fixed list.
-)
-
-func htmlBinary(name string) bool {
-	return slices.Contains(htmlBinaryExtensions, strings.ToLower(path.Ext(name)))
-}
+// htmlTextExtensions and imageExtensions are the files an HTML Page can hold.
+// Keep in sync with grafana-assistant-app's api/internal/pages/htmlpage.go.
+var htmlTextExtensions = []string{".html", ".js", ".mjs", ".css", ".json", ".svg", ".md", ".txt", ".csv", ".tsv"} //nolint:gochecknoglobals // Mirrors the server's fixed list.
 
 // htmlSavedPath reports whether a path relative to an HTML Page's directory
 // is saved with the page: a clean path of letters, digits, '.', '-', '_' and
@@ -64,7 +57,7 @@ func htmlSavedPath(rel string) bool {
 		}
 	}
 	extension := strings.ToLower(path.Ext(rel))
-	return slices.Contains(htmlTextExtensions, extension) || slices.Contains(htmlBinaryExtensions, extension)
+	return slices.Contains(htmlTextExtensions, extension) || slices.Contains(imageExtensions, extension)
 }
 
 // isHTMLSource reports whether a page's source is an HTML Page's: a root
@@ -92,7 +85,7 @@ type htmlFile struct {
 func htmlFiles(files []WriteRequest) []htmlFile {
 	out := make([]htmlFile, 0, len(files))
 	for _, file := range files {
-		if htmlBinary(file.Path) {
+		if isImage(file.Path) {
 			out = append(out, htmlFile{Path: file.Path, Content: base64.StdEncoding.EncodeToString(file.Content), Encoding: "base64"})
 		} else {
 			out = append(out, htmlFile{Path: file.Path, Content: string(file.Content)})

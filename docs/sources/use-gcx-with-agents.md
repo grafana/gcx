@@ -299,7 +299,18 @@ In agent mode, a failed command writes one JSON error document to `stdout`, and 
 {"type": "gcx.error", "schema_version": "1", "error": {"summary": "Resource not found", "exitCode": 1}}
 ```
 
-The `error` object can also include `details`, `suggestions`, and `docsLink`. When some commands, such as `gcx resources get`, partly succeed, the document has the type `gcx.partial_result` and includes the successful `items` alongside the `error`.
+The `error` object can also include `details`, `suggestions`, `corrections`, and `docsLink`. When some commands, such as `gcx resources get`, partly succeed, the document has the type `gcx.partial_result` and includes the successful `items` alongside the `error`.
+
+For a mistyped command or flag, `error.corrections` can contain ranked
+invocations. Each entry has a `command` and may have a `hint`. Review the
+command and replace any `<redacted>` credential, header, or request-body value
+before running it. This also applies to values passed with short flags.
+Corrections remove user information from URLs. If the CLI cannot safely
+identify user information in a value that can contain URL credentials, it
+replaces the full value with `<redacted>`. Restore any necessary URL
+credentials before you run the command. Windows corrections use PowerShell
+quoting. Config commands and root flag failures omit `error.corrections` and
+can still return `error.suggestions`.
 
 Agents use the process exit code to decide what to do next:
 

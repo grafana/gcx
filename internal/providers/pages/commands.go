@@ -750,8 +750,10 @@ Later pushes with that context keep the copy in step with the directory, and
 publish with that context publishes it on that stack. A copy keeps its
 stack's SDK and agent guidance. Datasource UIDs are copied as they are, so
 check that each UID in pages.bindings.json names the intended datasource on
-that stack. gcx writes text files only, so a page with images can't be
-copied.`,
+that stack.
+
+gcx writes UTF-8 text files and PNG, JPEG, GIF, WebP and AVIF images of at
+most 1400 KiB. Other binary files can't be pushed.`,
 		Args: cobra.NoArgs,
 		Example: `  gcx pages drafts push --dir ./checkout-health
   gcx pages drafts push -o json

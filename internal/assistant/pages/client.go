@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -532,19 +533,30 @@ var errOneFilePerWrite = errors.New("the Assistant writes one file per operation
 // that predates multi-file writes refuses the operation with
 // errOneFilePerWrite, and every later call is refused the same way without
 // a request.
+//
+// Images travel in base64. An Assistant that predates base64 files refuses
+// them with errImagesUnsupported.
 func (c *Client) WriteFiles(ctx context.Context, chatID, project string, files []WriteRequest) (*WorkspaceResult, error) {
+	images := slices.ContainsFunc(files, func(file WriteRequest) bool { return isImage(file.Path) })
 	if c.oneFilePerWrite.Load() {
+		if images {
+			return nil, errImagesUnsupported
+		}
 		return nil, errOneFilePerWrite
 	}
 	writes := make([]map[string]any, len(files))
 	for i, file := range files {
-		writes[i] = map[string]any{"path": "/workspace/pages/" + project + "/" + file.Path, "content": string(file.Content)}
+		writes[i] = writeEntry(project, file)
 	}
 	op := map[string]any{"file": map[string]any{"tool": "sandbox_write", "files": writes}}
 	result, err := c.workspaceStarted(ctx, chatID, op, fmt.Sprintf("write %d files", len(files)))
 	var status *gcxerrors.HTTPStatusError
 	if errors.As(err, &status) && status.Status == http.StatusUnprocessableEntity {
-		// The Assistant rejects an unknown property before running anything.
+		// The Assistant rejects an unknown property before running anything:
+		// files, or a file's encoding. Only text says which.
+		if images {
+			return nil, errImagesUnsupported
+		}
 		c.oneFilePerWrite.Store(true)
 		return nil, errOneFilePerWrite
 	}

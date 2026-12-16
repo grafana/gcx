@@ -306,6 +306,7 @@ To learn more about roles and permissions for Instrumentation, refer to [Role-ba
 ### Knowledge Graph
 
 `gcx kg` commands use the Knowledge Graph plugin (`grafana-asserts-app`) on your stack through your Grafana sign-in.
+`gcx kg derivations` is the exception: it uses the stack's `kgatlas.ext.grafana.app` API, which decides access itself. Refer to [Manage Knowledge Graph relationship derivations](../resources/manage-kg-derivations/#permissions).
 
 | Access or commands | Required role or permission |
 | --- | --- |

@@ -33,6 +33,8 @@ Refer to [Configure Grafana](https://grafana.com/docs/grafana/latest/setup-grafa
 
 Although the local preview proxy supports service account token, Basic, and mTLS contexts, use a service account token instead of OAuth for `gcx dev serve`. OAuth is rejected before startup until refresh-token rotation can be persisted safely by the long-running server.
 
+`gcx dev serve` listens on `127.0.0.1` by default. Its checks against requests from other websites are only complete on a loopback address, so it prints a warning if you pass `--address` with any other address. Only bind to another address if you need remote access.
+
 ## Workflow
 
 To manage dashboards as code with `gcx` follow these steps:
