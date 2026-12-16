@@ -425,6 +425,10 @@ func parseRFC3339OrZero(s string) time.Time {
 
 // NewNamespacedRESTConfig creates a new namespaced REST config.
 func NewNamespacedRESTConfig(ctx context.Context, cfg Context) (NamespacedRESTConfig, error) {
+	return newRESTConfig(ctx, cfg, true)
+}
+
+func newRESTConfig(ctx context.Context, cfg Context, withNamespace bool) (NamespacedRESTConfig, error) {
 	if cfg.Grafana == nil {
 		return NamespacedRESTConfig{}, ValidationError{
 			Path:    fmt.Sprintf("$.contexts.'%s'", cfg.Name),
@@ -541,8 +545,10 @@ func NewNamespacedRESTConfig(ctx context.Context, cfg Context) (NamespacedRESTCo
 		return &httputils.CallerIDTransport{Base: rt}
 	}
 
-	// Namespace
-	namespace := resolveNamespace(ctx, selectedGrafana, authSelection.mode)
+	var namespace string
+	if withNamespace {
+		namespace = resolveNamespace(ctx, selectedGrafana, authSelection.mode)
+	}
 
 	return NamespacedRESTConfig{
 		Config:                 rcfg,
