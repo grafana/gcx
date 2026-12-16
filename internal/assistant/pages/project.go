@@ -46,6 +46,10 @@ type Link struct {
 	// PendingCandidate is a build a push made but could not yet make the
 	// draft's version; the next push finishes it.
 	PendingCandidate string `json:"pendingCandidate,omitempty"`
+	// MergePending marks a draft a merge of the page's newer version left
+	// with conflict markers or a build that failed: publishing waits until a
+	// push builds the draft again.
+	MergePending bool `json:"mergePending,omitempty"`
 	// Files maps each synced path to the SHA-256 of what was synced.
 	// An empty digest records a write that may be incomplete on the server.
 	Files map[string]string `json:"files"`

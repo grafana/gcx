@@ -548,7 +548,8 @@ func (c *Client) Push(ctx context.Context, dir string, root *Link) (*PushResult,
 		if err != nil {
 			return nil, errors.Join(err, save())
 		}
-		link.ReleaseID, link.PendingCandidate = accepted.ReleaseID, ""
+		// A build of the pushed files resolves what a merge left.
+		link.ReleaseID, link.PendingCandidate, link.MergePending = accepted.ReleaseID, "", false
 		out.Status = StatusBuilt
 	default:
 		out.Status = StatusSaved
@@ -705,7 +706,9 @@ func (c *Client) Snapshot(ctx context.Context, root *Link, opts ScreenshotOption
 
 // PublishDraft publishes the draft's version: as the next version of its
 // publication when it has one, with that publication's details unless meta
-// overrides them, or else as a new page with meta.
+// overrides them, or else as a new page with meta. When the publication was
+// published again since the draft started, it first merges that version into
+// the draft and dir (see mergeNewer).
 func (c *Client) PublishDraft(ctx context.Context, dir string, root *Link, meta Metadata, sharing *Sharing) (*Entry, error) {
 	link, err := c.Stack(root)
 	if err != nil {
@@ -717,6 +720,9 @@ func (c *Client) PublishDraft(ctx context.Context, dir string, root *Link, meta 
 	if link.PendingCandidate != "" {
 		return nil, fmt.Errorf("the last push built a version that is not the draft's version yet; run gcx pages drafts push --dir %s to finish it, then publish", dir)
 	}
+	if link.MergePending {
+		return nil, fmt.Errorf("%w: the newer version merged into this draft left conflict markers or a build that failed; resolve them in %s, push, and publish again", ErrMergeConflicts, dir)
+	}
 	req := PublishRequest{PageID: link.PageID, ReleaseID: link.ReleaseID, Metadata: meta, Sharing: sharing}
 	if link.Publication != nil {
 		current, err := c.Get(ctx, link.Publication.ID)
@@ -724,7 +730,12 @@ func (c *Client) PublishDraft(ctx context.Context, dir string, root *Link, meta 
 			return nil, err
 		}
 		if current.Version != link.Publication.Version {
-			return nil, fmt.Errorf("page %s is at version %d, and this draft was pulled at version %d; pull it into a new directory, reapply your changes, push and publish", current.Title, current.Version, link.Publication.Version)
+			// Someone published since the draft started: publishing it as it is
+			// would discard their version, so it takes their changes first.
+			if err := c.mergeNewer(ctx, dir, root, link, current); err != nil {
+				return nil, err
+			}
+			req.ReleaseID = link.ReleaseID
 		}
 		req.ID, req.Version = current.ID, current.Version
 		req.Metadata = mergeMetadata(*current, meta)
