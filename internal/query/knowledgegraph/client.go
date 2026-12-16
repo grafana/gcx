@@ -30,8 +30,11 @@ const Kind = "knowledgegraph"
 // PluginID is the datasource plugin's ID.
 const PluginID = "grafana-knowledgegraph-datasource"
 
-// maxDataPoints bounds the points per series a KPI query returns.
-const maxDataPoints = 60
+// maxDataPoints bounds the points per series a KPI query returns. The query
+// step is the window divided by it, so it is dense enough that the step stays
+// near the 5m rate windows most KPIs use: a coarser step skips samples, and
+// avg and max then miss short spikes.
+const maxDataPoints = 300
 
 // KPIDefinition is one KPI as the datasource's /kpis resource lists it.
 type KPIDefinition struct {
@@ -225,9 +228,7 @@ func resultFromResponse(q KPIQuery, uid string, resp dataframe.Response) (*KPIRe
 				result.Queries = m.ExecutedQueryString
 			}
 		}
-		if s, ok := frameSeries(f, q.Points); ok {
-			result.Series = append(result.Series, s)
-		}
+		result.Series = append(result.Series, frameSeries(f, q.Points)...)
 	}
 	slices.SortStableFunc(result.Series, func(a, b KPISeries) int {
 		return cmp.Or(strings.Compare(a.Type, b.Type), strings.Compare(a.Entity, b.Entity),
@@ -252,23 +253,26 @@ func (s KPISeries) LabelString() string {
 	return strings.Join(pairs, ",")
 }
 
-// frameSeries reads one entity's series from a frame: a time field and a
-// value field whose labels identify the entity. ok is false for a frame
-// without both, such as the empty frame that carries a notice.
-func frameSeries(f dataframe.Frame, points bool) (KPISeries, bool) {
-	timeIdx, valueIdx := -1, -1
+// frameSeries reads the series of a frame: one per numeric field, each
+// sampled at the frame's time field and identified by its field's labels. A
+// frame without a time field or a numeric field, such as the empty frame that
+// carries a notice, has none.
+func frameSeries(f dataframe.Frame, points bool) []KPISeries {
+	timeIdx := slices.IndexFunc(f.Schema.Fields, func(field dataframe.Field) bool { return field.Type == "time" })
+	if timeIdx < 0 || len(f.Data.Values) <= timeIdx {
+		return nil
+	}
+	var series []KPISeries
 	for i, field := range f.Schema.Fields {
-		switch field.Type {
-		case "time":
-			timeIdx = i
-		case "number":
-			valueIdx = i
+		if field.Type == "number" && i < len(f.Data.Values) {
+			series = append(series, fieldSeries(field, f.Data.Values[timeIdx], f.Data.Values[i], points))
 		}
 	}
-	if timeIdx < 0 || valueIdx < 0 || len(f.Data.Values) <= max(timeIdx, valueIdx) {
-		return KPISeries{}, false
-	}
-	field := f.Schema.Fields[valueIdx]
+	return series
+}
+
+// fieldSeries reads one numeric field as a series of samples at times.
+func fieldSeries(field dataframe.Field, times, values []any, points bool) KPISeries {
 	s := KPISeries{
 		Entity:    field.Labels["entity"],
 		Type:      field.Labels["entity_type"],
@@ -287,7 +291,6 @@ func frameSeries(f dataframe.Frame, points bool) (KPISeries, bool) {
 	if field.Config != nil {
 		s.Unit = field.Config.Unit
 	}
-	times, values := f.Data.Values[timeIdx], f.Data.Values[valueIdx]
 	n := min(len(times), len(values))
 	if points {
 		s.Points = make([]KPIPoint, 0, n)
@@ -318,5 +321,5 @@ func frameSeries(f dataframe.Frame, points bool) (KPISeries, bool) {
 		avg := sum / float64(count)
 		s.Avg, s.Max, s.Last = &avg, &peak, &last
 	}
-	return s, true
+	return s
 }

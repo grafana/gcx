@@ -94,12 +94,29 @@ func errKPIsDisabled(uid string, catalog *knowledgegraph.KPICatalog) error {
 		msg = "KPIs are not enabled for this stack"
 	}
 	return &gcxerrors.DetailedError{
-		Summary: fmt.Sprintf("KPIs are not available on datasource %s (%s)", uid, catalog.Reason),
-		Details: msg,
-		Suggestions: []string{
-			"KPIs on the Knowledge Graph datasource are behind a feature flag; ask a stack admin to enable them",
-			"Pick another Knowledge Graph datasource with -d",
-		},
+		Summary:     fmt.Sprintf("KPIs are not available on datasource %s (%s)", uid, catalog.Reason),
+		Details:     msg,
+		Suggestions: append(kpiDisabledFixes(catalog.Reason), "Pick another Knowledge Graph datasource with -d"),
+	}
+}
+
+// kpiDisabledFixes suggests how to fix each reason the catalog gives for
+// KPIs being off.
+func kpiDisabledFixes(reason string) []string {
+	switch reason {
+	case "flag-off":
+		return []string{"KPIs on the Knowledge Graph datasource are behind a feature flag; ask a stack admin to enable them"}
+	case "managed-cross-stack":
+		return []string{
+			"This datasource reads another stack's graph, so it can't use this stack's Cloud Prometheus; ask a Grafana admin to set it to use a custom service account",
+			"Or query this stack's own Knowledge Graph datasource",
+		}
+	case "missing-credentials":
+		return []string{"Ask a Grafana admin to add the service account token, and the Prometheus datasource if it asks for one, to the datasource's KPI metrics settings"}
+	case "invalid-configuration":
+		return []string{"Ask a Grafana admin to check the datasource's KPI metrics settings"}
+	default:
+		return nil
 	}
 }
 
@@ -231,8 +248,9 @@ Graph datasource computes it for KPI panels and Explore.
 
 The Cypher query must return entity nodes, such as RETURN n, not projected
 properties. Each series gets its entity, scope, and the average, maximum and
-last value of its samples in the window. Prefer avg and max: the last sample
-can be a partial bucket that reads low. --points adds every sample; it
+last value of its samples in the window, taken about 300 times across it, so
+a spike shorter than that step can be missed. Prefer avg and max: the last
+sample can be a partial bucket that reads low. --points adds every sample; it
 needs -o json or -o yaml. --share-link prints a Grafana Explore URL that
 charts the same KPI, and --open opens it. Explore keeps the KPI only when the
 Cypher names an entity type the KPI applies to in a node pattern, such as
@@ -240,7 +258,7 @@ Cypher names an entity type the KPI applies to in a node pattern, such as
 
 Entities without data in the window are left out. The datasource can add
 notices, for example that the KPI isn't available for a type, but it doesn't
-list every entity left out. queries holds the PromQL the datasource ran.
+list every entity left out. With table output the notices go to stderr. queries holds the PromQL the datasource ran.
 
 The KPI name comes from 'gcx kg kpi list', bare (RequestRate) or qualified
 with its domain (metrics.RequestRate). The window defaults to the last hour.`,
@@ -259,7 +277,7 @@ with its domain (metrics.RequestRate). The window defaults to the last hour.`,
 				return opts.IO.Encode(cmd.OutOrStdout(), &knowledgegraph.KPIResult{})
 			}
 			if err := opts.Validate(args[0]); err != nil {
-				return err
+				return gcxerrors.NewCommandUsageError(cmd, "", err)
 			}
 			target, err := newKPITarget(cmd.Context(), loader, opts.Datasource)
 			if err != nil {
@@ -268,6 +286,13 @@ with its domain (metrics.RequestRate). The window defaults to the last hour.`,
 			result, err := target.client.QueryKPI(cmd.Context(), opts.query)
 			if err != nil {
 				return explainKPIQueryError(cmd.Context(), target.client, err)
+			}
+			if opts.IO.OutputFormat == "table" {
+				// The table holds the series; notices go to stderr, as
+				// diagnostics. Structured output keeps them in the document.
+				for _, n := range result.Notices {
+					cmdio.EmitHint(cmd.ErrOrStderr(), n, "")
+				}
 			}
 			from, to := opts.window.exploreRange(opts.query.Start, opts.query.End)
 			unavailableMsg, failedOpenMsg := dsquery.ExploreMessages("KPI query")
@@ -289,22 +314,31 @@ with its domain (metrics.RequestRate). The window defaults to the last hour.`,
 	return cmd
 }
 
-// explainKPIQueryError replaces a rejected query's error with the catalog's
-// reason when KPIs are off: the query error doesn't say why. Transport and
-// server errors are returned as they are.
+// explainKPIQueryError explains a failed query. When KPIs are off it gives
+// the catalog's reason, which the query error doesn't say: the datasource
+// reports some of those reasons as 4xx and some as 5xx, so any HTTP error is
+// checked. An unknown KPI name gets a pointer to the list. Transport errors
+// are returned as they are.
 func explainKPIQueryError(ctx context.Context, client *knowledgegraph.Client, err error) error {
 	var apiErr *queryerror.APIError
-	if !errors.As(err, &apiErr) || apiErr.StatusCode < http.StatusBadRequest || apiErr.StatusCode >= http.StatusInternalServerError {
+	if !errors.As(err, &apiErr) || apiErr.StatusCode < http.StatusBadRequest {
 		return err
 	}
 	if catalog, catErr := client.Catalog(ctx, ""); catErr == nil && !catalog.Enabled {
 		return errKPIsDisabled(client.UID(), catalog)
 	}
+	if apiErr.StatusCode < http.StatusInternalServerError && strings.HasPrefix(apiErr.Message, "unknown KPI: ") {
+		return &gcxerrors.DetailedError{
+			Summary:     apiErr.Message,
+			Parent:      err,
+			Suggestions: []string{"Run 'gcx kg kpi list' for the KPI names, or 'gcx kg kpi list --type <Type>' for one entity type's"},
+		}
+	}
 	return err
 }
 
-// KPIQueryTableCodec renders one row per entity with its last value, then the
-// notices.
+// KPIQueryTableCodec renders one row per series. The command writes the
+// notices to stderr.
 type KPIQueryTableCodec struct{}
 
 func (c *KPIQueryTableCodec) Format() format.Format { return "table" }
@@ -337,9 +371,6 @@ func (c *KPIQueryTableCodec) Encode(w io.Writer, v any) error {
 		if err := t.Render(w); err != nil {
 			return err
 		}
-	}
-	for _, n := range r.Notices {
-		fmt.Fprintf(w, "note: %s\n", n)
 	}
 	return nil
 }

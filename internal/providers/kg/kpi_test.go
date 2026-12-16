@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/grafana/gcx/internal/agent"
 	internalconfig "github.com/grafana/gcx/internal/config"
@@ -30,7 +32,12 @@ var kpiTestDatasources = []map[string]any{
 
 // kpiQueryBody is the part of an /api/ds/query body the tests check.
 type kpiQueryBody struct {
+	From    string `json:"from"`
+	To      string `json:"to"`
 	Queries []struct {
+		IntervalMs    int64 `json:"intervalMs"`
+		MaxDataPoints int   `json:"maxDataPoints"`
+
 		QueryType   string            `json:"queryType"`
 		KPI         string            `json:"kpi"`
 		QueryMode   string            `json:"queryMode"`
@@ -101,14 +108,24 @@ func (f *kpiFakeGrafana) serve(t *testing.T) *httptest.Server {
 
 func runKPICommand(t *testing.T, srv *httptest.Server, args ...string) (string, error) {
 	t.Helper()
+	out, _, _, err := runKPICommandFull(t, srv, args...)
+	return out, err
+}
+
+// runKPICommandFull runs a KPI command against srv and returns its stdout,
+// its stderr, the loader, which records the datasources resolution saved, and
+// the error.
+func runKPICommandFull(t *testing.T, srv *httptest.Server, args ...string) (string, string, *kg.FakeWriteLoader, error) {
+	t.Helper()
 	t.Setenv("GCX_AGENT_MODE", "false")
-	cmd := kg.NewKPICommand(&kg.FakeWriteLoader{Cfg: internalconfig.NamespacedRESTConfig{Config: rest.Config{Host: srv.URL}, Namespace: "stack-1"}})
-	var out bytes.Buffer
+	loader := &kg.FakeWriteLoader{Cfg: internalconfig.NamespacedRESTConfig{Config: rest.Config{Host: srv.URL}, Namespace: "stack-1"}}
+	cmd := kg.NewKPICommand(loader)
+	var out, errOut bytes.Buffer
 	cmd.SetOut(&out)
-	cmd.SetErr(&bytes.Buffer{})
+	cmd.SetErr(&errOut)
 	cmd.SetArgs(args)
 	err := cmd.Execute()
-	return out.String(), err
+	return out.String(), errOut.String(), loader, err
 }
 
 func enabledCatalog() knowledgegraph.KPICatalog {
@@ -132,10 +149,32 @@ func TestKPIList(t *testing.T) {
 	assert.Equal(t, enabledCatalog().KPIs, kpis)
 	assert.Equal(t, []string{"Service"}, f.types, "--type reaches the route")
 
-	out, err = runKPICommand(t, srv, "list")
+	out, _, loader, err := runKPICommandFull(t, srv, "list")
 	require.NoError(t, err)
 	assert.Contains(t, out, "RequestRate")
 	assert.Contains(t, out, "metrics.Service")
+	assert.Empty(t, loader.SavedDatasources, "a lone Knowledge Graph datasource is used, not saved: only the stack's canonical one is")
+}
+
+func TestKPIList_DisabledSuggestsAFixForTheReason(t *testing.T) {
+	for reason, want := range map[string]string{
+		"flag-off":              "feature flag",
+		"managed-cross-stack":   "custom service account",
+		"missing-credentials":   "service account token",
+		"invalid-configuration": "KPI metrics settings",
+	} {
+		t.Run(reason, func(t *testing.T) {
+			f := &kpiFakeGrafana{catalog: knowledgegraph.KPICatalog{Enabled: false, Reason: reason, Message: "KPIs are off.", KPIs: []knowledgegraph.KPIDefinition{}}}
+			_, err := runKPICommand(t, f.serve(t), "list")
+			var detailed *gcxerrors.DetailedError
+			require.ErrorAs(t, err, &detailed)
+			assert.Contains(t, detailed.Summary, reason)
+			assert.Contains(t, strings.Join(detailed.Suggestions, "\n"), want)
+			if reason != "flag-off" {
+				assert.NotContains(t, strings.Join(detailed.Suggestions, "\n"), "feature flag", "only flag-off points at the flag")
+			}
+		})
+	}
 }
 
 func TestKPIList_Disabled(t *testing.T) {
@@ -187,6 +226,13 @@ func TestKPIQuery(t *testing.T) {
 	assert.Equal(t, "cypher", q.QueryMode)
 	assert.Equal(t, cypher, q.CypherQuery)
 	assert.Equal(t, map[string]string{"uid": kpiTestUID, "type": "grafana-knowledgegraph-datasource"}, q.Datasource)
+	from, err := strconv.ParseInt(f.queries[0].From, 10, 64)
+	require.NoError(t, err)
+	to, err := strconv.ParseInt(f.queries[0].To, 10, 64)
+	require.NoError(t, err)
+	assert.Equal(t, (2 * time.Hour).Milliseconds(), to-from, "--since 2h is the queried window")
+	assert.Equal(t, 300, q.MaxDataPoints)
+	assert.Equal(t, (2*time.Hour).Milliseconds()/300, q.IntervalMs, "the step spreads 300 samples over the window")
 
 	var r knowledgegraph.KPIResult
 	require.NoError(t, json.Unmarshal([]byte(out), &r))
@@ -210,11 +256,12 @@ func TestKPIQuery(t *testing.T) {
 	assert.Equal(t, []string{"Request rate isn't available for otel.Service entities."}, r.Notices, "each notice once")
 	assert.Equal(t, "sum(rate(x[5m]))", r.Queries)
 
-	out, err = runKPICommand(t, srv, "query", "RequestRate", "--cypher", cypher)
+	out, errOut, _, err := runKPICommandFull(t, srv, "query", "RequestRate", "--cypher", cypher)
 	require.NoError(t, err)
 	assert.Contains(t, out, "checkout")
 	assert.Contains(t, out, "2.5")
-	assert.Contains(t, out, "note: Request rate isn't available for otel.Service entities.")
+	assert.NotContains(t, out, "isn't available", "the table holds only the series")
+	assert.Contains(t, errOut, "Request rate isn't available for otel.Service entities.", "notices go to stderr with table output")
 
 	out, err = runKPICommand(t, srv, "query", "RequestRate", "--cypher", cypher, "-o", "json")
 	require.NoError(t, err)
@@ -247,6 +294,33 @@ func TestKPIQuery_DisabledExplainsWhy(t *testing.T) {
 	require.ErrorAs(t, err, &detailed)
 	assert.Contains(t, detailed.Summary, "flag-off")
 	assert.Equal(t, "KPIs are off for this stack.", detailed.Details)
+}
+
+func TestKPIQuery_DisabledExplainsWhyOnServerError(t *testing.T) {
+	catalog := disabledCatalog()
+	catalog.Reason, catalog.Message = "missing-credentials", "KPI queries require a service account token."
+	f := &kpiFakeGrafana{catalog: catalog, query: func(t *testing.T, w http.ResponseWriter) {
+		t.Helper()
+		w.WriteHeader(http.StatusInternalServerError)
+		writeKPIJSON(t, w, map[string]any{"results": map[string]any{"A": map[string]any{"error": "KPI queries require a service account token", "status": 500}}})
+	}}
+	_, err := runKPICommand(t, f.serve(t), "query", "RequestRate", "--cypher", "MATCH (n:Service) RETURN n LIMIT 1")
+	var detailed *gcxerrors.DetailedError
+	require.ErrorAs(t, err, &detailed)
+	assert.Contains(t, detailed.Summary, "missing-credentials", "a readiness failure reported as 5xx is explained too")
+}
+
+func TestKPIQuery_UnknownKPIPointsAtTheList(t *testing.T) {
+	f := &kpiFakeGrafana{catalog: enabledCatalog(), query: func(t *testing.T, w http.ResponseWriter) {
+		t.Helper()
+		w.WriteHeader(http.StatusBadRequest)
+		writeKPIJSON(t, w, map[string]any{"results": map[string]any{"A": map[string]any{"error": "unknown KPI: Foo", "status": 400}}})
+	}}
+	_, err := runKPICommand(t, f.serve(t), "query", "Foo", "--cypher", "MATCH (n:Service) RETURN n LIMIT 1")
+	var detailed *gcxerrors.DetailedError
+	require.ErrorAs(t, err, &detailed)
+	assert.Equal(t, "unknown KPI: Foo", detailed.Summary)
+	assert.Contains(t, strings.Join(detailed.Suggestions, "\n"), "gcx kg kpi list")
 }
 
 func TestKPIQuery_InBandErrorIsReported(t *testing.T) {
@@ -302,7 +376,8 @@ func TestKPIQuery_ValidatesBeforeCallingGrafana(t *testing.T) {
 		f := &kpiFakeGrafana{}
 		srv := f.serve(t)
 		_, err := runKPICommand(t, srv, args...)
-		require.Error(t, err, "args %v", args)
+		var usage *gcxerrors.UsageError
+		require.ErrorAs(t, err, &usage, "a usage error, exit 2, for args %v", args)
 		assert.Zero(t, f.requests, "no request for args %v", args)
 	}
 }
@@ -311,7 +386,8 @@ func TestKPIQuery_PointsWithTableIsRejected(t *testing.T) {
 	f := &kpiFakeGrafana{}
 	srv := f.serve(t)
 	_, err := runKPICommand(t, srv, "query", "RequestRate", "--cypher", "MATCH (n) RETURN n LIMIT 1", "--points")
-	require.Error(t, err)
+	var usage *gcxerrors.UsageError
+	require.ErrorAs(t, err, &usage)
 	assert.Contains(t, err.Error(), "-o json")
 	assert.Zero(t, f.requests)
 }

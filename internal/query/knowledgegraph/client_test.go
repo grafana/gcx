@@ -64,8 +64,9 @@ func TestResultFromResponse_Errors(t *testing.T) {
 }
 
 func TestFrameSeries_LastIsTheLastNonNullSample(t *testing.T) {
-	s, ok := knowledgegraph.FrameSeries(kpiFrame(map[string]string{"entity": "cart"}, 1.0, 3.0, nil), false)
-	require.True(t, ok)
+	series := knowledgegraph.FrameSeries(kpiFrame(map[string]string{"entity": "cart"}, 1.0, 3.0, nil), false)
+	require.Len(t, series, 1)
+	s := series[0]
 	require.NotNil(t, s.Last)
 	assert.InDelta(t, 3.0, *s.Last.Value, 0)
 	require.NotNil(t, s.Avg)
@@ -75,15 +76,40 @@ func TestFrameSeries_LastIsTheLastNonNullSample(t *testing.T) {
 	assert.Equal(t, time.UnixMilli(1700000060000).UTC(), s.Last.Time)
 	assert.Nil(t, s.Points, "points only when asked for")
 
-	s, ok = knowledgegraph.FrameSeries(kpiFrame(map[string]string{"entity": "cart"}, nil, nil), true)
-	require.True(t, ok)
+	series = knowledgegraph.FrameSeries(kpiFrame(map[string]string{"entity": "cart"}, nil, nil), true)
+	require.Len(t, series, 1)
+	s = series[0]
 	assert.Nil(t, s.Last, "no last without a value")
 	assert.Nil(t, s.Avg)
 	assert.Nil(t, s.Max)
 	assert.Len(t, s.Points, 2)
 
-	_, ok = knowledgegraph.FrameSeries(dataframe.Frame{}, false)
-	assert.False(t, ok, "a frame without fields, such as one that only carries a notice")
+	assert.Empty(t, knowledgegraph.FrameSeries(dataframe.Frame{}, false), "a frame without fields, such as one that only carries a notice")
+}
+
+func TestFrameSeries_WideFrameKeepsEveryNumericField(t *testing.T) {
+	f := dataframe.Frame{
+		Schema: dataframe.Schema{Fields: []dataframe.Field{
+			{Name: "Time", Type: "time"},
+			{Name: "Request rate", Type: "number", Labels: map[string]string{"entity": "checkout", "asserts_request_type": "inbound"}},
+			{Name: "Request rate", Type: "number", Labels: map[string]string{"entity": "checkout", "asserts_request_type": "outbound"}},
+		}},
+		Data: dataframe.Data{Values: [][]any{
+			{float64(1700000000000), float64(1700000060000)},
+			{1.0, 3.0},
+			{10.0, 20.0},
+		}},
+	}
+	series := knowledgegraph.FrameSeries(f, true)
+	require.Len(t, series, 2, "a second numeric field sharing the time field is a second series")
+	assert.Equal(t, "asserts_request_type=inbound", series[0].LabelString())
+	require.NotNil(t, series[0].Avg)
+	assert.InDelta(t, 2.0, *series[0].Avg, 1e-9)
+	assert.Len(t, series[0].Points, 2)
+	assert.Equal(t, "asserts_request_type=outbound", series[1].LabelString())
+	require.NotNil(t, series[1].Max)
+	assert.InDelta(t, 20.0, *series[1].Max, 0)
+	assert.Equal(t, time.UnixMilli(1700000060000).UTC(), series[1].Points[1].Time)
 }
 
 func TestCatalog_MissingRouteIsAnOlderPlugin(t *testing.T) {
