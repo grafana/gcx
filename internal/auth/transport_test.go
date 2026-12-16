@@ -1366,3 +1366,88 @@ func TestRefreshTransport_RejectsExpiredRefreshToken(t *testing.T) {
 		t.Fatalf("expected ErrRefreshTokenExpired, got: %v", err)
 	}
 }
+
+func TestRefreshTransportFreshCredential(t *testing.T) {
+	validExpiry := time.Now().Add(time.Hour).Truncate(time.Second)
+	refreshedExpiry := time.Date(2099, time.January, 2, 3, 4, 5, 0, time.UTC)
+
+	tests := []struct {
+		name             string
+		token            string
+		refreshToken     string
+		expiresAt        time.Time
+		wantToken        string
+		wantExpiresAt    time.Time
+		wantErr          error
+		wantRefreshCalls int32
+	}{
+		{
+			name:          "valid token returns the stored token and expiry",
+			token:         "gat_test_valid",
+			refreshToken:  "gar_test_valid",
+			expiresAt:     validExpiry,
+			wantToken:     "gat_test_valid",
+			wantExpiresAt: validExpiry,
+		},
+		{
+			name:             "token near expiry is refreshed first",
+			token:            "gat_test_old",
+			refreshToken:     "gar_test_old",
+			expiresAt:        time.Now().Add(4 * time.Minute),
+			wantToken:        "gat_test_refreshed",
+			wantExpiresAt:    refreshedExpiry,
+			wantRefreshCalls: 1,
+		},
+		{
+			name:      "unknown expiry returns the token with a zero expiry",
+			token:     "gat_test_unknown_expiry",
+			wantToken: "gat_test_unknown_expiry",
+		},
+		{
+			name:      "expired token without a refresh token fails",
+			token:     "gat_test_expired",
+			expiresAt: time.Now().Add(-time.Minute),
+			wantErr:   auth.ErrRefreshTokenMissing,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var refreshCalls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/api/cli/v1/auth/refresh" {
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+				refreshCalls.Add(1)
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"data": map[string]any{
+						"token":              "gat_test_refreshed",
+						"expires_at":         refreshedExpiry.Format(time.RFC3339),
+						"refresh_token":      "gar_test_new",
+						"refresh_expires_at": refreshedExpiry.Add(24 * time.Hour).Format(time.RFC3339),
+					},
+				})
+			}))
+			defer server.Close()
+
+			transport := &auth.RefreshTransport{
+				Base:          http.DefaultTransport,
+				ProxyEndpoint: server.URL,
+				Token:         tc.token,
+				RefreshToken:  tc.refreshToken,
+				ExpiresAt:     tc.expiresAt,
+			}
+
+			cred, err := transport.FreshCredential(t.Context())
+			if tc.wantErr != nil {
+				require.ErrorIs(t, err, tc.wantErr)
+			} else {
+				require.NoError(t, err)
+				assert.Equal(t, tc.wantToken, cred.Token)
+				assert.True(t, tc.wantExpiresAt.Equal(cred.ExpiresAt), "ExpiresAt = %v, want %v", cred.ExpiresAt, tc.wantExpiresAt)
+			}
+			assert.Equal(t, tc.wantRefreshCalls, refreshCalls.Load())
+		})
+	}
+}

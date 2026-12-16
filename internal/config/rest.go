@@ -74,6 +74,15 @@ func (n *NamespacedRESTConfig) FreshOAuthToken(ctx context.Context) (string, err
 	return n.oauthTransport.FreshToken(ctx)
 }
 
+// FreshOAuthCredential is FreshOAuthToken that also returns the expiry of the
+// token.
+func (n *NamespacedRESTConfig) FreshOAuthCredential(ctx context.Context) (auth.Credential, error) {
+	if n.oauthTransport == nil {
+		return auth.Credential{}, errors.New("OAuth proxy transport is not configured")
+	}
+	return n.oauthTransport.FreshCredential(ctx)
+}
+
 // SetOnRefresh registers a callback that is invoked after a successful OAuth
 // token refresh. This allows the call site (which has access to the config
 // source) to persist refreshed tokens back to the config file.
