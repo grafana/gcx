@@ -391,6 +391,12 @@ func TestReplaceFile_FollowsSymlink(t *testing.T) {
 	require.Equal(t, os.FileMode(0600), info.Mode().Perm())
 }
 
+func TestReplaceFile_ErrorNamesPath(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "dash.json")
+	err := local.ReplaceFile(path, func(io.Writer) error { return errors.New("encode failed") })
+	require.ErrorContains(t, err, path)
+}
+
 func TestFSWriter_LongNames(t *testing.T) {
 	root := t.TempDir()
 	name := strings.Repeat("a", 240) + ".yaml"

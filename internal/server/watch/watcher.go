@@ -11,6 +11,7 @@ import (
 
 	"github.com/fsnotify/fsnotify"
 	"github.com/grafana/gcx/internal/logs"
+	"github.com/grafana/gcx/internal/resources/local"
 	"github.com/grafana/grafana-app-sdk/logging"
 )
 
@@ -80,8 +81,9 @@ func (w *Watcher) Watch(ctx context.Context) {
 					return
 				}
 
-				// Temporary file created by an editor
-				if strings.HasSuffix(event.Name, "~") {
+				// Temporary file created by an editor, or by a save before it is
+				// renamed into place
+				if strings.HasSuffix(event.Name, "~") || local.IsTempFile(event.Name) {
 					continue
 				}
 
