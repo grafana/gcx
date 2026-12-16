@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"time"
 
 	cmdconfig "github.com/grafana/gcx/cmd/gcx/config"
@@ -119,6 +120,13 @@ func (opts *tokenOpts) credential(ctx context.Context) (tokenResult, error) {
 	restCfg, err := current.ToRESTConfigWithoutNamespace(ctx)
 	if err != nil {
 		return tokenResult{}, err
+	}
+	if base, err := url.Parse(restCfg.Host); err != nil || (base.Scheme != "http" && base.Scheme != "https") || base.Host == "" {
+		return tokenResult{}, gcxerrors.DetailedError{
+			Summary:     gcxerrors.SummaryInvalidConfiguration,
+			Details:     fmt.Sprintf("Context %q has the base URL %q, which is not an absolute http:// or https:// URL.", contextName, restCfg.Host),
+			Suggestions: []string{"Set the server of the context to an absolute URL, for example https://grafana.example.com"},
+		}
 	}
 	if method == "token" {
 		return tokenResult{AuthMethod: method, BaseURL: restCfg.Host, Token: restCfg.BearerToken}, nil

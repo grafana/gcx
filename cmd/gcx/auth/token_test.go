@@ -362,6 +362,21 @@ current-context: typo
 			wantExit:    gcxerrors.ExitGeneralError,
 		},
 		{
+			name: "token context whose server has no scheme fails",
+			config: func(string) string {
+				return `
+contexts:
+  on-prem:
+    grafana:
+      server: grafana.example.invalid
+      token: glsa_test_config
+current-context: on-prem
+`
+			},
+			wantSummary: gcxerrors.SummaryInvalidConfiguration,
+			wantExit:    gcxerrors.ExitGeneralError,
+		},
+		{
 			name: "context with no authentication fails",
 			config: func(serverURL string) string {
 				return `

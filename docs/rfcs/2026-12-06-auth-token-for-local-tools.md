@@ -153,6 +153,7 @@ The command uses the summary vocabulary in [errors](../design/errors.md) and add
 | A context with no authentication | `Authentication failed` | 3 |
 | An OAuth access token that needs renewal, with no refresh token or an expired one | `Authentication failed` | 3 |
 | A context that fails an offline check of `Context.Validate`, for example a context with no `server` or with an undefined stack | `Invalid configuration` | 1 |
+| A `base_url` that is not an absolute `http://` or `https://` URL, for example from a `server` with no scheme | `Invalid configuration` | 1 |
 | `CONTEXT_NAME` and `--context` together | `Invalid command usage` | 2 |
 | `-o` with a format other than `json` | `Invalid command usage` | 2 |
 
