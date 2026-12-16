@@ -254,6 +254,31 @@ func TestAuthTokenFails(t *testing.T) {
 			wantExit:    gcxerrors.ExitAuthFailure,
 		},
 		{
+			name: "oauth refresh with an unreachable proxy gives a network error",
+			config: func(serverURL string) string {
+				closed := httptest.NewServer(http.NotFoundHandler())
+				closed.Close()
+				return `
+version: 1
+stacks:
+  prod:
+    grafana:
+      server: "` + serverURL + `"
+      proxy-endpoint: "` + closed.URL + `"
+      oauth-token: gat_test_expired
+      oauth-refresh-token: gar_test_valid
+      oauth-token-expires-at: "` + past + `"
+      oauth-refresh-expires-at: "2099-02-01T00:00:00Z"
+contexts:
+  prod:
+    stack: prod
+current-context: prod
+`
+			},
+			wantSummary: gcxerrors.SummaryNetworkError,
+			wantExit:    gcxerrors.ExitGeneralError,
+		},
+		{
 			name: "basic context fails without a request",
 			config: func(serverURL string) string {
 				return `

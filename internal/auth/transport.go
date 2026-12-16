@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -509,7 +510,7 @@ func (t *RefreshTransport) doProxyRefresh(ctx context.Context, refreshToken stri
 
 	resp, err := t.base().RoundTrip(req)
 	if err != nil {
-		return RefreshResult{}, fmt.Errorf("refresh request failed: %w", err)
+		return RefreshResult{}, fmt.Errorf("refresh request failed: %w", &url.Error{Op: http.MethodPost, URL: refreshURL, Err: err})
 	}
 	defer func() { _ = resp.Body.Close() }()
 
