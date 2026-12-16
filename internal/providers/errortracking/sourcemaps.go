@@ -931,7 +931,8 @@ the release each belongs to, its file name and when it arrived. --release
 keeps the maps of one release.
 
 The command follows the API's pages until it has --limit maps; --limit 0
-shows every map. A list cut off at --limit says so in list_meta and on stderr
+shows every map. JSON and YAML output is a gcx.list envelope: the maps are
+under .items, and a list cut off at --limit says so in .metadata and on stderr
 with a command that shows more. An empty list can also mean the deployment
 has no source map upload service.`,
 		Example: `  # The latest uploads.
@@ -974,7 +975,7 @@ has no source map upload service.`,
 			if err != nil {
 				return err
 			}
-			if err := encodeList(cmd, c, &opts.IO, items, cmdio.PagedListMeta(len(items), opts.Limit, hasMore, 0)); err != nil {
+			if err := encodeList(cmd, c, &opts.IO, items, cmdio.PagedList(len(items), opts.Limit, hasMore, 0), cmdio.ListOptions{FilterFlags: []string{"release"}}); err != nil {
 				return err
 			}
 			if opts.IO.JSONDiscovery {
@@ -1101,7 +1102,7 @@ the time is up, or if one failed.`,
 					return err
 				}
 				if opts.Wait == 0 {
-					return encodeList(cmd, c, &opts.IO, out.Files, nil)
+					return encodeItems(cmd, &opts.IO, out.Files)
 				}
 				if !slices.ContainsFunc(out.Files, func(n nameStatus) bool { return n.Names == "waiting" }) {
 					var failed []string
@@ -1111,7 +1112,7 @@ the time is up, or if one failed.`,
 						}
 					}
 					if len(failed) == 0 {
-						return encodeList(cmd, c, &opts.IO, out.Files, nil)
+						return encodeItems(cmd, &opts.IO, out.Files)
 					}
 					return &gcxerrors.DetailedError{
 						Summary:     "Source map names failed",

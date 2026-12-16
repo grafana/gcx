@@ -424,13 +424,36 @@ func TestUpdateRejectsEmptyFilename(t *testing.T) {
 	assert.Empty(t, fake.puts, "the flag alone must not be saved")
 }
 
-func TestListPullRequestsAttachesListMetaWhenTruncated(t *testing.T) {
+// listPullRequestsEnvelope is the gcx.list page list-pull-requests writes.
+type listPullRequestsEnvelope struct {
+	Type     string               `json:"type"`
+	Items    []client.PullRequest `json:"items"`
+	Metadata struct {
+		Truncated bool `json:"truncated"`
+		Limits    struct {
+			Requested *int `json:"requested"`
+			HardCap   *int `json:"hardcap"`
+		} `json:"limits"`
+		Counts struct {
+			Returned int  `json:"returned"`
+			Total    *int `json:"total"`
+		} `json:"counts"`
+		Filters struct {
+			Applied   map[string]any `json:"applied"`
+			Available []string       `json:"available"`
+		} `json:"filters"`
+		Next     *string        `json:"next"`
+		Warnings []string       `json:"warnings"`
+		Context  map[string]any `json:"context"`
+	} `json:"metadata"`
+}
+
+func TestListPullRequestsEnvelopeWhenTruncated(t *testing.T) {
 	tests := []struct {
-		name    string
-		count   int
-		wantCap int
+		name  string
+		count int
 	}{
-		{name: "pull request cap", count: 100, wantCap: 100},
+		{name: "pull request cap", count: 100},
 		{name: "review cap", count: 3},
 	}
 	for _, tc := range tests {
@@ -446,26 +469,114 @@ func TestListPullRequestsAttachesListMetaWhenTruncated(t *testing.T) {
 
 			out, err := run(t, newListPullRequestsCommand(loaderFor(t, server)), "security", "-o", "json")
 			require.NoError(t, err)
-			var got struct {
-				Truncated    bool                 `json:"truncated"`
-				PullRequests []client.PullRequest `json:"pullRequests"`
-				ListMeta     *struct {
-					Truncated bool `json:"truncated"`
-					Returned  int  `json:"returned"`
-					Cap       int  `json:"cap"`
-				} `json:"list_meta"`
-			}
+			var got listPullRequestsEnvelope
 			require.NoError(t, json.Unmarshal([]byte(out), &got))
-			require.NotNil(t, got.ListMeta)
-			assert.True(t, got.ListMeta.Truncated)
-			assert.Equal(t, tc.count, got.ListMeta.Returned)
-			assert.Equal(t, tc.wantCap, got.ListMeta.Cap)
-			assert.Len(t, got.PullRequests, tc.count, "the list keeps its own fields")
+			assert.Equal(t, "gcx.list", got.Type)
+			assert.Len(t, got.Items, tc.count)
+			assert.True(t, got.Metadata.Truncated)
+			assert.Equal(t, tc.count, got.Metadata.Counts.Returned)
+			assert.Nil(t, got.Metadata.Counts.Total, "the server never says how many pull requests it left out")
+			assert.Nil(t, got.Metadata.Limits.Requested, "the command has no --limit")
+			assert.Nil(t, got.Metadata.Limits.HardCap, "the server's cut is not a gcx cap")
+			assert.Nil(t, got.Metadata.Next, "nothing can retrieve more")
+			require.Len(t, got.Metadata.Warnings, 1)
+			assert.Contains(t, got.Metadata.Warnings[0], "at most 5000 reviews")
+			assert.NotContains(t, out, "list_meta")
 		})
 	}
 }
 
-func TestListPullRequestsCompleteHasNoListMeta(t *testing.T) {
+func TestListPullRequestsEnvelopeCarriesTheWindowAsContext(t *testing.T) {
+	from, to := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 11, 8, 0, 0, 0, 0, time.UTC)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		writeData(w, client.PullRequests{
+			Window:       client.Window{From: from, To: to},
+			PullRequests: []client.PullRequest{{Repository: "grafana/gcx", PullNumber: 7}},
+		})
+	}))
+	t.Cleanup(server.Close)
+
+	out, err := run(t, newListPullRequestsCommand(loaderFor(t, server)), "security", "--since", "7d", "--repository", "grafana/gcx", "-o", "json")
+	require.NoError(t, err)
+	var got listPullRequestsEnvelope
+	require.NoError(t, json.Unmarshal([]byte(out), &got))
+	assert.Equal(t, map[string]any{"window": map[string]any{"from": "2026-11-01T00:00:00Z", "to": "2026-11-08T00:00:00Z"}}, got.Metadata.Context)
+	assert.False(t, got.Metadata.Truncated)
+	require.NotNil(t, got.Metadata.Counts.Total)
+	assert.Equal(t, 1, *got.Metadata.Counts.Total)
+	assert.Equal(t, map[string]any{"--since": "7d", "--repository": "grafana/gcx"}, got.Metadata.Filters.Applied)
+	assert.Equal(t, []string{"--from", "--repository", "--since", "--to"}, got.Metadata.Filters.Available)
+	assert.NotContains(t, out, `"pullRequests"`)
+}
+
+func TestListPullRequestsDefaultWindowIsAnAppliedFilter(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		writeData(w, client.PullRequests{PullRequests: []client.PullRequest{}})
+	}))
+	t.Cleanup(server.Close)
+
+	for name, tc := range map[string]struct {
+		args []string
+		want map[string]any
+	}{
+		"default since":             {nil, map[string]any{"--since": "30d"}},
+		"from and to replace since": {[]string{"--from", "now-7d", "--to", "now-1d"}, map[string]any{"--from": "now-7d", "--to": "now-1d"}},
+		"only from":                 {[]string{"--from", "now-7d"}, map[string]any{"--from": "now-7d"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			out, err := run(t, newListPullRequestsCommand(loaderFor(t, server)), append([]string{"security", "-o", "json"}, tc.args...)...)
+			require.NoError(t, err)
+			var got listPullRequestsEnvelope
+			require.NoError(t, json.Unmarshal([]byte(out), &got))
+			assert.Equal(t, tc.want, got.Metadata.Filters.Applied)
+		})
+	}
+}
+
+// With only --to the command implies a 30-day --from. That implied bound is
+// not a changed flag, so metadata.context.window (the window the request used)
+// is where it shows.
+func TestListPullRequestsToOnlyShowsTheImpliedFromInTheWindow(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		from, err := time.Parse(time.RFC3339Nano, r.URL.Query().Get("from"))
+		assert.NoError(t, err)
+		to, err := time.Parse(time.RFC3339Nano, r.URL.Query().Get("to"))
+		assert.NoError(t, err)
+		writeData(w, client.PullRequests{Window: client.Window{From: from, To: to}, PullRequests: []client.PullRequest{}})
+	}))
+	t.Cleanup(server.Close)
+
+	out, err := run(t, newListPullRequestsCommand(loaderFor(t, server)), "security", "--to", "2026-11-30T00:00:00Z", "-o", "json")
+	require.NoError(t, err)
+	var got listPullRequestsEnvelope
+	require.NoError(t, json.Unmarshal([]byte(out), &got))
+	assert.Equal(t, map[string]any{"--to": "2026-11-30T00:00:00Z"}, got.Metadata.Filters.Applied, "--since is replaced by --to")
+	assert.Equal(t, map[string]any{"window": map[string]any{"from": "2026-10-31T00:00:00Z", "to": "2026-11-30T00:00:00Z"}}, got.Metadata.Context)
+}
+
+func TestListPullRequestsYAMLKeyOrderAndTable(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		writeData(w, client.PullRequests{PullRequests: []client.PullRequest{{Repository: "grafana/gcx", PullNumber: 42, Reviews: 2}}})
+	}))
+	t.Cleanup(server.Close)
+
+	out, err := run(t, newListPullRequestsCommand(loaderFor(t, server)), "security", "-o", "yaml")
+	require.NoError(t, err)
+	last := -1
+	for _, key := range []string{"\ntype: ", "\nschema_version: ", "\nmetadata:", "\nitems:"} {
+		idx := strings.Index("\n"+out, key)
+		require.Greater(t, idx, last, "key %q out of order in:\n%s", key, out)
+		last = idx
+	}
+
+	out, err = run(t, newListPullRequestsCommand(loaderFor(t, server)), "security", "-o", "table")
+	require.NoError(t, err)
+	assert.Contains(t, out, "REPOSITORY")
+	assert.Contains(t, out, "#42")
+	assert.NotContains(t, out, "gcx.list")
+}
+
+func TestListPullRequestsCompleteEmptyPage(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		writeData(w, client.PullRequests{PullRequests: []client.PullRequest{}})
 	}))
@@ -474,7 +585,12 @@ func TestListPullRequestsCompleteHasNoListMeta(t *testing.T) {
 	out, err := run(t, newListPullRequestsCommand(loaderFor(t, server)), "security", "-o", "json")
 	require.NoError(t, err)
 	assert.NotContains(t, out, "list_meta")
-	assert.Contains(t, out, `"pullRequests": []`)
+	assert.Contains(t, out, `"items": []`)
+	var got listPullRequestsEnvelope
+	require.NoError(t, json.Unmarshal([]byte(out), &got))
+	assert.False(t, got.Metadata.Truncated)
+	assert.Empty(t, got.Metadata.Warnings)
+	assert.Nil(t, got.Metadata.Next)
 }
 
 func TestRetryRefusesToOverwriteConcurrentChangeToTarget(t *testing.T) {

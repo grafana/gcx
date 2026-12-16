@@ -3,7 +3,6 @@ package org
 import (
 	"errors"
 	"fmt"
-	"os"
 	"strconv"
 	"strings"
 
@@ -49,17 +48,16 @@ func (o *readOpts) setupList(flags *pflag.FlagSet) {
 
 func (o *readOpts) Validate() error { return o.IO.Validate() }
 
+// listResult is the display value of the table and wide codecs. JSON, YAML and
+// agents output get the gcx.list envelope instead.
 type listResult struct {
-	Users    []User          `json:"users" yaml:"users"`
-	ListMeta *cmdio.ListMeta `json:"list_meta,omitempty" yaml:"list_meta,omitempty"`
+	Users []User
 }
-
-func (listResult) ListItemsKey() string { return "users" }
 
 func newListCommand(loader providers.GrafanaConfigLoader) *cobra.Command {
 	opts := &readOpts{}
 	cmd := &cobra.Command{Use: "list", Short: "List users in the selected organization.", Args: cobra.NoArgs,
-		Long: "List users in the selected organization. The API returns the full list. The limit trims the output after the fetch. Structured output contains users and, when truncated, list_meta.",
+		Long: "List users in the selected organization. The API returns the full list. The limit trims the output after the fetch. JSON and YAML output is a gcx.list envelope: users are under .items, and .metadata reports whether --limit cut the list and the total number of users.",
 		Example: `  # List the first 50 users.
   gcx org users list
 
@@ -81,12 +79,13 @@ func newListCommand(loader providers.GrafanaConfigLoader) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			users, meta := cmdio.TruncateCompleteList(users, opts.Limit)
-			meta = cmdio.AttachListMeta(meta, os.Args)
-			if err := opts.IO.Encode(cmd.OutOrStdout(), listResult{Users: users, ListMeta: meta}); err != nil {
+			users, result := cmdio.CompleteList(users, opts.Limit)
+			listOpt := cmdio.ListOptions{}
+			page := cmdio.NewListPage(users, result, cmd.Flags(), listOpt)
+			if err := cmdio.EncodeList(&opts.IO, cmd.OutOrStdout(), page, listResult{Users: page.Items}); err != nil {
 				return err
 			}
-			cmdio.EmitListTruncationHint(cmd.ErrOrStderr(), meta)
+			opts.IO.EmitListPageHint(cmd.ErrOrStderr(), page.Metadata, listOpt)
 			return nil
 		}}
 	table := cmdio.TableAdapter[listResult, User]{Table: userTable(), Rows: func(result listResult) ([]User, error) { return result.Users, nil }}

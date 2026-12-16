@@ -1293,16 +1293,18 @@ func TestSourcemapsList(t *testing.T) {
 	}
 	f.runCases(t, []cliCase{
 		{name: "every map", args: []string{"sourcemaps", "list", "--project", "314", "-o", "json"}, calls: []string{route}, query: map[string][]string{},
-			json:  `{"items":[{"release":"v1.2.3","file":"main.js.map","uploadedAt":"2026-11-17T10:00:00Z"},{"release":"v1.2.2","file":"main.js.map","uploadedAt":"2026-11-16T10:00:00Z"}]}`,
+			items: `[{"release":"v1.2.3","file":"main.js.map","uploadedAt":"2026-11-17T10:00:00Z"},{"release":"v1.2.2","file":"main.js.map","uploadedAt":"2026-11-16T10:00:00Z"}]`,
 			check: noStderr},
 		{name: "a table", args: []string{"sourcemaps", "list", "--project", "314", "-o", "table"}, calls: []string{route},
 			has: []string{"RELEASE", "FILE", "v1.2.3", "v1.2.2", "main.js.map"}},
 		{name: "one release is asked of the server", setup: func(f *fakeET) {
 			f.reply(route, 200, `{"sourcemaps":[{"release":"v1.2.2","file":"main.js.map","uploadedAt":"2026-11-16T10:00:00Z"}]}`)
 		}, args: []string{"sourcemaps", "list", "--project", "314", "--release", "v1.2.2", "-o", "json"}, calls: []string{route}, query: url.Values{"release": {"v1.2.2"}},
-			json: `{"items":[{"release":"v1.2.2","file":"main.js.map","uploadedAt":"2026-11-16T10:00:00Z"}]}`},
+			items: `[{"release":"v1.2.2","file":"main.js.map","uploadedAt":"2026-11-16T10:00:00Z"}]`},
+		{name: "the release is an applied filter", args: []string{"sourcemaps", "list", "--project", "314", "--release", "v1.2.2", "--jq", ".metadata.filters", "-o", "json"}, calls: []string{route},
+			json: `{"applied":{"--release":"v1.2.2"},"available":["--release"]}`},
 		{name: "pages are followed to the end", setup: pages, args: []string{"sourcemaps", "list", "--project", "314", "--release", "v1", "--limit", "0", "-o", "json"},
-			calls: []string{route, route, route}, json: `{"items":[{"release":"v1","file":"a.js.map","uploadedAt":""},{"release":"v1","file":"b.js.map","uploadedAt":""},{"release":"v1","file":"c.js.map","uploadedAt":""}]}`,
+			calls: []string{route, route, route}, items: `[{"release":"v1","file":"a.js.map","uploadedAt":""},{"release":"v1","file":"b.js.map","uploadedAt":""},{"release":"v1","file":"c.js.map","uploadedAt":""}]`,
 			check: func(t *testing.T, _ string, _ error, calls []etCall) {
 				t.Helper()
 				require.Len(t, calls, 3)
@@ -1310,15 +1312,15 @@ func TestSourcemapsList(t *testing.T) {
 				assert.Equal(t, url.Values{"release": {"v1"}, "cursor": {"c2"}}, calls[1].Query)
 				assert.Equal(t, url.Values{"release": {"v1"}, "cursor": {"c3"}}, calls[2].Query)
 			}},
-		{name: "--limit stops paging early and claims no total", setup: pages, args: []string{"sourcemaps", "list", "--project", "314", "--release", "v1", "--limit", "1", "--jq", ".list_meta | [.truncated, .returned, .total]", "-o", "json"},
-			calls: []string{route}, json: `[true,1,null]`},
-		{name: "a page cut off at --limit says so", args: []string{"sourcemaps", "list", "--project", "314", "--limit", "1", "--jq", ".list_meta | [.truncated, .returned, .total]", "-o", "json"},
-			calls: []string{route}, json: `[true,1,null]`},
+		{name: "--limit stops paging early and claims no total", setup: pages, args: []string{"sourcemaps", "list", "--project", "314", "--release", "v1", "--limit", "1", "--jq", ".metadata | [.truncated, .counts.returned, .counts.total, .limits.requested]", "-o", "json"},
+			calls: []string{route}, json: `[true,1,null,1]`},
+		{name: "a page cut off at --limit says so", args: []string{"sourcemaps", "list", "--project", "314", "--limit", "1", "--jq", ".metadata | [.truncated, .counts.returned, .counts.total, .limits.requested]", "-o", "json"},
+			calls: []string{route}, json: `[true,1,null,1]`},
 		{name: "a release without maps says how to upload them", setup: none, args: []string{"sourcemaps", "list", "--project", "314", "--release", "v9", "-o", "json"},
-			calls: []string{route}, json: `{"items":[]}`,
+			calls: []string{route}, items: `[]`,
 			stderr: "hint: No source maps for release v9 in project 314; upload them: gcx error-tracking sourcemaps upsert --project 314 --release v9 -f <dir>"},
 		{name: "a release with a space is quoted in the hint", setup: none, args: []string{"sourcemaps", "list", "--project", "314", "--release", "v9 beta", "-o", "json"},
-			calls: []string{route}, json: `{"items":[]}`,
+			calls: []string{route}, items: `[]`,
 			stderr: "upload them: " + shellWithDir("gcx", "error-tracking", "sourcemaps", "upsert", "--project", "314", "--release", "v9 beta", "-f") + "\n",
 			check: func(t *testing.T, _ string, _ error, _ []etCall) {
 				t.Helper()
@@ -1330,7 +1332,7 @@ func TestSourcemapsList(t *testing.T) {
 		{name: "a negative limit", args: []string{"sourcemaps", "list", "--project", "314", "--limit", "-1"}, exit: gcxerrors.ExitUsageError,
 			err: "invalid --limit -1: must be >= 0"},
 		{name: "none says how to upload some", setup: none,
-			args: []string{"sourcemaps", "list", "--project", "314", "-o", "json"}, calls: []string{route}, json: `{"items":[]}`,
+			args: []string{"sourcemaps", "list", "--project", "314", "-o", "json"}, calls: []string{route}, items: `[]`,
 			stderr: "hint: No source maps in project 314; upload some: gcx error-tracking sourcemaps upsert --project 314 --release <release> -f <dir>"},
 		{name: "none in JSON discovery prints no hint", setup: none,
 			args: []string{"sourcemaps", "list", "--project", "314", "--json", "?"}, calls: []string{route}, check: noStderr},
@@ -1338,7 +1340,7 @@ func TestSourcemapsList(t *testing.T) {
 			none(f)
 			agent.SetFlag(true)
 		}, args: []string{"sourcemaps", "list", "--project", "314", "--release", "v9"}, calls: []string{route},
-			json: `{"items":[]}`,
+			items: `[]`,
 			check: func(t *testing.T, _ string, _ error, _ []etCall) {
 				t.Helper()
 				agent.SetFlag(false)

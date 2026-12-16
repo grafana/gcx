@@ -27,7 +27,7 @@ func TestRawEvents(t *testing.T) {
 	f.runCases(t, []cliCase{
 		{name: "an empty --event-id", args: []string{"raw-events", "list", "--project", "314", "--event-id", " ", "-o", "json"}, exit: gcxerrors.ExitUsageError},
 		{name: "--limit 0 follows every page", args: []string{"raw-events", "list", "--project", "314", "--limit", "0", "--json", "id,outcome"},
-			calls: []string{list, list}, json: `{"items":[{"id":9,"outcome":"accepted"},{"id":8,"outcome":"dropped"}]}`,
+			calls: []string{list, list}, items: `[{"id":9,"outcome":"accepted"},{"id":8,"outcome":"dropped"}]`,
 			check: func(t *testing.T, _ string, _ error, calls []etCall) {
 				t.Helper()
 				assert.Equal(t, "200", calls[0].Query.Get("limit"))
@@ -37,7 +37,7 @@ func TestRawEvents(t *testing.T) {
 		{name: "ET normalizes the event ID", args: []string{"raw-events", "list", "--project", "314", "--event-id", " E9 ", "--limit", "1", "-o", "json"},
 			calls: []string{list}, has: []string{`"truncated": true`}, query: map[string][]string{"eventId": {"E9"}, "limit": {"1"}}},
 		{name: "no items", setup: func(f *fakeET) { f.reply(list, 200, `{"rawEvents":[]}`) },
-			args: []string{"raw-events", "list", "--project", "314", "-o", "json"}, calls: []string{list}, json: `{"items":[]}`},
+			args: []string{"raw-events", "list", "--project", "314", "-o", "json"}, calls: []string{list}, items: `[]`},
 		{name: "get selected fields", args: []string{"raw-events", "get", "9", "--project", "314", "--json", "outcome,size"},
 			calls: []string{get}, json: `{"outcome":"accepted","size":512}`},
 		{name: "get as a table", args: []string{"raw-events", "get", "9", "--project", "314", "-o", "table"},
