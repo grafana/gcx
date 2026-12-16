@@ -446,9 +446,10 @@ func (c *Client) startDraft(ctx context.Context, link *Link) error {
 }
 
 // Push writes dir's changes into the draft's sandbox, which builds the page,
-// and makes a build that compiles the draft's version. A failed build keeps
-// the previous version and reports its errors; the files stay written, so
-// the next push sends only the fix.
+// and makes a build that compiles the draft's version. Files go in as few
+// operations as fit, because the sandbox builds after each one. A failed
+// build keeps the previous version and reports its errors; the files stay
+// written, so the next push sends only the fix.
 func (c *Client) Push(ctx context.Context, dir string, root *Link) (*PushResult, error) {
 	save := func() error { return WriteLink(dir, root) }
 	link, madeCopy := root.on(c.host), false
@@ -492,24 +493,9 @@ func (c *Client) Push(ctx context.Context, dir string, root *Link) (*PushResult,
 		}
 		out.URL, out.DraftCreated = c.DraftURL(link.ChatID, link.PageID), true
 	}
-	var last *WorkspaceResult
-	for _, change := range diff.Changed {
-		content := change.Content
-		if change.Path == "page.json" {
-			if content, err = ownManifest(content, link.PageID); err != nil {
-				return nil, errors.Join(err, save())
-			}
-		}
-		result, err := c.WriteFile(ctx, link.ChatID, link.Project, change.Path, content)
-		if err != nil {
-			return nil, errors.Join(err, save())
-		}
-		if result.ExitCode != 0 {
-			return nil, errors.Join(fmt.Errorf("write %s: %s", change.Path, strings.TrimSpace(result.Output)), save())
-		}
-		link.Files[change.Path] = digest(change.Content)
-		out.Written = append(out.Written, change.Path)
-		last = result
+	last, err := c.writeAll(ctx, dir, root, link, diff.Changed, out)
+	if err != nil {
+		return nil, errors.Join(err, save())
 	}
 	if len(diff.Deleted) > 0 {
 		result, err := c.DeleteFiles(ctx, link.ChatID, link.Project, diff.Deleted)
@@ -546,6 +532,97 @@ func (c *Client) Push(ctx context.Context, dir string, root *Link) (*PushResult,
 	}
 	out.ReleaseID = link.ReleaseID
 	return out, save()
+}
+
+// writeAll writes changes in the groups writeGroups makes, adding each
+// written file to out, and returns the last operation's result. A group an
+// Assistant without multi-file writes refuses goes again one file at a time.
+func (c *Client) writeAll(ctx context.Context, dir string, root, link *Link, changes []Change, out *PushResult) (*WorkspaceResult, error) {
+	var last *WorkspaceResult
+	for _, group := range writeGroups(link.Project, changes) {
+		result, err := c.writeGroup(ctx, dir, root, link, group, out)
+		if errors.Is(err, errOneFilePerWrite) {
+			// Nothing was written: write this group again one file at a time.
+			for _, change := range group {
+				if result, err = c.writeGroup(ctx, dir, root, link, []Change{change}, out); err != nil {
+					break
+				}
+			}
+		}
+		if err != nil {
+			return nil, err
+		}
+		last = result
+	}
+	return last, nil
+}
+
+// writeGroup writes one group of changes and adds them to out once written.
+func (c *Client) writeGroup(ctx context.Context, dir string, root, link *Link, group []Change, out *PushResult) (*WorkspaceResult, error) {
+	result, err := c.writeChanges(ctx, dir, root, link, group)
+	if err != nil {
+		return nil, err
+	}
+	if result.ExitCode != 0 {
+		return nil, fmt.Errorf("%s: %s", writeName(group), strings.TrimSpace(result.Output))
+	}
+	for _, change := range group {
+		out.Written = append(out.Written, change.Path)
+	}
+	return result, nil
+}
+
+// writeChanges prepares files for the draft and persists the write intent
+// before uploading: even a new file may be left partially written. An empty
+// digest makes the next push rewrite it, or delete it if removed locally.
+// One change is written as WriteFile writes it, in chunks when it is large;
+// several are written whole in one operation. A written file's digest is
+// recorded once the operation runs.
+func (c *Client) writeChanges(ctx context.Context, dir string, root, link *Link, changes []Change) (*WorkspaceResult, error) {
+	contents := make([][]byte, len(changes))
+	for i, change := range changes {
+		contents[i] = change.Content
+		if change.Path == "page.json" {
+			var err error
+			if contents[i], err = ownManifest(change.Content, link.PageID); err != nil {
+				return nil, err
+			}
+		}
+		link.Files[change.Path] = ""
+	}
+	if err := WriteLink(dir, root); err != nil {
+		return nil, err
+	}
+	var result *WorkspaceResult
+	var err error
+	if len(changes) == 1 {
+		result, err = c.WriteFile(ctx, link.ChatID, link.Project, changes[0].Path, contents[0])
+	} else {
+		files := make([]WriteRequest, len(changes))
+		for i, change := range changes {
+			files[i] = WriteRequest{Path: change.Path, Content: contents[i]}
+		}
+		result, err = c.WriteFiles(ctx, link.ChatID, link.Project, files)
+	}
+	if err != nil || result.ExitCode != 0 {
+		return result, err
+	}
+	for _, change := range changes {
+		link.Files[change.Path] = digest(change.Content)
+	}
+	return result, nil
+}
+
+// writeName names a write operation of changes in errors.
+func writeName(changes []Change) string {
+	names := make([]string, 0, min(len(changes), 3))
+	for _, change := range changes[:min(len(changes), 3)] {
+		names = append(names, change.Path)
+	}
+	if len(changes) > 3 {
+		return fmt.Sprintf("write %s and %d more files", strings.Join(names, ", "), len(changes)-3)
+	}
+	return "write " + strings.Join(names, ", ")
 }
 
 // finishPending makes the build an earlier push recorded the draft's

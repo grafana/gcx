@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -21,16 +22,12 @@ const LinkFile = ".gcx-page.json"
 const (
 	filePerm = 0o600
 	dirPerm  = 0o750
-
-	// maxPushBytes keeps one file write under the sandbox's 128 KiB limit on
-	// an operation, with room for its JSON encoding.
-	maxPushBytes = 120 << 10
 )
 
 // savedRoots are the project paths the sandbox saves with a page; nothing
 // else survives a restart. Keep in sync with grafana-assistant-app's
 // sandbox/pages/export.mjs.
-var savedRoots = []string{"page.json", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "tsconfig.json", "pages.bindings.json", "pages.design.json", "AGENTS.md", "src", "packages", "public", "assets", ".agents/skills"} //nolint:gochecknoglobals // Mirrors the server's fixed list.
+var savedRoots = []string{"page.json", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "tsconfig.json", "pages.bindings.json", "pages.design.json", "pages.packages-lock.yaml", "AGENTS.md", "src", "packages", "public", "assets", ".agents/skills"} //nolint:gochecknoglobals // Mirrors the server's fixed list.
 
 // errNotLinked reports a directory without LinkFile.
 var errNotLinked = errors.New("not a page project directory")
@@ -50,6 +47,7 @@ type Link struct {
 	// draft's version; the next push finishes it.
 	PendingCandidate string `json:"pendingCandidate,omitempty"`
 	// Files maps each synced path to the SHA-256 of what was synced.
+	// An empty digest records a write that may be incomplete on the server.
 	Files map[string]string `json:"files"`
 	// Publication is the published page this directory updates, once there
 	// is one: the page pulled, or the page publish made.
@@ -88,6 +86,41 @@ func sameHost(a, b string) bool {
 // which the copy keeps from its own stack.
 func copied(name string) bool {
 	return name != "AGENTS.md" && !strings.HasPrefix(name, "packages/") && !strings.HasPrefix(name, ".agents/")
+}
+
+// stylePackID is the form of a style pack's id.
+var stylePackID = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
+
+// customStylePack is the directory, such as packages/pages-sdk/styles/arena/,
+// of the style pack pages.design.json declares when the page made it itself:
+// the SDK's styles/index.json, which lists the packs the template ships,
+// doesn't name it. No other stack has that pack, so a copy takes it with the
+// page. It is "" for a built-in pack, no declaration, or an unreadable one.
+func customStylePack(root *os.Root) string {
+	var design struct {
+		Style string `json:"style"`
+	}
+	data, err := root.ReadFile("pages.design.json")
+	if err != nil || json.Unmarshal(data, &design) != nil || !stylePackID.MatchString(design.Style) {
+		return ""
+	}
+	const styles = "packages/pages-sdk/styles/"
+	var shipped []struct {
+		ID string `json:"id"`
+	}
+	data, err = root.ReadFile(styles + "index.json")
+	if err != nil || json.Unmarshal(data, &shipped) != nil {
+		return ""
+	}
+	for _, pack := range shipped {
+		if pack.ID == design.Style {
+			return ""
+		}
+	}
+	if info, err := root.Stat(styles + design.Style); err != nil || !info.IsDir() {
+		return ""
+	}
+	return styles + design.Style + "/"
 }
 
 // HasDraft reports whether the directory has a draft on the stack yet.
@@ -268,7 +301,8 @@ func WriteProject(dir string, link Link, source *Source) (*Link, error) {
 }
 
 // Changes compares dir with what link last synced. For a copy on another
-// stack, it leaves out the SDK and the agent guidance.
+// stack, it leaves out the SDK and the agent guidance, but not a style pack
+// the page made itself.
 func Changes(dir string, link *Link) (Diff, error) {
 	var diff Diff
 	root, err := os.OpenRoot(dir)
@@ -276,6 +310,11 @@ func Changes(dir string, link *Link) (Diff, error) {
 		return diff, err
 	}
 	defer root.Close()
+	// A copy takes a custom style pack with the page; see customStylePack.
+	pack := ""
+	if link.isCopy {
+		pack = customStylePack(root)
+	}
 	present := map[string]bool{}
 	err = fs.WalkDir(root.FS(), ".", func(name string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -297,7 +336,7 @@ func Changes(dir string, link *Link) (Diff, error) {
 			diff.Ignored = append(diff.Ignored, name)
 			return nil
 		}
-		if link.isCopy && !copied(name) {
+		if link.isCopy && !copied(name) && (pack == "" || !strings.HasPrefix(name, pack)) {
 			return nil
 		}
 		if !d.Type().IsRegular() {
@@ -311,8 +350,8 @@ func Changes(dir string, link *Link) (Diff, error) {
 		if link.Files[name] == digest(data) {
 			return nil
 		}
-		if len(data) > maxPushBytes || !utf8.Valid(data) || slices.Contains(data, 0) {
-			return fmt.Errorf("%s cannot be pushed: gcx writes text files of at most %d KiB. Shrink it, or use an SVG or text format", name, maxPushBytes>>10)
+		if !utf8.Valid(data) || slices.Contains(data, 0) {
+			return fmt.Errorf("%s cannot be pushed: gcx writes UTF-8 text files without NUL bytes. Use an SVG or text format", name)
 		}
 		diff.Changed = append(diff.Changed, Change{Path: name, Content: data})
 		return nil
@@ -331,13 +370,16 @@ func Changes(dir string, link *Link) (Diff, error) {
 }
 
 // writeRank orders writes so that every build sees the files the next one
-// imports: data and assets first, then modules, then the entry points.
+// imports: data and assets first, then modules, then the style declaration,
+// which can name a pack under packages/, then the entry points.
 func writeRank(name string) int {
 	switch name {
-	case "src/App.tsx":
+	case "pages.design.json":
 		return 3
-	case "src/main.tsx":
+	case "src/App.tsx":
 		return 4
+	case "src/main.tsx":
+		return 5
 	}
 	if strings.HasPrefix(name, "src/") || strings.HasPrefix(name, "packages/") {
 		return 2

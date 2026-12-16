@@ -1,3 +1,91 @@
+## v1.11.0 (2026-12-14)
+
+### Breaking changes
+
+- `gcx k6 load-tests create` with OAuth now sends its request to the k6 Cloud
+  API (`https://api.k6.io` by default, or the stack's `providers.k6.api-domain`
+  setting), with your k6 token. It used to go through the Grafana stack's k6
+  plugin proxy. If your network only allows the Grafana stack, also allow the k6
+  API domain. `gcx k6 schedules create` and `update` now reject invalid load
+  test IDs, start times and recurrence or cron input before sending a request.
+  (#1288)
+- `gcx error-tracking` (experimental) uses Error Tracking's four statuses:
+  `open`, `regressed`, `resolved` and `ignored`.
+  `errors list --status unresolved` is gone; `errors list` now defaults to open
+  and regressed, and `--status` repeats. `errors update` reopens an error with
+  `--status open` instead of `unresolved`. `--from` now needs `--to`. (#1976)
+- Invalid flag values now exit 2, the usage error code, instead of 1 in
+  `gcx irm` alert group and incident filters (#1760), `gcx agento11y`, including
+  `--limit` and `conversations list-annotations` (#2023), `gcx cloud login` and
+  `gcx instrumentation check` (#1990), `gcx resources` with a bad `--limit` or a
+  missing `--filename`, `gcx resources pull` with an empty `--path`,
+  `gcx docs get`, and `gcx api` with a bad `--method` (#1986). Cancelling the
+  grafana.com consent page in `gcx cloud login` now exits 5 instead of 1
+  (#1986). Update scripts that check for exit 1.
+- "No … found." notices from `gcx slo` and `gcx synthetic-monitoring` commands,
+  including `checks timeline`, now go to stderr instead of stdout. (#1776,
+  #1834)
+- `gcx alert` and `gcx synthetic-monitoring` JSON output shows empty rule,
+  instance, probe and check lists as `[]` instead of `null`. (#1989)
+- `gcx resources list-types` now applies `--jq` and `--json`. It used to ignore
+  them. (#2027)
+- These inputs are now rejected: out-of-range timestamps and relative offsets
+  (#1877), non-positive `gcx synthetic-monitoring` windows (#1990), a negative
+  `--limit` in `gcx dashboards search` and `list-versions`, a non-positive
+  `--concurrency` in `gcx dashboards snapshot`, NaN dashboard render times and
+  fractional `gcx kg --since` day counts (#1986).
+
+### New commands and improvements
+
+- Add `gcx ext` extensions (experimental), installable third-party commands via go-plugin
+- Add `gcx alert alertmanager-imports` (experimental) and import config from a datasource
+- Add k6 Cloud API commands, incl. run diagnostics and metrics; run traces and artifacts are experimental
+- Add Faro session recording list and export
+- Add `--dropped-logs` (experimental) and Adaptive Logs sampling info to logs queries
+- Add `--trace`/`--span` flags to find logs for a trace, and `--level` for patterns
+- Add `--draft` to `dashboards create` and `--include-drafts` to list
+- `dashboards create` and `update` use the manifest's `apiVersion` when the server serves it, and otherwise fall back to the preferred version with a warning; `dev import`, `dev generate` and `dev scaffold` use `dashboard.grafana.app/v2` (#2057)
+- Pages (experimental): add `catalog list-versions` and copy speaker notes across stacks
+- Fix Pages `speaker-notes get` and `update` with `--context` to use that stack's draft
+- Fix `pages push` for large drafts and no-change push URLs
+- Add explore links for postgres, mysql, influxdb and infinity queries
+- Read SQL queries from files and stdin; describe SQL table constraints
+- Add `--filter` and `--limit` to Athena discovery commands
+- Honour `--limit` for SQL datasources; keep row limits on multiline ClickHouse
+- Error tracking: upload bundles with source maps, wait on release names, show assignment changes
+- Read cluster-scoped resource types
+- Grant creator permissions when creating dashboards and folders
+- Keep list metadata with `--jq`; warn about invalid `--json` field paths
+- Spill agent output before the host truncates it
+- Show the agent field-selection hint only for large output
+- Add IRM escalation step and route position updates
+- Fix oncall `resolution-notes list` with `--alert-group` and `--limit`
+- Fix SLO status for grouped SLOs
+- Fix `watchers` webhook version on updates; manage severity and limit
+- Fix `login` to preserve stacks used by other contexts
+- Fix login hanging when a pasted redirect URL fails token exchange
+- Honour configured org across Grafana clients
+- Fix Prometheus range query resolution and `+Inf`/`-Inf` decoding
+- Fix `--insecure-log-http-payload` in the shared HTTP client
+- Fix `panel-units` lint rule to accept Grafana custom units
+- Retry transient "data source not found" in app o11y services list
+- Fix state history read from annotations in alerts
+- Add the `kg-tune-insights` skill for always-on insights; KG timeline fields in `inspect`
+- Capture guessed commands and flags as `parse_error` telemetry events
+- Remove experimental `synth suggestions list` command
+- `resources pull datasources` keeps `basicAuthUser`, `withCredentials` and secure placeholders (#1814)
+- `resources pull` and other local writes stay within the selected directory, refusing symlinks that lead outside it (#2069)
+- Strip terminal escape sequences from log messages, and keep literal escape text escaped in log values (#2070)
+- `install.sh` stops when no SHA-256 tool is available, instead of installing without verifying the checksum, and names the packages that provide one (#2068, #2079)
+- Small correctness fixes across slo, synth, faro, alert, loki, irm, adaptive
+- Update docs, skills and Kubernetes/Docker dependencies
+
+### extsdk
+
+- [extsdk] Add the Go extension SDK (experimental) for building gcx extensions with go-plugin
+- [extsdk] Send stack requests from the gcx process via `ExperimentalDo` (experimental)
+
+
 ## v1.10.0 (2026-12-07)
 
 ### Breaking changes

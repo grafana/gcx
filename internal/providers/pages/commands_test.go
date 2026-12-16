@@ -98,10 +98,50 @@ func TestPublishFlagValidation(t *testing.T) {
 	}
 }
 
+func TestSnapshotFailureLeadsWithTheStacksReason(t *testing.T) {
+	refusal := func(status int, message string) error {
+		body, err := json.Marshal(map[string]any{"name": "BAD_REQUEST", "message": message, "traceId": "abc"})
+		require.NoError(t, err)
+		return fmt.Errorf("capture page: %w", &gcxerrors.HTTPStatusError{Status: status, ServerMessage: string(body)})
+	}
+	for _, test := range []struct {
+		status          int
+		message, want   string
+		details, advice string
+	}{
+		{400, "Server page capture failed: the renderer stopped after 60 s, before the page finished or showed a failure card.", "The page could not be captured", "the renderer stopped after 60 s", "MutationObserver"},
+		{400, "Server page capture failed: HTTP 502. Check page startup, datasource queries and capture selectors. Opening the canvas is not required.", "The page could not be captured", "Check page startup, datasource queries and capture selectors.", "--click and --scroll-to"},
+		{409, "The latest page build failed: src/App.tsx(1,1): error TS1005. Fix it and rebuild before taking a screenshot.", "The draft's latest build failed", "error TS1005", "push"},
+		{409, "This page has no built version yet. Build it before taking a screenshot.", "The draft has no build yet", "no built version", "Push the page"},
+		{409, "The page changed during capture. Retry the screenshot to verify the latest build.", "The page changed during the capture", "changed during capture", "Snapshot again"},
+	} {
+		var failure gcxerrors.DetailedError
+		require.ErrorAs(t, snapshotFailure(refusal(test.status, test.message)), &failure, test.message)
+		assert.Equal(t, test.want, failure.Summary)
+		assert.Contains(t, failure.Details, test.details)
+		shown := failure.Error()
+		assert.NotContains(t, shown, "canvas", "gcx users have no canvas")
+		assert.NotContains(t, shown, `"name"`, "the raw response isn't printed again")
+		assert.Contains(t, shown, fmt.Sprintf("HTTP %d, trace ID abc", test.status), "the trace ID stays for support")
+		assert.Contains(t, strings.Join(failure.Suggestions, "\n"), test.advice)
+	}
+
+	other := &gcxerrors.HTTPStatusError{Status: 500, ServerMessage: `{"message":"boom"}`}
+	assert.Equal(t, error(other), snapshotFailure(other), "only refusals of the capture are reworded")
+	plain := &gcxerrors.HTTPStatusError{Status: 400, ServerMessage: "not json"}
+	assert.Equal(t, error(plain), snapshotFailure(plain))
+}
+
 func TestSnapshotAndListFlagValidation(t *testing.T) {
 	require.ErrorContains(t, (&snapshotOpts{Width: 100}).Validate(), "--width")
 	require.ErrorContains(t, (&snapshotOpts{Width: 1200, Theme: "blue"}).Validate(), "--theme")
 	require.ErrorContains(t, (&snapshotOpts{Width: 1200, Clicks: make([]string, 17)}).Validate(), "--click")
+	require.ErrorContains(t, (&snapshotOpts{Width: 1200, Clicks: []string{strings.Repeat("a", 301)}}).Validate(), "at most 300 characters")
+	require.ErrorContains(t, (&snapshotOpts{Width: 1200, ScrollTo: strings.Repeat("a", 301)}).Validate(), "at most 300 characters")
+	for _, name := range []string{"shots/one", "..", `a\b`} {
+		require.ErrorContains(t, (&snapshotOpts{Width: 1200, Name: name}).Validate(), "--name", name)
+	}
+	require.NoError(t, bound(&snapshotOpts{}, func(o *snapshotOpts) { o.Name = "errors-section" }).Validate())
 	require.NoError(t, bound(&snapshotOpts{}, func(o *snapshotOpts) { o.Theme = "light" }).Validate())
 
 	require.ErrorContains(t, (&listOpts{Section: "all", Limit: 30}).Validate(), "--section")
@@ -145,6 +185,8 @@ func TestListPagesReportsADegradedCatalogAsPartial(t *testing.T) {
 func TestInvalidFlagsAreUsageErrors(t *testing.T) {
 	for _, args := range [][]string{
 		{"drafts", "snapshot", "--width", "100"},
+		{"drafts", "serve", "--port", "70000"},
+		{"drafts", "serve", "--theme", "blue"},
 		{"catalog", "list", "--limit", "-1"},
 		{"catalog", "list-versions", "page-1", "--limit", "-1"},
 		{"catalog", "list-versions", ""},
