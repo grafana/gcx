@@ -40,7 +40,7 @@ With `gcx`, you can:
 - **[Start a page](#start-a-page):** `gcx pages drafts create` creates a private draft and writes its React project, including the Pages SDK and its docs, to a new directory.
 - **[Build and check the page](#build-and-check-the-page):** `gcx pages drafts push` uploads your changes and builds the page on your stack, and lists type and build errors if it fails. `gcx pages drafts snapshot` renders the latest build, with live data, as an image you can check. To click through the build in your own browser, with its developer tools, [preview it locally](#preview-a-build-locally) with `gcx pages drafts serve`.
 - **[Change a published page](#change-a-published-page):** `gcx pages catalog list` finds the page, `gcx pages drafts pull` downloads its source, and `push` builds your edits as a draft without changing the published version.
-- **[Publish the page](#publish-the-page):** `gcx pages drafts publish` shares the draft's last successful build in a folder, or as an unlisted page. `gcx pages catalog list-versions` shows who published each version and what changed.
+- **[Publish the page](#publish-the-page):** `gcx pages drafts publish` shares the draft's last successful build in a folder, or as an unlisted page. `gcx pages catalog list-versions` shows who published each version and what changed, and `gcx pages catalog sharing update` [changes who can open an unlisted page](#change-who-can-open-an-unlisted-page).
 - **[Copy a page to another stack](#copy-a-page-to-another-stack):** Push the same directory with another stack's `--context`, for example to copy a page from production to a test stack and keep the two in sync.
 - **[Write a deck's presenter notes](#write-a-decks-presenter-notes):** `gcx pages drafts speaker-notes update` and `get` write and read a slide deck's notes, which change in the presenter view straight away, without a publish.
 - **[Use Pages with coding agents](#use-pages-with-coding-agents):** The `grafana-pages` agent skill teaches agents the page project, the SDK, and query bindings, so they build a Page that works.
@@ -188,7 +188,27 @@ Everyone who can view the folder can open the page. To publish without a folder,
 
 `publish` uses the draft's last successful build, not your local files. If the directory has changes you haven't pushed, `publish` warns you and publishes the earlier build, so push first.
 
-A page you pulled, or published before, keeps its folder and sharing, and earlier versions stay in its history. To change its folder or sharing, change them in Grafana, then publish without `--folder`, `--unlisted`, or `--link-sharing`.
+A page you pulled, or published before, keeps its folder, the people it's shared with, and its link sharing, and earlier versions stay in its history. Publish it without `--folder`, `--unlisted`, or `--link-sharing`. To move it to another folder, use Grafana. To change who can open an unlisted page, see [Change who can open an unlisted page](#change-who-can-open-an-unlisted-page).
+
+## Change who can open an unlisted page
+
+An unlisted page opens for you, the people you share it with, and, with link sharing, anyone in your organization who has its link. To see who it's shared with, with which role, and whether link sharing is on and until when:
+
+```shell
+gcx pages catalog sharing get <PAGE>
+```
+
+Only the page's author sees who it's shared with. Someone it's shared with sees their own role instead, and anyone else, such as someone who opens it by its link, sees neither.
+
+As the author, change the sharing by naming what changes; people and settings you leave out stay as they are:
+
+```shell
+gcx pages catalog sharing update <PAGE> --add-user <LOGIN> --role editor
+gcx pages catalog sharing update <PAGE> --link-sharing --link-expires 2027-01-31 --dry-run
+gcx pages catalog sharing update <PAGE> --link-sharing=false --remove-user <LOGIN>
+```
+
+Replace `<PAGE>` with the page's ID or link and `<LOGIN>` with a person's Grafana login. A viewer can open the page; an editor can also change its content. A link can expire within 365 days, or `never`. Add `--dry-run` to see the result without changing anything. Only the page's author can change its sharing, and the change takes effect without a publish. The folder's permissions share a page in a folder.
 
 To list a published page's versions, newest first, with who published each one and what changed, run:
 
