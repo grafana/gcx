@@ -157,37 +157,33 @@ func (c *Client) Catalog(ctx context.Context, entityType string) (*KPICatalog, e
 
 // kpiQueryRequest is a Grafana datasource query request for one KPI.
 type kpiQueryRequest struct {
-	From    string             `json:"from"`
-	To      string             `json:"to"`
-	Queries []kpiQueryRequestQ `json:"queries"`
+	From    string           `json:"from"`
+	To      string           `json:"to"`
+	Queries []map[string]any `json:"queries"`
 }
 
-type kpiQueryRequestQ struct {
-	RefID         string            `json:"refId"`
-	Datasource    map[string]string `json:"datasource"`
-	QueryType     string            `json:"queryType"`
-	KPI           string            `json:"kpi"`
-	QueryMode     string            `json:"queryMode"`
-	CypherQuery   string            `json:"cypherQuery"`
-	IntervalMs    int64             `json:"intervalMs"`
-	MaxDataPoints int               `json:"maxDataPoints"`
+// KPIQueryModel is the datasource query for q: the one QueryKPI sends, and
+// the one a Grafana Explore link carries, so the two can't drift apart.
+func KPIQueryModel(uid string, q KPIQuery) map[string]any {
+	return map[string]any{
+		"refId":       "A",
+		"datasource":  map[string]any{"uid": uid, "type": PluginID},
+		"queryType":   "metrics",
+		"kpi":         q.KPI,
+		"queryMode":   "cypher",
+		"cypherQuery": q.Cypher,
+	}
 }
 
 // QueryKPI computes a KPI for the entities a Cypher query returns.
 func (c *Client) QueryKPI(ctx context.Context, q KPIQuery) (*KPIResult, error) {
+	model := KPIQueryModel(c.uid, q)
+	model["intervalMs"] = max(q.End.Sub(q.Start).Milliseconds()/maxDataPoints, 1000)
+	model["maxDataPoints"] = maxDataPoints
 	body, err := json.Marshal(kpiQueryRequest{
-		From: strconv.FormatInt(q.Start.UnixMilli(), 10),
-		To:   strconv.FormatInt(q.End.UnixMilli(), 10),
-		Queries: []kpiQueryRequestQ{{
-			RefID:         "A",
-			Datasource:    map[string]string{"uid": c.uid, "type": PluginID},
-			QueryType:     "metrics",
-			KPI:           q.KPI,
-			QueryMode:     "cypher",
-			CypherQuery:   q.Cypher,
-			IntervalMs:    max(q.End.Sub(q.Start).Milliseconds()/maxDataPoints, 1000),
-			MaxDataPoints: maxDataPoints,
-		}},
+		From:    strconv.FormatInt(q.Start.UnixMilli(), 10),
+		To:      strconv.FormatInt(q.End.UnixMilli(), 10),
+		Queries: []map[string]any{model},
 	})
 	if err != nil {
 		return nil, err

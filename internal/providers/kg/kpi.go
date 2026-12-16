@@ -62,8 +62,16 @@ query KPIs on the same stack.`,
 	return cmd
 }
 
-// newKPIClient resolves the Knowledge Graph datasource and checks its type.
-func newKPIClient(ctx context.Context, loader KPILoader, flagUID string) (*knowledgegraph.Client, error) {
+// kpiTarget is the resolved Knowledge Graph datasource: a client for it and
+// what an Explore link to it needs.
+type kpiTarget struct {
+	client *knowledgegraph.Client
+	host   string
+	orgID  int64
+}
+
+// newKPITarget resolves the Knowledge Graph datasource and checks its type.
+func newKPITarget(ctx context.Context, loader KPILoader, flagUID string) (*kpiTarget, error) {
 	cfgCtx, cfg, err := dsquery.LoadContextAndConfig(ctx, loader)
 	if err != nil {
 		return nil, err
@@ -72,7 +80,11 @@ func newKPIClient(ctx context.Context, loader KPILoader, flagUID string) (*knowl
 	if err != nil {
 		return nil, err
 	}
-	return knowledgegraph.NewClient(cfg, uid)
+	client, err := knowledgegraph.NewClient(cfg, uid)
+	if err != nil {
+		return nil, err
+	}
+	return &kpiTarget{client: client, host: cfg.GrafanaURL, orgID: dsquery.OrgID(cfgCtx)}, nil
 }
 
 // errKPIsDisabled reports a datasource that can't run KPIs, with its reason.
@@ -131,10 +143,11 @@ the entity types each applies to, and a description. Pass a KPI's name to
 			if opts.IO.JSONDiscovery {
 				return opts.IO.Encode(cmd.OutOrStdout(), []knowledgegraph.KPIDefinition{{}})
 			}
-			client, err := newKPIClient(cmd.Context(), loader, opts.Datasource)
+			target, err := newKPITarget(cmd.Context(), loader, opts.Datasource)
 			if err != nil {
 				return err
 			}
+			client := target.client
 			catalog, err := client.Catalog(cmd.Context(), opts.Type)
 			if err != nil {
 				return err
@@ -171,6 +184,7 @@ type kpiQueryOpts struct {
 	Cypher     string
 	Datasource string
 	Points     bool
+	Share      dsquery.ExploreLinkOpts
 	window     queryWindowFlags
 	query      knowledgegraph.KPIQuery
 }
@@ -180,6 +194,7 @@ func (o *kpiQueryOpts) setup(flags *pflag.FlagSet) {
 	flags.StringVarP(&o.Datasource, "datasource", "d", "", "Knowledge Graph datasource UID")
 	flags.BoolVar(&o.Points, "points", false, "Include every sample of each series (with -o json or -o yaml)")
 	o.window.setup(flags)
+	o.Share.Setup(flags, "KPI query")
 	o.IO.RegisterCustomCodec("table", &KPIQueryTableCodec{})
 	o.IO.DefaultFormat("table")
 	o.IO.BindFlags(flags)
@@ -218,7 +233,10 @@ The Cypher query must return entity nodes, such as RETURN n, not projected
 properties. Each series gets its entity, scope, and the average, maximum and
 last value of its samples in the window. Prefer avg and max: the last sample
 can be a partial bucket that reads low. --points adds every sample; it
-needs -o json or -o yaml.
+needs -o json or -o yaml. --share-link prints a Grafana Explore URL that
+charts the same KPI, and --open opens it. Explore keeps the KPI only when the
+Cypher names an entity type the KPI applies to in a node pattern, such as
+(n:Service); otherwise it shows the Cypher's graph.
 
 Entities without data in the window are left out. The datasource can add
 notices, for example that the KPI isn't available for a type, but it doesn't
@@ -228,7 +246,8 @@ The KPI name comes from 'gcx kg kpi list', bare (RequestRate) or qualified
 with its domain (metrics.RequestRate). The window defaults to the last hour.`,
 		Example: `  gcx kg kpi query RequestRate --cypher "MATCH (n:Service {name: '<name>'}) RETURN n LIMIT 10"
   gcx kg kpi query ErrorRatio --cypher "MATCH (n:Service {namespace: '<namespace>'}) RETURN n LIMIT 100" --since 6h
-  gcx kg kpi query LatencyP95 --cypher "MATCH (n:Service {name: '<name>'}) RETURN n LIMIT 10" --points -o json`,
+  gcx kg kpi query LatencyP95 --cypher "MATCH (n:Service {name: '<name>'}) RETURN n LIMIT 10" --points -o json
+  gcx kg kpi query RequestRate --cypher "MATCH (n:Service {name: '<name>'}) RETURN n LIMIT 10" --share-link`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := opts.IO.Validate(); err != nil {
@@ -242,15 +261,28 @@ with its domain (metrics.RequestRate). The window defaults to the last hour.`,
 			if err := opts.Validate(args[0]); err != nil {
 				return err
 			}
-			client, err := newKPIClient(cmd.Context(), loader, opts.Datasource)
+			target, err := newKPITarget(cmd.Context(), loader, opts.Datasource)
 			if err != nil {
 				return err
 			}
-			result, err := client.QueryKPI(cmd.Context(), opts.query)
+			result, err := target.client.QueryKPI(cmd.Context(), opts.query)
 			if err != nil {
-				return explainKPIQueryError(cmd.Context(), client, err)
+				return explainKPIQueryError(cmd.Context(), target.client, err)
 			}
-			return opts.IO.Encode(cmd.OutOrStdout(), result)
+			from, to := opts.window.exploreRange(opts.query.Start, opts.query.End)
+			unavailableMsg, failedOpenMsg := dsquery.ExploreMessages("KPI query")
+			return dsquery.EncodeAndHandleExplore(cmd, func() error {
+				return opts.IO.Encode(cmd.OutOrStdout(), result)
+			}, opts.Share, dsquery.ExploreLink{
+				URL: KPIExploreURL(target.host, dsquery.ExploreQuery{
+					DatasourceUID: target.client.UID(),
+					From:          from,
+					To:            to,
+					OrgID:         target.orgID,
+				}, opts.query),
+				UnavailableMsg: unavailableMsg,
+				FailedOpenMsg:  failedOpenMsg,
+			})
 		},
 	}
 	opts.setup(cmd.Flags())
