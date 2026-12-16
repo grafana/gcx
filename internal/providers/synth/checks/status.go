@@ -16,6 +16,7 @@ import (
 	"github.com/grafana/gcx/internal/config"
 	"github.com/grafana/gcx/internal/datasources"
 	"github.com/grafana/gcx/internal/format"
+	"github.com/grafana/gcx/internal/gcxerrors"
 	"github.com/grafana/gcx/internal/graph"
 	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/grafana/gcx/internal/providers/synth/probes"
@@ -790,20 +791,20 @@ func ParseCheckTimeRange(fromToSet bool, from, to, since string, now time.Time, 
 	if fromToSet {
 		start, err := ParseCheckTimelineTime(from, now)
 		if err != nil {
-			return time.Time{}, time.Time{}, false, fmt.Errorf("invalid --from: %w", err)
+			return time.Time{}, time.Time{}, false, &gcxerrors.UsageError{Message: fmt.Sprintf("invalid --from: %v", err), Cause: err}
 		}
 		end, err := ParseCheckTimelineTime(to, now)
 		if err != nil {
-			return time.Time{}, time.Time{}, false, fmt.Errorf("invalid --to: %w", err)
+			return time.Time{}, time.Time{}, false, &gcxerrors.UsageError{Message: fmt.Sprintf("invalid --to: %v", err), Cause: err}
 		}
 		if !start.Before(end) {
-			return time.Time{}, time.Time{}, false, errors.New("--from must be before --to")
+			return time.Time{}, time.Time{}, false, &gcxerrors.UsageError{Message: "--from must be before --to"}
 		}
 		return start, end, false, nil
 	}
 	w, err := ParseWindow(since)
 	if err != nil {
-		return time.Time{}, time.Time{}, false, fmt.Errorf("invalid --since: %w", err)
+		return time.Time{}, time.Time{}, false, &gcxerrors.UsageError{Message: fmt.Sprintf("invalid --since: %v", err), Cause: err}
 	}
 	start := now.Add(-w)
 	end := now

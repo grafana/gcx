@@ -2,10 +2,12 @@ package checks_test
 
 import (
 	"bytes"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/grafana/gcx/internal/gcxerrors"
 	"github.com/grafana/gcx/internal/providers/synth/checks"
 )
 
@@ -484,6 +486,31 @@ func TestParseCheckTimeRange(t *testing.T) {
 			}
 			if clamped != tt.wantClamped {
 				t.Errorf("clamped = %v, want %v", clamped, tt.wantClamped)
+			}
+		})
+	}
+}
+
+// Bad --from/--to/--since values are usage errors (exit 2), not generic failures.
+func TestParseCheckTimeRangeBadFlagsAreUsageErrors(t *testing.T) {
+	now := time.Date(2026, 4, 1, 12, 0, 0, 0, time.UTC)
+
+	tests := []struct {
+		name      string
+		fromToSet bool
+		from, to  string
+		since     string
+	}{
+		{name: "bad from", fromToSet: true, from: "NaN", to: "now"},
+		{name: "bad to", fromToSet: true, from: "now-1h", to: "garbage"},
+		{name: "from not before to", fromToSet: true, from: "now", to: "now-1h"},
+		{name: "bad since", since: "abc"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, _, _, err := checks.ParseCheckTimeRange(tt.fromToSet, tt.from, tt.to, tt.since, now, 0)
+			if _, ok := errors.AsType[*gcxerrors.UsageError](err); !ok {
+				t.Fatalf("error = %v, want a *gcxerrors.UsageError", err)
 			}
 		})
 	}
