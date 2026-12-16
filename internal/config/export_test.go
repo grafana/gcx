@@ -1,6 +1,7 @@
 package config
 
 import (
+	"net/http"
 	"strings"
 	"sync"
 
@@ -97,4 +98,10 @@ func ResetStackIDCacheForTest() {
 	stackIDCacheMu.Lock()
 	stackIDCache = map[string]int64{}
 	stackIDCacheMu.Unlock()
+}
+
+// DiscoveryRedirectPolicyForTest exposes the discovery client's redirect check,
+// whose http-to-https case needs default ports a test server can't bind.
+func DiscoveryRedirectPolicyForTest(req *http.Request, via []*http.Request) error {
+	return sameOriginRedirect(req, via)
 }
