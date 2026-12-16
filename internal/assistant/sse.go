@@ -134,7 +134,7 @@ func StreamChatWithApproval(ctx context.Context, baseURL, token, agentID, prompt
 		return StreamResult{Failed: true, ErrorMessage: fmt.Sprintf("HTTP %d: %s", resp.StatusCode, string(respBody))}
 	}
 
-	return processA2ASSEStream(ctx, resp.Body, timeout, logger, baseURL, token, approvalHandler, opts.OnEvent, httpClient)
+	return processA2ASSEStream(ctx, resp.Body, logger, baseURL, token, approvalHandler, opts.OnEvent, httpClient)
 }
 
 // streamState carries mutable state through the SSE stream processing helpers.
@@ -440,7 +440,7 @@ func (s *streamState) handleTaskCanceled(task A2ATask) {
 }
 
 // processA2ASSEStream processes the A2A SSE stream and returns the result.
-func processA2ASSEStream(ctx context.Context, body io.Reader, timeout int, logger Logger, baseURL, token string, approvalHandler ApprovalHandler, onEvent func(StreamEvent), httpClient *http.Client) StreamResult {
+func processA2ASSEStream(ctx context.Context, body io.Reader, logger Logger, baseURL, token string, approvalHandler ApprovalHandler, onEvent func(StreamEvent), httpClient *http.Client) StreamResult {
 	s := &streamState{
 		onEvent:         onEvent,
 		logger:          logger,
