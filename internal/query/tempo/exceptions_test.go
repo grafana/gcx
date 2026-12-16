@@ -204,24 +204,17 @@ func TestAggregateExceptionsEmptyJSONArray(t *testing.T) {
 	assert.NotContains(t, string(data), "list_meta")
 }
 
-func TestExceptionListMeta(t *testing.T) {
-	argv := []string{"gcx", "traces", "exceptions", "--limit", "50"}
+func TestExceptionSampleTruncated(t *testing.T) {
+	assert.False(t, tempo.ExceptionSampleTruncated(10, 50))
+	assert.True(t, tempo.ExceptionSampleTruncated(50, 50))
+	assert.True(t, tempo.ExceptionSampleTruncated(300, 300))
+	assert.False(t, tempo.ExceptionSampleTruncated(0, 0))
 
-	assert.Nil(t, tempo.ExceptionListMeta(3, 10, 50, argv))
-
-	partial := tempo.ExceptionListMeta(3, 50, 50, argv)
-	require.NotNil(t, partial)
-	assert.True(t, partial.Truncated)
-	assert.Equal(t, 3, partial.Returned)
-	assert.Zero(t, partial.Cap)
-	assert.Contains(t, partial.Continue, "--limit")
-	assert.Contains(t, partial.Continue, "100")
-	assert.NotContains(t, partial.Continue, "--limit 50")
-
-	capped := tempo.ExceptionListMeta(3, 300, 300, argv)
-	require.NotNil(t, capped)
-	assert.Equal(t, 300, capped.Cap)
-	assert.Empty(t, capped.Continue)
+	got := tempo.AggregateExceptions(&tempo.SpanSearchResponse{}, "q", 50)
+	assert.False(t, got.Truncated)
+	data, err := json.Marshal(got)
+	require.NoError(t, err)
+	assert.Contains(t, string(data), `"truncated":false`)
 }
 
 func TestSearchSpansSendsSPSS(t *testing.T) {

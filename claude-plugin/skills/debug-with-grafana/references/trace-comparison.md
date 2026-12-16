@@ -79,13 +79,17 @@ service/operation, requires a non-error root operation, and pins up to three of
 the seed's busiest downstream services. These are retrieval heuristics, not
 proof of health or identical execution.
 
+JSON and YAML output is a `gcx.list` envelope: candidates are under `.items[]`,
+and the seed profile (`seedTraceID`, `seedPartial`, `seedSpanCount`,
+`seedServiceCount`) and the generated `query` are under `.metadata.context`.
+
 Inspect:
 
 | Evidence | Meaning / action |
 | --- | --- |
-| `seedPartial` | Retrieval used incomplete seed spans; missing structure may bias the query. Prefer a complete representative seed if available. |
-| `list_meta.truncated` | More candidates exist; neither this page nor its first item is a best-match claim. Refine scope or increase the limit only when useful. |
-| `query` | Inspect the generated constraints, especially when controls seem implausible or no candidates appear. |
+| `metadata.context.seedPartial` | Retrieval used incomplete seed spans; missing structure may bias the query. Prefer a complete representative seed if available. |
+| `metadata.truncated` | More candidates exist (they are under `items`); neither this page nor its first item is a best-match claim. Refine scope or increase the limit only when useful. |
+| `metadata.context.query` | Inspect the generated constraints, especially when controls seem implausible or no candidates appear. |
 | `startTimeUnixNano`, `durationMs` | Check window; summary duration may cover more than the affected request. Verify the span boundary rather than selecting the fastest outlier. |
 | `spanCount`, `serviceCount` | Gross structural context, not similarity scores. Missing counts are unknown. |
 | `errorCount` | Reported error spans across services. Missing/null is unknown, not zero. |

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/grafana/gcx/cmd/gcx/datasources"
@@ -108,13 +109,13 @@ func TestListNameFilter(t *testing.T) {
 		require.NoError(t, err)
 
 		var result struct {
-			Datasources []struct {
+			Items []struct {
 				UID string `json:"uid"`
-			} `json:"datasources"`
+			} `json:"items"`
 		}
 		require.NoError(t, json.Unmarshal([]byte(stdout), &result))
-		uids := make([]string, len(result.Datasources))
-		for i, ds := range result.Datasources {
+		uids := make([]string, len(result.Items))
+		for i, ds := range result.Items {
 			uids[i] = ds.UID
 		}
 		return uids
@@ -156,7 +157,7 @@ func TestListNameFilterRespectsLimit(t *testing.T) {
 	require.NoError(t, err)
 
 	var result struct {
-		Datasources []map[string]any `json:"datasources"`
+		Datasources []map[string]any `json:"items"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(stdout), &result))
 	// Two datasources match "prod"; the limit trims the matched set to 1.
@@ -172,7 +173,7 @@ func TestListDefaultReturnsAllDatasources(t *testing.T) {
 	require.NoError(t, err)
 
 	var result struct {
-		Datasources []map[string]any `json:"datasources"`
+		Datasources []map[string]any `json:"items"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(stdout), &result))
 	assert.Len(t, result.Datasources, 60)
@@ -191,7 +192,7 @@ func TestListJSONFieldDiscoveryAndSelection(t *testing.T) {
 		for _, field := range []string{"uid", "name", "type", "url"} {
 			assert.Contains(t, stdout, field, "item field %q must be discovered", field)
 		}
-		assert.NotContains(t, stdout, "datasources", "wrapper key must not be listed")
+		assert.NotContains(t, stdout, "items", "wrapper key must not be listed")
 	})
 
 	t.Run("--json uid,name selects per item", func(t *testing.T) {
@@ -199,7 +200,7 @@ func TestListJSONFieldDiscoveryAndSelection(t *testing.T) {
 		require.NoError(t, err)
 
 		var result struct {
-			Datasources []map[string]any `json:"datasources"`
+			Datasources []map[string]any `json:"items"`
 		}
 		require.NoError(t, json.Unmarshal([]byte(stdout), &result))
 		require.Len(t, result.Datasources, 2)
@@ -222,30 +223,45 @@ func TestListExplicitLimitTrimsDatasources(t *testing.T) {
 	require.NoError(t, err)
 
 	var result struct {
-		Datasources []map[string]any `json:"datasources"`
-		ListMeta    *struct {
-			Truncated bool   `json:"truncated"`
-			Returned  int    `json:"returned"`
-			Total     *int   `json:"total"`
-			Continue  string `json:"continue"`
-		} `json:"list_meta"`
+		Datasources   []map[string]any `json:"items"`
+		Type          string           `json:"type"`
+		SchemaVersion string           `json:"schema_version"`
+		Metadata      *struct {
+			Truncated bool `json:"truncated"`
+			Counts    struct {
+				Returned int  `json:"returned"`
+				Total    *int `json:"total"`
+			} `json:"counts"`
+			Limits struct {
+				Requested *int `json:"requested"`
+			} `json:"limits"`
+			Filters struct {
+				Available []string `json:"available"`
+			} `json:"filters"`
+			Next *string `json:"next"`
+		} `json:"metadata"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(stdout), &result))
 	assert.Len(t, result.Datasources, 10)
 
 	// Truncation is machine-legible in the payload: the source is fully
 	// fetched, so the total is the observed count.
-	require.NotNil(t, result.ListMeta)
-	assert.True(t, result.ListMeta.Truncated)
-	assert.Equal(t, 10, result.ListMeta.Returned)
-	require.NotNil(t, result.ListMeta.Total)
-	assert.Equal(t, 60, *result.ListMeta.Total)
+	assert.Equal(t, "gcx.list", result.Type)
+	assert.Equal(t, "1", result.SchemaVersion)
+	require.NotNil(t, result.Metadata)
+	assert.True(t, result.Metadata.Truncated)
+	assert.Equal(t, 10, result.Metadata.Counts.Returned)
+	require.NotNil(t, result.Metadata.Counts.Total)
+	assert.Equal(t, 60, *result.Metadata.Counts.Total)
+	require.NotNil(t, result.Metadata.Limits.Requested)
+	assert.Equal(t, 10, *result.Metadata.Limits.Requested)
+	assert.Equal(t, []string{"--name", "--type"}, result.Metadata.Filters.Available)
 	wantCommand := "gcx datasources list --limit 0"
-	assert.Equal(t, wantCommand, result.ListMeta.Continue)
+	require.NotNil(t, result.Metadata.Next)
+	assert.Equal(t, wantCommand, *result.Metadata.Next)
 
-	// ...and human-legible on stderr, in the maintainer-approved sentence
-	// shape (not a "<summary>: <command>" splice).
-	assert.Contains(t, stderr, "hint: showing first 10 of 60. See all results with: "+wantCommand)
+	// ...and human-legible on stderr, in the generic gcx.list hint wording.
+	assert.Contains(t, stderr, "hint: showing first 10 of 60. Narrow with --name or --type, or see all with: "+wantCommand)
 }
 
 // TestListDefaultReturnsAllWithoutMeta locks the cheaply-complete-source
@@ -260,18 +276,22 @@ func TestListDefaultReturnsAllWithoutMeta(t *testing.T) {
 	require.NoError(t, err)
 
 	var result struct {
-		Datasources []map[string]any `json:"datasources"`
-		ListMeta    *map[string]any  `json:"list_meta"`
+		Datasources []map[string]any `json:"items"`
+		Metadata    struct {
+			Truncated bool    `json:"truncated"`
+			Next      *string `json:"next"`
+		} `json:"metadata"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(stdout), &result))
 	assert.Len(t, result.Datasources, 60)
-	assert.Nil(t, result.ListMeta, "complete set must not carry list_meta")
+	assert.False(t, result.Metadata.Truncated, "complete set is not truncated")
+	assert.Nil(t, result.Metadata.Next)
 	assert.NotContains(t, stderr, "showing first")
 }
 
 // TestListTruncatedFieldSelection is the end-to-end guard for PR988 defect
 // (b): `--limit 1 --json uid` on a truncated result must return the real uid
-// per item plus the list_meta signal — never {"uid": null}.
+// per item plus the metadata signal — never {"uid": null}.
 func TestListTruncatedFieldSelection(t *testing.T) {
 	server := newDatasourceListServer(t, 60)
 	defer server.Close()
@@ -282,25 +302,27 @@ func TestListTruncatedFieldSelection(t *testing.T) {
 
 	var result struct {
 		UID         any              `json:"uid"`
-		Datasources []map[string]any `json:"datasources"`
-		ListMeta    *struct {
+		Datasources []map[string]any `json:"items"`
+		Metadata    *struct {
 			Truncated bool `json:"truncated"`
-			Total     *int `json:"total"`
-		} `json:"list_meta"`
+			Counts    struct {
+				Total *int `json:"total"`
+			} `json:"counts"`
+		} `json:"metadata"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(stdout), &result))
 	assert.Nil(t, result.UID, "must not extract fields from the envelope itself")
 	require.Len(t, result.Datasources, 1)
 	assert.Equal(t, "ds-00", result.Datasources[0]["uid"])
-	require.NotNil(t, result.ListMeta, "truncation signal must survive --json field selection")
-	assert.True(t, result.ListMeta.Truncated)
-	require.NotNil(t, result.ListMeta.Total)
-	assert.Equal(t, 60, *result.ListMeta.Total)
+	require.NotNil(t, result.Metadata, "truncation signal must survive --json field selection")
+	assert.True(t, result.Metadata.Truncated)
+	require.NotNil(t, result.Metadata.Counts.Total)
+	assert.Equal(t, 60, *result.Metadata.Counts.Total)
 }
 
 // TestListTruncatedFieldDiscovery is the end-to-end guard for PR988 defect
 // (c): `--limit 1 --json list` on a truncated result must discover item
-// fields, not list_meta.* or the wrapper key.
+// fields, not metadata.* or the wrapper key.
 func TestListTruncatedFieldDiscovery(t *testing.T) {
 	server := newDatasourceListServer(t, 60)
 	defer server.Close()
@@ -312,8 +334,8 @@ func TestListTruncatedFieldDiscovery(t *testing.T) {
 	for _, field := range []string{"uid", "name", "type", "url"} {
 		assert.Contains(t, stdout, field, "item field %q must be discovered", field)
 	}
-	assert.NotContains(t, stdout, "datasources", "wrapper key must not be listed")
-	assert.NotContains(t, stdout, "list_meta", "reserved truncation metadata must be excluded from discovery")
+	assert.NotContains(t, stdout, "items", "wrapper key must not be listed")
+	assert.NotContains(t, stdout, "metadata", "envelope metadata must be excluded from discovery")
 }
 
 // TestListNegativeLimitRejected locks the binder validation: --limit must be
@@ -326,4 +348,41 @@ func TestListNegativeLimitRejected(t *testing.T) {
 	_, err := executeDatasourceCommand(t, []string{"datasources", "list", "--config", configFile, "--limit", "-1"})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "invalid --limit -1")
+}
+
+// TestListEnvelopeShape locks the gcx.list envelope: top-level keys, metadata
+// keys, and the YAML key order.
+func TestListEnvelopeShape(t *testing.T) {
+	server := newDatasourceListServer(t, 3)
+	defer server.Close()
+	configFile := newConfigFileForServer(t, server.URL)
+
+	stdout, err := executeDatasourceCommand(t, []string{"datasources", "list", "--config", configFile, "--type", "prometheus", "-o", "json"})
+	require.NoError(t, err)
+	var got map[string]any
+	require.NoError(t, json.Unmarshal([]byte(stdout), &got))
+	assert.Equal(t, "gcx.list", got["type"])
+	assert.Equal(t, "1", got["schema_version"])
+	assert.Len(t, got["items"], 3)
+	assert.NotContains(t, got, "datasources")
+	assert.NotContains(t, got, "list_meta")
+	md, ok := got["metadata"].(map[string]any)
+	require.True(t, ok)
+	for _, k := range []string{"truncated", "limits", "counts", "filters", "next", "warnings", "context"} {
+		assert.Contains(t, md, k)
+	}
+	filters, ok := md["filters"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, map[string]any{"--type": "prometheus"}, filters["applied"])
+
+	yamlOut, err := executeDatasourceCommand(t, []string{"datasources", "list", "--config", configFile, "-o", "yaml"})
+	require.NoError(t, err)
+	idx := []int{
+		strings.Index(yamlOut, "type: gcx.list"),
+		strings.Index(yamlOut, "\nschema_version:"),
+		strings.Index(yamlOut, "\nmetadata:"),
+		strings.Index(yamlOut, "\nitems:"),
+	}
+	assert.IsIncreasing(t, idx)
+	assert.Equal(t, 0, idx[0])
 }

@@ -51,7 +51,11 @@ the spanset rather than raising --limit.
 Each row links to the Exceptions tab for that service and exception type.
 With no time flags, the window is the last hour. Use --share-link or --open
 for the span query in Explore, and --drilldown-link or --open-drilldown for
-this spanset in the Exceptions tab. Those tab URLs do not carry --limit.`,
+this spanset in the Exceptions tab. Those tab URLs do not carry --limit.
+
+The result is a report, not a gcx.list envelope: JSON and YAML carry
+"truncated", true when Tempo returned as many traces as --limit, next to the
+sample fields (trace_limit, traces_sampled, spans_sampled, spans_omitted).`,
 		Example: `
   # Group error-span exceptions for one service over the last hour
   gcx datasources tempo exceptions '{ resource.service.name = "checkout" }' --since 1h
@@ -138,7 +142,6 @@ func (opts *exceptionsOpts) run(cmd *cobra.Command, args []string, loader *provi
 	}
 
 	result := tempo.AggregateExceptions(resp, expr, opts.Limit)
-	result.ListMeta = tempo.ExceptionListMeta(len(result.Exceptions), result.TracesSampled, opts.Limit, os.Args)
 
 	from, to := opts.From, opts.To
 	if from == "" {
@@ -190,7 +193,7 @@ func (opts *exceptionsOpts) run(cmd *cobra.Command, args []string, loader *provi
 		*share, exploreURL, unavailableMsg, failedOpenMsg); err != nil {
 		return err
 	}
-	emitExceptionSampleHint(cmd.ErrOrStderr(), result)
+	emitExceptionSampleHint(cmd.ErrOrStderr(), result, os.Args)
 	emitOmittedSpansHint(cmd.ErrOrStderr(), result)
 
 	return emptyErr
@@ -251,14 +254,17 @@ func emitOmittedSpansHint(w io.Writer, result *tempo.ExceptionsResult) {
 		result.SpansOmitted, result.SpansPerTrace), "")
 }
 
-func emitExceptionSampleHint(w io.Writer, result *tempo.ExceptionsResult) {
-	if result == nil || result.ListMeta == nil || !result.ListMeta.Truncated {
+// emitExceptionSampleHint keeps the exceptions-specific wording: the bound is
+// traces, not rows, so the generic list hint would misstate it. At the
+// ExceptionsTraceLimit cap there is no larger sample to ask for.
+func emitExceptionSampleHint(w io.Writer, result *tempo.ExceptionsResult, argv []string) {
+	if result == nil || !result.Truncated {
 		return
 	}
 	summary := fmt.Sprintf("exception counts use the first %d traces (%d spans each)", result.TracesSampled, result.SpansPerTrace)
-	if result.ListMeta.Cap > 0 {
+	if result.TraceLimit >= tempo.ExceptionsTraceLimit {
 		cmdio.EmitHint(w, summary+". Refine the spanset to narrow the sample", "")
 		return
 	}
-	cmdio.EmitHint(w, summary+". See a larger sample with", result.ListMeta.Continue)
+	cmdio.EmitHint(w, summary+". See a larger sample with", cmdio.BuildListLimitCommand(argv, min(result.TraceLimit*2, tempo.ExceptionsTraceLimit)))
 }

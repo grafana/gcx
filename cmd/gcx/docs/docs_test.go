@@ -2,6 +2,7 @@ package docs //nolint:testpackage // white-box tests call newDocsCommand without
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -56,39 +57,58 @@ func TestSearchCommand(t *testing.T) {
 			wantStderr: "showing first 1",
 		},
 		{
-			name: "complete page has no list_meta",
+			name: "complete page is an untruncated gcx.list envelope",
 			args: []string{"search", "clustering", "-o", "json"},
 			checkStdout: func(t *testing.T, stdout string) {
 				t.Helper()
 				var got map[string]any
 				require.NoError(t, json.Unmarshal([]byte(stdout), &got))
-				results, ok := got["results"].([]any)
+				assert.Equal(t, "gcx.list", got["type"])
+				assert.Equal(t, "1", got["schema_version"])
+				assert.NotContains(t, got, "results")
+				assert.NotContains(t, got, "list_meta")
+				items, ok := got["items"].([]any)
 				require.True(t, ok)
-				require.NotEmpty(t, results)
-				first, ok := results[0].(map[string]any)
+				require.NotEmpty(t, items)
+				first, ok := items[0].(map[string]any)
 				require.True(t, ok)
 				assert.Contains(t, first["title"], "Clustering")
-				_, hasMeta := got["list_meta"]
-				assert.False(t, hasMeta, "complete page must omit list_meta")
+				md, ok := got["metadata"].(map[string]any)
+				require.True(t, ok)
+				for _, k := range []string{"truncated", "limits", "counts", "filters", "next", "warnings", "context"} {
+					assert.Contains(t, md, k)
+				}
+				assert.Equal(t, false, md["truncated"])
+				filters, ok := md["filters"].(map[string]any)
+				require.True(t, ok)
+				assert.Equal(t, map[string]any{"query": "clustering"}, filters["applied"])
 			},
 		},
 		{
-			name: "truncated page carries list_meta",
+			name: "truncated page carries metadata",
 			args: []string{"search", "grafana", "--limit", "1", "-o", "json"},
 			checkStdout: func(t *testing.T, stdout string) {
 				t.Helper()
 				var got struct {
-					Results  []map[string]any `json:"results"`
-					ListMeta *struct {
+					Items    []map[string]any `json:"items"`
+					Metadata struct {
 						Truncated bool `json:"truncated"`
-						Returned  int  `json:"returned"`
-					} `json:"list_meta"`
+						Counts    struct {
+							Returned int `json:"returned"`
+						} `json:"counts"`
+						Limits struct {
+							Requested *int `json:"requested"`
+						} `json:"limits"`
+						Next *string `json:"next"`
+					} `json:"metadata"`
 				}
 				require.NoError(t, json.Unmarshal([]byte(stdout), &got))
-				assert.Len(t, got.Results, 1)
-				require.NotNil(t, got.ListMeta, "truncated page must carry list_meta")
-				assert.True(t, got.ListMeta.Truncated)
-				assert.Equal(t, 1, got.ListMeta.Returned)
+				assert.Len(t, got.Items, 1)
+				assert.True(t, got.Metadata.Truncated)
+				assert.Equal(t, 1, got.Metadata.Counts.Returned)
+				require.NotNil(t, got.Metadata.Limits.Requested)
+				assert.Equal(t, 1, *got.Metadata.Limits.Requested)
+				assert.NotNil(t, got.Metadata.Next)
 			},
 		},
 		{
@@ -98,11 +118,22 @@ func TestSearchCommand(t *testing.T) {
 				t.Helper()
 				var got map[string]any
 				require.NoError(t, json.Unmarshal([]byte(stdout), &got))
-				results, ok := got["results"].([]any)
+				items, ok := got["items"].([]any)
 				require.True(t, ok)
-				assert.Empty(t, results)
-				_, hasMeta := got["list_meta"]
-				assert.False(t, hasMeta)
+				assert.Empty(t, items)
+			},
+		},
+		{
+			name: "yaml keeps the envelope key order",
+			args: []string{"search", "clustering", "-o", "yaml"},
+			checkStdout: func(t *testing.T, stdout string) {
+				t.Helper()
+				assert.IsIncreasing(t, []int{
+					strings.Index(stdout, "type: gcx.list"),
+					strings.Index(stdout, "\nschema_version:"),
+					strings.Index(stdout, "\nmetadata:"),
+					strings.Index(stdout, "\nitems:"),
+				})
 			},
 		},
 	}

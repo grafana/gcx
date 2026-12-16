@@ -9,10 +9,12 @@ import (
 	"net/http/httptest"
 	"os"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
 	dsquery "github.com/grafana/gcx/internal/datasources/query"
+	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/grafana/gcx/internal/providers"
 	"github.com/grafana/gcx/internal/query/tempo"
 	"github.com/grafana/gcx/internal/testutils"
@@ -191,20 +193,53 @@ current-context: default
 	assert.Equal(t, "1700001800", gotEnd)
 	assert.Equal(t, "21", gotLimit) // --limit 20 + truncation probe
 
-	var result tempo.BaselineResult
-	require.NoError(t, json.Unmarshal(stdout.Bytes(), &result))
-	assert.Equal(t, seedID, result.SeedTraceID)
-	assert.True(t, result.SeedPartial)
-	require.Len(t, result.Candidates, 20)
-	assert.Equal(t, "candidate-01", result.Candidates[0].TraceID)
-	require.NotNil(t, result.ListMeta)
-	assert.True(t, result.ListMeta.Truncated)
-	assert.Equal(t, 20, result.ListMeta.Returned)
-	if runtime.GOOS == "windows" {
-		assert.Contains(t, result.ListMeta.Continue, "'--limit' '40'")
-	} else {
-		assert.Contains(t, result.ListMeta.Continue, "--limit 40")
+	var env struct {
+		Type          string `json:"type"`
+		SchemaVersion string `json:"schema_version"`
+		Metadata      struct {
+			Truncated bool `json:"truncated"`
+			Limits    struct {
+				Requested *int `json:"requested"`
+			} `json:"limits"`
+			Counts struct {
+				Returned int  `json:"returned"`
+				Total    *int `json:"total"`
+			} `json:"counts"`
+			Filters struct {
+				Applied   map[string]any `json:"applied"`
+				Available []string       `json:"available"`
+			} `json:"filters"`
+			Next    *string        `json:"next"`
+			Context map[string]any `json:"context"`
+		} `json:"metadata"`
+		Items []tempo.BaselineCandidate `json:"items"`
 	}
+	require.NoError(t, json.Unmarshal(stdout.Bytes(), &env))
+	assert.Equal(t, "gcx.list", env.Type)
+	assert.Equal(t, "1", env.SchemaVersion)
+	require.Len(t, env.Items, 20)
+	assert.Equal(t, "candidate-01", env.Items[0].TraceID)
+	assert.True(t, env.Metadata.Truncated)
+	assert.Equal(t, 20, env.Metadata.Counts.Returned)
+	assert.Nil(t, env.Metadata.Counts.Total)
+	require.NotNil(t, env.Metadata.Limits.Requested)
+	assert.Equal(t, 20, *env.Metadata.Limits.Requested)
+	assert.Equal(t, []string{"--filter", "--from", "--to", "--window"}, env.Metadata.Filters.Available)
+	assert.Equal(t, map[string]any{"--window": "30m"}, env.Metadata.Filters.Applied)
+	require.NotNil(t, env.Metadata.Next)
+	if runtime.GOOS == "windows" {
+		assert.Contains(t, *env.Metadata.Next, "'--limit' '40'")
+	} else {
+		assert.Contains(t, *env.Metadata.Next, "--limit 40")
+	}
+	assert.Equal(t, seedID, env.Metadata.Context["seedTraceID"])
+	assert.Equal(t, true, env.Metadata.Context["seedPartial"])
+	for _, k := range []string{"seedSpanCount", "seedServiceCount", "query"} {
+		assert.Contains(t, env.Metadata.Context, k)
+	}
+	assert.Equal(t, gotQuery, env.Metadata.Context["query"])
+	assert.NotContains(t, stdout.String(), "list_meta")
+	assert.NotContains(t, stdout.String(), `"candidates"`)
 	assert.Contains(t, stderr.String(), fmt.Sprintf(`warn: seed trace %q is partial; baseline retrieval uses only the spans returned by Tempo`, seedID))
 	assert.Contains(t, stderr.String(), "showing first 20; more results are available")
 }
@@ -467,6 +502,29 @@ func TestBuildBaselineResult_EmptyCandidatesSerializeAsArray(t *testing.T) {
 	assert.NotContains(t, string(payload), `"list_meta"`)
 }
 
+func TestBaselineEnvelopeYAMLKeyOrder(t *testing.T) {
+	// The yaml codec registered by dsquery must keep the envelope order.
+	items, r := cmdio.OverFetchedList([]tempo.BaselineCandidate{{TraceID: "c1"}}, 5)
+	flags := pflag.NewFlagSet("t", pflag.ContinueOnError)
+	page := cmdio.NewListPage(items, r, flags, cmdio.ListOptions{Context: map[string]any{"seedTraceID": "s"}})
+	opts := &cmdio.Options{}
+	dsquery.RegisterCodecs(opts, false)
+	opts.BindFlags(flags)
+	opts.OutputFormat = "yaml"
+	require.NoError(t, opts.Validate())
+
+	var buf bytes.Buffer
+	require.NoError(t, cmdio.EncodeList(opts, &buf, page, &tempo.BaselineResult{Candidates: items}))
+	out := buf.String()
+	assert.IsIncreasing(t, []int{
+		strings.Index(out, "type: gcx.list"),
+		strings.Index(out, "\nschema_version:"),
+		strings.Index(out, "\nmetadata:"),
+		strings.Index(out, "\nitems:"),
+	})
+	assert.Contains(t, out, "seedTraceID: s")
+}
+
 func TestBuildBaselineResult(t *testing.T) {
 	profile := seedProfile{
 		SpanCount:    7,
@@ -508,4 +566,110 @@ func TestBuildBaselineResult(t *testing.T) {
 	assert.Nil(t, unknown.SpanCount)
 	assert.Nil(t, unknown.ServiceCount)
 	assert.Nil(t, unknown.ErrorCount)
+}
+
+// runBaseline runs `baseline` against a stand-in Tempo whose search returns
+// the given number of candidates, the first with service stats.
+func runBaseline(t *testing.T, candidates int, args ...string) string {
+	t.Helper()
+	testutils.SandboxConfigEnv(t)
+	const seedID = "00000000000000000000000000000001"
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/bootdata", "/apis/iam.grafana.app/v0alpha1/whoami":
+			http.Error(w, `{"message":"not a cloud stack"}`, http.StatusNotFound)
+		case "/api/datasources/proxy/uid/tempo-uid/api/v2/traces/" + seedID:
+			w.Header().Set("Content-Type", "application/json")
+			assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{"trace": otlpTrace()}))
+		case "/api/datasources/proxy/uid/tempo-uid/api/search":
+			traces := make([]map[string]any, 0, candidates)
+			for i := 1; i <= candidates; i++ {
+				tr := map[string]any{"traceID": fmt.Sprintf("candidate-%02d", i), "rootServiceName": "checkout"}
+				if i == 1 {
+					tr["serviceStats"] = map[string]any{"checkout": map[string]any{"spanCount": 4, "errorCount": 2}}
+				}
+				traces = append(traces, tr)
+			}
+			w.Header().Set("Content-Type", "application/json")
+			assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{"traces": traces}))
+		default:
+			t.Fatalf("unexpected request path: %s", r.URL.Path)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	loader := &providers.ConfigLoader{}
+	loader.SetConfigFile(writeBaselineTestConfig(t, `
+contexts:
+  default:
+    grafana:
+      server: "`+srv.URL+`"
+      token: "test-token"
+      org-id: 1
+      tls:
+        insecure-skip-verify: true
+    datasources:
+      tempo: tempo-uid
+current-context: default
+`))
+	root := &cobra.Command{Use: "test"}
+	root.AddCommand(BaselineCmd(loader))
+	var stdout bytes.Buffer
+	root.SetOut(&stdout)
+	root.SetErr(&bytes.Buffer{})
+	root.SetArgs(append([]string{"baseline", seedID}, args...))
+	require.NoError(t, root.Execute())
+	return stdout.String()
+}
+
+type baselineFilters struct {
+	Metadata struct {
+		Filters struct {
+			Applied   map[string]any `json:"applied"`
+			Available []string       `json:"available"`
+		} `json:"filters"`
+	} `json:"metadata"`
+}
+
+func TestBaselineCmd_WindowIsAFilterOnlyWithoutAnExplicitRange(t *testing.T) {
+	var got baselineFilters
+
+	stdout := runBaseline(t, 2, "-o", "json", "--window", "1h")
+	require.NoError(t, json.Unmarshal([]byte(stdout), &got))
+	assert.Equal(t, map[string]any{"--window": "1h"}, got.Metadata.Filters.Applied)
+	assert.Contains(t, got.Metadata.Filters.Available, "--window")
+
+	stdout = runBaseline(t, 2, "-o", "json", "--window", "1h", "--from", "2023-11-14T22:00:00Z", "--to", "2023-11-14T23:00:00Z")
+	got = baselineFilters{}
+	require.NoError(t, json.Unmarshal([]byte(stdout), &got))
+	assert.NotContains(t, got.Metadata.Filters.Applied, "--window", "--window is ignored when --from/--to set the range")
+	assert.NotContains(t, got.Metadata.Filters.Available, "--window")
+	assert.Equal(t, "2023-11-14T22:00:00Z", got.Metadata.Filters.Applied["--from"])
+}
+
+func TestBaselineCmd_JSONFieldSelectionTargetsItems(t *testing.T) {
+	stdout := runBaseline(t, 3, "--json", "traceID,errorCount")
+
+	var got map[string]any
+	require.NoError(t, json.Unmarshal([]byte(stdout), &got))
+	assert.Equal(t, "gcx.list", got["type"])
+	assert.Equal(t, "1", got["schema_version"])
+	assert.NotContains(t, got, "traceID", "fields are selected per item, not on the envelope")
+
+	items, ok := got["items"].([]any)
+	require.True(t, ok)
+	require.Len(t, items, 3)
+	first, ok := items[0].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, map[string]any{"traceID": "candidate-01", "errorCount": float64(2)}, first)
+	second, ok := items[1].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, map[string]any{"traceID": "candidate-02", "errorCount": nil}, second, "missing counts stay null")
+
+	md, ok := got["metadata"].(map[string]any)
+	require.True(t, ok, "metadata survives field selection")
+	ctx, ok := md["context"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "00000000000000000000000000000001", ctx["seedTraceID"])
+	assert.Contains(t, ctx, "query")
 }
