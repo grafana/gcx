@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -81,6 +82,12 @@ type fakeAssistant struct {
 	// notes is the draft's presenter notes; noteWrites records each bulk PUT.
 	notes      map[string]string
 	noteWrites []map[string]string
+	// runtime is the draft's runtime: html once an HTML page was created.
+	runtime string
+	// htmlSaves lists each HTML save's written and deleted paths.
+	htmlSaves [][]string
+	// htmlDisabled answers the HTML routes as a stack with HTML Pages off.
+	htmlDisabled bool
 }
 
 const (
@@ -123,7 +130,7 @@ func (f *fakeAssistant) respond(w http.ResponseWriter, data any) {
 }
 
 func (f *fakeAssistant) page(candidate string, buildError string) map[string]any {
-	return map[string]any{"id": pageID, "chatId": chatID, "title": "Checkout health", "releaseId": f.release, "candidateId": candidate, "error": buildError, "projectPath": project}
+	return map[string]any{"id": pageID, "chatId": chatID, "title": "Checkout health", "releaseId": f.release, "candidateId": candidate, "error": buildError, "projectPath": project, "runtime": f.runtime}
 }
 
 // build is what the sandbox reports after a change to the project.
@@ -165,6 +172,15 @@ func (f *fakeAssistant) serve(w http.ResponseWriter, r *http.Request) {
 		f.archive(w, body)
 	case r.Method == http.MethodPost && path == "/chats/"+chatID+"/sandbox/commands":
 		f.workspace(w, body)
+	case f.htmlDisabled && strings.HasSuffix(path, "/html"):
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"name":"NOT_FOUND","message":"HTML Pages not found: disabled"}`))
+	case r.Method == http.MethodPost && path == "/chats/"+chatID+"/pages/html":
+		f.files = map[string][]byte{"/workspace/pages/" + project + "/page.json": []byte(`{"apiVersion":"grafana.ai/v0alpha1","kind":"Page","metadata":{"name":"Checkout health","uid":"` + pageID + `"},"spec":{"runtime":"html"}}`)}
+		f.runtime = "html"
+		f.saveHTML(w, body["files"], nil)
+	case r.Method == http.MethodPatch && path == draft+"/html":
+		f.saveHTML(w, body["write"], body["delete"])
 	case r.Method == http.MethodPost && path == draft+"/accept":
 		if f.acceptFailures > 0 {
 			f.acceptFailures--
@@ -223,6 +239,48 @@ func (f *fakeAssistant) serve(w http.ResponseWriter, r *http.Request) {
 		f.t.Errorf("unexpected request %s %s", r.Method, path)
 		w.WriteHeader(http.StatusNotFound)
 	}
+}
+
+// saveHTML saves an HTML page's files as the Assistant does without a
+// sandbox: a file holding BROKEN is refused with 400, as a syntax error is,
+// and nothing is saved.
+func (f *fakeAssistant) saveHTML(w http.ResponseWriter, writes, deletes any) {
+	files := maps.Clone(f.files)
+	if files == nil {
+		files = map[string][]byte{}
+	}
+	var saved []string
+	for _, item := range list(writes) {
+		file := object(item)
+		content := []byte(str(file["content"]))
+		if file["encoding"] == "base64" {
+			decoded, err := base64.StdEncoding.DecodeString(str(file["content"]))
+			require.NoError(f.t, err)
+			content = decoded
+		}
+		if strings.Contains(string(content), "BROKEN") {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"name":"BAD_REQUEST","message":"invalid Pages request: the page was not saved. Fix these problems and save it again:
+` + str(file["path"]) + `:1:1: syntax error: unexpected BROKEN"}`))
+			return
+		}
+		files["/workspace/pages/"+project+"/"+str(file["path"])] = content
+		saved = append(saved, str(file["path"]))
+	}
+	for _, name := range list(deletes) {
+		delete(files, "/workspace/pages/"+project+"/"+str(name))
+		saved = append(saved, "-"+str(name))
+	}
+	f.files = files
+	f.htmlSaves = append(f.htmlSaves, saved)
+	f.builds++
+	f.candidate = fmt.Sprintf("44444444-4444-4444-4444-%012d", f.builds)
+	f.respond(w, map[string]any{"page": f.page(f.candidate, "")})
+}
+
+func list(value any) []any {
+	items, _ := value.([]any)
+	return items
 }
 
 // source sends the files of the draft's current release.

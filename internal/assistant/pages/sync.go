@@ -242,6 +242,15 @@ func (c *Client) startCopy(ctx context.Context, dir string, root *Link) (*Link, 
 	return link, nil
 }
 
+// sourceRuntime is the runtime of a page's source: the Assistant's report,
+// or, from a stack that reports none, what its files show.
+func sourceRuntime(reported string, source *Source) string {
+	if reported == RuntimeHTML || (source != nil && isHTMLSource(source.Files)) {
+		return RuntimeHTML
+	}
+	return ""
+}
+
 // Pull writes a published page's whole project into dir, which must be
 // missing or empty; an empty dir is a folder named after the page. It only
 // reads. The first push makes a draft from the page, and publishing it makes
@@ -291,6 +300,7 @@ func (c *Client) writePublished(dir string, published *PublishedSource) (*LocalP
 	link, err := WriteProject(dir, Link{
 		Grafana: c.host, Title: published.Page.Title,
 		Publication: &Publication{ID: published.Page.ID, Version: published.Page.Version},
+		Runtime:     sourceRuntime("", &published.Source),
 	}, &published.Source)
 	if err != nil {
 		return nil, err
@@ -395,7 +405,7 @@ func (c *Client) mirror(ctx context.Context, dir string, page Page, publication 
 	}
 	link, err := WriteProject(dir, Link{
 		Grafana: c.host, ChatID: page.ChatID, PageID: page.ID, Project: page.ProjectPath,
-		Title: page.Title, ReleaseID: page.ReleaseID, Publication: publication,
+		Title: page.Title, ReleaseID: page.ReleaseID, Publication: publication, Runtime: sourceRuntime(page.Runtime, source),
 	}, source)
 	if err != nil {
 		return nil, err
@@ -455,7 +465,12 @@ func (c *Client) Push(ctx context.Context, dir string, root *Link) (*PushResult,
 	link, madeCopy := root.on(c.host), false
 	if link == nil {
 		var err error
-		if link, err = c.startCopy(ctx, dir, root); err != nil {
+		if root.Runtime == RuntimeHTML {
+			link, err = c.startHTMLCopy(ctx, dir, root)
+		} else {
+			link, err = c.startCopy(ctx, dir, root)
+		}
+		if err != nil {
 			return nil, err
 		}
 		if err := save(); err != nil {
@@ -472,6 +487,11 @@ func (c *Client) Push(ctx context.Context, dir string, root *Link) (*PushResult,
 	}
 	out := &PushResult{Status: StatusUnchanged, URL: c.DraftURL(link.ChatID, link.PageID), ReleaseID: link.ReleaseID, Written: []string{}, Deleted: []string{}, Ignored: diff.Ignored, DraftCreated: madeCopy, Copied: madeCopy}
 	if diff.Empty() {
+		if madeCopy && link.Runtime == RuntimeHTML {
+			// The copy was saved from the directory's files.
+			out.Status = StatusBuilt
+			return out, save()
+		}
 		if link.PendingCandidate == "" {
 			c.pointAtPublishedPage(out, link)
 			return out, nil
@@ -492,6 +512,9 @@ func (c *Client) Push(ctx context.Context, dir string, root *Link) (*PushResult,
 			return nil, err
 		}
 		out.URL, out.DraftCreated = c.DraftURL(link.ChatID, link.PageID), true
+	}
+	if link.Runtime == RuntimeHTML {
+		return c.pushHTML(ctx, dir, root, link, diff, out)
 	}
 	last, err := c.writeAll(ctx, dir, root, link, diff.Changed, out)
 	if err != nil {
