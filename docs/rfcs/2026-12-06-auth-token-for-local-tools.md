@@ -175,7 +175,7 @@ gcx already has `gcx k6 auth token`, which prints a k6 API token as raw text. Th
 
 ### Secret handling
 
-The command prints a raw secret on purpose, like `gcx config view --raw`. It writes the token only to stdout, and never to a spill file. It adds no log line and no telemetry attribute that holds the token. When stdout is a terminal, the command also writes a warning to stderr, as `gcx k6 auth token` does. In agent mode, stdout is a pipe, so the warning does not show. The `agent.llm_hint` of the command tells an agent to pipe stdout into the tool that needs it and not to print the output.
+The command prints a raw secret on purpose, like `gcx config view --raw`. It writes the token only to stdout, and never to a spill file. It adds no log line and no telemetry attribute that holds the token. When stdout is a terminal, the command also writes a warning to stderr, as `gcx k6 auth token` does. In agent mode, gcx treats stdout as a pipe, so the warning does not show. The `agent.llm_hint` of the command tells an agent to pipe stdout into the tool that needs it and not to print the output.
 
 ## Drawbacks
 
