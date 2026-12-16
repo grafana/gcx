@@ -113,12 +113,19 @@ type pendingRefresh struct {
 }
 
 func (t *RefreshTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	authorization := req.Header.Get("Authorization")
 	t.mu.Lock()
-	ownBearer := t.Token != "" && req.Header.Get("Authorization") == "Bearer "+t.Token
+	ownBearer := t.Token != "" && authorization == "Bearer "+t.Token
 	t.mu.Unlock()
+	// A redirect from the proxy can carry a bearer this transport held before
+	// a refresh, here or in another process, so any bearer on such a hop is
+	// treated as ours.
+	if !ownBearer && strings.HasPrefix(authorization, "Bearer ") && req.Response != nil {
+		ownBearer = t.redirectedFromProxy(req)
+	}
 
-	// Provider requests may carry their own BasicAuth credentials.
-	if req.Header.Get("Authorization") != "" && !ownBearer {
+	// Provider requests may carry their own BasicAuth or bearer credentials.
+	if authorization != "" && !ownBearer {
 		return t.base().RoundTrip(req)
 	}
 
@@ -126,11 +133,7 @@ func (t *RefreshTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 	// ports, so callers that set this transport's bearer themselves need the
 	// same origin check as injected requests.
 	if t.ProxyEndpoint != "" {
-		t.proxyOnce.Do(func() {
-			// A parse error leaves proxyURL nil, which rejects every request.
-			t.proxyURL, _ = url.Parse(t.ProxyEndpoint)
-		})
-		if t.proxyURL == nil || !SameOrigin(req.URL, t.proxyURL) {
+		if proxy := t.proxy(); proxy == nil || !SameOrigin(req.URL, proxy) {
 			return nil, errors.New("oauth request destination differs from configured proxy endpoint")
 		}
 	}
@@ -558,6 +561,25 @@ type RefreshResult struct {
 func ProxyRefresh(ctx context.Context, proxyEndpoint, refreshTok string) (RefreshResult, error) {
 	t := &RefreshTransport{ProxyEndpoint: proxyEndpoint}
 	return t.doProxyRefresh(ctx, refreshTok)
+}
+
+// proxy returns the parsed ProxyEndpoint, or nil if it doesn't parse.
+func (t *RefreshTransport) proxy() *url.URL {
+	t.proxyOnce.Do(func() {
+		t.proxyURL, _ = url.Parse(t.ProxyEndpoint)
+	})
+	return t.proxyURL
+}
+
+// redirectedFromProxy reports whether req is a redirect hop in a chain that
+// started at the proxy endpoint.
+func (t *RefreshTransport) redirectedFromProxy(req *http.Request) bool {
+	first := req
+	for first.Response != nil && first.Response.Request != nil {
+		first = first.Response.Request
+	}
+	proxy := t.proxy()
+	return first != req && t.ProxyEndpoint != "" && proxy != nil && SameOrigin(first.URL, proxy)
 }
 
 // SameOrigin reports whether a and b share scheme, host and port, treating an
