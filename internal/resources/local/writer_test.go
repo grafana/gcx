@@ -371,6 +371,29 @@ func TestReplaceFile_ReplacesHardLink(t *testing.T) {
 	require.Equal(t, os.FileMode(0600), info.Mode().Perm())
 }
 
+func TestReplaceFile_FollowsSymlink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no Unix permission bits")
+	}
+	target := filepath.Join(t.TempDir(), "dash.json")
+	require.NoError(t, os.WriteFile(target, []byte("original"), 0600))
+	link := filepath.Join(t.TempDir(), "dash.json")
+	require.NoError(t, os.Symlink(target, link))
+	require.NoError(t, local.ReplaceFile(link, func(w io.Writer) error {
+		_, err := io.WriteString(w, "saved")
+		return err
+	}))
+	info, err := os.Lstat(link)
+	require.NoError(t, err)
+	require.Equal(t, os.ModeSymlink, info.Mode().Type())
+	got, err := os.ReadFile(target)
+	require.NoError(t, err)
+	require.Equal(t, "saved", string(got))
+	info, err = os.Stat(target)
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0600), info.Mode().Perm())
+}
+
 func TestFSWriter_LongNames(t *testing.T) {
 	root := t.TempDir()
 	name := strings.Repeat("a", 240) + ".yaml"

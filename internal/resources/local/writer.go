@@ -167,8 +167,12 @@ func (writer *FSWriter) writeSingle(root *os.Root, rootAbs string, resource *res
 }
 
 // ReplaceFile writes the file at path with encode, replacing it rather than
-// writing through any link already there.
+// writing through a hard link. A symlink at path is followed, since the caller
+// chose the path and expects its target to change.
 func ReplaceFile(path string, encode func(io.Writer) error) error {
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		path = resolved
+	}
 	root, err := os.OpenRoot(filepath.Dir(path))
 	if err != nil {
 		return err

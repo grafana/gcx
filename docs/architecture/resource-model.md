@@ -193,6 +193,6 @@ Limits belong where work is scheduled, independently of HTTP rate limiting. File
 
 ### Local preview and save-back
 
-[`dev serve`](../../cmd/gcx/resources/serve.go) pairs local file reading and watching with the [preview server](../../internal/server/server.go). Dashboard reads serve local specs, and saves replace `SourcePath()` in source format the same way (objects without a source path cannot be saved back).
+[`dev serve`](../../cmd/gcx/resources/serve.go) pairs local file reading and watching with the [preview server](../../internal/server/server.go). Dashboard reads serve local specs, and saves replace `SourcePath()` in source format the same way, following a symlink at that path (objects without a source path cannot be saved back).
 
 The preview proxy uses the selected REST transport (Token, Basic, and mTLS; OAuth is rejected until rotating-token persistence is wired through a source-aware config handle) and strips browser authorization and `Origin` headers. See [transport boundaries](config-and-clients.md) before changing proxy authentication.
