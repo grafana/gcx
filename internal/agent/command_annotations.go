@@ -29,13 +29,14 @@ var commandAnnotations = map[string]annotation{
 	// -----------------------------------------------------------------------
 
 	// docs — Grafana documentation lookup (read-only, no auth required).
-	// search/list-products pay a one-time index download (up to ~10 MiB) on
-	// the first call; get/outline fetch a single page (capped at 2 MiB).
+	// search/list-products/outline pay a one-time index download (up to ~10 MiB)
+	// on the first call; get fetches a single page (capped at 2 MiB) and only
+	// downloads the index for shorthand queries.
 	// list-links is served from a built-in registry with no network, so it
 	// alone is "small".
 	"gcx docs search":        {Cost: "medium", Hint: "search Grafana docs by keyword; first call downloads the docs index. --product <name> --limit 10 -o json. For curated canonical URLs run 'gcx docs list-links'"},
-	"gcx docs get":           {Cost: "medium", Hint: "fetch a doc page as bounded markdown; --section <heading> --offset 0 --limit 80 -o json"},
-	"gcx docs outline":       {Cost: "medium", Hint: "fetch a doc page and list its headings to target sections with 'gcx docs get --section'"},
+	"gcx docs get":           {Cost: "medium", Hint: "fetch a doc page as bounded markdown; accepts a full URL or a shorthand query resolved via the docs index. --product <name> scopes shorthand resolution. --section <heading> --offset 0 --limit 80 -o json"},
+	"gcx docs outline":       {Cost: "medium", Hint: "list headings and direct child pages of a doc page to target sections with 'gcx docs get --section'; first call downloads the docs index; accepts a full URL or a shorthand query resolved via the docs index. --product <name> scopes shorthand resolution"},
 	"gcx docs list-products": {Cost: "medium", Hint: "list indexed doc products with entry counts; first call downloads the docs index"},
 	"gcx docs list-links":    {Cost: "small", Hint: "list curated canonical doc URLs (no network); pass a URL to 'gcx docs get' to read content"},
 
