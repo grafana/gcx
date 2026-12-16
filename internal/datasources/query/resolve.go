@@ -201,6 +201,8 @@ func NormalizeKind(pluginID string) string {
 		return "infinity"
 	case "synthetic-monitoring-datasource":
 		return "synthetic-monitoring"
+	case "grafana-knowledgegraph-datasource":
+		return "knowledgegraph"
 	case "stackdriver":
 		return "cloudmonitoring"
 	default:
@@ -320,6 +322,8 @@ func canonicalCloudDatasourceSuffix(kind string) string {
 		return "traces"
 	case "pyroscope":
 		return "profiles"
+	case "knowledgegraph":
+		return "knowledgegraph"
 	default:
 		return ""
 	}
