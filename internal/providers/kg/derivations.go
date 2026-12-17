@@ -220,7 +220,13 @@ func DerivationTable() cmdio.Table[unstructured.Unstructured] {
 				pair, _ := raw.(map[string]any)
 				from, _ := pair["fromProperty"].(string)
 				to, _ := pair["toProperty"].(string)
-				out = append(out, from+"="+to)
+				entry := from + "=" + to
+				// matchIfBothMissing (kg-atlas ADR-0031) shows only when the
+				// pair sets it, so pairs without it keep the from=to form.
+				if flag, ok := pair["matchIfBothMissing"].(bool); ok {
+					entry += fmt.Sprintf("(bothMissing:%t)", flag)
+				}
+				out = append(out, entry)
 			}
 			return strings.Join(out, ",")
 		}},

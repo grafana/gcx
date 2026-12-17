@@ -64,6 +64,49 @@ spec:
 - `relationshipType` names the relationship the links get. Declare it in one of the imported schemas; this example assumes that `tenant/checkout` declares `RUNS_AS`.
 - Each `match` pair compares a property of the `from` entity with a property of the `to` entity, and every pair must match. Include the scope properties, such as `env`. Matching on `name` alone links a `Component` to the `Service` of that name in every environment.
 
+### Match entities that don't have a property
+
+By default, a match pair links two entities only when both have the property and the values are equal.
+The exception is a pair of `env`, `site`, or `namespace` on both sides: it also links two entities that both lack the property.
+This is the legacy null rule.
+
+To set this behavior for each pair, add `matchIfBothMissing`:
+
+| `matchIfBothMissing` | Both values are present | Both values are missing | One value is missing |
+| --- | --- | --- | --- |
+| `true` | Link if the values are equal | Link | No link |
+| `false` | Link if the values are equal | No link | No link |
+| Not set | Link if the values are equal | Link only for the legacy null rule | No link |
+
+For example, to link a `Component` that has no cluster to a `Service` that has no cluster, add this pair:
+
+```yaml
+match:
+  - fromProperty: serviceName
+    toProperty: name
+  - fromProperty: cluster
+    toProperty: cluster
+    matchIfBothMissing: true
+```
+
+A `Component` in a cluster never links to a `Service` without a cluster.
+To make an `env` pair strict, set `matchIfBothMissing: false` on it.
+
+A pair is strict when a missing value on either side never links.
+A pair with `matchIfBothMissing: false` is strict. A pair without the field is strict unless the legacy null rule applies to it.
+If a pair that isn't a pair of scope keys sets `matchIfBothMissing: true`, the derivation needs at least one strict pair. Without one, all the entities that lack every match property link to each other.
+Use a strict pair that identifies the entity, such as `name`.
+
+A pair of scope keys, with a scope key on both sides, doesn't need a strict pair, also with `matchIfBothMissing: true`. The scope keys are `env`, `site`, `namespace`, `deployment_environment_name`, `service_namespace`, `cluster`, `k8s_namespace`, and `account`.
+
+`gcx kg derivations list` shows the field in the `MATCH` column, for example `cluster=cluster(bothMissing:true)`. A pair without the field shows as `from=to`.
+
+{{< admonition type="caution" >}}
+Grafana Cloud stacks get support for `matchIfBothMissing` step by step.
+A stack without that support rejects a derivation that sets the field, to any value. `gcx` can't check this, so `push --dry-run` doesn't find this problem.
+A stack on an older version can also remove the field without an error. Then the pair uses the default behavior.
+{{< /admonition >}}
+
 To check the derivation without publishing it, run:
 
 ```bash
@@ -102,8 +145,9 @@ A warning is printed to standard error, and the push goes ahead.
 | An import of your own schema doesn't have the `tenant/` prefix | Error |
 | `from` and `to` are both in the `metrics` domain | Error |
 | The derivation has more than 8 match pairs, or uses a `fromProperty` twice | Error |
+| A pair that isn't a pair of scope keys sets `matchIfBothMissing: true`, and no pair is strict | Error |
 | The schema of `from` or `to` doesn't declare that entity type | Error, or a warning for the `metrics` domain, whose types can also come from your model rules |
-| The schema of a matched entity type doesn't declare the property as `name`, a scope key, or a property | Warning |
+| The schema of a matched entity type doesn't declare the property as `name`, a scope key, or a property | Warning. For a pair with `matchIfBothMissing: true`, the warning says that entities without the property link only to entities that also lack the other property |
 | The schema of `relationshipType` doesn't declare that relationship type | Warning |
 | The derivation isn't among the stack's first 20 by name, which are the ones the Knowledge Graph applies | Warning |
 
@@ -114,7 +158,7 @@ If `gcx` can't read the schemas, the push stops and suggests `--skip-validation`
 `push` can't check the following:
 
 - Whether entities with the matched values exist, or how many links a derivation creates. The Knowledge Graph doesn't report the result of a derivation.
-- Whether the Knowledge Graph in your stack's region applies stack derivations, and whether it applies imports with `tenant/` or an `alias`. These are server settings that `gcx` can't read.
+- Whether the Knowledge Graph in your stack's region applies stack derivations, and whether it applies imports with `tenant/`, an `alias`, or `matchIfBothMissing`. These are server settings that `gcx` can't read.
 - Whether the Knowledge Graph applies a derivation that the schema API accepted. The API can accept a derivation that the Knowledge Graph then skips.
 - Whether the Knowledge Graph has already loaded a schema version that the stack has just published. Allow a few minutes after you publish a schema.
 - Whether a rule from Grafana or another of your derivations already links the same entity types with the same relationship type. The Knowledge Graph then keeps only the first one.

@@ -186,6 +186,56 @@ func TestValidateDerivationManifest(t *testing.T) {
 			want: []string{`warning: spec.match[2].fromProperty "env2"`},
 		},
 		{
+			name: "matchIfBothMissing true with a strict pair",
+			obj: testDerivation(func(s map[string]any) {
+				specAppend(s, "match", map[string]any{"fromProperty": "name", "toProperty": "site", "matchIfBothMissing": true})
+			}),
+		},
+		{
+			name: "matchIfBothMissing true without a strict pair",
+			obj: testDerivation(func(s map[string]any) {
+				specItem(s, "match", 0)["matchIfBothMissing"] = true
+			}),
+			want: []string{`error: spec.match[0].matchIfBothMissing "serviceName=name": is true on a pair that is not a scope-key pair, and no pair is strict; ` +
+				`the derivation would join all entities that lack every match property. Add a pair that identifies the entity, such as name`},
+		},
+		{
+			name: "matchIfBothMissing false makes a legacy pair strict",
+			obj: testDerivation(func(s map[string]any) {
+				specItem(s, "match", 0)["matchIfBothMissing"] = true
+				specItem(s, "match", 1)["matchIfBothMissing"] = false
+			}),
+		},
+		{
+			name: "matchIfBothMissing true on scope-key pairs needs no strict pair",
+			obj: testDerivation(func(s map[string]any) {
+				s["match"] = []any{
+					map[string]any{"fromProperty": "env", "toProperty": "env"},
+					map[string]any{"fromProperty": "cluster", "toProperty": "cluster", "matchIfBothMissing": true},
+				}
+			}),
+			// The undeclared cluster property does not get "never linked":
+			// entities that both lack it are linked.
+			want: []string{
+				`warning: spec.match[1].fromProperty "cluster": checkout.Component declares no property cluster (declared: env, name, serviceName); with matchIfBothMissing: true, entities without it link only to entities without cluster`,
+				`warning: spec.match[1].toProperty "cluster": metrics.Service declares no property cluster (declared: env, name, namespace, site); with matchIfBothMissing: true, entities without it link only to entities without cluster`,
+			},
+		},
+		{
+			name: "undeclared property with matchIfBothMissing false is never linked",
+			obj: testDerivation(func(s map[string]any) {
+				specAppend(s, "match", map[string]any{"fromProperty": "cluster", "toProperty": "name", "matchIfBothMissing": false})
+			}),
+			want: []string{`warning: spec.match[2].fromProperty "cluster": checkout.Component declares no property cluster (declared: env, name, serviceName); entities without it are never linked`},
+		},
+		{
+			name: "matchIfBothMissing of the wrong type",
+			obj: testDerivation(func(s map[string]any) {
+				specItem(s, "match", 0)["matchIfBothMissing"] = "yes"
+			}),
+			want: []string{`error: spec: does not match the KgRelationDerivation spec`},
+		},
+		{
 			name: "undeclared relationship type",
 			obj:  testDerivation(func(s map[string]any) { s["relationshipType"] = "metrics.CALLS" }),
 			want: []string{`warning: spec.relationshipType "metrics.CALLS": relationship type CALLS is not declared by schema metrics/v1`},
@@ -269,6 +319,12 @@ func TestValidateDerivationManifestWithoutSchemas(t *testing.T) {
 	got := problemStrings(validateDerivationManifest(obj, nil))
 	require.Len(t, got, 1)
 	assert.Contains(t, got[0], `prefix "infra"`)
+
+	// The strict-pair rule needs only the manifest.
+	obj = testDerivation(func(s map[string]any) { specItem(s, "match", 0)["matchIfBothMissing"] = true })
+	got = problemStrings(validateDerivationManifest(obj, nil))
+	require.Len(t, got, 1)
+	assert.Contains(t, got[0], `spec.match[0].matchIfBothMissing "serviceName=name": is true on a pair that is not a scope-key pair`)
 }
 
 func TestCheckDerivationCount(t *testing.T) {
