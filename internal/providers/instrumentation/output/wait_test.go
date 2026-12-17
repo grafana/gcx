@@ -17,7 +17,7 @@ import (
 
 // These tests pin the exact wire shapes of the wait stream lines:
 //   - agent mode: typed, versioned JSONL — discriminators first, then the
-//     domain payload fields verbatim (agent-mode.md §6.4 stream contract);
+//     domain payload fields verbatim (docs/design/output.md#finish-a-stream-or-artifact);
 //   - human mode: byte-identical to the pre-envelope prose output.
 
 func TestWaitBanner_EmitTo(t *testing.T) {

@@ -8,7 +8,7 @@ weight: 100
 
 # CLI reference
 
-This reference describes gcx **v1.9.1**. Run `gcx version` to check your installed version.
+This reference describes gcx **v1.12.0**. Run `gcx version` to check your installed version.
 
 Flag defaults below are for human mode. Agent mode changes defaults such as output format; explicit flags override those defaults.
 
@@ -57,7 +57,7 @@ Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `-
 
 Remove gcx agent spill files (gcx-results-*.json and gcx-results-*.jsonl) from the system temp directory that are older than 30 minutes.
 
-These files are created when a command response exceeds the spill threshold (default 100 KiB). Run prune periodically to keep the temp directory clean, or call it at the end of an agent session.
+These files are created when a command response exceeds the spill threshold (default 24 KiB). Run prune periodically to keep the temp directory clean, or call it at the end of an agent session.
 
 ```shell
 gcx agent prune [flags]
@@ -68,7 +68,7 @@ gcx agent prune [flags]
 ```text
   -h, --help            help for prune
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -109,7 +109,7 @@ gcx agent skills get create-dashboard
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -142,7 +142,7 @@ gcx agent skills install setup-gcx
       --force           Overwrite existing differing files managed by the gcx skills bundle
   -h, --help            help for install
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -169,7 +169,7 @@ gcx agent skills list
       --dir string      Root directory for the .agents installation (used to check installed status) (default "~/.agents")
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -200,7 +200,7 @@ gcx agent skills uninstall setup-gcx
       --dry-run         Preview the uninstall without removing files
   -h, --help            help for uninstall
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
   -y, --yes             Auto-approve uninstalling all skills
 ```
@@ -230,7 +230,7 @@ gcx agent skills update
       --dry-run         Preview the update without writing files
   -h, --help            help for update
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -281,7 +281,7 @@ gcx agento11y agents get <agent-name> [flags]
 ```text
   -h, --help             help for get
       --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string      Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string      Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string    Output format. One of: agents, json, yaml (default "yaml")
       --version string   Specific effective version to look up
 ```
@@ -298,13 +298,23 @@ List agents.
 gcx agento11y agents list [flags]
 ```
 
+**Examples**
+
+```shell
+# List agents.
+  gcx agento11y agents list
+
+  # Fetch at most 10 agents.
+  gcx agento11y agents list --limit 10
+```
+
 **Flags**
 
 ```text
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
-      --limit int       Maximum number of agents to return (default 50)
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+      --limit int       Maximum number of agents to return (0 for no limit) (default 50)
   -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
 ```
 
@@ -325,7 +335,7 @@ gcx agento11y agents list-versions <agent-name> [flags]
 ```text
   -h, --help            help for list-versions
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
 ```
 
@@ -360,7 +370,7 @@ gcx agento11y collections add-conversations <collection-id> <saved-id>... [flags
 ```text
   -h, --help            help for add-conversations
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -393,7 +403,7 @@ gcx agento11y collections create [flags]
   -f, --filename string      File containing the collection create payload (use - for stdin)
   -h, --help                 help for create
       --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string          Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string          Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --name string          Collection name (required if --filename is not given)
   -o, --output string        Output format. One of: agents, json, yaml (default "json")
 ```
@@ -416,7 +426,7 @@ gcx agento11y collections delete COLLECTION-ID... [flags]
       --force           Skip confirmation prompt
   -h, --help            help for delete
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -437,7 +447,7 @@ gcx agento11y collections get <collection-id> [flags]
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -453,12 +463,22 @@ List collections.
 gcx agento11y collections list [flags]
 ```
 
+**Examples**
+
+```shell
+# List collections.
+  gcx agento11y collections list
+
+  # Fetch every collection.
+  gcx agento11y collections list --limit 0
+```
+
 **Flags**
 
 ```text
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int       Maximum number of collections to return (0 for no limit) (default 50)
   -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
 ```
@@ -475,12 +495,22 @@ List saved conversations belonging to a collection.
 gcx agento11y collections list-conversations <collection-id> [flags]
 ```
 
+**Examples**
+
+```shell
+# List the saved conversations in a collection.
+  gcx agento11y collections list-conversations col-123
+
+  # Fetch at most 10.
+  gcx agento11y collections list-conversations col-123 --limit 10
+```
+
 **Flags**
 
 ```text
   -h, --help            help for list-conversations
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int       Maximum number of saved conversations to return (0 for no limit) (default 50)
   -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
 ```
@@ -502,7 +532,7 @@ gcx agento11y collections remove-conversation <collection-id> <saved-id> [flags]
 ```text
   -h, --help            help for remove-conversation
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -524,7 +554,7 @@ gcx agento11y collections update <collection-id> [flags]
       --description string   New collection description
   -h, --help                 help for update
       --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string          Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string          Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --name string          New collection name
   -o, --output string        Output format. One of: agents, json, yaml (default "json")
 ```
@@ -570,7 +600,7 @@ gcx agento11y conversations annotate conv-123 --body "Needs review"
       --generation-id string   Generation ID to attach the annotation to
   -h, --help                   help for annotate
       --jq string              jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string            Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string            Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --metadata-json string   Metadata object as JSON
   -o, --output string          Output format. One of: agents, json, yaml (default "json")
       --tag stringArray        Tag in key=value form (repeatable)
@@ -594,7 +624,7 @@ gcx agento11y conversations get <conversation-id> [flags]
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -610,12 +640,22 @@ List conversations.
 gcx agento11y conversations list [flags]
 ```
 
+**Examples**
+
+```shell
+# List recent conversations.
+  gcx agento11y conversations list
+
+  # Fetch every conversation.
+  gcx agento11y conversations list --limit 0
+```
+
 **Flags**
 
 ```text
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int       Maximum number of conversations to return (0 for no limit) (default 50)
   -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
 ```
@@ -632,13 +672,23 @@ List annotations for a conversation.
 gcx agento11y conversations list-annotations <conversation-id> [flags]
 ```
 
+**Examples**
+
+```shell
+# List the first page of annotations.
+  gcx agento11y conversations list-annotations conv-123
+
+  # Request 100 annotations, continuing from a previous response.
+  gcx agento11y conversations list-annotations conv-123 --limit 100 --cursor <cursor>
+```
+
 **Flags**
 
 ```text
       --cursor string   Pagination cursor from a previous response
   -h, --help            help for list-annotations
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int       Number of annotations to request (default 50)
   -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
 ```
@@ -682,7 +732,7 @@ gcx agento11y conversations search --filters 'agent = "claude-code"'
       --from string      Start of time range (RFC3339, e.g. 2026-01-01T00:00:00Z)
   -h, --help             help for search
       --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string      Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string      Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string    Output format. One of: agents, json, table, wide, yaml (default "table")
       --page-size int    Number of results per page (default 50)
       --to string        End of time range (RFC3339, e.g. 2026-12-31T23:59:59Z)
@@ -720,7 +770,7 @@ gcx agento11y evaluators delete ID... [flags]
       --force           Skip confirmation prompt
   -h, --help            help for delete
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -741,7 +791,7 @@ gcx agento11y evaluators get <evaluator-id> [flags]
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -762,7 +812,7 @@ gcx agento11y evaluators list [flags]
 ```text
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int       Maximum number of evaluators to return (0 for no limit) (default 50)
   -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
 ```
@@ -801,7 +851,7 @@ gcx agento11y evaluators test [flags]
   -g, --generation string        Generation ID to evaluate
   -h, --help                     help for test
       --jq string                jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string              Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string              Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string            Output format. One of: agents, json, table, yaml (default "table")
 ```
 
@@ -837,7 +887,7 @@ gcx agento11y evaluators upsert [flags]
   -f, --filename string   File containing the evaluator definition (use - for stdin)
   -h, --help              help for upsert
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, yaml (default "json")
 ```
 
@@ -873,7 +923,7 @@ gcx agento11y experiments cancel <run-id> [flags]
       --force           Skip confirmation prompt
   -h, --help            help for cancel
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -905,7 +955,7 @@ gcx agento11y experiments create [flags]
   -f, --filename string   File containing the experiment create payload (use - for stdin)
   -h, --help              help for create
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, yaml (default "json")
 ```
 
@@ -926,7 +976,7 @@ gcx agento11y experiments get <run-id> [flags]
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -947,7 +997,7 @@ gcx agento11y experiments get-report <run-id> [flags]
 ```text
   -h, --help            help for get-report
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -968,7 +1018,7 @@ gcx agento11y experiments list [flags]
 ```text
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int       Maximum number of experiments to return (0 for no limit) (default 50)
   -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
 ```
@@ -1004,7 +1054,7 @@ gcx agento11y experiments list-filter-values [flags]
       --from string             Inclusive lower bound on run creation time (RFC3339, Unix seconds, or relative e.g. now-24h)
   -h, --help                    help for list-filter-values
       --jq string               jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string             Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string             Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string           Output format. One of: agents, json, yaml (default "yaml")
       --source string           Only include runs from this source (collection or external)
       --to string               Inclusive upper bound on run creation time (RFC3339, Unix seconds, or relative e.g. now)
@@ -1027,7 +1077,7 @@ gcx agento11y experiments list-scores <run-id> [flags]
 ```text
   -h, --help            help for list-scores
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int       Maximum number of scores to return (0 for no limit) (default 50)
   -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
 ```
@@ -1049,7 +1099,7 @@ gcx agento11y experiments list-trials <run-id> [flags]
 ```text
   -h, --help            help for list-trials
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int       Maximum number of trials to return (0 for no limit) (default 50)
   -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
 ```
@@ -1170,7 +1220,7 @@ gcx agento11y experiments test-suites cases get <suite-id> <version> <test-case-
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -1191,7 +1241,7 @@ gcx agento11y experiments test-suites cases list <suite-id> <version> [flags]
 ```text
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int       Maximum number of test cases to return (0 for no limit) (default 50)
   -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
 ```
@@ -1214,7 +1264,7 @@ gcx agento11y experiments test-suites cases update <suite-id> <version> <test-ca
   -f, --filename string   File containing the test case patch payload (use - for stdin)
   -h, --help              help for update
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, yaml (default "json")
 ```
 
@@ -1236,7 +1286,7 @@ gcx agento11y experiments test-suites cases upsert <suite-id> <version> [flags]
   -f, --filename string   File containing the test case payload (use - for stdin)
   -h, --help              help for upsert
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, yaml (default "json")
 ```
 
@@ -1259,7 +1309,7 @@ gcx agento11y experiments test-suites create [flags]
   -f, --filename string      File containing the test suite create payload (use - for stdin)
   -h, --help                 help for create
       --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string          Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string          Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --name string          Test suite name
   -o, --output string        Output format. One of: agents, json, yaml (default "json")
       --suite-id string      Stable test suite id
@@ -1283,7 +1333,7 @@ gcx agento11y experiments test-suites get <suite-id> [flags]
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -1304,7 +1354,7 @@ gcx agento11y experiments test-suites list [flags]
 ```text
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int       Maximum number of test suites to return (0 for no limit) (default 50)
   -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
 ```
@@ -1327,7 +1377,7 @@ gcx agento11y experiments test-suites update <suite-id> [flags]
       --description string   New test suite description; pass an empty string to clear
   -h, --help                 help for update
       --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string          Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string          Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --name string          New test suite name
   -o, --output string        Output format. One of: agents, json, yaml (default "json")
       --tag strings          Test suite tag (repeatable or comma-separated; replaces all tags)
@@ -1366,7 +1416,7 @@ gcx agento11y experiments test-suites versions create <suite-id> [flags]
       --empty-draft        Create an empty draft instead of cloning the latest published version
   -h, --help               help for create
       --jq string          jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string        Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string        Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string      Output format. One of: agents, json, yaml (default "json")
 ```
 
@@ -1387,7 +1437,7 @@ gcx agento11y experiments test-suites versions publish <suite-id> <version> [fla
 ```text
   -h, --help            help for publish
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -1423,7 +1473,7 @@ gcx agento11y experiments trials create <run-id> [flags]
   -f, --filename string   File containing the trial payload (use - for stdin)
   -h, --help              help for create
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, yaml (default "json")
 ```
 
@@ -1444,7 +1494,7 @@ gcx agento11y experiments trials get <trial-id> [flags]
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -1465,7 +1515,7 @@ gcx agento11y experiments trials list-artifacts <trial-id> [flags]
 ```text
   -h, --help            help for list-artifacts
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int       Maximum number of artifacts to return (0 for no limit) (default 50)
   -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
 ```
@@ -1487,7 +1537,7 @@ gcx agento11y experiments trials list-scores <trial-id> [flags]
 ```text
   -h, --help            help for list-scores
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int       Maximum number of scores to return (0 for no limit) (default 50)
   -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
 ```
@@ -1510,7 +1560,7 @@ gcx agento11y experiments trials update <trial-id> [flags]
   -f, --filename string   File containing the trial patch payload (use - for stdin)
   -h, --help              help for update
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, yaml (default "json")
 ```
 
@@ -1532,7 +1582,7 @@ gcx agento11y experiments update <run-id> [flags]
       --description string   New experiment description; pass an empty string to clear
   -h, --help                 help for update
       --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string          Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string          Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --name string          New experiment name
   -o, --output string        Output format. One of: agents, json, yaml (default "json")
       --tag strings          Experiment tag (repeatable or comma-separated; replaces all tags)
@@ -1569,7 +1619,7 @@ gcx agento11y generations get <generation-id> [flags]
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -1585,12 +1635,22 @@ List evaluation scores produced by online rules for a generation.
 gcx agento11y generations list-scores <generation-id> [flags]
 ```
 
+**Examples**
+
+```shell
+# List the scores for a generation.
+  gcx agento11y generations list-scores gen-123
+
+  # Fetch at most 10.
+  gcx agento11y generations list-scores gen-123 --limit 10
+```
+
 **Flags**
 
 ```text
   -h, --help            help for list-scores
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int       Maximum number of scores to return (default 50)
   -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
 ```
@@ -1643,7 +1703,7 @@ gcx agento11y guards create [flags]
   -f, --filename string   File containing the hook rule definition (use - for stdin)
   -h, --help              help for create
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, yaml (default "json")
 ```
 
@@ -1665,7 +1725,7 @@ gcx agento11y guards delete ID... [flags]
       --force           Skip confirmation prompt
   -h, --help            help for delete
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -1686,7 +1746,7 @@ gcx agento11y guards get <rule-id> [flags]
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -1707,7 +1767,7 @@ gcx agento11y guards list [flags]
 ```text
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int       Maximum number of hook rules to return (0 for no limit) (default 50)
   -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
 ```
@@ -1737,7 +1797,7 @@ gcx agento11y guards update <rule-id> [flags]
   -f, --filename string   File containing the full hook rule definition (use - for stdin)
   -h, --help              help for update
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, yaml (default "json")
 ```
 
@@ -1783,7 +1843,7 @@ gcx agento11y human-evaluators list [flags]
 ```text
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
 ```
 
@@ -1820,7 +1880,7 @@ gcx agento11y judge list-models --provider <id> [flags]
 ```text
   -h, --help              help for list-models
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, table, yaml (default "table")
       --provider string   Provider ID (required, see 'judge list-providers')
 ```
@@ -1842,7 +1902,7 @@ gcx agento11y judge list-providers [flags]
 ```text
   -h, --help            help for list-providers
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
 ```
 
@@ -1891,7 +1951,7 @@ gcx agento11y model-cards get [model-key] [flags]
 ```text
   -h, --help                     help for get
       --jq string                jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string              Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string              Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string            Output format. One of: agents, json, yaml (default "json")
       --source string            Catalog source, used with --source-model-id instead of a model key
       --source-model-id string   The source's own model ID, used with --source instead of a model key
@@ -1930,7 +1990,7 @@ gcx agento11y model-cards list [flags]
       --free-only                Only free models; --free-only=false is the same as omitting the flag (it does not select paid models)
   -h, --help                     help for list
       --jq string                jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string              Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string              Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int                Maximum number of cards to return (0 for no limit) (default 50)
       --min-context-length int   Only models with at least this many context tokens
       --order string             Sort order: asc (default) or desc
@@ -2019,7 +2079,7 @@ gcx agento11y model-rates create [flags]
 ```text
   -h, --help                                   help for create
       --jq string                              jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string                            Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string                            Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --long-context-price-cache-read float    USD per million cache-read tokens above the threshold. Omit to keep --price-cache-read above it; pass 0 to charge nothing
       --long-context-price-cache-write float   USD per million cache-write tokens above the threshold. Omit to keep --price-cache-write above it; pass 0 to charge nothing
       --long-context-price-input float         USD per million input tokens above the threshold. Omit to keep --price-input above it; pass 0 to charge nothing
@@ -2070,7 +2130,7 @@ gcx agento11y model-rates delete [flags]
       --force                   Skip confirmation prompt
   -h, --help                    help for delete
       --jq string               jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string             Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string             Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --model string            Model of the rate to delete (required)
   -o, --output string           Output format. One of: agents, json, text, yaml (default "text")
       --provider string         Provider of the rate to delete (required)
@@ -2108,7 +2168,7 @@ gcx agento11y model-rates list [flags]
 ```text
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int       Maximum number of rates to return (0 for no limit) (default 50)
   -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
 ```
@@ -2137,7 +2197,7 @@ gcx agento11y model-rates resolve --provider openai --model gpt-5.5 -o json
       --at string         RFC3339 timestamp; omit to resolve at server time
   -h, --help              help for resolve
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --model string      Model as recorded in telemetry (required)
   -o, --output string     Output format. One of: agents, json, yaml (default "json")
       --provider string   Provider as recorded in telemetry (required)
@@ -2193,7 +2253,7 @@ gcx agento11y review-queues create -f FILE [flags]
   -f, --filename string   File containing the review queue manifest (use - for stdin)
   -h, --help              help for create
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, yaml (default "json")
 ```
 
@@ -2227,7 +2287,7 @@ gcx agento11y review-queues get <collection-id> [flags]
       --conversation string   Read the queue as seen from this conversation ID: its membership, position and answers
   -h, --help                  help for get
       --jq string             jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string           Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string           Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string         Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -2248,7 +2308,7 @@ gcx agento11y review-queues list [flags]
 ```text
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
 ```
 
@@ -2281,7 +2341,7 @@ gcx agento11y review-queues list-scores <collection-id> [flags]
 ```text
   -h, --help            help for list-scores
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int       Maximum number of answers to return. 0 returns every answer the backend exports, up to its row cap
   -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
 ```
@@ -2312,7 +2372,7 @@ gcx agento11y review-queues update <collection-id> [flags]
 ```text
   -h, --help                 help for update
       --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string          Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string          Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string        Output format. One of: agents, json, yaml (default "json")
       --rubric stringArray   Human evaluator ID (repeat for multiple rubrics; replaces the whole rubric)
 ```
@@ -2372,7 +2432,7 @@ gcx agento11y reviews create -f FILE [flags]
   -f, --filename string   File containing the review manifest (use - for stdin)
   -h, --help              help for create
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, yaml (default "json")
 ```
 
@@ -2422,7 +2482,7 @@ gcx agento11y rules actions create <rule-id> [flags]
   -f, --filename string   File containing the action definition (use - for stdin)
   -h, --help              help for create
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, yaml (default "json")
 ```
 
@@ -2444,7 +2504,7 @@ gcx agento11y rules actions delete <rule-id> <action-id> [flags]
       --force           Skip confirmation prompt
   -h, --help            help for delete
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -2465,7 +2525,7 @@ gcx agento11y rules actions get <rule-id> <action-id> [flags]
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, yaml (default "json")
 ```
 
@@ -2486,7 +2546,7 @@ gcx agento11y rules actions list <rule-id> [flags]
 ```text
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, yaml (default "json")
 ```
 
@@ -2508,7 +2568,7 @@ gcx agento11y rules actions update <rule-id> <action-id> [flags]
   -f, --filename string   File containing the action definition (use - for stdin)
   -h, --help              help for update
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, yaml (default "json")
 ```
 
@@ -2543,7 +2603,7 @@ gcx agento11y rules create [flags]
   -f, --filename string              File containing the rule definition (use - for stdin)
   -h, --help                         help for create
       --jq string                    jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string                  Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string                  Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --on-fail-collection strings   Collection ID to add matching conversations to when all evaluators fail (repeatable)
       --on-pass-collection strings   Collection ID to add matching conversations to when all evaluators pass (repeatable)
   -o, --output string                Output format. One of: agents, json, yaml (default "json")
@@ -2567,7 +2627,7 @@ gcx agento11y rules delete ID... [flags]
       --force           Skip confirmation prompt
   -h, --help            help for delete
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -2588,7 +2648,7 @@ gcx agento11y rules get <rule-id> [flags]
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -2609,7 +2669,7 @@ gcx agento11y rules list [flags]
 ```text
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int       Maximum number of rules to return (0 for no limit) (default 50)
   -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
 ```
@@ -2657,7 +2717,7 @@ gcx agento11y rules list-scores <rule-id> [flags]
       --from string               Inclusive lower bound on created_at (RFC3339)
   -h, --help                      help for list-scores
       --jq string                 jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string               Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string               Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int                 Maximum number of scores to return. 0, or a value above 1000, returns up to the 1000-row safety cap; narrow with filters to see beyond it (default 100)
       --max-value float           Inclusive upper bound on numeric score value (omit for no upper bound)
       --min-value float           Inclusive lower bound on numeric score value (omit for no lower bound)
@@ -2698,7 +2758,7 @@ gcx agento11y rules update <rule-id> [flags]
   -f, --filename string              File containing the full rule definition (use - for stdin)
   -h, --help                         help for update
       --jq string                    jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string                  Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string                  Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --on-fail-collection strings   Collection ID to add matching conversations to when all evaluators fail (repeatable)
       --on-pass-collection strings   Collection ID to add matching conversations to when all evaluators pass (repeatable)
   -o, --output string                Output format. One of: agents, json, yaml (default "json")
@@ -2736,7 +2796,7 @@ gcx agento11y saved-conversations collections <saved-id> [flags]
 ```text
   -h, --help            help for collections
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
 ```
 
@@ -2767,7 +2827,7 @@ gcx agento11y saved-conversations create -f FILE [flags]
   -f, --filename string   File containing the manual conversation fixture (use - for stdin)
   -h, --help              help for create
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, yaml (default "json")
 ```
 
@@ -2789,7 +2849,7 @@ gcx agento11y saved-conversations delete SAVED-ID... [flags]
       --force           Skip confirmation prompt
   -h, --help            help for delete
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -2810,7 +2870,7 @@ gcx agento11y saved-conversations get <saved-id> [flags]
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -2826,12 +2886,22 @@ List saved conversations.
 gcx agento11y saved-conversations list [flags]
 ```
 
+**Examples**
+
+```shell
+# List saved conversations.
+  gcx agento11y saved-conversations list
+
+  # Only manually created ones, at most 20.
+  gcx agento11y saved-conversations list --source manual --limit 20
+```
+
 **Flags**
 
 ```text
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int       Maximum number of saved conversations to return (0 for no limit) (default 50)
   -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
       --source string   Filter by source (telemetry or manual)
@@ -2866,7 +2936,7 @@ gcx agento11y saved-conversations save <conversation-id> [flags]
 ```text
   -h, --help              help for save
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --name string       Human-readable name for the bookmark (required)
   -o, --output string     Output format. One of: agents, json, yaml (default "json")
       --saved-id string   Bookmark ID; defaults to saved-<conversation-id>
@@ -2915,7 +2985,7 @@ gcx agento11y templates get <template-id> [flags]
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -2946,7 +3016,7 @@ gcx agento11y templates list [flags]
 ```text
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int       Maximum number of templates to return (0 for no limit) (default 50)
   -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
       --scope string    Filter by scope: "global" or "tenant"
@@ -2969,7 +3039,7 @@ gcx agento11y templates list-versions <template-id> [flags]
 ```text
   -h, --help            help for list-versions
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
 ```
 
@@ -2992,6 +3062,264 @@ Manage Grafana alert rules and alert groups
 ```text
       --config string   Path to the configuration file to use
 ```
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx alert alertmanager-imports` {#gcx-alert-alertmanager-imports}
+
+This command is experimental. It may be removed, or its subcommands, flags and
+responses may change without following the normal semantic versioning conventions.
+
+Import a Prometheus, Mimir or Cortex Alertmanager configuration into
+Grafana-managed alerting with Grafana's Alertmanager convert API.
+
+An import has two stages. First, Grafana stages the configuration under an
+identifier and runs it next to the Grafana configuration. Its resources are
+read-only. Then you promote the staged configuration, and Grafana merges it
+permanently into the Grafana configuration. You can delete a staged
+configuration.
+
+To promote a staged configuration is to merge it permanently into the Grafana
+Alertmanager configuration. Grafana adds its routing tree, receivers, time
+intervals, templates and inhibition rules as editable Grafana-managed
+resources, with the renames that the result shows, and removes the staged
+configuration. After a promotion, the imported resources are normal Grafana
+resources. You cannot revert a promotion: to remove the resources, delete them
+one by one.
+
+Grafana keeps one staged configuration per organization. The API requires the
+alertingImportAlertmanagerAPI feature toggle.
+
+**Flags**
+
+```text
+  -h, --help   help for alertmanager-imports
+```
+
+Inherits `--config` from [`gcx alert`](#gcx-alert-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx alert alertmanager-imports delete` {#gcx-alert-alertmanager-imports-delete}
+
+This command is experimental. It may be removed, or its subcommands, flags and
+responses may change without following the normal semantic versioning conventions.
+
+Delete the staged Alertmanager configuration that has the identifier. The
+Grafana configuration does not change. If no staged configuration has the
+identifier, the command also succeeds. The command asks for confirmation. Use
+--force to skip the prompt; agent mode requires it.
+
+```shell
+gcx alert alertmanager-imports delete IDENTIFIER [flags]
+```
+
+**Examples**
+
+```shell
+# Delete the staged configuration mimir-prod
+  gcx alert alertmanager-imports delete mimir-prod
+
+  # Delete without a confirmation prompt
+  gcx alert alertmanager-imports delete mimir-prod --force
+```
+
+**Flags**
+
+```text
+      --force           Skip confirmation prompt
+  -h, --help            help for delete
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
+```
+
+Inherits `--config` from [`gcx alert`](#gcx-alert-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx alert alertmanager-imports get` {#gcx-alert-alertmanager-imports-get}
+
+This command is experimental. It may be removed, or its subcommands, flags and
+responses may change without following the normal semantic versioning conventions.
+
+Get the staged Alertmanager configuration that has the identifier (default
+"imported"). The default table summarizes its routes, receivers, time intervals,
+inhibition rules and templates. Use -o yaml or -o json to inspect the sanitized
+Mimir user configuration fields: alertmanager_config and template_files.
+
+The output is for inspection only. Do not use it as the input of upsert:
+Grafana replaces each secret with &lt;secret&gt; and removes the global section of
+the Alertmanager configuration, so an import of the output would lose them.
+
+```shell
+gcx alert alertmanager-imports get [IDENTIFIER] [flags]
+```
+
+**Examples**
+
+```shell
+# Summarize the staged configuration with the default identifier
+  gcx alert alertmanager-imports get
+
+  # Inspect the sanitized configuration mimir-prod as YAML
+  gcx alert alertmanager-imports get mimir-prod -o yaml
+
+  # Get the sanitized configuration as JSON
+  gcx alert alertmanager-imports get mimir-prod -o json
+```
+
+**Flags**
+
+```text
+  -h, --help            help for get
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
+```
+
+Inherits `--config` from [`gcx alert`](#gcx-alert-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx alert alertmanager-imports promote` {#gcx-alert-alertmanager-imports-promote}
+
+This command is experimental. It may be removed, or its subcommands, flags and
+responses may change without following the normal semantic versioning conventions.
+
+Promote the staged Alertmanager configuration that has the identifier.
+
+To promote a staged configuration is to merge it permanently into the Grafana
+Alertmanager configuration. Grafana adds its routing tree, receivers, time
+intervals, templates and inhibition rules as editable Grafana-managed
+resources, with the renames that the result shows, and removes the staged
+configuration. After a promotion, the imported resources are normal Grafana
+resources. You cannot revert a promotion: to remove the resources, delete them
+one by one.
+
+Because you cannot undo a promotion, the command asks for confirmation. Use
+--force to skip the prompt; agent mode requires it.
+
+```shell
+gcx alert alertmanager-imports promote IDENTIFIER [flags]
+```
+
+**Examples**
+
+```shell
+# Promote the staged configuration mimir-prod
+  gcx alert alertmanager-imports promote mimir-prod
+
+  # Promote without a confirmation prompt
+  gcx alert alertmanager-imports promote mimir-prod --force
+```
+
+**Flags**
+
+```text
+      --force           Skip confirmation prompt
+  -h, --help            help for promote
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
+```
+
+Inherits `--config` from [`gcx alert`](#gcx-alert-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx alert alertmanager-imports upsert` {#gcx-alert-alertmanager-imports-upsert}
+
+This command is experimental. It may be removed, or its subcommands, flags and
+responses may change without following the normal semantic versioning conventions.
+
+Stage an Alertmanager configuration for import into Grafana-managed alerting
+under the identifier (default "imported"). The identifier is also the name of
+the imported routing tree. If a staged configuration has the same identifier,
+Grafana replaces it.
+
+The input comes from -f/--filename or --from-datasource. A file can contain:
+  - A Mimir or Cortex user configuration, with alertmanager_config (the
+    Alertmanager configuration as a string) and optional template_files. This
+    is the response of the Mimir Alertmanager API GET /api/v1/alerts.
+  - A plain Alertmanager configuration (route, receivers, ...). gcx sends the
+    file content unchanged.
+
+The configuration input from a file or stdin must not exceed 10 MiB.
+
+--from-datasource reads the stored configuration and templates from a Mimir or
+Cortex Alertmanager datasource. If IDENTIFIER is omitted, gcx derives it from
+the datasource name. --from-datasource cannot be used with -f/--filename or
+--template.
+
+Use --template to add a template file. Repeat the flag to add more files. Each
+template is named after its file. A template name must occur only one time.
+
+This command takes the same configuration and template files as
+"mimirtool alertmanager load", for example the files that
+"mimirtool alertmanager get --output-dir DIR" writes (DIR/config.yaml and
+the template files next to it). Pass each template file in DIR, but not
+DIR/config.yaml.
+
+Grafana renames incoming receivers and time intervals whose names are already
+in use, and the result shows each rename. Use --dry-run to see the changes
+before you save. You cannot use --dry-run with --promote. Use --promote to merge
+the configuration permanently into the Grafana configuration in one step.
+You cannot undo a promotion. The --promote flag asks for confirmation. Use
+--force to skip the prompt. Agent mode and input from stdin require --force
+with --promote.
+
+```shell
+gcx alert alertmanager-imports upsert [IDENTIFIER] [flags]
+```
+
+**Examples**
+
+```shell
+# Validate a plain Alertmanager configuration without saving it
+  gcx alert alertmanager-imports upsert -f alertmanager.yaml --template templates/email.tmpl --dry-run
+
+  # Stage the configuration from an Alertmanager datasource; derive the identifier from its name
+  gcx alert alertmanager-imports upsert --from-datasource mimir-alertmanager
+
+  # Stage the datasource configuration under an explicit identifier
+  gcx alert alertmanager-imports upsert mimir-prod --from-datasource mimir-alertmanager
+
+  # Stage the configuration under the identifier mimir-prod with two templates
+  gcx alert alertmanager-imports upsert mimir-prod -f alertmanager.yaml \
+    --template templates/email.tmpl --template templates/slack.tmpl
+
+  # The files come from mimirtool alertmanager get --output-dir out
+  gcx alert alertmanager-imports upsert mimir-prod -f out/config.yaml --template out/email.tmpl --template out/slack.tmpl
+
+  # Stage a Mimir user configuration read from stdin
+  curl -s -H "X-Scope-OrgID: <tenant>" https://mimir.example.com/api/v1/alerts \
+    | gcx alert alertmanager-imports upsert mimir-prod -f -
+
+  # Replace a staged configuration that has another identifier
+  gcx alert alertmanager-imports upsert mimir-prod -f alertmanager.yaml --force-replace
+
+  # Stage and promote in one step, without a confirmation prompt
+  gcx alert alertmanager-imports upsert mimir-prod -f alertmanager.yaml --promote --force
+```
+
+**Flags**
+
+```text
+      --dry-run                  Validate the configuration and report the changes without saving them. Cannot enable both --dry-run and --promote
+  -f, --filename string          File containing the Alertmanager configuration or the Mimir/Cortex user configuration (YAML/JSON, use - for stdin)
+      --force                    Skip the confirmation prompt of --promote
+      --force-replace            Replace a staged configuration that has another identifier
+      --from-datasource string   Import the configuration from the Mimir or Cortex Alertmanager datasource with this UID
+  -h, --help                     help for upsert
+      --jq string                jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string              Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string            Output format. One of: agents, json, text, yaml (default "text")
+      --promote                  Merge the configuration permanently into the Grafana configuration instead of staging it (cannot be undone). Cannot enable both --dry-run and --promote
+      --template stringArray     Template file to import; the template name is the file name (repeatable; directories are not accepted)
+```
+
+Inherits `--config` from [`gcx alert`](#gcx-alert-flags).
 
 Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
 
@@ -3026,7 +3354,7 @@ gcx alert contact-points create [flags]
   -f, --filename string    File containing the contact point definition (JSON/YAML, use - for stdin)
   -h, --help               help for create
       --jq string          jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string        Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string        Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string      Output format. One of: agents, json, yaml (default "json")
 ```
 
@@ -3048,7 +3376,7 @@ gcx alert contact-points delete UID [flags]
       --force           Skip confirmation prompt
   -h, --help            help for delete
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -3088,7 +3416,7 @@ gcx alert contact-points get UID [flags]
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, yaml (default "json")
 ```
 
@@ -3109,7 +3437,7 @@ gcx alert contact-points list [flags]
 ```text
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int       Maximum number of items to return (0 for unlimited) (default 50)
   -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
 ```
@@ -3133,7 +3461,7 @@ gcx alert contact-points update UID [flags]
   -f, --filename string    File containing the contact point definition (JSON/YAML, use - for stdin)
   -h, --help               help for update
       --jq string          jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string        Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string        Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string      Output format. One of: agents, json, yaml (default "json")
 ```
 
@@ -3171,7 +3499,7 @@ gcx alert groups get NAME [flags]
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
 ```
 
@@ -3192,7 +3520,7 @@ gcx alert groups list [flags]
 ```text
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int       Maximum number of items to return (0 for unlimited) (default 50)
   -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
 ```
@@ -3214,7 +3542,7 @@ gcx alert groups status [NAME] [flags]
 ```text
   -h, --help            help for status
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
 ```
 
@@ -3254,7 +3582,7 @@ gcx alert instances list [flags]
       --group string        Filter by group name
   -h, --help                help for list
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --name string         Filter by rule name (regex, e.g. 'Tempo.*')
   -o, --output string       Output format. One of: agents, json, table, wide, yaml (default "table")
       --rule string         Filter by rule UID
@@ -3296,7 +3624,7 @@ gcx alert mute-timings create [flags]
   -f, --filename string    File containing the mute timing definition (JSON/YAML, use - for stdin)
   -h, --help               help for create
       --jq string          jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string        Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string        Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string      Output format. One of: agents, json, yaml (default "json")
 ```
 
@@ -3318,7 +3646,7 @@ gcx alert mute-timings delete NAME [flags]
       --force           Skip confirmation prompt
   -h, --help            help for delete
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -3359,7 +3687,7 @@ gcx alert mute-timings get NAME [flags]
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, yaml (default "json")
 ```
 
@@ -3380,7 +3708,7 @@ gcx alert mute-timings list [flags]
 ```text
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int       Maximum number of items to return (0 for unlimited) (default 50)
   -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
 ```
@@ -3404,7 +3732,7 @@ gcx alert mute-timings update NAME [flags]
   -f, --filename string    File containing the mute timing definition (JSON/YAML, use - for stdin)
   -h, --help               help for update
       --jq string          jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string        Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string        Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string      Output format. One of: agents, json, yaml (default "json")
 ```
 
@@ -3450,7 +3778,7 @@ gcx alert notification-history list [flags]
       --from string       Start of time range (RFC3339). Overrides --since.
   -h, --help              help for list
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int         Maximum number of notifications to return. (default 100)
       --outcome string    Filter by delivery outcome (success, error).
   -o, --output string     Output format. One of: agents, json, table, wide, yaml (default "table")
@@ -3483,7 +3811,7 @@ gcx alert notification-history list-alerts [flags]
       --from string      Start of time range (RFC3339). Overrides --since.
   -h, --help             help for list-alerts
       --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string      Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string      Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int        Maximum number of alerts to return. (default 100)
   -o, --output string    Output format. One of: agents, json, table, yaml (default "table")
       --since duration   Look back this far from now when --from is not set. (default 1h0m0s)
@@ -3543,7 +3871,7 @@ gcx alert notification-policies get [flags]
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, yaml (default "json")
 ```
 
@@ -3565,7 +3893,7 @@ gcx alert notification-policies reset [flags]
       --force           Skip confirmation prompt
   -h, --help            help for reset
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -3589,7 +3917,7 @@ gcx alert notification-policies set [flags]
       --force              Skip confirmation prompt
   -h, --help               help for set
       --jq string          jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string        Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string        Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string      Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -3641,7 +3969,7 @@ gcx alert routing-trees create -f team-a.yaml
   -f, --filename string      Path to a JSON/YAML RoutingTree manifest ('-' reads from stdin)
   -h, --help                 help for create
       --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string          Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string          Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string        Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -3667,7 +3995,7 @@ gcx alert routing-trees delete <name> [flags]
       --force                Skip confirmation prompt
   -h, --help                 help for delete
       --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string          Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string          Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string        Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -3690,7 +4018,7 @@ gcx alert routing-trees get <name> [flags]
       --api-version string   API version to use (e.g. notifications.alerting.grafana.app/v1beta1); defaults to the server's preferred version
   -h, --help                 help for get
       --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string          Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string          Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string        Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -3714,7 +4042,7 @@ gcx alert routing-trees list [flags]
       --api-version string   API version to use (e.g. notifications.alerting.grafana.app/v1beta1); defaults to the server's preferred version
   -h, --help                 help for list
       --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string          Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string          Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string        Output format. One of: agents, json, table, wide, yaml (default "table")
 ```
 
@@ -3749,7 +4077,7 @@ gcx alert routing-trees get team-a -o yaml > team-a.yaml
   -f, --filename string      Path to a JSON/YAML RoutingTree manifest ('-' reads from stdin)
   -h, --help                 help for update
       --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string          Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string          Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string        Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -3811,7 +4139,7 @@ gcx alert ruler groups delete NAMESPACE GROUP [flags]
       --force               Skip confirmation prompt
   -h, --help                help for delete
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string       Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -3833,7 +4161,7 @@ gcx alert ruler groups get NAMESPACE GROUP [flags]
   -d, --datasource string   UID of the Mimir or Loki datasource used as ruler (required)
   -h, --help                help for get
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string       Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -3855,7 +4183,7 @@ gcx alert ruler groups list [flags]
   -d, --datasource string   UID of the Mimir or Loki datasource used as ruler (required)
   -h, --help                help for list
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -n, --namespace string    Only list groups in this namespace
   -o, --output string       Output format. One of: agents, json, table, yaml (default "table")
 ```
@@ -3882,7 +4210,7 @@ gcx alert ruler groups upsert NAMESPACE [flags]
   -f, --filename string     File containing rule groups (Prometheus rules file or a single group; YAML/JSON, use - for stdin)
   -h, --help                help for upsert
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string       Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -3921,7 +4249,7 @@ gcx alert ruler namespaces delete NAMESPACE [flags]
       --force               Skip confirmation prompt
   -h, --help                help for delete
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string       Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -3943,7 +4271,7 @@ gcx alert ruler namespaces list [flags]
   -d, --datasource string   UID of the Mimir or Loki datasource used as ruler (required)
   -h, --help                help for list
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string       Output format. One of: agents, json, table, yaml (default "table")
 ```
 
@@ -3987,7 +4315,7 @@ gcx alert rules get UID [flags]
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
 ```
 
@@ -4010,7 +4338,7 @@ gcx alert rules list [flags]
       --group string    Filter by group name
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int       Maximum number of items to return (0 for unlimited) (default 50)
   -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
       --state string    Filter by rule state (firing, pending, inactive)
@@ -4057,7 +4385,7 @@ gcx alert state-history list [flags]
       --from string         Start of the time range (RFC3339, Unix seconds, or relative e.g. now-6h) (default "now-6h")
   -h, --help                help for list
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --label stringArray   Filter by instance label equality (key=value); repeatable
       --limit int           Maximum number of records to return (0 for the backend default) (default 100)
   -o, --output string       Output format. One of: agents, json, table, wide, yaml (default "table")
@@ -4110,7 +4438,7 @@ gcx alert template-groups create -f group.yaml
   -f, --filename string      Path to a native JSON/YAML TemplateGroup manifest ('-' reads stdin)
   -h, --help                 help for create
       --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string          Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string          Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string        Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -4143,7 +4471,7 @@ gcx alert template-groups delete shared
       --force                Skip confirmation prompt; imported groups remain read-only
   -h, --help                 help for delete
       --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string          Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string          Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --kind string          Select grafana or mimir when titles overlap; omitted requires a unique title
   -o, --output string        Output format. One of: agents, json, text, yaml (default "text")
 ```
@@ -4174,7 +4502,7 @@ gcx alert template-groups get shared
       --api-version string   API version to use (e.g. notifications.alerting.grafana.app/v1beta1); defaults to the server's preferred version
   -h, --help                 help for get
       --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string          Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string          Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --kind string          Select grafana or mimir when titles overlap; omitted requires a unique title
   -o, --output string        Output format. One of: agents, json, table, wide, yaml (default "yaml")
 ```
@@ -4207,7 +4535,7 @@ gcx alert template-groups list
       --api-version string   API version to use (e.g. notifications.alerting.grafana.app/v1beta1); defaults to the server's preferred version
   -h, --help                 help for list
       --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string          Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string          Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string        Output format. One of: agents, json, table, wide, yaml (default "table")
 ```
 
@@ -4242,7 +4570,7 @@ gcx alert template-groups get shared --kind grafana > group.yaml
   -f, --filename string      Path to a native JSON/YAML TemplateGroup manifest ('-' reads stdin)
   -h, --help                 help for update
       --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string          Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string          Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string        Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -4280,7 +4608,7 @@ gcx alert templates delete NAME [flags]
       --force           Skip confirmation prompt
   -h, --help            help for delete
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -4301,7 +4629,7 @@ gcx alert templates get NAME [flags]
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, yaml (default "json")
 ```
 
@@ -4322,7 +4650,7 @@ gcx alert templates list [flags]
 ```text
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int       Maximum number of items to return (0 for unlimited) (default 50)
   -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
 ```
@@ -4349,7 +4677,7 @@ gcx alert templates upsert [flags]
   -f, --filename string    File containing the template definition (JSON/YAML, use - for stdin)
   -h, --help               help for upsert
       --jq string          jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string        Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string        Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string      Output format. One of: agents, json, yaml (default "json")
 ```
 
@@ -4405,7 +4733,7 @@ gcx alert time-intervals create -f interval.yaml
   -f, --filename string      Path to one native JSON/YAML TimeInterval manifest ('-' reads stdin)
   -h, --help                 help for create
       --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string          Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string          Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string        Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -4438,7 +4766,7 @@ gcx alert time-intervals delete weekends
       --force                Skip confirmation prompt
   -h, --help                 help for delete
       --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string          Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string          Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string        Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -4470,7 +4798,7 @@ gcx alert time-intervals get weekends
       --api-version string   API version to use (e.g. notifications.alerting.grafana.app/v1beta1); defaults to the server's preferred version
   -h, --help                 help for get
       --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string          Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string          Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string        Output format. One of: agents, json, table, wide, yaml (default "yaml")
 ```
 
@@ -4502,7 +4830,7 @@ gcx alert time-intervals list
       --api-version string   API version to use (e.g. notifications.alerting.grafana.app/v1beta1); defaults to the server's preferred version
   -h, --help                 help for list
       --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string          Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string          Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string        Output format. One of: agents, json, table, wide, yaml (default "table")
 ```
 
@@ -4537,7 +4865,7 @@ gcx alert time-intervals get weekends -o yaml > interval.yaml
   -f, --filename string      Path to one native JSON/YAML TimeInterval manifest ('-' reads stdin)
   -h, --help                 help for update
       --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string          Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string          Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string        Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -4584,7 +4912,7 @@ gcx annotations create -f annotation.json
   -f, --file string     JSON file containing the annotation (use - for stdin)
   -h, --help            help for create
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -4620,7 +4948,7 @@ gcx annotations delete [ID] [flags]
       --force                  Skip confirmation prompt
   -h, --help                   help for delete
       --jq string              jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string            Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string            Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string          Output format. One of: agents, json, text, yaml (default "text")
       --panel-id int           Positive panel ID (with one dashboard selector)
 ```
@@ -4648,7 +4976,7 @@ gcx annotations get 1
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
 ```
 
@@ -4682,7 +5010,7 @@ gcx annotations list
       --from string     Start time (RFC3339, Unix seconds, or now-1h); empty is invalid
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int       Maximum results to return (0 = server default of 100) (default 100)
   -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
       --since string    Time window (e.g. 24h or 7d); cannot be used with --from/--to (default "24h")
@@ -4713,7 +5041,7 @@ gcx annotations list-tags
 ```text
   -h, --help            help for list-tags
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int       Maximum tags to return (default 100)
   -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
 ```
@@ -4742,7 +5070,7 @@ gcx annotations update 1 -f patch.json
   -f, --file string     JSON file containing the patch (use - for stdin)
   -h, --help            help for update
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -4790,7 +5118,7 @@ gcx api PATH [flags]
   -H, --header stringArray   Custom headers (repeatable)
   -h, --help                 help for api
       --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string          Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string          Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -X, --method string        HTTP method (default: GET, or POST if -d is set)
   -o, --output string        Output format for JSON responses. One of: agents, json, yaml (default "json")
 ```
@@ -4873,7 +5201,7 @@ gcx appo11y operations get <operation> --service <service> [--namespace ns] [fla
       --filter stringArray    Scope the lookup to series matching a label matcher, e.g. --filter k8s_cluster_name=prod-us (repeatable); the label must exist on the span metrics
   -h, --help                  help for get
       --jq string             jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string           Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string           Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --kg string             Knowledge Graph catalog consumption: auto (annotate rows with what the graph knows, when it's active) or off (never contact the Knowledge Graph). The annotation appears in JSON/YAML/agents output only — table and wide render nothing extra (default "auto")
       --kind string           Span kinds to include. One of: inbound (server+consumer), server, consumer, all, or a comma-separated list of SPAN_KIND_* literals (default "inbound")
       --metrics-mode string   Span-metrics family. One of: auto (probes the stack), v3 (traces_span_metrics_*), tempo (traces_spanmetrics_*), or otel (bare calls_total + duration_seconds_bucket) (default "auto")
@@ -4938,7 +5266,7 @@ gcx appo11y operations list [flags]
       --group-by strings      Break each operation out per distinct value of a label, e.g. --group-by k8s_cluster_name (comma-separated or repeatable); the label must exist on the span metrics
   -h, --help                  help for list
       --jq string             jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string           Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string           Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --kg string             Knowledge Graph catalog consumption: auto (annotate rows with what the graph knows, when it's active) or off (never contact the Knowledge Graph). The annotation appears in JSON/YAML/agents output only — table and wide render nothing extra (default "auto")
       --kind string           Span kinds to include. One of: inbound (server+consumer), server, consumer, all, or a comma-separated list of SPAN_KIND_* literals (default "inbound")
       --limit int             Return at most N rows fleet-wide, ranked by busy-seconds-per-second desc (must be 1-500; unlike other list commands, 0 is rejected — the unbounded fleet shape is #services x #operations). With --group-by a single operation may occupy more than one row, so N rows can cover fewer than N distinct operations (default 20)
@@ -4979,7 +5307,7 @@ gcx appo11y overrides get [flags]
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
 ```
 
@@ -5001,7 +5329,7 @@ gcx appo11y overrides update [flags]
   -f, --file string     Path to the overrides file (JSON or YAML)
   -h, --help            help for update
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -5087,7 +5415,7 @@ gcx appo11y services get <service> [--namespace ns] [flags]
       --group-by strings      Pivot the RED snapshot into one row per distinct value of a label, e.g. --group-by k8s_cluster_name (comma-separated or repeatable). Surfaces outliers across clusters/regions without naming each one; the label must exist on the span metrics
   -h, --help                  help for get
       --jq string             jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string           Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string           Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --kg string             Knowledge Graph catalog consumption: auto (annotate rows with what the graph knows, when it's active) or off (never contact the Knowledge Graph). The annotation appears in JSON/YAML/agents output only — table and wide render nothing extra (default "auto")
       --kind string           Span kinds to include. One of: inbound (server+consumer), server, consumer, all, or a comma-separated list of SPAN_KIND_* literals (default "inbound")
       --metrics-mode string   Span-metrics family. One of: auto (probes the stack), v3 (traces_span_metrics_*), tempo (traces_spanmetrics_*), or otel (bare calls_total + duration_seconds_bucket) (default "auto")
@@ -5151,7 +5479,7 @@ gcx appo11y services list [flags]
   -h, --help                          help for list
       --instrumentation string        Which services to list: all, instrumented (target_info only), or uninstrumented (service-graph minus target_info) (default "all")
       --jq string                     jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string                   Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string                   Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --kg string                     Knowledge Graph catalog consumption: auto (annotate rows with what the graph knows, when it's active) or off (never contact the Knowledge Graph). The annotation appears in JSON/YAML/agents output only — table and wide render nothing extra (default "auto")
       --language string               Restrict to a single telemetry_sdk_language (e.g. go, java, nodejs)
       --limit int                     Limit the number of services returned (0 = unlimited; applied after sorting) (default 50)
@@ -5205,7 +5533,7 @@ gcx appo11y services list-labels <service> [--namespace ns] [flags]
       --filter stringArray    Restrict discovery to series matching a label matcher, e.g. --filter k8s_cluster_name=prod-us (repeatable)
   -h, --help                  help for list-labels
       --jq string             jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string           Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string           Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --label string          Show the distinct values of a single label instead of the label summary (e.g. --label k8s_cluster_name)
       --metrics-mode string   Span-metrics family whose labels to inspect. One of: auto (probes the stack), v3, tempo, or otel (default "auto")
   -n, --namespace string      Service namespace (only needed when the argument is the bare service name and multiple namespaces are in play)
@@ -5266,7 +5594,7 @@ gcx appo11y services list-operations <service> [--namespace ns] [flags]
       --group-by strings      Break each operation out per distinct value of a label, e.g. --group-by k8s_cluster_name (comma-separated or repeatable). Time-share is normalized within each group so per-cluster hotspots are comparable; the label must exist on the span metrics
   -h, --help                  help for list-operations
       --jq string             jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string           Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string           Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --kg string             Knowledge Graph catalog consumption: auto (annotate rows with what the graph knows, when it's active) or off (never contact the Knowledge Graph). The annotation appears in JSON/YAML/agents output only — table and wide render nothing extra (default "auto")
       --kind string           Span kinds to include. One of: inbound (server+consumer), server, consumer, all, or a comma-separated list of SPAN_KIND_* literals (default "inbound")
       --limit int             Limit the number of operations returned (0 = unlimited; applied after sorting by time-share desc) (default 15)
@@ -5349,7 +5677,7 @@ gcx appo11y services map <service> [--namespace ns] [flags]
       --group-by strings     Split each edge per distinct value of a label, e.g. --group-by k8s_cluster_name (comma-separated or repeatable). The label must exist on the service-graph metrics — note the Tempo service-graph family often omits cluster labels, in which case no edges match
   -h, --help                 help for map
       --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string          Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string          Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --kg string            Knowledge Graph catalog consumption: auto (annotate rows with what the graph knows, when it's active) or off (never contact the Knowledge Graph). The annotation appears in JSON/YAML/agents output only — table and wide render nothing extra (default "auto")
   -n, --namespace string     Service namespace (only needed when the argument is the bare service name and multiple namespaces are in play)
   -o, --output string        Output format. One of: agents, dot, json, mermaid, table, wide, yaml (default "table")
@@ -5387,7 +5715,7 @@ gcx appo11y settings get [flags]
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
 ```
 
@@ -5409,7 +5737,7 @@ gcx appo11y settings update [flags]
   -f, --file string     Path to the settings file (JSON or YAML)
   -h, --help            help for update
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -5521,7 +5849,7 @@ gcx assistant change-review checks create --name "Migration safety" \
   -h, --help                  help for create
       --instructions string   What the reviewer should look for; on a built-in check, added to its own guidance
       --jq string             jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string           Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string           Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --name string           Name shown on findings (custom checks only)
   -o, --output string         Output format. One of: agents, json, yaml (default "yaml")
       --path stringArray      File pattern the pull request must change for the check to run (repeatable; ** matches directories); --path '' runs it on every pull request
@@ -5559,7 +5887,7 @@ gcx assistant change-review checks delete migration-safety
       --force           Delete without confirmation
   -h, --help            help for delete
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -5593,7 +5921,7 @@ gcx assistant change-review checks get deploy-hazards
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -5628,7 +5956,7 @@ gcx assistant change-review checks list
 ```text
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, text, wide, yaml (default "text")
 ```
 
@@ -5665,7 +5993,7 @@ gcx assistant change-review checks list-pull-requests deploy-hazards
       --from string         Start of the window (RFC3339, Unix seconds, or now-7d); empty is invalid
   -h, --help                help for list-pull-requests
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string       Output format. One of: agents, json, table, text, wide, yaml (default "text")
       --repository string   Only reviews of this owner/name repository; empty is invalid
       --since string        Window ending now (e.g. 7d, 30d; at most 90d); cannot be used with --from/--to (default "30d")
@@ -5715,7 +6043,7 @@ gcx assistant change-review checks update instrumentation --blocking
   -h, --help                  help for update
       --instructions string   What the reviewer should look for; on a built-in check, added to its own guidance
       --jq string             jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string           Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string           Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --name string           Name shown on findings (custom checks only)
   -o, --output string         Output format. One of: agents, json, yaml (default "yaml")
       --path stringArray      File pattern the pull request must change for the check to run (repeatable; ** matches directories); --path '' runs it on every pull request
@@ -5756,7 +6084,7 @@ gcx assistant change-review stats
       --from string         Start of the window (RFC3339, Unix seconds, or now-7d); empty is invalid
   -h, --help                help for stats
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string       Output format. One of: agents, json, table, text, wide, yaml (default "text")
       --repository string   Only reviews of this owner/name repository; empty is invalid
       --since string        Window ending now (e.g. 7d, 30d; at most 90d); cannot be used with --from/--to (default "30d")
@@ -5806,7 +6134,7 @@ gcx assistant conversation get 295a674f-3a3d-44e8-9166-3f8054409f65
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
       --timeout int     HTTP timeout in seconds (default 60)
 ```
@@ -5843,12 +6171,153 @@ gcx assistant conversation list
   -h, --help               help for list
       --include-archived   Include archived conversations
       --jq string          jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string        Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string        Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int          Maximum number of conversations to return (default 15)
       --offset int         Number of conversations to skip (for pagination)
   -o, --output string      Output format. One of: agents, json, table, wide, yaml (default "table")
       --source string      Filter by conversation source. Use "all" for every source, or a comma-separated list (e.g. "assistant,cli"). (default "assistant,slack,cli")
       --timeout int        HTTP timeout in seconds (default 60)
+```
+
+Inherits `--config` from [`gcx assistant`](#gcx-assistant-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx assistant github-account` {#gcx-assistant-github-account}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Link your GitHub account to your Grafana user so Grafana Assistant can author
+pull requests and answer @grafana mentions with your GitHub permissions.
+
+Linking signs you in to GitHub in the browser, so it needs your own Grafana
+sign-in (gcx login); service account tokens cannot link an account.
+
+**Examples**
+
+```shell
+gcx assistant github-account link
+  gcx assistant github-account status
+```
+
+**Flags**
+
+```text
+  -h, --help   help for github-account
+```
+
+Inherits `--config` from [`gcx assistant`](#gcx-assistant-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx assistant github-account link` {#gcx-assistant-github-account-link}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Link a GitHub account to your Grafana user by approving access on GitHub in the
+browser. The command waits up to 10 minutes for the approval.
+
+The browser must be signed in to Grafana as the same user as the gcx context,
+and links whichever GitHub account approves. When an account is already
+linked, nothing changes; to link a different one, unlink it first.
+
+```shell
+gcx assistant github-account link [flags]
+```
+
+**Examples**
+
+```shell
+# Link your GitHub account
+  gcx assistant github-account link
+
+  # Link it on another stack
+  gcx assistant github-account link --context prod
+```
+
+**Flags**
+
+```text
+  -h, --help            help for link
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
+```
+
+Inherits `--config` from [`gcx assistant`](#gcx-assistant-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx assistant github-account status` {#gcx-assistant-github-account-status}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Show whether your Grafana user is linked to a GitHub account, and which one.
+
+An account shows as not linked when its GitHub authorization was revoked; link
+it again with gcx assistant github-account link.
+
+```shell
+gcx assistant github-account status [flags]
+```
+
+**Examples**
+
+```shell
+# Show the linked account
+  gcx assistant github-account status
+
+  # Show it as JSON
+  gcx assistant github-account status -o json
+```
+
+**Flags**
+
+```text
+  -h, --help            help for status
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
+```
+
+Inherits `--config` from [`gcx assistant`](#gcx-assistant-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx assistant github-account unlink` {#gcx-assistant-github-account-unlink}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Unlink the GitHub account from your Grafana user and revoke the Assistant's
+GitHub authorization for it. An account connected on Git hosts has to be
+disconnected there.
+
+The command prompts for confirmation by default. Use --force to bypass the
+prompt. GCX_AUTO_APPROVE also bypasses the prompt for non-interactive workflows.
+In agent mode, unlinking requires --force or an enabled GCX_AUTO_APPROVE.
+
+```shell
+gcx assistant github-account unlink [flags]
+```
+
+**Examples**
+
+```shell
+# Unlink your GitHub account
+  gcx assistant github-account unlink
+
+  # Unlink without a prompt
+  gcx assistant github-account unlink --force
+```
+
+**Flags**
+
+```text
+      --force           Unlink without confirmation
+  -h, --help            help for unlink
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
 Inherits `--config` from [`gcx assistant`](#gcx-assistant-flags).
@@ -5882,7 +6351,7 @@ gcx assistant investigations cancel <id> [flags]
 ```text
   -h, --help            help for cancel
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -5925,7 +6394,7 @@ gcx assistant investigations create [flags]
   -h, --help                 help for create
       --instruction string   Investigation instruction (required on v2-enabled stacks)
       --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string          Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string          Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string        Output format. One of: agents, json, yaml (default "yaml")
       --profile-id string    Runner profile ID (v2 only)
       --team strings         Team name to scope the investigation to (repeatable, v2 only)
@@ -5949,7 +6418,7 @@ gcx assistant investigations get <id> [flags]
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --open            Open the investigation in the default browser
   -o, --output string   Output format. One of: agents, json, yaml (default "yaml")
 ```
@@ -5971,7 +6440,7 @@ gcx assistant investigations get-narrative <id> [flags]
 ```text
   -h, --help            help for get-narrative
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
 ```
 
@@ -5994,7 +6463,7 @@ gcx assistant investigations list [flags]
   -h, --help             help for list
       --include-legacy   Include legacy (pre-v2) investigations (v2 only) (default true)
       --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string      Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string      Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --label string     Filter by label, key:value format (v2 only)
       --limit int        Maximum number of investigations to return (default 50)
       --offset int       Number of investigations to skip (for pagination)
@@ -6026,7 +6495,7 @@ gcx assistant investigations list-evidence <investigation-id> [flags]
 ```text
   -h, --help            help for list-evidence
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
 ```
 
@@ -6048,7 +6517,7 @@ gcx assistant investigations list-messages <id> [flags]
   -h, --help             help for list-messages
       --include-hidden   Include hidden system messages
       --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string      Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string      Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string    Output format. One of: agents, json, table, wide, yaml (default "table")
       --role string      Filter messages by role (user|assistant|tool)
 ```
@@ -6070,7 +6539,7 @@ gcx assistant investigations list-tool-calls <id> [flags]
 ```text
   -h, --help            help for list-tool-calls
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --name string     Filter to tool calls with this name (e.g. search_skills, prometheus_query_handler)
   -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
 ```
@@ -6094,7 +6563,7 @@ gcx assistant investigations mode <id> <mode> [flags]
 ```text
   -h, --help            help for mode
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -6117,7 +6586,7 @@ gcx assistant investigations pause <id> [flags]
 ```text
   -h, --help            help for pause
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -6143,7 +6612,7 @@ gcx assistant investigations resume <id> [flags]
 ```text
   -h, --help            help for resume
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -6164,7 +6633,7 @@ gcx assistant investigations share <id> [flags]
 ```text
   -h, --help            help for share
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, yaml (default "yaml")
       --team strings    Team name to share with (repeatable)
 ```
@@ -6249,7 +6718,7 @@ gcx assistant mcp-servers create --name GitHub --url https://api.githubcopilot.c
   -h, --help                      help for create
       --if-not-exists             Return an existing server with the same name, URL, and scope instead of failing
       --jq string                 jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string               Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string               Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --name string               MCP server display name
   -o, --output string             Output format. One of: agents, json, yaml (default "yaml")
       --scope string              MCP server scope: user or tenant
@@ -6278,7 +6747,7 @@ gcx assistant mcp-servers delete <id-or-name> [flags]
       --force           Delete without confirmation
   -h, --help            help for delete
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -6299,7 +6768,7 @@ gcx assistant mcp-servers get <id-or-name> [flags]
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -6333,7 +6802,7 @@ gcx assistant mcp-servers list
 ```text
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int       Maximum number of integrations to request (default 50)
       --offset int      Number of integrations to skip
   -o, --output string   Output format. One of: agents, json, table, text, wide, yaml (default "text")
@@ -6378,7 +6847,7 @@ gcx assistant mcp-servers update GitHub --disabled
       --header stringArray        Custom header as NAME=VALUE (repeatable; tenant scope requires an auth header)
   -h, --help                      help for update
       --jq string                 jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string               Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string               Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --name string               MCP server display name
   -o, --output string             Output format. One of: agents, json, yaml (default "yaml")
       --scope string              MCP server scope: user or tenant
@@ -6475,7 +6944,7 @@ gcx assistant usage get
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
       --top int         Maximum users shown in text; 0 shows all (default 10)
 ```
@@ -6529,7 +6998,7 @@ gcx assistant watchers archive checkout-health -o json
 ```text
   -h, --help            help for archive
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, text, wide, yaml (default "text")
 ```
 
@@ -6561,7 +7030,7 @@ gcx assistant watchers create -f watcher.yaml
   -f, --file string     Read one complete Watcher YAML or JSON manifest from FILE; use - for stdin
   -h, --help            help for create
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, text, wide, yaml (default "text")
 ```
 
@@ -6593,7 +7062,7 @@ gcx assistant watchers delete checkout-health
       --force           Delete without confirmation
   -h, --help            help for delete
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, text, wide, yaml (default "text")
 ```
 
@@ -6624,7 +7093,7 @@ gcx assistant watchers get checkout-health
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, text, wide, yaml (default "text")
 ```
 
@@ -6657,7 +7126,7 @@ gcx assistant watchers list
       --archived        List archived Watchers only; default lists non-archived Watchers visible to the caller
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, text, wide, yaml (default "text")
 ```
 
@@ -6686,7 +7155,7 @@ gcx assistant watchers list-runs checkout-health --limit 20 -o json
 ```text
   -h, --help            help for list-runs
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int       Maximum newest run summaries to return (1-100); coverage reports whether more retained history exists (default 20)
   -o, --output string   Output format. One of: agents, json, table, text, wide, yaml (default "text")
 ```
@@ -6718,7 +7187,7 @@ gcx assistant watchers list-versions checkout-health --limit 20 -o json
       --before-version int   Read versions older than this exclusive positive version cursor; omitted starts at newest
   -h, --help                 help for list-versions
       --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string          Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string          Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int            Maximum retained version summaries in this page (1-100) (default 20)
   -o, --output string        Output format. One of: agents, json, table, text, wide, yaml (default "text")
 ```
@@ -6748,7 +7217,7 @@ gcx assistant watchers pause checkout-health -o json
 ```text
   -h, --help            help for pause
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, text, wide, yaml (default "text")
 ```
 
@@ -6777,7 +7246,7 @@ gcx assistant watchers run checkout-health -o json
 ```text
   -h, --help            help for run
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, text, wide, yaml (default "text")
 ```
 
@@ -6806,7 +7275,7 @@ gcx assistant watchers start checkout-health -o json
 ```text
   -h, --help            help for start
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, text, wide, yaml (default "text")
 ```
 
@@ -6837,7 +7306,7 @@ gcx assistant watchers status checkout-health
 ```text
   -h, --help            help for status
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, text, wide, yaml (default "text")
 ```
 
@@ -6866,7 +7335,7 @@ gcx assistant watchers unarchive checkout-health -o json
 ```text
   -h, --help            help for unarchive
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, text, wide, yaml (default "text")
 ```
 
@@ -6898,7 +7367,7 @@ gcx assistant watchers update checkout-health -f watcher.yaml
   -f, --file string     Read one complete Watcher YAML or JSON manifest from FILE; use - for stdin
   -h, --help            help for update
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, text, wide, yaml (default "text")
 ```
 
@@ -6943,7 +7412,7 @@ gcx assistant watchers versions diff checkout-health 1 2 -o json
 ```text
   -h, --help            help for diff
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, text, wide, yaml (default "text")
 ```
 
@@ -6972,7 +7441,7 @@ gcx assistant watchers versions get checkout-health 2 -o yaml
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, text, wide, yaml (default "text")
 ```
 
@@ -7004,7 +7473,7 @@ gcx assistant watchers status checkout-health -o json
       --force                          Restore without confirmation
   -h, --help                           help for restore
       --jq string                      jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string                    Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string                    Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string                  Output format. One of: agents, json, table, text, wide, yaml (default "text")
       --summary string                 Optional restore reason, at most 1000 Unicode characters
 ```
@@ -7022,6 +7491,256 @@ Manage your Grafana Cloud resources
 ```text
   -h, --help   help for cloud
 ```
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx cloud access-policies` {#gcx-cloud-access-policies}
+
+Manage Grafana Cloud access policies.
+
+An access policy grants scopes (such as metrics:read or stacks:write) on one or
+more realms: a whole organisation or individual stacks. Tokens issued for the
+policy authenticate with those scopes.
+
+Every command needs --region, the region the policy lives in. List regions with
+gcx cloud stacks list-regions; a stack's region is the regionSlug field of
+gcx cloud stacks get &lt;stack-slug&gt;.
+
+When signed in with gcx cloud login, every command also needs --org, the slug
+of the organisation the policies belong to; list slugs with gcx cloud orgs
+list. An access policy token belongs to one organisation, so omit --org with
+one.
+
+**Flags**
+
+```text
+  -h, --help   help for access-policies
+```
+
+#### Shared flags {#gcx-cloud-access-policies-flags}
+
+```text
+      --config string   Path to the configuration file to use
+```
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx cloud access-policies create` {#gcx-cloud-access-policies-create}
+
+Create an access policy from a JSON or YAML file. The file needs name, scopes
+and realms; displayName, labelPolicies and conditions are optional:
+
+name: my-policy
+displayName: My policy
+scopes: [metrics:read, logs:read]
+realms:
+  - type: stack
+    identifier: "123456"
+    labelPolicies:
+      - selector: '{env="prod"}'
+conditions:
+  allowedSubnets: [10.0.0.0/8]
+
+Names use lowercase letters, digits, hyphens and underscores. A realm identifier
+is an org ID or a stack ID. --dry-run validates the file locally and sends no
+request.
+
+```shell
+gcx cloud access-policies create -f <file> [flags]
+```
+
+**Examples**
+
+```shell
+# Check a policy file without creating it
+  gcx cloud access-policies create -f policy.yaml --region prod-us-central-0 --dry-run
+
+  # Create the policy
+  gcx cloud access-policies create -f policy.yaml --region prod-us-central-0
+
+  # Create a policy from stdin and keep its ID
+  cat policy.json | gcx cloud access-policies create -f - --region prod-us-central-0 --json target.id
+```
+
+**Flags**
+
+```text
+      --dry-run           Validate the policy locally without sending a request
+  -f, --filename string   File containing the access policy as JSON or YAML (required; - for stdin)
+  -h, --help              help for create
+      --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+      --org string        Organisation slug, required when signed in with gcx cloud login; omit with an access policy token (list with gcx cloud orgs list)
+  -o, --output string     Output format. One of: agents, json, table, yaml (default "table")
+      --region string     Region of the access policy, for example prod-us-central-0 or us (required; list with gcx cloud stacks list-regions)
+```
+
+Inherits `--config` from [`gcx cloud access-policies`](#gcx-cloud-access-policies-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx cloud access-policies delete` {#gcx-cloud-access-policies-delete}
+
+Delete an access policy. Every token issued for the policy stops working, so
+anything authenticating with those tokens loses access. This cannot be undone.
+
+Prompts for confirmation unless --force is passed. --dry-run sends no request.
+
+```shell
+gcx cloud access-policies delete <access-policy-id> [flags]
+```
+
+**Examples**
+
+```shell
+# Delete a policy after confirming
+  gcx cloud access-policies delete <access-policy-id> --region prod-us-central-0
+
+  # Delete without a prompt, for scripts
+  gcx cloud access-policies delete <access-policy-id> --region prod-us-central-0 --force
+```
+
+**Flags**
+
+```text
+      --dry-run         Show the deletion without sending a request
+      --force           Skip the confirmation prompt
+  -h, --help            help for delete
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+      --org string      Organisation slug, required when signed in with gcx cloud login; omit with an access policy token (list with gcx cloud orgs list)
+  -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
+      --region string   Region of the access policy, for example prod-us-central-0 or us (required; list with gcx cloud stacks list-regions)
+```
+
+Inherits `--config` from [`gcx cloud access-policies`](#gcx-cloud-access-policies-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx cloud access-policies get` {#gcx-cloud-access-policies-get}
+
+Get an access policy by ID, including its scopes, realms, label policies and
+allowed subnets.
+
+The YAML output can be edited and passed to gcx cloud access-policies update -f.
+
+```shell
+gcx cloud access-policies get <access-policy-id> [flags]
+```
+
+**Examples**
+
+```shell
+# Show an access policy
+  gcx cloud access-policies get <access-policy-id> --region prod-us-central-0
+
+  # Save it for editing
+  gcx cloud access-policies get <access-policy-id> --region prod-us-central-0 > policy.yaml
+```
+
+**Flags**
+
+```text
+  -h, --help            help for get
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+      --org string      Organisation slug, required when signed in with gcx cloud login; omit with an access policy token (list with gcx cloud orgs list)
+  -o, --output string   Output format. One of: agents, json, yaml (default "yaml")
+      --region string   Region of the access policy, for example prod-us-central-0 or us (required; list with gcx cloud stacks list-regions)
+```
+
+Inherits `--config` from [`gcx cloud access-policies`](#gcx-cloud-access-policies-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx cloud access-policies list` {#gcx-cloud-access-policies-list}
+
+List the access policies of your organisation in one region.
+
+Filter by name, realm or status. The API is read until --limit policies are in
+hand; --limit 0 reads every page.
+
+```shell
+gcx cloud access-policies list [flags]
+```
+
+**Examples**
+
+```shell
+# List access policies in a region
+  gcx cloud access-policies list --region prod-us-central-0
+
+  # List access policies when signed in with gcx cloud login
+  gcx cloud access-policies list --region prod-us-central-0 --org my-org
+
+  # List policies that grant access to one stack
+  gcx cloud access-policies list --region prod-us-central-0 --realm-type stack --realm-identifier 123456
+
+  # Find a policy ID by name
+  gcx cloud access-policies list --region prod-us-central-0 --name my-policy --json id
+```
+
+**Flags**
+
+```text
+  -h, --help                      help for list
+      --jq string                 jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string               Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+      --limit int                 Maximum number of access policies to return. 0 means all results are returned (default 50)
+      --name string               Filter by policy name; omit to list all
+      --org string                Organisation slug, required when signed in with gcx cloud login; omit with an access policy token (list with gcx cloud orgs list)
+  -o, --output string             Output format. One of: agents, json, table, wide, yaml (default "table")
+      --realm-identifier string   Only list policies with a realm of this ID, an org ID or a stack ID (requires --realm-type)
+      --realm-type string         Only list policies with a realm of this type: org or stack; omit to list all
+      --region string             Region of the access policy, for example prod-us-central-0 or us (required; list with gcx cloud stacks list-regions)
+      --status string             Only list policies with this status: active or inactive; omit to list all
+```
+
+Inherits `--config` from [`gcx cloud access-policies`](#gcx-cloud-access-policies-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx cloud access-policies update` {#gcx-cloud-access-policies-update}
+
+Replace an access policy's scopes, realms and conditions from a JSON or YAML
+file, such as the edited output of gcx cloud access-policies get. displayName and
+status change when set in the file.
+
+The file replaces scopes, realms and conditions, so a scope or realm left out of
+it is removed, and omitting conditions removes any allowed subnets. The name
+cannot be changed, and id, name, orgId and timestamps in the file are ignored;
+an id that differs from the argument is rejected. --dry-run validates the file locally and sends no
+request.
+
+```shell
+gcx cloud access-policies update <access-policy-id> -f <file> [flags]
+```
+
+**Examples**
+
+```shell
+# Edit a policy
+  gcx cloud access-policies get <access-policy-id> --region prod-us-central-0 > policy.yaml
+  gcx cloud access-policies update <access-policy-id> -f policy.yaml --region prod-us-central-0
+
+  # Check the edited file without sending it
+  gcx cloud access-policies update <access-policy-id> -f policy.yaml --region prod-us-central-0 --dry-run
+```
+
+**Flags**
+
+```text
+      --dry-run           Validate the policy locally without sending a request
+  -f, --filename string   File containing the access policy as JSON or YAML (required; - for stdin)
+  -h, --help              help for update
+      --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+      --org string        Organisation slug, required when signed in with gcx cloud login; omit with an access policy token (list with gcx cloud orgs list)
+  -o, --output string     Output format. One of: agents, json, table, yaml (default "table")
+      --region string     Region of the access policy, for example prod-us-central-0 or us (required; list with gcx cloud stacks list-regions)
+```
+
+Inherits `--config` from [`gcx cloud access-policies`](#gcx-cloud-access-policies-flags).
 
 Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
 
@@ -7070,7 +7789,7 @@ gcx cloud login
   -h, --help                 help for login
       --oauth-manual         Complete browser OAuth without a local callback server: gcx prints the URL, then reads the redirect URL that you copy from the browser address bar. Use this when gcx runs on a remote host and the browser runs on your own computer
       --oauth-url string     Base URL for the OAuth login flow (used only by this command) (default "https://grafana.com")
-      --scope strings        OAuth2 scopes to request (default [profile,stacks:read,stacks:write,stacks:delete,metrics:write,logs:write,traces:write])
+      --scope strings        OAuth2 scopes to request (default [profile,stacks:read,stacks:write,stacks:delete,accesspolicies:read,accesspolicies:write,accesspolicies:delete,metrics:write,logs:write,traces:write])
 ```
 
 Inherits `--agent`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
@@ -7097,7 +7816,7 @@ Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `-
 
 List all organisation memberships returned by the Grafana Cloud.
 
-Returns organisation slugs and membership roles. To list stacks within
+Returns organisation IDs, slugs and membership roles. To list stacks within
 an organisation, use gcx cloud stacks list --org &lt;slug&gt;.
 
 ```shell
@@ -7117,7 +7836,7 @@ gcx cloud orgs list
 ```text
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
 ```
 
@@ -7177,7 +7896,7 @@ gcx cloud stacks create --org example-org --name my-stack --slug mystack --regio
       --dry-run              Preview the request without executing it
   -h, --help                 help for create
       --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string          Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string          Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --labels strings       Labels in key=value format (may be repeated)
       --name string          Stack name (required)
       --org string           Organisation slug (required)
@@ -7210,7 +7929,7 @@ gcx cloud stacks delete <stack-slug> [flags]
       --force           Skip confirmation prompt
   -h, --help            help for delete
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -7231,7 +7950,7 @@ gcx cloud stacks get <stack-slug> [flags]
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "yaml")
 ```
 
@@ -7252,7 +7971,7 @@ gcx cloud stacks list [flags]
 ```text
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --org string      Organisation slug (required)
   -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
 ```
@@ -7274,7 +7993,7 @@ gcx cloud stacks list-regions [flags]
 ```text
   -h, --help            help for list-regions
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
 ```
 
@@ -7301,7 +8020,7 @@ gcx cloud stacks update <stack-slug> [flags]
       --dry-run                Preview the request without executing it
   -h, --help                   help for update
       --jq string              jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string            Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string            Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --labels strings         Labels in key=value format (replaces all labels)
       --name string            New stack name
       --no-delete-protection   Disable delete protection
@@ -7334,7 +8053,7 @@ gcx commands [flags]
   -h, --help             help for commands
       --include-hidden   Include hidden commands in the output
       --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string      Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string      Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string    Output format. One of: agents, json, text, yaml (default "json")
       --validate         Validate catalog against a live Grafana instance (requires configured context)
 ```
@@ -7554,7 +8273,7 @@ gcx config current-context
 ```text
   -h, --help            help for current-context
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -7603,7 +8322,7 @@ gcx config list-contexts
 ```text
   -h, --help            help for list-contexts
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
 ```
 
@@ -7624,7 +8343,7 @@ gcx config path [flags]
 ```text
   -h, --help            help for path
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
 ```
 
@@ -7668,7 +8387,7 @@ gcx config set PROPERTY_NAME PROPERTY_VALUE [flags]
       --file string     Config layer to write to (system, user, local)
   -h, --help            help for set
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -7707,7 +8426,7 @@ gcx config unset PROPERTY_NAME [flags]
       --file string     Config layer to write to (system, user, local)
   -h, --help            help for unset
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -7750,7 +8469,7 @@ gcx config use-context dev-instance
       --file string     Config layer to write to (system, user, local)
   -h, --help            help for use-context
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -7777,7 +8496,7 @@ gcx config view
 ```text
   -h, --help            help for view
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --minify          Remove all information not used by current-context from the output
   -o, --output string   Output format. One of: agents, json, yaml (default "yaml")
       --raw             Display sensitive information
@@ -7807,7 +8526,33 @@ Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `-
 
 ### `gcx dashboards create` {#gcx-dashboards-create}
 
-Create a dashboard from a manifest
+Create a dashboard from a manifest.
+
+The manifest is sent to the dashboard API version in its apiVersion when the
+server serves it, and otherwise to the server's preferred version
+(dashboard.grafana.app/v2 on current Grafana). --api-version overrides both.
+Write new manifests as dashboard.grafana.app/v2: tabs and rows layouts
+(TabsLayout, RowsLayout) need v2.
+
+Pass --draft to create the dashboard as a draft: it gets the
+grafana.app/lifecycle=draft label and stays out of dashboard lists until it
+is published. --draft needs the org's draft mode to be on (Grafana Cloud and
+Enterprise). When draft mode is off or its setting cannot be read, create
+fails and nothing is created. Without --draft the manifest is sent as is,
+whatever the org's draft mode setting.
+
+To check draft mode before passing --draft, run:
+
+```shell
+  gcx resources get lifecyclesettings.dashboardlifecycle.grafana.app/default --jq .spec.draftMode
+```
+
+Create with --draft only when it prints true. When it fails or prints
+anything else, create without --draft.
+
+To publish a draft later, fetch it with 'gcx dashboards get &lt;name&gt; -o yaml',
+delete the grafana.app/lifecycle label, and apply it with
+'gcx dashboards update &lt;name&gt; -f &lt;file&gt;'.
 
 ```shell
 gcx dashboards create -f <file> [flags]
@@ -7816,11 +8561,12 @@ gcx dashboards create -f <file> [flags]
 **Flags**
 
 ```text
-      --api-version string   API version to use (e.g. dashboard.grafana.app/v1); defaults to server preferred version
+      --api-version string   API version to use (e.g. dashboard.grafana.app/v2); defaults to the manifest's apiVersion when the server serves it, else the server preferred version
+      --draft                Create the dashboard as a draft (adds the grafana.app/lifecycle=draft label)
   -f, --filename string      Path to JSON/YAML manifest file ('-' reads from stdin)
   -h, --help                 help for create
       --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string          Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string          Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string        Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -7841,11 +8587,11 @@ gcx dashboards delete <name> [flags]
 **Flags**
 
 ```text
-      --api-version string   API version to use (e.g. dashboard.grafana.app/v1); defaults to server preferred version
+      --api-version string   API version to use (e.g. dashboard.grafana.app/v2); defaults to server preferred version
       --force                Skip confirmation prompt
   -h, --help                 help for delete
       --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string          Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string          Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string        Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -7866,11 +8612,69 @@ gcx dashboards get <name> [flags]
 **Flags**
 
 ```text
-      --api-version string   API version to use (e.g. dashboard.grafana.app/v1); defaults to server preferred version
+      --api-version string   API version to use (e.g. dashboard.grafana.app/v2); defaults to server preferred version
   -h, --help                 help for get
       --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string          Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string          Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string        Output format. One of: agents, json, table, wide, yaml (default "table")
+```
+
+Inherits `--config` from [`gcx dashboards`](#gcx-dashboards-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx dashboards install` {#gcx-dashboards-install}
+
+Install a dashboard from the grafana.com catalog (--grafana-com) or a
+dashboard JSON or YAML file (-f), filling in its inputs, such as its
+datasource, the way Grafana's Import page does. Installing again updates the
+dashboard in place when the source is a newer revision of it, and does nothing
+for the same revision unless you pass --force. Replacing a newer revision, a
+dashboard from another source, or one without a revision, which saving it in
+Grafana leaves, asks for confirmation, which --force or GCX_AUTO_APPROVE=true
+skips; replacing one that another tool, such as Terraform or Git Sync,
+manages needs --include-managed. There is no --dry-run.
+
+```shell
+gcx dashboards install (--grafana-com <id> | -f <file>) [flags]
+```
+
+**Examples**
+
+```shell
+# Install the latest revision of a grafana.com dashboard
+  gcx dashboards install --grafana-com 19665 --datasource <prometheus-uid>
+
+  # Install a given revision
+  gcx dashboards install --grafana-com 19665 --revision 2 --datasource <prometheus-uid>
+
+  # Install a dashboard JSON file into a folder
+  gcx dashboards install -f ./k6-runs.json --folder <folder-uid>
+
+  # Fill each input of a dashboard that reads datasources of different types
+  gcx dashboards install --grafana-com 14055 --input DS_PROMETHEUS=<prometheus-uid> --input DS_LOKI=<loki-uid>
+
+  # Install again even if the stack already has this revision
+  gcx dashboards install --grafana-com 19665 --datasource <prometheus-uid> --force -o json
+```
+
+**Flags**
+
+```text
+      --api-version string   Version of the classic dashboard API to write with, such as v1beta1 or v1 (default "dashboard.grafana.app/v1beta1")
+      --datasource string    UID of the datasource for the dashboard's datasource inputs, or the default of its datasource variables, when they're all of one type
+  -f, --filename string      Dashboard JSON or YAML file to install ('-' reads stdin)
+      --folder string        UID of the folder to install the dashboard into, moving it if it's elsewhere (default: its current folder, or the root folder for a new one)
+      --force                Replace the installed dashboard without asking, even when it's the same revision; changes made to it in Grafana are lost. GCX_AUTO_APPROVE=true only answers the question
+      --grafana-com int      ID of the grafana.com dashboard to install, as its catalog page's "Copy ID to clipboard" copies it
+  -h, --help                 help for install
+      --include-managed      Also replace a dashboard that another tool, such as Terraform or Git Sync, manages; that tool may reject or revert the change
+      --input stringArray    Value of a dashboard input, as NAME=VALUE (repeatable), such as DS_PROMETHEUS=<datasource UID>
+      --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string          Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string        Output format. One of: agents, json, text, yaml (default "text")
+      --revision int         With --grafana-com, the revision to install (default: the latest)
+      --uid string           UID to install the dashboard as, such as for a copy (default: the dashboard's own UID)
 ```
 
 Inherits `--config` from [`gcx dashboards`](#gcx-dashboards-flags).
@@ -7890,11 +8694,12 @@ gcx dashboards list [flags]
 **Flags**
 
 ```text
-      --api-version string   API version to use (e.g. dashboard.grafana.app/v1); defaults to server preferred version
+      --api-version string   API version to use (e.g. dashboard.grafana.app/v2); defaults to server preferred version
       --continue string      Continue token for the next page (requires --limit > 0; use the token shown by a previous limited response)
   -h, --help                 help for list
+      --include-drafts       Include draft dashboards, which are hidden by default when the org's draft mode is on
       --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string          Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string          Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int            Maximum number of dashboards to return in one page (0 fetches all pages) (default 50)
   -o, --output string        Output format. One of: agents, json, table, wide, yaml (default "table")
 ```
@@ -7914,10 +8719,10 @@ gcx dashboards list-versions <name> [flags]
 **Flags**
 
 ```text
-      --api-version string   API version to use (e.g. dashboard.grafana.app/v1); defaults to server preferred version
+      --api-version string   API version to use (e.g. dashboard.grafana.app/v2); defaults to server preferred version
   -h, --help                 help for list-versions
       --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string          Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string          Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int            Maximum number of revisions to return (0 = all)
   -o, --output string        Output format. One of: agents, json, table, yaml (default "table")
 ```
@@ -7964,7 +8769,7 @@ gcx dashboards search [query] [flags]
       --folder stringArray   Filter by folder name (repeatable)
   -h, --help                 help for search
       --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string          Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string          Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int            Maximum number of results (0 for no limit) (default 50)
   -o, --output string        Output format. One of: agents, json, table, wide, yaml (default "table")
       --sort string          Sort key (e.g. name_sort)
@@ -8016,8 +8821,8 @@ gcx dashboards snapshot <name> [name...] [flags]
       --height int           Requested image height in pixels; renderer may adjust (default: -1/full-page for dashboard, 600 for panel)
   -h, --help                 help for snapshot
       --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string          Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
-      --org-id int           Grafana organization number (default 1)
+      --json string          Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+      --org-id int           Grafana organization number (default: configured org-id, or 1)
   -o, --output string        Output format. One of: agents, json, table, yaml (default "table")
       --output-dir string    Directory to write PNG files to (created if it does not exist) (default ".")
       --panel int            Panel number to render a single panel instead of the full dashboard
@@ -8043,6 +8848,10 @@ The manifest must include metadata.resourceVersion captured by a recent
 the dashboard has been modified by another writer since the manifest was
 fetched, the update fails with a conflict error and the hint to re-fetch.
 
+The manifest is sent to the dashboard API version in its apiVersion when the
+server serves it, and otherwise to the server's preferred version.
+--api-version overrides both.
+
 Recommended workflow:
 
 ```shell
@@ -8058,11 +8867,11 @@ gcx dashboards update <name> -f <file> [flags]
 **Flags**
 
 ```text
-      --api-version string   API version to use (e.g. dashboard.grafana.app/v1); defaults to server preferred version
+      --api-version string   API version to use (e.g. dashboard.grafana.app/v2); defaults to the manifest's apiVersion when the server serves it, else the server preferred version
   -f, --filename string      Path to JSON/YAML manifest file ('-' reads from stdin)
   -h, --help                 help for update
       --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string          Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string          Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string        Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -8095,11 +8904,11 @@ gcx dashboards versions restore <name> <version> [flags]
 **Flags**
 
 ```text
-      --api-version string   API version to use (e.g. dashboard.grafana.app/v1); defaults to server preferred version
+      --api-version string   API version to use (e.g. dashboard.grafana.app/v2); defaults to server preferred version
       --force                Skip confirmation prompt
   -h, --help                 help for restore
       --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string          Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string          Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --message string       Commit message for the restored revision (default: "Restored from version N")
   -o, --output string        Output format. One of: agents, json, text, yaml (default "text")
 ```
@@ -8142,6 +8951,12 @@ Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `-
 
 List the column names of the specified table. Only names are returned, not types or other schema details.
 
+--filter keeps only columns whose name contains the given text, matched
+literally and case-insensitively. The Athena resource API has no name filter,
+so the filter and --limit are applied by gcx after the full list is fetched.
+By default every match is returned; with --limit N at most N are, and a
+list_meta field (and a stderr hint) says when more matched.
+
 ```shell
 gcx datasources athena describe-table TABLE [flags]
 ```
@@ -8151,6 +8966,9 @@ gcx datasources athena describe-table TABLE [flags]
 ```shell
 # List columns for a table
   gcx datasources athena describe-table my_table -d UID --database mydb
+
+  # Find columns by name in a wide table
+  gcx datasources athena describe-table my_table -d UID --database mydb --filter created
 
   # With catalog and region
   gcx datasources athena describe-table my_table -d UID --catalog AwsDataCatalog --database mydb --region us-east-1
@@ -8165,9 +8983,11 @@ gcx datasources athena describe-table TABLE [flags]
       --catalog string      Data catalog
       --database string     Database name
   -d, --datasource string   Datasource UID (required unless datasources.athena is configured)
+      --filter string       Only show columns whose name contains this text (case-insensitive)
   -h, --help                help for describe-table
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+      --limit int           Maximum number of columns to return. 0 means all results are returned
   -o, --output string       Output format. One of: agents, csv, json, table, wide, yaml (default "table")
       --region string       AWS region override
 ```
@@ -8178,7 +8998,13 @@ Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `-
 
 ### `gcx datasources athena list-catalogs` {#gcx-datasources-athena-list-catalogs}
 
-List available Athena data catalogs
+List the Athena data catalogs available to the datasource.
+
+--filter keeps only catalogs whose name contains the given text, matched literally
+and case-insensitively. The Athena resource API has no name filter, so the
+filter and --limit are applied by gcx after the full list is fetched. By
+default every match is returned; with --limit N at most N are, and a list_meta
+field (and a stderr hint) says when more matched.
 
 ```shell
 gcx datasources athena list-catalogs [flags]
@@ -8190,6 +9016,9 @@ gcx datasources athena list-catalogs [flags]
 # List all catalogs
   gcx datasources athena list-catalogs
 
+  # Find catalogs by name
+  gcx datasources athena list-catalogs --filter prod
+
   # With explicit datasource and region
   gcx datasources athena list-catalogs -d UID --region us-east-1
 ```
@@ -8198,9 +9027,11 @@ gcx datasources athena list-catalogs [flags]
 
 ```text
   -d, --datasource string   Datasource UID (required unless datasources.athena is configured)
+      --filter string       Only show catalogs whose name contains this text (case-insensitive)
   -h, --help                help for list-catalogs
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+      --limit int           Maximum number of catalogs to return. 0 means all results are returned
   -o, --output string       Output format. One of: agents, csv, json, table, wide, yaml (default "table")
       --region string       AWS region override
 ```
@@ -8211,7 +9042,13 @@ Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `-
 
 ### `gcx datasources athena list-databases` {#gcx-datasources-athena-list-databases}
 
-List databases in an Athena data catalog
+List the databases in an Athena data catalog.
+
+--filter keeps only databases whose name contains the given text, matched literally
+and case-insensitively. The Athena resource API has no name filter, so the
+filter and --limit are applied by gcx after the full list is fetched. By
+default every match is returned; with --limit N at most N are, and a list_meta
+field (and a stderr hint) says when more matched.
 
 ```shell
 gcx datasources athena list-databases [flags]
@@ -8223,6 +9060,9 @@ gcx datasources athena list-databases [flags]
 # List databases in the default catalog
   gcx datasources athena list-databases -d UID --catalog AwsDataCatalog
 
+  # Find databases by name, at most 20
+  gcx datasources athena list-databases -d UID --catalog AwsDataCatalog --filter prod --limit 20
+
   # With region override
   gcx datasources athena list-databases -d UID --catalog AwsDataCatalog --region us-east-1
 ```
@@ -8232,9 +9072,11 @@ gcx datasources athena list-databases [flags]
 ```text
       --catalog string      Data catalog to query
   -d, --datasource string   Datasource UID (required unless datasources.athena is configured)
+      --filter string       Only show databases whose name contains this text (case-insensitive)
   -h, --help                help for list-databases
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+      --limit int           Maximum number of databases to return. 0 means all results are returned
   -o, --output string       Output format. One of: agents, csv, json, table, wide, yaml (default "table")
       --region string       AWS region override
 ```
@@ -8245,7 +9087,13 @@ Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `-
 
 ### `gcx datasources athena list-tables` {#gcx-datasources-athena-list-tables}
 
-List tables in an Athena database
+List the tables in an Athena database.
+
+--filter keeps only tables whose name contains the given text, matched literally
+and case-insensitively. The Athena resource API has no name filter, so the
+filter and --limit are applied by gcx after the full list is fetched. By
+default every match is returned; with --limit N at most N are, and a list_meta
+field (and a stderr hint) says when more matched.
 
 ```shell
 gcx datasources athena list-tables [flags]
@@ -8256,6 +9104,9 @@ gcx datasources athena list-tables [flags]
 ```shell
 # List tables in a database
   gcx datasources athena list-tables -d UID --database mydb
+
+  # Find tables by name
+  gcx datasources athena list-tables -d UID --database mydb --filter events
 
   # With catalog and region
   gcx datasources athena list-tables -d UID --catalog AwsDataCatalog --database mydb --region us-east-1
@@ -8270,9 +9121,11 @@ gcx datasources athena list-tables [flags]
       --catalog string      Data catalog to query
       --database string     Database to query
   -d, --datasource string   Datasource UID (required unless datasources.athena is configured)
+      --filter string       Only show tables whose name contains this text (case-insensitive)
   -h, --help                help for list-tables
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+      --limit int           Maximum number of tables to return. 0 means all results are returned
   -o, --output string       Output format. One of: agents, csv, json, table, wide, yaml (default "table")
       --region string       AWS region override
 ```
@@ -8285,7 +9138,10 @@ Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `-
 
 Execute a SQL query against an Amazon Athena datasource.
 
-EXPR is the SQL query to execute, passed as a positional argument or via --expr.
+EXPR is the SQL query to execute, passed as a positional argument, via --expr,
+or via --filename. Use --filename - to read SQL from stdin.
+File input executes verbatim without the default row limit and cannot be combined
+with --limit. Put any row limit in the SQL file itself.
 Datasource is resolved from -d flag or datasources.athena in your context.
 Server-side macros ($__timeFilter, $__dateFilter, etc.) are supported.
 Use --share-link to print the equivalent Grafana Explore URL, or --open to
@@ -8307,6 +9163,9 @@ gcx datasources athena query [EXPR] [flags]
   # With connection overrides
   gcx datasources athena query -d UID 'SELECT 1' --region us-west-2 --database analytics
 
+  # Read a long query from a file
+  gcx datasources athena query -d UID --filename ./query.sql -o json
+
   # Enable result reuse (Athena engine v3)
   gcx datasources athena query -d UID 'SELECT count(*) FROM events' --result-reuse --ttl-minutes 60
 
@@ -8321,13 +9180,14 @@ gcx datasources athena query [EXPR] [flags]
       --database string     Database override
   -d, --datasource string   Datasource UID (required unless datasources.athena is configured)
       --expr string         Query expression (alternative to positional argument)
+  -f, --filename string     Read SQL verbatim from FILE (- for stdin); disables the default row limit and cannot be combined with --limit
       --from string         Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
   -h, --help                help for query
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int           Max rows to return (0 disables enforcement) (default 100)
       --open                Open the executed query in Grafana Explore
-  -o, --output string       Output format. One of: agents, csv, json, table, wide, yaml (default "table")
+  -o, --output string       Output format. One of: agents, csv, graph, json, table, wide, yaml (default "table")
       --region string       AWS region override
       --result-reuse        Enable Athena query result reuse (engine v3)
       --share-link          Print the Grafana Explore URL for the executed query to stderr
@@ -8384,7 +9244,7 @@ gcx datasources azuremonitor list-metrics -d UID --subscription SUB_ID \
   -d, --datasource string       Datasource UID (required unless datasources.azuremonitor is configured)
   -h, --help                    help for list-metrics
       --jq string               jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string             Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string             Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --namespace string        Metric namespace, e.g. Microsoft.Storage/storageAccounts (required; matches the resource type from list-resources)
   -o, --output string           Output format. One of: agents, json, table, yaml (default "table")
       --resource string         Azure resource name; use the slash form for sub-resources, e.g. mystorage/blobServices/default (required)
@@ -8417,7 +9277,7 @@ gcx datasources azuremonitor list-resource-groups -d UID --subscription SUB_ID
   -d, --datasource string     Datasource UID (required unless datasources.azuremonitor is configured)
   -h, --help                  help for list-resource-groups
       --jq string             jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string           Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string           Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string         Output format. One of: agents, json, table, yaml (default "table")
       --subscription string   Azure subscription ID (defaults to the datasource's default subscription)
 ```
@@ -8450,7 +9310,7 @@ gcx datasources azuremonitor list-resources -d UID --subscription SUB_ID --resou
   -d, --datasource string       Datasource UID (required unless datasources.azuremonitor is configured)
   -h, --help                    help for list-resources
       --jq string               jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string             Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string             Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string           Output format. One of: agents, json, table, yaml (default "table")
       --resource-group string   Azure resource group name (optional; lists the whole subscription when omitted)
       --subscription string     Azure subscription ID (defaults to the datasource's default subscription)
@@ -8481,7 +9341,7 @@ gcx datasources azuremonitor list-subscriptions -d UID
   -d, --datasource string   Datasource UID (required unless datasources.azuremonitor is configured)
   -h, --help                help for list-subscriptions
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string       Output format. One of: agents, json, table, yaml (default "table")
 ```
 
@@ -8552,7 +9412,7 @@ gcx datasources azuremonitor logs query KQL [flags]
       --from string             Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
   -h, --help                    help for query
       --jq string               jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string             Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string             Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --open                    Open the executed query in Grafana Explore
   -o, --output string           Output format. One of: agents, csv, json, table, wide, yaml (default "table")
       --resource-group string   Azure resource group of the workspace (required)
@@ -8629,7 +9489,7 @@ gcx datasources azuremonitor query [flags]
       --from string                 Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
   -h, --help                        help for query
       --jq string                   jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string                 Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string                 Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --metric string               Metric name, e.g. Transactions (required)
       --namespace string            Metric namespace, e.g. Microsoft.Storage/storageAccounts (required)
       --open                        Open the executed query in Grafana Explore
@@ -8707,7 +9567,7 @@ gcx datasources azuremonitor resource-graph query KQL [flags]
   -d, --datasource string          Datasource UID (required unless datasources.azuremonitor is configured)
   -h, --help                       help for query
       --jq string                  jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string                Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string                Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --open                       Open the executed query in Grafana Explore
   -o, --output string              Output format. One of: agents, csv, json, table, wide, yaml (default "table")
       --share-link                 Print the Grafana Explore URL for the executed query to stderr
@@ -8779,7 +9639,7 @@ gcx datasources bigquery describe-table TABLE [flags]
       --filter string       Only show columns whose name contains this text (case-insensitive)
   -h, --help                help for describe-table
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int           Maximum number of columns to return. 0 means all results are returned (default 1000)
   -o, --output string       Output format. One of: agents, csv, json, table, wide, yaml (default "table")
       --project string      GCP project ID (default: the datasource's default project)
@@ -8829,7 +9689,7 @@ gcx datasources bigquery list-datasets [flags]
       --filter string       Only list datasets whose name contains this text (case-insensitive)
   -h, --help                help for list-datasets
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int           Maximum number of datasets to return. 0 means all results are returned (default 1000)
   -o, --output string       Output format. One of: agents, csv, json, table, wide, yaml (default "table")
       --project string      GCP project ID (default: the datasource's default project)
@@ -8881,7 +9741,7 @@ gcx datasources bigquery list-tables [flags]
       --filter string       Only list tables whose name contains this text (case-insensitive)
   -h, --help                help for list-tables
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int           Maximum number of tables to return. 0 means all results are returned (default 1000)
   -o, --output string       Output format. One of: agents, csv, json, table, wide, yaml (default "table")
       --project string      GCP project ID (default: the datasource's default project)
@@ -8895,7 +9755,10 @@ Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `-
 
 Execute a GoogleSQL query against a BigQuery datasource.
 
-EXPR is the SQL query to execute, passed as a positional argument or via --expr.
+EXPR is the SQL query to execute, passed as a positional argument, via --expr,
+or via --filename. Use --filename - to read SQL from stdin.
+File input executes verbatim without the default row limit and cannot be combined
+with --limit. Put any row limit in the SQL file itself.
 Datasource is resolved from -d flag or datasources.bigquery in your context.
 Reference tables as `project.dataset.table`; when the project is omitted
 the datasource's default project is used.
@@ -8930,6 +9793,9 @@ gcx datasources bigquery query [EXPR] [flags]
 
   # Disable limit enforcement
   gcx datasources bigquery query 'SELECT * FROM `my_dataset.big_table`' --limit 0
+
+  # Execute SQL from a file without rewriting it
+  gcx datasources bigquery query -d UID -f ./query.sql -o json
 ```
 
 **Flags**
@@ -8937,13 +9803,14 @@ gcx datasources bigquery query [EXPR] [flags]
 ```text
   -d, --datasource string   Datasource UID (required unless datasources.bigquery is configured)
       --expr string         Query expression (alternative to positional argument)
+  -f, --filename string     Read SQL verbatim from FILE (- for stdin); disables the default row limit and cannot be combined with --limit
       --from string         Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
   -h, --help                help for query
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int           Max rows to return; requests above 1000 are capped, with a warning (0 disables enforcement) (default 100)
       --open                Open the executed query in Grafana Explore
-  -o, --output string       Output format. One of: agents, csv, json, table, wide, yaml (default "table")
+  -o, --output string       Output format. One of: agents, csv, graph, json, table, wide, yaml (default "table")
       --share-link          Print the Grafana Explore URL for the executed query to stderr
       --since string        Duration before --to, or now if omitted (e.g., 30m, 6h, 7d); mutually exclusive with --from
       --step string         Query step (e.g., '15s', '1m')
@@ -9000,7 +9867,7 @@ gcx datasources clickhouse describe-table TABLE [flags]
   -d, --datasource string   Datasource UID (required unless datasources.clickhouse is configured)
   -h, --help                help for describe-table
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string       Output format. One of: agents, csv, json, table, wide, yaml (default "table")
 ```
 
@@ -9038,7 +9905,7 @@ gcx datasources clickhouse list-tables [flags]
   -d, --datasource string   Datasource UID (required unless datasources.clickhouse is configured)
   -h, --help                help for list-tables
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string       Output format. One of: agents, csv, json, table, wide, yaml (default "table")
 ```
 
@@ -9050,7 +9917,10 @@ Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `-
 
 Execute a SQL query against a ClickHouse datasource.
 
-EXPR is the SQL query to execute, passed as a positional argument or via --expr.
+EXPR is the SQL query to execute, passed as a positional argument, via --expr,
+or via --filename. Use --filename - to read SQL from stdin.
+File input executes verbatim without the default row limit and cannot be combined
+with --limit. Put any row limit in the SQL file itself.
 Datasource is resolved from -d flag or datasources.clickhouse in your context.
 Server-side macros ($__timeFilter, $__timeInterval, etc.) are supported.
 Use --share-link to print the equivalent Grafana Explore URL, or --open to
@@ -9072,6 +9942,9 @@ gcx datasources clickhouse query [EXPR] [flags]
   # Output as JSON
   gcx datasources clickhouse query -d UID 'SELECT 1' -o json
 
+  # Read a long query from a file
+  gcx datasources clickhouse query -d UID --filename ./query.sql -o json
+
   # Print a Grafana Explore share link for the executed query
   gcx datasources clickhouse query 'SELECT 1' --share-link
 
@@ -9084,13 +9957,14 @@ gcx datasources clickhouse query [EXPR] [flags]
 ```text
   -d, --datasource string   Datasource UID (required unless datasources.clickhouse is configured)
       --expr string         Query expression (alternative to positional argument)
+  -f, --filename string     Read SQL verbatim from FILE (- for stdin); disables the default row limit and cannot be combined with --limit
       --from string         Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
   -h, --help                help for query
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int           Max rows to return (0 disables enforcement) (default 100)
       --open                Open the executed query in Grafana Explore
-  -o, --output string       Output format. One of: agents, csv, json, table, wide, yaml (default "table")
+  -o, --output string       Output format. One of: agents, csv, graph, json, table, wide, yaml (default "table")
       --share-link          Print the Grafana Explore URL for the executed query to stderr
       --since string        Duration before --to, or now if omitted (e.g., 30m, 6h, 7d); mutually exclusive with --from
       --step string         Query step (e.g., '15s', '1m')
@@ -9142,7 +10016,7 @@ gcx datasources cloudmonitoring list-metrics -d UID --project my-project --servi
   -d, --datasource string   Datasource UID (required unless datasources.cloudmonitoring is configured)
   -h, --help                help for list-metrics
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string       Output format. One of: agents, json, table, yaml (default "table")
       --project string      GCP project ID (required)
       --service string      Restrict to metrics of this service prefix, e.g. compute.googleapis.com (recommended: unfiltered listings page through every metric and can be slow)
@@ -9173,7 +10047,7 @@ gcx datasources cloudmonitoring list-projects -d UID
   -d, --datasource string   Datasource UID (required unless datasources.cloudmonitoring is configured)
   -h, --help                help for list-projects
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string       Output format. One of: agents, json, table, yaml (default "table")
 ```
 
@@ -9247,7 +10121,7 @@ gcx datasources cloudmonitoring query [flags]
       --group-by stringArray      Label to split series by, e.g. resource.label.instance_name (repeatable; requires --reducer other than REDUCE_NONE)
   -h, --help                      help for query
       --jq string                 jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string               Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string               Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --metric string             Metric type, e.g. compute.googleapis.com/instance/cpu/utilization (required)
       --open                      Open the executed query in Grafana Explore
   -o, --output string             Output format. One of: agents, csv, graph, json, table, wide, yaml (default "table")
@@ -9303,7 +10177,7 @@ gcx datasources cloudwatch list-accounts -d UID --region us-east-1
   -d, --datasource string   Datasource UID (required unless datasources.cloudwatch is configured)
   -h, --help                help for list-accounts
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string       Output format. One of: agents, json, table, yaml (default "table")
       --region string       AWS region (required)
 ```
@@ -9334,7 +10208,7 @@ gcx datasources cloudwatch list-dimensions -d UID --region us-east-1 --namespace
   -d, --datasource string   Datasource UID (required unless datasources.cloudwatch is configured)
   -h, --help                help for list-dimensions
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --metric string       CloudWatch metric name (required)
       --namespace string    CloudWatch namespace (required)
   -o, --output string       Output format. One of: agents, json, table, yaml (default "table")
@@ -9367,7 +10241,7 @@ gcx datasources cloudwatch list-metrics -d UID --region us-east-1 --namespace AW
   -d, --datasource string   Datasource UID (required unless datasources.cloudwatch is configured)
   -h, --help                help for list-metrics
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --namespace string    CloudWatch namespace (required)
   -o, --output string       Output format. One of: agents, json, table, yaml (default "table")
       --region string       AWS region (required)
@@ -9399,7 +10273,7 @@ gcx datasources cloudwatch list-namespaces -d UID --region us-east-1
   -d, --datasource string   Datasource UID (required unless datasources.cloudwatch is configured)
   -h, --help                help for list-namespaces
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string       Output format. One of: agents, json, table, yaml (default "table")
       --region string       AWS region (required)
 ```
@@ -9429,7 +10303,7 @@ gcx datasources cloudwatch list-regions -d UID
   -d, --datasource string   Datasource UID (required unless datasources.cloudwatch is configured)
   -h, --help                help for list-regions
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string       Output format. One of: agents, json, table, yaml (default "table")
 ```
 
@@ -9485,7 +10359,7 @@ gcx datasources cloudwatch query [flags]
       --from string                 Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
   -h, --help                        help for query
       --jq string                   jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string                 Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string                 Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --metric string               CloudWatch metric name, e.g. CPUUtilization (required)
       --namespace string            CloudWatch namespace, e.g. AWS/EC2 (required)
       --open                        Open the executed query in Grafana Explore
@@ -9537,7 +10411,7 @@ gcx datasources create [flags]
   -f, --filename string       File containing the datasource manifest (use - for stdin)
   -h, --help                  help for create
       --jq string             jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string           Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string           Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string         Output format. One of: agents, json, yaml (default "yaml")
       --secrets-file string   File containing secret values to merge into the secure block
 ```
@@ -9580,7 +10454,7 @@ gcx datasources delete UID... [flags]
       --force            Skip the confirmation prompt
   -h, --help             help for delete
       --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string      Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string      Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string    Output format. One of: agents, json, text, yaml (default "text")
   -y, --yes              Skip the confirmation prompt
 ```
@@ -9631,7 +10505,7 @@ gcx datasources elasticsearch list-fields [flags]
   -h, --help                help for list-fields
       --index string        Restrict to this index or index pattern
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string       Output format. One of: agents, json, table, yaml (default "table")
 ```
 
@@ -9666,7 +10540,7 @@ gcx datasources elasticsearch list-indices
   -h, --help                help for list-indices
       --index string        Restrict to this index or index pattern
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string       Output format. One of: agents, json, table, yaml (default "table")
 ```
 
@@ -9720,7 +10594,7 @@ gcx datasources elasticsearch metrics [EXPR] [flags]
       --group-size int      Max number of series when using --group-by (default 10)
   -h, --help                help for metrics
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --open                Open the executed query in Grafana Explore
   -o, --output string       Output format. One of: agents, csv, graph, json, table, wide, yaml (default "table")
       --share-link          Print the Grafana Explore URL for the executed query to stderr
@@ -9784,7 +10658,7 @@ gcx datasources elasticsearch query [EXPR] [flags]
       --from string         Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
   -h, --help                help for query
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int           Max documents to return (1-1000) (default 100)
       --mode string         Search mode: "documents" (raw documents) or "logs" (newest-first, plugin-internal fields omitted) (default "documents")
       --open                Open the executed query in Grafana Explore
@@ -9827,7 +10701,7 @@ gcx datasources get UID [flags]
       --context string   Name of the context to use
   -h, --help             help for get
       --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string      Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string      Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string    Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -9869,7 +10743,7 @@ gcx datasources health [UID] [flags]
       --context string   Name of the context to use
   -h, --help             help for health
       --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string      Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string      Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string    Output format. One of: agents, json, table, yaml (default "table")
   -t, --type string      Filter by datasource type (e.g., prometheus, grafana-sentry-datasource)
 ```
@@ -9904,6 +10778,9 @@ that narrows the returned data.
 
 Datasource is resolved from -d flag or datasources.infinity in your context.
 
+Use --share-link to print the equivalent Grafana Explore URL, or --open to open
+it in your browser after the query succeeds.
+
 ```shell
 gcx datasources infinity query [EXPR] [flags]
 ```
@@ -9922,6 +10799,9 @@ gcx datasources infinity query [EXPR] [flags]
 
   # Query with a time range
   gcx datasources infinity query -d UID --from now-24h --to now
+
+  # Print the equivalent Grafana Explore URL on stderr
+  gcx datasources infinity query -d UID '$.items' --share-link
 ```
 
 **Flags**
@@ -9931,8 +10811,10 @@ gcx datasources infinity query [EXPR] [flags]
       --from string         Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
   -h, --help                help for query
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+      --open                Open the executed query in Grafana Explore
   -o, --output string       Output format. One of: agents, csv, json, table, wide, yaml (default "table")
+      --share-link          Print the Grafana Explore URL for the executed query to stderr
       --since string        Duration before --to, or now if omitted (e.g., 30m, 6h, 7d); mutually exclusive with --from
       --to string           End time (RFC3339, Unix timestamp, or relative like 'now')
 ```
@@ -9986,7 +10868,7 @@ gcx datasources influxdb list-field-keys [flags]
   -d, --datasource string    Datasource UID (required unless datasources.influxdb is configured)
   -h, --help                 help for list-field-keys
       --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string          Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string          Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -m, --measurement string   Filter by measurement name
   -o, --output string        Output format. One of: agents, json, table, yaml (default "table")
 ```
@@ -10023,7 +10905,7 @@ gcx datasources influxdb list-measurements [flags]
   -d, --datasource string   Datasource UID (required unless datasources.influxdb is configured)
   -h, --help                help for list-measurements
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string       Output format. One of: agents, json, table, yaml (default "table")
 ```
 
@@ -10058,7 +10940,7 @@ gcx datasources influxdb list-tag-keys [flags]
   -d, --datasource string    Datasource UID (required unless datasources.influxdb is configured)
   -h, --help                 help for list-tag-keys
       --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string          Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string          Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -m, --measurement string   Filter by measurement name
   -o, --output string        Output format. One of: agents, json, table, yaml (default "table")
 ```
@@ -10094,7 +10976,7 @@ gcx datasources influxdb list-tag-values [flags]
   -d, --datasource string    Datasource UID (required unless datasources.influxdb is configured)
   -h, --help                 help for list-tag-values
       --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string          Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string          Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -k, --key string           Tag key to get values for (required)
   -m, --measurement string   Filter by measurement name
   -o, --output string        Output format. One of: agents, json, table, yaml (default "table")
@@ -10113,6 +10995,9 @@ argument or via --expr.
 The query language mode is auto-detected from the datasource configuration.
 Datasource is resolved from -d flag or datasources.influxdb in your context.
 
+Use --share-link to print the equivalent Grafana Explore URL, or --open to open
+it in your browser after the query succeeds.
+
 ```shell
 gcx datasources influxdb query [EXPR] [flags]
 ```
@@ -10128,6 +11013,9 @@ gcx datasources influxdb query [EXPR] [flags]
 
   # Output as JSON
   gcx datasources influxdb query -d UID 'SELECT * FROM "cpu" LIMIT 10' -o json
+
+  # Print the equivalent Grafana Explore URL on stderr
+  gcx datasources influxdb query -d UID 'SELECT * FROM "cpu" LIMIT 10' --share-link
 ```
 
 **Flags**
@@ -10138,8 +11026,10 @@ gcx datasources influxdb query [EXPR] [flags]
       --from string         Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
   -h, --help                help for query
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+      --open                Open the executed query in Grafana Explore
   -o, --output string       Output format. One of: agents, csv, json, table, wide, yaml (default "table")
+      --share-link          Print the Grafana Explore URL for the executed query to stderr
       --since string        Duration before --to, or now if omitted (e.g., 30m, 6h, 7d); mutually exclusive with --from
       --to string           End time (RFC3339, Unix timestamp, or relative like 'now')
 ```
@@ -10182,7 +11072,7 @@ gcx datasources list [flags]
       --context string   Name of the context to use
   -h, --help             help for list
       --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string      Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string      Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int        Maximum number of datasources to return. 0 means all results are returned
       --name string      Filter by datasource name (case-insensitive substring match)
   -o, --output string    Output format. One of: agents, json, table, yaml (default "table")
@@ -10242,7 +11132,7 @@ gcx datasources loki labels [flags]
   -d, --datasource string   Datasource UID (required unless datasources.loki is configured)
   -h, --help                help for labels
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -l, --label string        Get values for this label (omit to list all labels)
   -o, --output string       Output format. One of: agents, json, table, yaml (default "table")
   -q, --query string        LogQL stream selector to scope labels, e.g. '{app="foo"}' (pipeline stages are not supported)
@@ -10314,7 +11204,7 @@ gcx datasources loki metrics [EXPR] [flags]
       --from string         Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
   -h, --help                help for metrics
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --open                Open the executed query in Grafana Explore
   -o, --output string       Output format. One of: agents, csv, graph, json, table, wide, yaml (default "table")
       --share-link          Print the Grafana Explore URL for the executed query to stderr
@@ -10333,6 +11223,27 @@ Execute a LogQL query against a Loki datasource.
 
 EXPR is the LogQL expression to evaluate.
 Datasource is resolved from -d flag or datasources.loki in your context.
+
+Use --trace-id TRACE_ID to find the logs of a trace without knowing how they
+are labeled. EXPR is then optional and, when given, must be a bare stream
+selector such as '{service_name="app"}'. Candidate queries (structured trace id
+fields such as traceID, trace_id, traceId, TraceID, TraceId and otel_trace_id,
+then a plain line filter) are tried in order until one returns lines, mirroring
+the trace-to-logs discovery in Grafana Explore.
+
+Queries run one after another, 7 per stream selector, and stop at the first one
+that returns lines. A stream selector in EXPR means 7 queries at most;
+--trace-service or label discovery means 14 (discovery derives up to two
+catch-all selectors from the labels seen in the queried time range). Add
+--span-id SPAN_ID to also match a span (falling back to the trace alone), which
+doubles every figure: 28 at most. The number of queries about to run and the
+matched query are reported on stderr. If no query returns lines and at least
+one failed (for example a timeout), the search is incomplete and the command
+fails with exit code 4 instead of reporting an empty result. --trace-service and a stream selector are
+mutually exclusive. The time range defaults to the last hour; a narrower
+selector or time range makes each query cheaper. The cost guardrail below runs
+once per stream selector; label discovery uses broad catch-all selectors, so on
+a guarded Grafana Cloud tenant prefer --trace-service or a selector.
 
 CSV preserves original cell values. Spreadsheet apps may interpret values as
 formulas; import untrusted CSV columns as text.
@@ -10361,6 +11272,24 @@ a query you know is wide. In agent mode a query whose cost estimate fails is
 also refused; a query gcx cannot parse is passed to Loki, which reports its own
 syntax error. Self-hosted Grafana targets are not guarded.
 
+When Adaptive Logs sampling dropped some matching lines, a stderr hint gives
+the --dropped-logs command that queries the Adaptive Logs time machine for the
+same window. A missing hint does not prove nothing was dropped: rules that
+drop every line of a kind leave no surviving line to report it.
+
+--dropped-logs (experimental) returns only the dropped lines, never the lines
+a normal query returns; each carries __time_machine__ structured metadata.
+Merge them with a normal query's results yourself, matching on stream labels
+and timestamp. It accepts log queries only (no metric queries or --step),
+returns at most 10000 lines (--limit 0 uses the time machine's default of
+100), and cannot be combined with Explore or Drilldown links or with
+--trace-id, --span-id or --trace-service. After a --trace-id query, the hint
+gives the --dropped-logs command for the query that matched. Lines older
+than the time machine's retention are not available; stderr notes when the
+window was cut short. It reads the time machine, not Loki, so the cost
+guardrail does not apply. It needs a Grafana Cloud Logs datasource on a stack
+with the time machine enabled.
+
 ```shell
 gcx datasources loki query [EXPR] [flags]
 ```
@@ -10383,33 +11312,46 @@ gcx datasources loki query [EXPR] [flags]
   # Print a Grafana Logs Drilldown link for the query
   gcx datasources loki query '{job="varlogs"}' --drilldown-link
 
+  # Logs for a trace (candidate queries are discovered automatically)
+  gcx datasources loki query -d UID --trace-id 0000000000000000237857c3f3e35e37
+
+  # Logs for a trace, narrowed to a service and a span
+  gcx datasources loki query -d UID --trace-id 0000000000000000237857c3f3e35e37 --trace-service app --span-id 46be9af5ba3e6a15 --since 6h
+
   # Raw line bodies only
   gcx datasources loki query -d UID '{job="varlogs"}' -o raw
 
   # Output as JSON
   gcx datasources loki query -d UID '{job="varlogs"}' -o json
+
+  # Lines Adaptive Logs dropped in a window (experimental)
+  gcx datasources loki query -d UID '{job="varlogs"}' --from 2026-01-02T15:00:00Z --to 2026-01-02T15:15:00Z --dropped-logs -o json
 ```
 
 **Flags**
 
 ```text
-  -d, --datasource string   Datasource UID (required unless datasources.loki is configured)
-      --drilldown-link      Print the Grafana Logs Drilldown URL for the executed query to stderr
-      --error-on-empty      Fail if the query returns no results
-      --expr string         Query expression (alternative to positional argument)
-      --force               Run the query even if the Grafana Cloud cost guardrail would refuse it
-      --from string         Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
-  -h, --help                help for query
-      --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
-      --limit int           Maximum number of log lines to return (0 omits the limit, so Loki's default applies) (default 50)
-      --open                Open the executed query in Grafana Explore
-      --open-drilldown      Open the executed query in Grafana Logs Drilldown
-  -o, --output string       Output format. One of: agents, csv, graph, json, raw, table, wide, yaml (default "table")
-      --share-link          Print the Grafana Explore URL for the executed query to stderr
-      --since string        Duration before --to, or now if omitted (e.g., 30m, 6h, 7d); mutually exclusive with --from
-      --step string         Query step (e.g., '15s', '1m')
-      --to string           End time (RFC3339, Unix timestamp, or relative like 'now')
+  -d, --datasource string      Datasource UID (required unless datasources.loki is configured)
+      --drilldown-link         Print the Grafana Logs Drilldown URL for the executed query to stderr
+      --dropped-logs           [experimental] Query logs dropped by Adaptive Logs
+      --error-on-empty         Fail if the query returns no results
+      --expr string            Query expression (alternative to positional argument)
+      --force                  Run the query even if the Grafana Cloud cost guardrail would refuse it
+      --from string            Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
+  -h, --help                   help for query
+      --jq string              jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string            Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+      --limit int              Maximum number of log lines to return (0 omits the limit, so Loki's default applies) (default 50)
+      --open                   Open the executed query in Grafana Explore
+      --open-drilldown         Open the executed query in Grafana Logs Drilldown
+  -o, --output string          Output format. One of: agents, csv, graph, json, raw, table, wide, yaml (default "table")
+      --share-link             Print the Grafana Explore URL for the executed query to stderr
+      --since string           Duration before --to, or now if omitted (e.g., 30m, 6h, 7d); mutually exclusive with --from
+      --span-id string         With --trace-id, also match this hex span id (falls back to the trace alone)
+      --step string            Query step (e.g., '15s', '1m')
+      --to string              End time (RFC3339, Unix timestamp, or relative like 'now')
+      --trace-id string        Find logs for this hex trace id by trying candidate queries one by one; makes EXPR optional (a bare stream selector). At most 7 queries with EXPR, 14 with --trace-service or label discovery, doubled by --span-id (28 max)
+      --trace-service string   With --trace-id, restrict the search to this service name (service_name or job label); mutually exclusive with EXPR
 ```
 
 Inherits `--config` from [`gcx datasources loki`](#gcx-datasources-loki-flags).
@@ -10438,6 +11380,16 @@ JSON and YAML add totalCount, the sum of each pattern's sample counts.
 Table and wide output show this total in SAMPLES.
 The total describes the returned samples, not all logs in the window.
 
+--level keeps only patterns whose level matches (case-insensitive, repeatable
+or comma-separated, e.g. --level error,warn). It filters the returned patterns
+client-side using the level Loki reports for each pattern, so patterns for which
+Loki reports no level are dropped when --level is set. Loki's own levels are
+trace, debug, info, warn, error, critical, fatal and unknown (warning is read as
+warn). Other values are accepted, since Loki passes through any detected_level a
+client sets, so a misspelled level matches nothing: when the filter empties the
+result, the message lists the levels Loki did return. Wide output adds a LEVEL
+column.
+
 Default time range is the last hour when no time flags are given. --step is
 optional: a positive duration (e.g., 30s, 1d) or a positive number of seconds
 (e.g., 1.5); when omitted, Loki chooses the bucket size.
@@ -10455,6 +11407,9 @@ gcx datasources loki query-patterns [EXPR] [flags]
   # Detect patterns over a specific window
   gcx datasources loki query-patterns -d UID '{job="varlogs"}' --since 3h
 
+  # Only error and warning patterns
+  gcx datasources loki query-patterns -d UID '{job="varlogs"}' --level error,warn
+
   # Output as JSON
   gcx datasources loki query-patterns -d UID '{job="varlogs"}' -o json
 ```
@@ -10467,7 +11422,8 @@ gcx datasources loki query-patterns [EXPR] [flags]
       --from string         Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
   -h, --help                help for query-patterns
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+      --level stringArray   Only show patterns with these levels, e.g. error,warn (case-insensitive; repeatable or comma-separated)
   -o, --output string       Output format. One of: agents, json, table, wide, yaml (default "table")
       --since string        Duration before --to, or now if omitted (e.g., 30m, 6h, 7d); mutually exclusive with --from
       --step string         Query step (e.g., '15s', '1m')
@@ -10508,7 +11464,7 @@ gcx datasources loki series [flags]
   -d, --datasource string   Datasource UID (required unless datasources.loki is configured)
   -h, --help                help for series
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -M, --match stringArray   LogQL stream selector (required, e.g., '{job="varlogs"}')
   -o, --output string       Output format. One of: agents, json, table, yaml (default "table")
 ```
@@ -10570,7 +11526,7 @@ gcx datasources mssql describe-table TABLE [flags]
   -d, --datasource string   Datasource UID (required unless datasources.mssql is configured)
   -h, --help                help for describe-table
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string       Output format. One of: agents, csv, json, table, wide, yaml (default "table")
       --schema string       Schema the table belongs to (e.g. dbo)
 ```
@@ -10611,7 +11567,7 @@ gcx datasources mssql list-tables [flags]
   -d, --datasource string   Datasource UID (required unless datasources.mssql is configured)
   -h, --help                help for list-tables
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string       Output format. One of: agents, csv, json, table, wide, yaml (default "table")
       --schema string       Filter tables to this schema (e.g. dbo)
 ```
@@ -10624,7 +11580,10 @@ Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `-
 
 Execute a SQL query against a Microsoft SQL Server datasource.
 
-EXPR is the SQL query to execute, passed as a positional argument or via --expr.
+EXPR is the SQL query to execute, passed as a positional argument, via --expr,
+or via --filename. Use --filename - to read SQL from stdin.
+File input executes verbatim without the default row limit and cannot be combined
+with --limit. Put any row limit in the SQL file itself.
 Datasource is resolved from -d flag or datasources.mssql in your context.
 Server-side macros ($__timeFilter, $__timeGroup, etc.) are supported. Use --step
 to set the interval the $__interval / $__timeGroup(col, $__interval) macros
@@ -10660,6 +11619,9 @@ gcx datasources mssql query [EXPR] [flags]
 
   # Disable TOP injection and output JSON
   gcx datasources mssql query 'SELECT * FROM dbo.WORLD_DATA' --limit 0 -o json
+
+  # Execute SQL from a file without rewriting it
+  gcx datasources mssql query -d UID -f ./query.sql -o json
 ```
 
 **Flags**
@@ -10667,13 +11629,14 @@ gcx datasources mssql query [EXPR] [flags]
 ```text
   -d, --datasource string   Datasource UID (required unless datasources.mssql is configured)
       --expr string         Query expression (alternative to positional argument)
+  -f, --filename string     Read SQL verbatim from FILE (- for stdin); disables the default row limit and cannot be combined with --limit
       --from string         Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
   -h, --help                help for query
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int           Max rows to return via injected TOP (n) (0 disables injection) (default 100)
       --open                Open the executed query in Grafana Explore
-  -o, --output string       Output format. One of: agents, csv, json, table, wide, yaml (default "table")
+  -o, --output string       Output format. One of: agents, csv, graph, json, table, wide, yaml (default "table")
       --share-link          Print the Grafana Explore URL for the executed query to stderr
       --since string        Duration before --to, or now if omitted (e.g., 30m, 6h, 7d); mutually exclusive with --from
       --step string         Query step (e.g., '15s', '1m')
@@ -10699,6 +11662,41 @@ Query MySQL datasources
 ```text
       --config string   Path to the configuration file to use
 ```
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx datasources mysql describe-constraints` {#gcx-datasources-mysql-describe-constraints}
+
+Show declared primary, unique, check, and foreign-key constraints.
+
+Use database.TABLE or --database to select one table explicitly. Local and
+referenced columns retain their declared order. Only database-declared metadata
+is returned; relationships are never inferred from column names or values.
+Tables with no declared constraints return an empty constraints array.
+
+```shell
+gcx datasources mysql describe-constraints TABLE [flags]
+```
+
+**Examples**
+
+```shell
+gcx datasources mysql describe-constraints mydb.orders -d UID
+  gcx datasources mysql describe-constraints orders --database mydb -o json
+```
+
+**Flags**
+
+```text
+      --database string     Explicit database of the table (or use database.TABLE)
+  -d, --datasource string   Datasource UID (required unless datasources.mysql is configured)
+  -h, --help                help for describe-constraints
+      --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string       Output format. One of: agents, json, table, wide, yaml (default "table")
+```
+
+Inherits `--config` from [`gcx datasources mysql`](#gcx-datasources-mysql-flags).
 
 Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
 
@@ -10737,7 +11735,7 @@ gcx datasources mysql describe-table TABLE [flags]
   -d, --datasource string   Datasource UID (required unless datasources.mysql is configured)
   -h, --help                help for describe-table
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string       Output format. One of: agents, csv, json, table, wide, yaml (default "table")
 ```
 
@@ -10776,7 +11774,7 @@ gcx datasources mysql list-tables [flags]
   -d, --datasource string   Datasource UID (required unless datasources.mysql is configured)
   -h, --help                help for list-tables
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string       Output format. One of: agents, csv, json, table, wide, yaml (default "table")
 ```
 
@@ -10788,9 +11786,15 @@ Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `-
 
 Execute a SQL query against a MySQL datasource.
 
-EXPR is the SQL query to execute, passed as a positional argument or via --expr.
+EXPR is the SQL query to execute, passed as a positional argument, via --expr,
+or via --filename. Use --filename - to read SQL from stdin.
+File input executes verbatim without the default row limit and cannot be combined
+with --limit. Put any row limit in the SQL file itself.
 Datasource is resolved from -d flag or datasources.mysql in your context.
 Server-side macros ($__timeFilter, $__timeGroup, etc.) are supported.
+
+Use --share-link to print the equivalent Grafana Explore URL, or --open to open
+it in your browser after the query succeeds.
 
 ```shell
 gcx datasources mysql query [EXPR] [flags]
@@ -10808,8 +11812,14 @@ gcx datasources mysql query [EXPR] [flags]
   # Output as JSON
   gcx datasources mysql query -d UID 'SELECT 1' -o json
 
+  # Read a long query from a file
+  gcx datasources mysql query -d UID --filename ./query.sql -o json
+
   # Disable limit enforcement
   gcx datasources mysql query 'SELECT * FROM big_table' --limit 0
+
+  # Print the equivalent Grafana Explore URL on stderr
+  gcx datasources mysql query -d UID 'SELECT 1' --share-link
 ```
 
 **Flags**
@@ -10817,12 +11827,15 @@ gcx datasources mysql query [EXPR] [flags]
 ```text
   -d, --datasource string   Datasource UID (required unless datasources.mysql is configured)
       --expr string         Query expression (alternative to positional argument)
+  -f, --filename string     Read SQL verbatim from FILE (- for stdin); disables the default row limit and cannot be combined with --limit
       --from string         Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
   -h, --help                help for query
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int           Max rows to return; requests above 1000 are capped, with a warning (0 disables enforcement) (default 100)
-  -o, --output string       Output format. One of: agents, csv, json, table, wide, yaml (default "table")
+      --open                Open the executed query in Grafana Explore
+  -o, --output string       Output format. One of: agents, csv, graph, json, table, wide, yaml (default "table")
+      --share-link          Print the Grafana Explore URL for the executed query to stderr
       --since string        Duration before --to, or now if omitted (e.g., 30m, 6h, 7d); mutually exclusive with --from
       --step string         Query step (e.g., '15s', '1m')
       --to string           End time (RFC3339, Unix timestamp, or relative like 'now')
@@ -10876,7 +11889,7 @@ gcx datasources opensearch list-fields [flags]
   -h, --help                help for list-fields
       --index string        Restrict to this index or index pattern
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string       Output format. One of: agents, json, table, yaml (default "table")
 ```
 
@@ -10911,7 +11924,7 @@ gcx datasources opensearch list-indices
   -h, --help                help for list-indices
       --index string        Restrict to this index or index pattern
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string       Output format. One of: agents, json, table, yaml (default "table")
 ```
 
@@ -10965,7 +11978,7 @@ gcx datasources opensearch metrics [EXPR] [flags]
       --group-size int      Max number of series when using --group-by (1-1000) (default 10)
   -h, --help                help for metrics
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --open                Open the executed query in Grafana Explore
   -o, --output string       Output format. One of: agents, csv, graph, json, table, wide, yaml (default "table")
       --share-link          Print the Grafana Explore URL for the executed query to stderr
@@ -11029,7 +12042,7 @@ gcx datasources opensearch query [EXPR] [flags]
       --from string         Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
   -h, --help                help for query
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int           Max documents to return (1-1000) (default 100)
       --mode string         Search mode: "documents" (raw documents) or "logs" (newest-first, plugin-internal fields omitted) (default "documents")
       --open                Open the executed query in Grafana Explore
@@ -11066,7 +12079,10 @@ Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `-
 
 Execute a PinotQL query against a StarTree Pinot datasource.
 
-EXPR is the SQL query to execute, passed as a positional argument or via --expr.
+EXPR is the SQL query to execute, passed as a positional argument, via --expr,
+or via --filename. Use --filename - to read SQL from stdin.
+File input executes verbatim without the default row limit and cannot be combined
+with --limit. Put any row limit in the SQL file itself.
 Datasource is resolved from -d flag or datasources.pinot in your context.
 Server-side macros ($__timeFilter, $__timeGroup, etc.) are supported.
 
@@ -11146,6 +12162,9 @@ gcx datasources pinot query [EXPR] [flags]
 
   # SQL with no extractable table
   gcx datasources pinot query -d UID --table events 'SELECT 1'
+
+  # Execute SQL from a file without rewriting it
+  gcx datasources pinot query -d UID -f ./query.sql -o json
 ```
 
 **Flags**
@@ -11153,13 +12172,14 @@ gcx datasources pinot query [EXPR] [flags]
 ```text
   -d, --datasource string   Datasource UID (required unless datasources.pinot is configured)
       --expr string         Query expression (alternative to positional argument)
+  -f, --filename string     Read SQL verbatim from FILE (- for stdin); disables the default row limit and cannot be combined with --limit
       --from string         Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
   -h, --help                help for query
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int           Max rows to return; requests above 1000 are capped (stderr notice when the query is adjusted). 0 disables enforcement (default 100)
       --open                Open the executed query in Grafana Explore
-  -o, --output string       Output format. One of: agents, csv, json, table, wide, yaml (default "table")
+  -o, --output string       Output format. One of: agents, csv, graph, json, table, wide, yaml (default "table")
       --share-link          Print the Grafana Explore URL for the executed query to stderr
       --since string        Duration before --to, or now if omitted (e.g., 30m, 6h, 7d); mutually exclusive with --from
       --step string         Query step (e.g., '15s', '1m')
@@ -11186,6 +12206,41 @@ Query PostgreSQL datasources
 ```text
       --config string   Path to the configuration file to use
 ```
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx datasources postgres describe-constraints` {#gcx-datasources-postgres-describe-constraints}
+
+Show declared primary, unique, check, foreign-key, and PostgreSQL-only exclusion (EXCLUDE) constraints.
+
+Use schema.TABLE or --schema to select one table explicitly. Local and
+referenced columns retain their declared order. Only database-declared metadata
+is returned; relationships are never inferred from column names or values.
+Tables with no declared constraints return an empty constraints array.
+
+```shell
+gcx datasources postgres describe-constraints TABLE [flags]
+```
+
+**Examples**
+
+```shell
+gcx datasources postgres describe-constraints public.orders -d UID
+  gcx datasources postgres describe-constraints orders --schema public -o json
+```
+
+**Flags**
+
+```text
+  -d, --datasource string   Datasource UID (required unless datasources.postgres is configured)
+  -h, --help                help for describe-constraints
+      --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string       Output format. One of: agents, json, table, wide, yaml (default "table")
+      --schema string       Explicit schema of the table (or use schema.TABLE)
+```
+
+Inherits `--config` from [`gcx datasources postgres`](#gcx-datasources-postgres-flags).
 
 Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
 
@@ -11220,7 +12275,7 @@ gcx datasources postgres describe-table TABLE [flags]
   -d, --datasource string   Datasource UID (required unless datasources.postgres is configured)
   -h, --help                help for describe-table
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string       Output format. One of: agents, csv, json, table, wide, yaml (default "table")
       --schema string       Schema of the table (exact match, case-sensitive; defaults to all schemas)
 ```
@@ -11259,7 +12314,7 @@ gcx datasources postgres list-tables [flags]
   -d, --datasource string   Datasource UID (required unless datasources.postgres is configured)
   -h, --help                help for list-tables
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string       Output format. One of: agents, csv, json, table, wide, yaml (default "table")
       --schema string       Filter tables to this schema (exact match, case-sensitive)
 ```
@@ -11272,9 +12327,15 @@ Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `-
 
 Execute a SQL query against a PostgreSQL datasource.
 
-EXPR is the SQL query to execute, passed as a positional argument or via --expr.
+EXPR is the SQL query to execute, passed as a positional argument, via --expr,
+or via --filename. Use --filename - to read SQL from stdin.
+File input executes verbatim without the default row limit and cannot be combined
+with --limit. Put any row limit in the SQL file itself.
 Datasource is resolved from -d flag or datasources.postgres in your context.
 Server-side macros ($__timeFilter, $__timeGroup, etc.) are supported.
+
+Use --share-link to print the equivalent Grafana Explore URL, or --open to open
+it in your browser after the query succeeds.
 
 ```shell
 gcx datasources postgres query [EXPR] [flags]
@@ -11292,8 +12353,14 @@ gcx datasources postgres query [EXPR] [flags]
   # Output as JSON
   gcx datasources postgres query -d UID 'SELECT 1' -o json
 
+  # Read a long query from a file
+  gcx datasources postgres query -d UID --filename ./query.sql -o json
+
   # Disable limit enforcement
   gcx datasources postgres query 'SELECT * FROM big_table' --limit 0
+
+  # Print the equivalent Grafana Explore URL on stderr
+  gcx datasources postgres query -d UID 'SELECT 1' --share-link
 ```
 
 **Flags**
@@ -11301,12 +12368,15 @@ gcx datasources postgres query [EXPR] [flags]
 ```text
   -d, --datasource string   Datasource UID (required unless datasources.postgres is configured)
       --expr string         Query expression (alternative to positional argument)
+  -f, --filename string     Read SQL verbatim from FILE (- for stdin); disables the default row limit and cannot be combined with --limit
       --from string         Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
   -h, --help                help for query
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int           Max rows to return; requests above 1000 are capped, with a warning (0 disables enforcement) (default 100)
-  -o, --output string       Output format. One of: agents, csv, json, table, wide, yaml (default "table")
+      --open                Open the executed query in Grafana Explore
+  -o, --output string       Output format. One of: agents, csv, graph, json, table, wide, yaml (default "table")
+      --share-link          Print the Grafana Explore URL for the executed query to stderr
       --since string        Duration before --to, or now if omitted (e.g., 30m, 6h, 7d); mutually exclusive with --from
       --step string         Query step (e.g., '15s', '1m')
       --to string           End time (RFC3339, Unix timestamp, or relative like 'now')
@@ -11370,7 +12440,7 @@ gcx datasources prometheus labels [flags]
   -d, --datasource string   Datasource UID (required unless datasources.prometheus is configured)
   -h, --help                help for labels
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -l, --label string        Get values for this label (omit to list all labels)
       --match stringArray   Series selector(s) to scope results; repeatable (repeated selectors combine as a union, per the Prometheus match[] API)
       --metric string       Only results from series of this metric (narrows every --match selector)
@@ -11408,7 +12478,7 @@ gcx datasources prometheus metadata [flags]
   -d, --datasource string   Datasource UID (required unless datasources.prometheus is configured)
   -h, --help                help for metadata
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -m, --metric string       Filter by metric name
   -o, --output string       Output format. One of: agents, json, table, yaml (default "table")
 ```
@@ -11427,6 +12497,12 @@ Datasource is resolved from -d flag or datasources.prometheus in your context.
 
 CSV preserves original cell values. Spreadsheet apps may interpret values as
 formulas; import untrusted CSV columns as text.
+
+For range queries, --step must be at least 1ms and is sent in whole milliseconds;
+--step 0s, like omitting it, uses the default interval. An explicit step sets
+the point budget to floor(range / step) + 1.
+The datasource may still impose a coarser interval. JSON output reports observed
+timestamp spacing in resolution; gaps in data can also increase that spacing.
 
 Use --share-link to print the equivalent Grafana Explore URL, or --open to
 open it in your browser after the query succeeds. Use --drilldown-link or
@@ -11477,7 +12553,7 @@ gcx datasources prometheus query [EXPR] [flags]
       --from string         Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
   -h, --help                help for query
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --open                Open the executed query in Grafana Explore
       --open-drilldown      Open the executed query in Grafana Metrics Drilldown
   -o, --output string       Output format. One of: agents, csv, graph, json, table, wide, yaml (default "table")
@@ -11556,7 +12632,7 @@ gcx datasources prometheus search-label-names [TERM...] [flags]
   -h, --help                  help for search-label-names
       --include-score         Include each result's relevance score (0 to 1; higher is a closer match)
       --jq string             jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string           Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string           Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int             Maximum results to return (0: unlimited on Mimir, subject to server-side caps; Prometheus requires a positive value) (default 50)
       --match stringArray     PromQL series selector(s) restricting candidates; repeatable (repeated selectors combine as a union, per the Prometheus match[] API)
       --metric string         Only results from series of this metric name; mutually exclusive with --metric-regex
@@ -11633,7 +12709,7 @@ gcx datasources prometheus search-label-values LABEL [TERM...] [flags]
   -h, --help                  help for search-label-values
       --include-score         Include each result's relevance score (0 to 1; higher is a closer match)
       --jq string             jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string           Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string           Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int             Maximum results to return (0: unlimited on Mimir, subject to server-side caps; Prometheus requires a positive value) (default 50)
       --match stringArray     PromQL series selector(s) restricting candidates; repeatable (repeated selectors combine as a union, per the Prometheus match[] API)
       --metric string         Only results from series of this metric name; mutually exclusive with --metric-regex
@@ -11707,7 +12783,7 @@ gcx datasources prometheus search-metric-names TERM... [flags]
       --include-metadata     Include each result's metric type, help text, and unit (when available)
       --include-score        Include each result's relevance score (0 to 1; higher is a closer match)
       --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string          Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string          Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int            Maximum results to return (0: unlimited on Mimir, subject to server-side caps; Prometheus requires a positive value) (default 50)
       --match stringArray    PromQL series selector(s) restricting candidates; repeatable (repeated selectors combine as a union, per the Prometheus match[] API)
   -o, --output string        Output format. One of: agents, json, table, yaml (default "table")
@@ -11769,7 +12845,7 @@ gcx datasources pyroscope data-range [flags]
   -d, --datasource string   Datasource UID (required unless datasources.pyroscope is configured)
   -h, --help                help for data-range
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string       Output format. One of: agents, json, table, yaml (default "table")
 ```
 
@@ -11808,7 +12884,7 @@ gcx datasources pyroscope diff BEFORE AFTER [flags]
       --drilldown-link        Print the Grafana Profiles Drilldown URL for the profile comparison to stderr
   -h, --help                  help for diff
       --jq string             jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string           Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string           Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --max-nodes int         Backend graph node budget shared by both sides (positive); pruned costs are disclosed in omitted and complete (default 50000)
       --open                  Open the profile comparison (two Explore panes) in Grafana Explore
       --open-drilldown        Open the profile comparison in Grafana Profiles Drilldown
@@ -11872,7 +12948,7 @@ gcx datasources pyroscope exemplars profile [EXPR] [flags]
       --from string             Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
   -h, --help                    help for profile
       --jq string               jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string             Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string             Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --max-label-columns int   Max label columns in table output (0 hides label columns) (default 3)
   -o, --output string           Output format. One of: agents, json, table, yaml (default "table")
       --profile-type string     Profile type ID (default "process_cpu:cpu:nanoseconds:cpu:nanoseconds")
@@ -11918,7 +12994,7 @@ gcx datasources pyroscope exemplars span [EXPR] [flags]
       --from string             Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
   -h, --help                    help for span
       --jq string               jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string             Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string             Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --max-label-columns int   Max label columns in table output (0 hides label columns) (default 3)
   -o, --output string           Output format. One of: agents, json, table, yaml (default "table")
       --profile-type string     Profile type ID (default "process_cpu:cpu:nanoseconds:cpu:nanoseconds")
@@ -11962,7 +13038,7 @@ gcx datasources pyroscope labels [flags]
       --from string         Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
   -h, --help                help for labels
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -l, --label string        Get values for this label (omit to list all labels)
   -o, --output string       Output format. One of: agents, json, table, yaml (default "table")
       --since string        Duration before --to, or now if omitted (e.g., 30m, 6h, 7d); mutually exclusive with --from
@@ -12003,7 +13079,7 @@ gcx datasources pyroscope list-profile-types [flags]
       --from string         Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
   -h, --help                help for list-profile-types
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string       Output format. One of: agents, json, table, yaml (default "table")
       --since string        Duration before --to, or now if omitted (e.g., 30m, 6h, 7d); mutually exclusive with --from
       --to string           End time (RFC3339, Unix timestamp, or relative like 'now')
@@ -12065,7 +13141,7 @@ gcx datasources pyroscope metrics [EXPR] [flags]
       --group-by strings      Group series by label (repeatable, defaults to service_name)
   -h, --help                  help for metrics
       --jq string             jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string           Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string           Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int             Maximum number of series to return (default 10)
   -o, --output string         Output format. One of: agents, graph, json, table, wide, yaml (default "table")
       --profile-type string   Profile type ID (e.g., 'process_cpu:cpu:nanoseconds:cpu:nanoseconds') (required)
@@ -12165,7 +13241,7 @@ gcx datasources pyroscope query [EXPR] [flags]
       --from string                   Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
   -h, --help                          help for query
       --jq string                     jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string                   Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string                   Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --max-nodes int                 Maximum nodes in the result (defaults: pprof 0/unlimited, dot 100-node call graph rendered server-side, 50000 for all other formats)
       --open                          Open the executed query in Grafana Explore
       --open-drilldown                Open the executed query in Grafana Profiles Drilldown
@@ -12229,7 +13305,7 @@ gcx datasources pyroscope query-anomalies [EXPR] [flags]
       --from string             Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
   -h, --help                    help for query-anomalies
       --jq string               jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string             Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string             Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --max-label-columns int   Max label columns in table output (0 hides label columns) (default 3)
   -o, --output string           Output format. One of: agents, json, table, yaml (default "table")
       --profile-type string     Profile type ID (default "process_cpu:cpu:nanoseconds:cpu:nanoseconds")
@@ -12284,7 +13360,7 @@ gcx datasources pyroscope series [SELECTOR] [flags]
       --from string          Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
   -h, --help                 help for series
       --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string          Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string          Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --label-name strings   Label name to return (repeatable; limit labels to reduce response size and speed up discovery)
       --match stringArray    Profile label selector (repeatable; selectors are combined as a union)
   -o, --output string        Output format. One of: agents, json, table, wide, yaml (default "table")
@@ -12334,8 +13410,8 @@ gcx datasources query DATASOURCE_UID [EXPR] [flags]
       --from string           Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
   -h, --help                  help for query
       --jq string             jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string           Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
-      --limit int             Maximum log lines for loki or rows for pinot. 0 sends no limit, so the backend default applies. Pinot uses 100 when --limit is omitted; stderr notes when PinotQL is adjusted (default 50)
+      --json string           Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+      --limit int             Maximum log lines for loki, or rows for SQL datasources and pinot. 0 sends no limit, so the backend default applies. When --limit is omitted, SQL datasources use 100 and Pinot uses 100; stderr notes when PinotQL is adjusted (default 50)
       --max-nodes int         Maximum nodes in flame graph (pyroscope only) (default 1024)
   -o, --output string         Output format. One of: agents, csv, graph, json, table, wide, yaml (default "table")
       --profile-type string   Profile type ID for pyroscope queries (e.g., 'process_cpu:cpu:nanoseconds:cpu:nanoseconds')
@@ -12387,7 +13463,7 @@ gcx datasources schemas get [flags]
       --context string   Name of the context to use
   -h, --help             help for get
       --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string      Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string      Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --kind string      Schema kind: config (query is not yet supported) (default "config")
   -o, --output string    Output format. One of: agents, json, yaml (default "yaml")
   -t, --type string      Datasource plugin id (e.g. grafana-sentry-datasource)
@@ -12423,7 +13499,7 @@ gcx datasources schemas list [flags]
       --context string   Name of the context to use
   -h, --help             help for list
       --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string      Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string      Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string    Output format. One of: agents, json, table, yaml (default "table")
 ```
 
@@ -12500,7 +13576,7 @@ gcx datasources tempo baseline TRACE_ID [flags]
       --from string          Absolute start time override (RFC3339, Unix timestamp, or relative like 'now-1h'); requires --to
   -h, --help                 help for baseline
       --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string          Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string          Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int            Maximum number of candidates to return; must be at least 1 (default 20)
   -o, --output string        Output format. One of: agents, csv, json, table, wide, yaml (default "table")
       --to string            Absolute end time override (RFC3339, Unix timestamp, or relative like 'now'); requires --from
@@ -12560,8 +13636,65 @@ gcx datasources tempo diff TRACE_A TRACE_B [flags]
       --from string         Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
   -h, --help                help for diff
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string       Output format. One of: agents, json, yaml (default "json")
+      --since string        Duration before --to, or now if omitted (e.g., 30m, 6h, 7d); mutually exclusive with --from
+      --to string           End time (RFC3339, Unix timestamp, or relative like 'now')
+```
+
+Inherits `--config` from [`gcx datasources tempo`](#gcx-datasources-tempo-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx datasources tempo exceptions` {#gcx-datasources-tempo-exceptions}
+
+List exception groups from error spans on a Tempo datasource.
+
+TRACEQL is an optional spanset such as '{ resource.service.name = "checkout" }'.
+Omit it to include every service. The command adds status = error, samples at
+most --limit traces (default 300, 10 spans each), and groups messages the way
+the Exceptions tab does, with one row per service. Counts are occurrences of
+that row. If Tempo omits matching spans, the counts are lower bounds; narrow
+the spanset rather than raising --limit.
+
+Each row links to the Exceptions tab for that service and exception type.
+With no time flags, the window is the last hour. Use --share-link or --open
+for the span query in Explore, and --drilldown-link or --open-drilldown for
+this spanset in the Exceptions tab. Those tab URLs do not carry --limit.
+
+```shell
+gcx datasources tempo exceptions [TRACEQL] [flags]
+```
+
+**Examples**
+
+```shell
+# Group error-span exceptions for one service over the last hour
+  gcx datasources tempo exceptions '{ resource.service.name = "checkout" }' --since 1h
+
+  # Every service
+  gcx datasources tempo exceptions --since 1h
+
+  # JSON for an agent, with a smaller sample
+  gcx datasources tempo exceptions -d UID '{ resource.service.name = "checkout" }' --since 1h --limit 50 -o json
+```
+
+**Flags**
+
+```text
+  -d, --datasource string   Datasource UID (required unless datasources.tempo is configured)
+      --drilldown-link      Print the Grafana Traces Drilldown Exceptions URL for the exception sample to stderr
+      --error-on-empty      Fail if the sample contains no exception groups
+      --expr string         TraceQL spanset (alternative to the positional argument). Omit both to include every service
+      --from string         Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
+  -h, --help                help for exceptions
+      --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+      --limit int           Maximum traces to sample (1-300). Each trace contributes at most 10 spans (default 300)
+      --open                Open the executed query in Grafana Explore
+      --open-drilldown      Open the exception sample in Grafana Traces Drilldown Exceptions
+  -o, --output string       Output format. One of: agents, csv, json, table, wide, yaml (default "table")
+      --share-link          Print the Grafana Explore URL for the executed query to stderr
       --since string        Duration before --to, or now if omitted (e.g., 30m, 6h, 7d); mutually exclusive with --from
       --to string           End time (RFC3339, Unix timestamp, or relative like 'now')
 ```
@@ -12641,7 +13774,7 @@ gcx datasources tempo get TRACE_ID [flags]
       --from string                  Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
   -h, --help                         help for get
       --jq string                    jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string                  Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string                  Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --keep-hierarchy               [experimental] Include each matched span's ancestor path to the root (ignored without --filter)
       --llm                          [experimental] Request LLM-friendly trace format by sending the 'Accept: application/vnd.grafana.llm' header. Falls back to default JSON
       --match-depth int              [experimental] Levels of descendants to keep below each matched span: -1 = all, 0 = matched spans only, n = n levels (ignored without --filter)
@@ -12710,7 +13843,7 @@ gcx datasources tempo labels [flags]
   -d, --datasource string   Datasource UID (required unless datasources.tempo is configured)
   -h, --help                help for labels
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -l, --label string        Get values for this label (omit to list all labels)
       --llm                 [experimental] Request LLM-friendly label values format by sending the 'Accept: application/vnd.grafana.llm' header. Falls back to default JSON (requires --label)
   -o, --output string       Output format. One of: agents, json, table, yaml (default "table")
@@ -12774,7 +13907,7 @@ gcx datasources tempo metrics [TRACEQL] [flags]
   -h, --help                help for metrics
       --instant             Run an instant query over the selected time range instead of a range query
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --open                Open the executed query in Grafana Explore
   -o, --output string       Output format. One of: agents, csv, graph, json, table, wide, yaml (default "table")
       --share-link          Print the Grafana Explore URL for the executed query to stderr
@@ -12844,7 +13977,7 @@ gcx datasources tempo query [TRACEQL] [flags]
       --from string             Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
   -h, --help                    help for query
       --jq string               jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string             Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string             Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int               Maximum number of traces to return (0 means no limit) (default 20)
       --open                    Open the executed query in Grafana Explore
       --open-drilldown          Open the executed query in Grafana Traces Drilldown
@@ -12891,7 +14024,7 @@ gcx datasources update UID [flags]
   -f, --filename string       File containing the datasource manifest (use - for stdin)
   -h, --help                  help for update
       --jq string             jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string           Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string           Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string         Output format. One of: agents, json, yaml (default "yaml")
       --secrets-file string   File containing secret values to merge into the secure block
 ```
@@ -12934,9 +14067,12 @@ Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `-
 
 Show exporter health and a query-performance snapshot for one database instance.
 
-The argument is the instance's service_name (the identifier "gcx dbo11y
-instances list" reports as NAME). What's available depends on the instance's
+The argument is the instance's service, instance, or legacy service_name. The command
+"gcx dbo11y instances list" reports it as NAME. Available data depends on the
 engine (from "gcx dbo11y instances list"):
+
+Native Alloy can remove connection_info during an outage. When no inventory
+row exists, this command checks a matching scrape target for health status.
 
   - Health (up/down) is engine-agnostic, from the standard Prometheus scrape
     target gauge.
@@ -12987,7 +14123,7 @@ gcx dbo11y instances get <name> [flags]
       --filter stringArray   Scope the connections/query-performance queries to series matching a label matcher, e.g. --filter datname=payments for Postgres or --filter schema=payments for MySQL (repeatable). Does not affect health/inventory metrics, which don't carry that label
   -h, --help                 help for get
       --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string          Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string          Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string        Output format. One of: agents, json, table, wide, yaml (default "table")
       --since string         Rate window applied to pg_stat_statements (e.g. 1m, 5m, 1h) — PromQL duration syntax (default "5m")
       --top int              Limit the number of top queries returned, ranked by time share (0 = unlimited) (default 10)
@@ -13000,6 +14136,9 @@ Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `-
 ### `gcx dbo11y instances list` {#gcx-dbo11y-instances-list}
 
 List the database instances Grafana Cloud Database Observability has discovered.
+Accepts legacy service_name, native Alloy service names, and native instance
+names when service is absent.
+Use -o wide to distinguish database hosts that share a name.
 
 Discovery uses the database_observability_connection_info inventory metric
 emitted by the database_observability.postgres Alloy component (job
@@ -13038,7 +14177,7 @@ gcx dbo11y instances list [flags]
       --filter stringArray   Restrict to instances matching a label matcher, e.g. --filter engine=postgres (repeatable)
   -h, --help                 help for list
       --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string          Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string          Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int            Limit the number of instances returned (0 = unlimited) (default 50)
   -o, --output string        Output format. One of: agents, json, table, wide, yaml (default "table")
 ```
@@ -13103,7 +14242,7 @@ gcx dev generate [FILE_PATH]... [flags]
 ```text
   -h, --help            help for generate
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
   -t, --type string     Resource type to generate (dashboard, alertrule). Overrides directory-based inference.
 ```
@@ -13143,7 +14282,7 @@ gcx dev import [RESOURCE_SELECTOR]... [flags]
       --context string   Name of the context to use
   -h, --help             help for import
       --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string      Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string      Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string    Output format. One of: agents, json, text, yaml (default "text")
   -p, --path string      Import path. (default "imported")
 ```
@@ -13189,7 +14328,7 @@ gcx dev lint list-rules [flags]
 ```text
   -h, --help                help for list-rules
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string       Output format. One of: agents, json, yaml (default "yaml")
   -r, --rules stringArray   Path to custom rules.
 ```
@@ -13296,7 +14435,7 @@ gcx dev lint run PATH... [flags]
       --enable-resource stringArray    Enable all rules for a resource type
   -h, --help                           help for run
       --jq string                      jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string                    Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string                    Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --max-concurrent int             Maximum number of concurrent operations (default 10)
   -o, --output string                  Output format. One of: agents, compact, json, pretty, yaml (default "pretty")
   -r, --rules stringArray              Path to custom rules
@@ -13331,7 +14470,7 @@ gcx dev lint test PATH... [flags]
   -h, --help               help for test
       --ignore strings     File and directory names to ignore during loading (e.g., '.*' excludes hidden files)
       --jq string          jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string        Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string        Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string      Output format. One of: agents, json, pretty, yaml (default "pretty")
       --run string         Run only test cases matching the regular expression
       --timeout duration   Set test timeout
@@ -13412,7 +14551,7 @@ gcx dev serve [RESOURCE_DIR]... [flags]
 **Flags**
 
 ```text
-      --address string         Address to bind (default loopback; use 0.0.0.0 to expose on all interfaces) (default "127.0.0.1")
+      --address string         Address to bind. Cross-site request checks are only complete on loopback, so keep the default unless you need remote access (default "127.0.0.1")
   -h, --help                   help for serve
       --max-concurrent int     Maximum number of concurrent operations (default 10)
       --no-watch               Do not watch for changes
@@ -13440,17 +14579,23 @@ Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `-
 
 ### `gcx docs get` {#gcx-docs-get}
 
-Fetch a documentation page as cleaned markdown. Supports section extraction and offset/limit paging for bounded retrieval.
+Fetch a documentation page as cleaned markdown. The argument can be a full URL or a shorthand query that is resolved via the docs index. Supports section extraction and offset/limit paging for bounded retrieval.
 
 ```shell
-gcx docs get <url> [flags]
+gcx docs get <url-or-query> [flags]
 ```
 
 **Examples**
 
 ```shell
-# Fetch a doc
+# Fetch by full URL
   gcx docs get https://grafana.com/docs/tempo/latest/traceql/construct-traceql-queries/
+
+  # Fetch by shorthand query (resolved via docs index)
+  gcx docs get traceql
+
+  # Scope shorthand resolution to a product
+  gcx docs get configuration --product tempo
 
   # Extract a single section
   gcx docs get https://grafana.com/docs/tempo/latest/traceql/construct-traceql-queries/ --section "Comparison operators"
@@ -13464,10 +14609,11 @@ gcx docs get <url> [flags]
 ```text
   -h, --help             help for get
       --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string      Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string      Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int        Maximum lines to return (0 or negative uses the default of 80)
       --offset int       Line offset for paging (0-indexed)
   -o, --output string    Output format. One of: agents, json, text, yaml (default "text")
+      --product string   Scope shorthand resolution to a product (case-insensitive; matches exact, then prefix, then substring; empty = all products; ignored when the argument is a full URL)
       --section string   Heading text to extract (returns only that section)
 ```
 
@@ -13492,7 +14638,7 @@ gcx docs list-links
 ```text
   -h, --help            help for list-links
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -13517,7 +14663,7 @@ gcx docs list-products
 ```text
   -h, --help            help for list-products
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -13525,25 +14671,30 @@ Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `-
 
 ### `gcx docs outline` {#gcx-docs-outline}
 
-List the headings of a documentation page so you can target a section with 'gcx docs get --section'.
+List the headings of a documentation page so you can target a section with 'gcx docs get --section'. The argument can be a full URL or a shorthand query resolved via the docs index. For directory pages, direct child pages from the index are included in the output. Outlining downloads the docs index (up to ~10 MiB) on first use.
 
 ```shell
-gcx docs outline <url> [flags]
+gcx docs outline <url-or-query> [flags]
 ```
 
 **Examples**
 
 ```shell
-gcx docs outline https://grafana.com/docs/tempo/latest/traceql/construct-traceql-queries/
+# Outline by full URL
+  gcx docs outline https://grafana.com/docs/tempo/latest/traceql/construct-traceql-queries/
+
+  # Outline by shorthand query
+  gcx docs outline traceql
 ```
 
 **Flags**
 
 ```text
-  -h, --help            help for outline
-      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
-  -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
+  -h, --help             help for outline
+      --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string      Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string    Output format. One of: agents, json, text, yaml (default "text")
+      --product string   Scope shorthand resolution to a product (case-insensitive; matches exact, then prefix, then substring; empty = all products; ignored when the argument is a full URL)
 ```
 
 Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
@@ -13574,10 +14725,2482 @@ gcx docs search <query> [flags]
 ```text
   -h, --help             help for search
       --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string      Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string      Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int        Maximum number of results (0 or negative uses the default) (default 5)
   -o, --output string    Output format. One of: agents, json, text, yaml (default "text")
       --product string   Filter results to a specific product (case-insensitive; matches exact, then prefix, then substring; empty = all products)
+```
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking` {#gcx-error-tracking}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Manage Grafana Error Tracking projects, the errors and events their SDKs
+send, heatmaps and source maps (for browser errors from Frontend
+Observability, use gcx frontend). Start with projects list, then errors list
+--project &lt;id&gt; and errors inspect &lt;error&gt;; projects use remembers a project so
+--project can be left out. Projects and heatmaps come as resources with their
+fields under spec (--json spec.id,spec.name), and every other list has flat
+items (--json id,message).
+
+**Aliases:** `et`
+
+**Examples**
+
+```shell
+# The projects and their IDs.
+  gcx error-tracking projects list
+
+  # One project's open and regressed errors.
+  gcx error-tracking errors list --project 314
+
+  # One error with its stack trace, activity and assignees.
+  gcx error-tracking errors inspect 42 --project 314
+
+  # Remember the project, then leave --project out.
+  gcx et projects use 314
+  gcx et errors list
+```
+
+**Flags**
+
+```text
+  -h, --help   help for error-tracking
+```
+
+#### Shared flags {#gcx-error-tracking-flags}
+
+```text
+      --config string   Path to the configuration file to use
+```
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking environments` {#gcx-error-tracking-environments}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+List the environments an Error Tracking project saw.
+
+**Flags**
+
+```text
+  -h, --help   help for environments
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking environments list` {#gcx-error-tracking-environments-list}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+List the environments an Error Tracking project received events from, as the
+SDK named them, with lifetime event counts and first and last event times.
+
+With --since or --from/--to, only environments seen in that window are
+listed; their counts stay lifetime counts. The API returns at most 100.
+
+```shell
+gcx error-tracking environments list [flags]
+```
+
+**Examples**
+
+```shell
+# Every environment.
+  gcx error-tracking environments list --project 314
+
+  # Environments that sent events today.
+  gcx et environments list --project checkout-api --since 24h
+
+  # As an agent: environment names and event counts only.
+  gcx error-tracking environments list --project 314 --json environment,eventCount
+```
+
+**Flags**
+
+```text
+      --from string      Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
+  -h, --help             help for list
+      --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string      Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string    Output format. One of: agents, json, table, wide, yaml (default "table")
+      --project string   Project: its ID from projects list (314), name (case-insensitive) or name-ID. Without it: GRAFANA_PROVIDER_ERRORTRACKING_PROJECT, then the stack's default (projects use)
+      --since string     Duration before --to, or now if omitted (e.g., 30m, 6h, 7d); mutually exclusive with --from
+      --to string        End time (RFC3339, Unix timestamp, or relative like 'now')
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking errors` {#gcx-error-tracking-errors}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Find, read and triage the errors of an Error Tracking project.
+
+errors assignees list, add and delete, errors update --reviewed and the
+errors list flags --mine, --assigned and --assignee need a signed-in Grafana
+user (gcx login), as does users list; a glsa_ service account token is
+refused before the request.
+
+**Aliases:** `error`
+
+**Flags**
+
+```text
+  -h, --help   help for errors
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking errors activity` {#gcx-error-tracking-errors-activity}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Read what happened to an error: status changes, comments, reviews and assignments.
+
+**Flags**
+
+```text
+  -h, --help   help for activity
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking errors activity list` {#gcx-error-tracking-errors-activity-list}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+List what happened to one error (its ID from errors list), newest first:
+its status changes, with who or what made each, the comments on it, who marked
+it reviewed, and who assigned or unassigned someone.
+
+--type filters entries by kind. A
+comment's ID is what errors comments update and delete take. --limit 0 pages
+through every entry; a list cut off at --limit says so in list_meta and on
+stderr.
+
+```shell
+gcx error-tracking errors activity list <error> [flags]
+```
+
+**Examples**
+
+```shell
+# The latest activity of error 42.
+  gcx error-tracking errors activity list 42 --project 314
+
+  # Its comments only.
+  gcx et errors activity list 42 --project checkout-api --type comment
+
+  # Every status change, as JSON.
+  gcx et errors activity list 42 --project 314 --type status-change --limit 0 -o json
+
+  # As an agent: the latest comments' IDs and text.
+  gcx error-tracking errors activity list 42 --project 314 --type comment --json comment.id,comment.body,createdAt
+```
+
+**Flags**
+
+```text
+  -h, --help             help for list
+      --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string      Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+      --limit int        Maximum number of entries to return. 0 means all results are returned (default 50)
+  -o, --output string    Output format. One of: agents, json, table, wide, yaml (default "table")
+      --project string   Project: its ID from projects list (314), name (case-insensitive) or name-ID. Without it: GRAFANA_PROVIDER_ERRORTRACKING_PROJECT, then the stack's default (projects use)
+      --type string      Keep one kind of entry: status-change, comment, review or assignment
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking errors assignees` {#gcx-error-tracking-errors-assignees}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+List, add and remove the users assigned to an error (needs a user login).
+
+**Flags**
+
+```text
+  -h, --help   help for assignees
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking errors assignees add` {#gcx-error-tracking-errors-assignees-add}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Assign one Grafana user to one error, keeping the other assignees; a user
+already assigned gives changed: false with nothing sent. &lt;user&gt; is a UID or me; find
+a UID with users list --search &lt;text&gt;. Error Tracking takes this only from a signed-in Grafana user with the Editor or Admin role, so a service account token is refused. No --dry-run.
+
+```shell
+gcx error-tracking errors assignees add <error> <user> [flags]
+```
+
+**Examples**
+
+```shell
+# Assign yourself.
+  gcx error-tracking errors assignees add 42 me --project 314
+
+  # Find a teammate's UID, then assign them.
+  gcx et users list --project checkout-api --search alex --json uid,login
+  gcx et errors assignees add 42 u-alex --project checkout-api
+
+  # As an agent: assign by UID and read the result.
+  gcx error-tracking errors assignees add 42 u-alex --project 314 -o json
+```
+
+**Flags**
+
+```text
+  -h, --help             help for add
+      --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string      Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string    Output format. One of: agents, json, text, yaml (default "text")
+      --project string   Project: its ID from projects list (314), name (case-insensitive) or name-ID. Without it: GRAFANA_PROVIDER_ERRORTRACKING_PROJECT, then the stack's default (projects use)
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking errors assignees delete` {#gcx-error-tracking-errors-assignees-delete}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Unassign one user from one error without asking; undo it with errors
+assignees add. &lt;user&gt; is a UID or me; a UID that is not assigned gives
+changed: false with nothing sent. Find a UID with users list --search &lt;text&gt;. Error Tracking takes this only from a signed-in Grafana user with the Editor or Admin role, so a service account token is refused. No --dry-run.
+
+```shell
+gcx error-tracking errors assignees delete <error> <user> [flags]
+```
+
+**Examples**
+
+```shell
+# Unassign yourself.
+  gcx error-tracking errors assignees delete 42 me --project 314
+
+  # Find a teammate's UID, then unassign them.
+  gcx et users list --project checkout-api --search alex --json uid,login
+  gcx et errors assignees delete 42 u-alex --project checkout-api
+
+  # As an agent: unassign by UID and read the result.
+  gcx error-tracking errors assignees delete 42 u-alex --project 314 -o json
+```
+
+**Flags**
+
+```text
+  -h, --help             help for delete
+      --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string      Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string    Output format. One of: agents, json, text, yaml (default "text")
+      --project string   Project: its ID from projects list (314), name (case-insensitive) or name-ID. Without it: GRAFANA_PROVIDER_ERRORTRACKING_PROJECT, then the stack's default (projects use)
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking errors assignees list` {#gcx-error-tracking-errors-assignees-list}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+List the Grafana users assigned to one error (its ID from errors list),
+with their UIDs and when they were assigned. A user who left the organization
+keeps their UID and can still be unassigned.
+
+canAssign says whether you may change the assignees. Error Tracking answers this only for a signed-in Grafana user, so a service account token is refused.
+
+```shell
+gcx error-tracking errors assignees list <error> [flags]
+```
+
+**Examples**
+
+```shell
+# Who works on error 42.
+  gcx error-tracking errors assignees list 42 --project 314
+
+  # By project name, as JSON, with canAssign.
+  gcx et errors assignees list 42 --project checkout-api -o json
+
+  # As an agent: the assignees' UIDs and logins only.
+  gcx error-tracking errors assignees list 42 --project 314 --json userUid,login
+```
+
+**Flags**
+
+```text
+  -h, --help             help for list
+      --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string      Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string    Output format. One of: agents, json, table, wide, yaml (default "table")
+      --project string   Project: its ID from projects list (314), name (case-insensitive) or name-ID. Without it: GRAFANA_PROVIDER_ERRORTRACKING_PROJECT, then the stack's default (projects use)
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking errors comments` {#gcx-error-tracking-errors-comments}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Comment on an error, and edit or delete your comments.
+
+**Flags**
+
+```text
+  -h, --help   help for comments
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking errors comments create` {#gcx-error-tracking-errors-comments-create}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Add a comment to one error (its ID from errors list) as you; it shows in the
+error's activity (errors activity list), and the result names its ID when the server returns it. A comment is plain text of at most 10,000 characters, and only its author can edit or delete it.
+No --dry-run.
+
+```shell
+gcx error-tracking errors comments create <error> [flags]
+```
+
+**Examples**
+
+```shell
+# Comment on error 42.
+  gcx error-tracking errors comments create 42 --project 314 --body "Caused by the pricing rollout."
+
+  # As an agent: comment and keep the new comment's ID.
+  gcx error-tracking errors comments create 42 --project 314 --body "Fix is in review." -o json --jq .target.id
+
+  # Read the comments back.
+  gcx et errors activity list 42 --project 314 --type comment
+```
+
+**Flags**
+
+```text
+      --body string      The comment's text (required)
+  -h, --help             help for create
+      --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string      Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string    Output format. One of: agents, json, text, yaml (default "text")
+      --project string   Project: its ID from projects list (314), name (case-insensitive) or name-ID. Without it: GRAFANA_PROVIDER_ERRORTRACKING_PROJECT, then the stack's default (projects use)
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking errors comments delete` {#gcx-error-tracking-errors-comments-delete}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Delete one comment you wrote on an error; &lt;comment&gt; is its ID from errors
+activity list. Its text is not kept, so it cannot be undone. gcx asks first;
+--force or GCX_AUTO_APPROVE skips the question, agent mode needs one of them,
+and declining exits 5. No --dry-run.
+
+```shell
+gcx error-tracking errors comments delete <error> <comment> [flags]
+```
+
+**Examples**
+
+```shell
+# Delete comment 7 on error 42, after a prompt.
+  gcx error-tracking errors comments delete 42 7 --project 314
+
+  # As an agent: delete it without a prompt.
+  gcx error-tracking errors comments delete 42 7 --project 314 --force -o json
+
+  # Find the comment's ID.
+  gcx et errors activity list 42 --project 314 --type comment
+```
+
+**Flags**
+
+```text
+      --force            Delete without asking
+  -h, --help             help for delete
+      --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string      Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string    Output format. One of: agents, json, text, yaml (default "text")
+      --project string   Project: its ID from projects list (314), name (case-insensitive) or name-ID. Without it: GRAFANA_PROVIDER_ERRORTRACKING_PROJECT, then the stack's default (projects use)
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking errors comments update` {#gcx-error-tracking-errors-comments-update}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Replace the text of one comment you wrote on an error; &lt;comment&gt; is its ID
+from errors activity list. It keeps its place in the activity and shows when it
+was edited. A comment is plain text of at most 10,000 characters, and only its author can edit or delete it. No --dry-run.
+
+```shell
+gcx error-tracking errors comments update <error> <comment> [flags]
+```
+
+**Examples**
+
+```shell
+# Edit comment 7 on error 42.
+  gcx error-tracking errors comments update 42 7 --project 314 --body "Fixed in v1.2.4."
+
+  # As an agent: edit it and read the result.
+  gcx error-tracking errors comments update 42 7 --project 314 --body "Reverted." -o json
+
+  # Find the comment's ID.
+  gcx et errors activity list 42 --project 314 --type comment
+```
+
+**Flags**
+
+```text
+      --body string      The comment's text (required)
+  -h, --help             help for update
+      --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string      Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string    Output format. One of: agents, json, text, yaml (default "text")
+      --project string   Project: its ID from projects list (314), name (case-insensitive) or name-ID. Without it: GRAFANA_PROVIDER_ERRORTRACKING_PROJECT, then the stack's default (projects use)
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking errors events` {#gcx-error-tracking-errors-events}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Read the events an error received.
+
+**Flags**
+
+```text
+  -h, --help   help for events
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking errors events get` {#gcx-error-tracking-errors-events-get}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Get one event of an error with the full SDK payload (stack trace,
+breadcrumbs, tags, contexts); select fields with --json, or read the stack
+trace of an error's latest event with errors inspect. &lt;error&gt; is the error
+ID from errors list and
+&lt;event&gt; the EVENT ID from errors events list: the SDK's 32-character event ID,
+not the numeric id the JSON also carries.
+
+```shell
+gcx error-tracking errors events get <error> <event> [flags]
+```
+
+**Examples**
+
+```shell
+# Get an event.
+  gcx error-tracking errors events get 42 0f6c2b1e9d4a4c3b8e7f6a5b4c3d2e1f --project 314
+
+  # The SDK payload only.
+  gcx et errors events get 42 0f6c2b1e9d4a4c3b8e7f6a5b4c3d2e1f --project checkout-api --json payload
+
+  # As an agent: its release, environment and time only.
+  gcx error-tracking errors events get 42 0f6c2b1e9d4a4c3b8e7f6a5b4c3d2e1f --project 314 --json eventId,release,environment,occurredAt
+```
+
+**Flags**
+
+```text
+  -h, --help             help for get
+      --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string      Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string    Output format. One of: agents, json, table, wide, yaml (default "table")
+      --project string   Project: its ID from projects list (314), name (case-insensitive) or name-ID. Without it: GRAFANA_PROVIDER_ERRORTRACKING_PROJECT, then the stack's default (projects use)
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking errors events list` {#gcx-error-tracking-errors-events-list}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+List the events of one error (its ID from errors list), newest first: when
+each happened, its environment, release and level. Events carry no payload
+here; read one with errors events get, which takes the EVENT ID.
+
+With --since or --from/--to, only events in that window are listed, and with
+--custom-field only the events that carry the pair; the release and the
+environment are custom fields too (--custom-field release:v1.2.3). --limit 0
+pages through every event; a list cut off at --limit says so in list_meta and
+on stderr.
+
+```shell
+gcx error-tracking errors events list <error> [flags]
+```
+
+**Examples**
+
+```shell
+# The latest events of error 42.
+  gcx error-tracking errors events list 42 --project 314
+
+  # Events of the last hour.
+  gcx et errors events list 42 --project checkout-api --since 1h --limit 20
+
+  # Events of one release from Chrome.
+  gcx et errors events list 42 --project 314 --custom-field release:v1.2.3 --custom-field browser:Chrome
+
+  # As an agent: EVENT IDs and releases only.
+  gcx error-tracking errors events list 42 --project 314 --limit 20 --json eventId,release,occurredAt
+```
+
+**Flags**
+
+```text
+      --custom-field stringArray   Keep the events that carry this custom field: key:value, !key:value, has:key or key:[a,b]. Repeat for up to 8; all must match; keys and values match exactly, case-sensitive. The release and environment are custom fields too: release:v1.2.3
+      --from string                Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
+  -h, --help                       help for list
+      --jq string                  jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string                Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+      --limit int                  Maximum number of events to return. 0 means all results are returned (default 50)
+  -o, --output string              Output format. One of: agents, json, table, wide, yaml (default "table")
+      --project string             Project: its ID from projects list (314), name (case-insensitive) or name-ID. Without it: GRAFANA_PROVIDER_ERRORTRACKING_PROJECT, then the stack's default (projects use)
+      --since string               Duration before --to, or now if omitted (e.g., 30m, 6h, 7d); mutually exclusive with --from
+      --to string                  End time (RFC3339, Unix timestamp, or relative like 'now')
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking errors fields` {#gcx-error-tracking-errors-fields}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+List the custom fields an error's events carry.
+
+**Flags**
+
+```text
+  -h, --help   help for fields
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking errors fields list` {#gcx-error-tracking-errors-fields-list}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+List the custom fields (tags and contexts the SDK sent) of one error's
+events: each key, its distinct values and events, and the values with their
+event counts and first and last times.
+
+SATURATED means the error hit the API's cap of distinct values for the key,
+so its values may be incomplete. The API returns every key in one response,
+so there is no --limit. &lt;error&gt; is the error ID from errors list.
+
+```shell
+gcx error-tracking errors fields list <error> [flags]
+```
+
+**Examples**
+
+```shell
+# The custom fields of error 42.
+  gcx error-tracking errors fields list 42 --project 314
+
+  # The values of each key, as JSON.
+  gcx et errors fields list 42 --project checkout-api --json key,values
+
+  # As an agent: keys, value counts and whether they hit the cap.
+  gcx error-tracking errors fields list 42 --project 314 --json key,valueCount,saturated
+```
+
+**Flags**
+
+```text
+  -h, --help             help for list
+      --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string      Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string    Output format. One of: agents, json, table, yaml (default "table")
+      --project string   Project: its ID from projects list (314), name (case-insensitive) or name-ID. Without it: GRAFANA_PROVIDER_ERRORTRACKING_PROJECT, then the stack's default (projects use)
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking errors get` {#gcx-error-tracking-errors-get}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Get one error of an Error Tracking project: its counts, status, last ten
+status changes and its latest event with the full SDK payload (stack trace,
+breadcrumbs, tags). The payload can be large; select fields with --json.
+
+&lt;error&gt; is the error ID from errors list. errors inspect shows the same error
+as a card with its stack trace, recent activity and assignees.
+
+```shell
+gcx error-tracking errors get <error> [flags]
+```
+
+**Examples**
+
+```shell
+# Get an error.
+  gcx error-tracking errors get 42 --project 314
+
+  # The latest event's payload only.
+  gcx et errors get 42 --project checkout-api --json latestEvent.payload
+
+  # As an agent: the essentials, without the large payload.
+  gcx error-tracking errors get 42 --project 314 --json id,status,message,culprit,eventCount,lastSeen,latestEvent.eventId
+```
+
+**Flags**
+
+```text
+  -h, --help             help for get
+      --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string      Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string    Output format. One of: agents, json, table, wide, yaml (default "table")
+      --project string   Project: its ID from projects list (314), name (case-insensitive) or name-ID. Without it: GRAFANA_PROVIDER_ERRORTRACKING_PROJECT, then the stack's default (projects use)
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking errors inspect` {#gcx-error-tracking-errors-inspect}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Show one error (its ID from errors list) as a card: its status, counts and
+release, the frames of its latest event, its last three activity entries and
+who is assigned. It reads errors get, errors activity list --limit 3 and errors
+assignees list in one go; JSON is the errors get object plus recentActivity and
+assignees.
+
+Assignees need a signed-in Grafana user: with a service account token the
+card says so instead of failing, and JSON leaves assignees out.
+
+```shell
+gcx error-tracking errors inspect <error> [flags]
+```
+
+**Examples**
+
+```shell
+# Look at an error.
+  gcx error-tracking errors inspect 42 --project 314
+
+  # By project name, as YAML.
+  gcx et errors inspect 42 --project checkout-api -o yaml
+
+  # As an agent: the essentials, without the large payload.
+  gcx error-tracking errors inspect 42 --project 314 --json id,status,message,culprit,eventCount,lastSeen,latestEvent.eventId,recentActivity
+```
+
+**Flags**
+
+```text
+  -h, --help             help for inspect
+      --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string      Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string    Output format. One of: agents, json, text, yaml (default "text")
+      --project string   Project: its ID from projects list (314), name (case-insensitive) or name-ID. Without it: GRAFANA_PROVIDER_ERRORTRACKING_PROJECT, then the stack's default (projects use)
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking errors list` {#gcx-error-tracking-errors-list}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+List the errors of one Error Tracking project, newest last-seen first, with
+--status picking them (default open and regressed; new picks the open errors
+first seen in the last 7 days that nobody reviewed). The other flags narrow
+them by text, release, transaction and custom field; by assignee (--mine,
+--assigned and --assignee need a user login); by time (the errors with events
+in the window, or with --status new or regressed alone, the errors first seen
+or come back since its start); and by count (--limit 0 for all). A list
+cut off at --limit says so in list_meta and on stderr, and an empty one gets a
+hint.
+
+```shell
+gcx error-tracking errors list [flags]
+```
+
+**Examples**
+
+```shell
+# The noisiest open and regressed errors.
+  gcx error-tracking errors list --project 314 --sort event-count --limit 10
+
+  # Errors seen in the last day, by project name.
+  gcx et errors list --project checkout-api --since 24h
+
+  # New and regressed errors since a release went out.
+  gcx et errors list --project 314 --status new --since-release v1.2.3
+  gcx et errors list --project 314 --status regressed --since-release v1.2.3
+
+  # Unreviewed errors assigned to you, the busiest of the last hour first.
+  gcx et errors list --project 314 --mine --reviewed=false --since 1h --sort events-in-range
+
+  # As an agent: IDs, messages and counts only.
+  gcx error-tracking errors list --project 314 --limit 20 --json id,status,isNew,message,eventCount,lastSeen
+```
+
+**Flags**
+
+```text
+      --assigned                   Keep assigned errors; --assigned=false keeps the unassigned ones (needs a user login)
+      --assignee stringArray       Keep errors assigned to this user UID (see users list). Repeat for any of several (needs a user login)
+      --custom-field stringArray   Keep errors with an event in the window that carried this custom field: key:value, !key:value, has:key or key:[a,b]. Repeat for up to 8; all must match; keys and values match exactly, case-sensitive
+      --from string                Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
+  -h, --help                       help for list
+      --jq string                  jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string                Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+      --limit int                  Maximum number of errors to return. 0 means all results are returned (default 50)
+      --mine                       Keep the open and regressed errors assigned to you (needs a user login)
+      --order string               Sort order: desc (highest first) or asc (default "desc")
+  -o, --output string              Output format. One of: agents, json, table, wide, yaml (default "table")
+      --project string             Project: its ID from projects list (314), name (case-insensitive) or name-ID. Without it: GRAFANA_PROVIDER_ERRORTRACKING_PROJECT, then the stack's default (projects use)
+      --release string             Keep errors whose latest event came from exactly this release, case-sensitive
+      --reopened-by string         With --reopened-from: which reopenings count: condition (the default: an ignore's condition was met), person or any
+      --reopened-from string       Keep errors reopened at or after this time, at most 7 days ago (now-1h, 2026-11-16T00:00:00Z)
+      --reviewed                   Keep reviewed errors; --reviewed=false keeps the unreviewed ones
+      --search string              Keep errors whose type, message or culprit contains this text (case-insensitive)
+      --since string               Duration before --to, or now if omitted (e.g., 30m, 6h, 7d); mutually exclusive with --from
+      --since-release string       Start the window at this release's first event, instead of --since or --from
+      --sort string                Sort by last-seen, event-count, first-seen or events-in-range (events in the window; needs --since, --from/--to or --since-release) (default "last-seen")
+      --status stringArray         Errors to list: open, regressed (resolved errors that came back), resolved or ignored, repeated for any of several; new (open errors first seen in the last 7 days that nobody reviewed) or all, each alone (default [open,regressed])
+      --to string                  End time (RFC3339, Unix timestamp, or relative like 'now')
+      --transaction string         Keep errors last seen in exactly this transaction, case-sensitive
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking errors timeline` {#gcx-error-tracking-errors-timeline}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Show how many events one error got per time bucket, over the last 24 hours
+unless --since or --from/--to say otherwise (at most 30 days).
+
+```shell
+gcx error-tracking errors timeline <error> [flags]
+```
+
+**Examples**
+
+```shell
+# Events per bucket over the last day.
+  gcx error-tracking errors timeline 42 --project 314
+
+  # The last week.
+  gcx et errors timeline 42 --project checkout-api --since 7d
+
+  # As an agent: a fixed window as JSON.
+  gcx error-tracking errors timeline 42 --project 314 --from 2026-11-16T00:00:00Z --to 2026-11-17T00:00:00Z -o json
+```
+
+**Flags**
+
+```text
+      --from string      Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
+  -h, --help             help for timeline
+      --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string      Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string    Output format. One of: agents, json, table, yaml (default "table")
+      --project string   Project: its ID from projects list (314), name (case-insensitive) or name-ID. Without it: GRAFANA_PROVIDER_ERRORTRACKING_PROJECT, then the stack's default (projects use)
+      --since string     Duration before --to, or now if omitted (e.g., 30m, 6h, 7d); mutually exclusive with --from
+      --step string      Bucket width: 5m, 15m, 1h or 1d (default: 1h up to 24 hours, 1d beyond)
+      --to string        End time (RFC3339, Unix timestamp, or relative like 'now')
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking errors update` {#gcx-error-tracking-errors-update}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Change the status of one or more errors of one project, or mark them
+reviewed. --status open reopens a resolved or ignored error; a regressed one
+can only be resolved or ignored. --status ignored hides them until a person
+reopens or resolves them or the first condition given is met (--until,
+--more-events, --rate-events with --rate-window, --more-users), which reopens
+them as open; an ignored error never regresses. An error already in that
+status is a success with changed: false, except with --status ignored, which
+replaces its conditions and so always changes it. The result counts the
+changes and lists only the errors that failed or were already in that status,
+whatever the number of IDs. The command exits 4 if only some failed, and
+with the failures' own exit code if every one failed the same way (1 if
+they differ). No --dry-run.
+
+```shell
+gcx error-tracking errors update <error>... [flags]
+```
+
+**Examples**
+
+```shell
+# Resolve an error.
+  gcx error-tracking errors update 42 --project 314 --status resolved
+
+  # Ignore it for a week, or until 100 more events arrive.
+  gcx et errors update 42 --project checkout-api --status ignored --until 7d --more-events 100
+
+  # Resolve every open and regressed error last seen in a release.
+  gcx et errors list --project 314 --release v1.2.3 --limit 0 --jq '.items[].id' | xargs -r gcx et errors update --project 314 --status resolved
+
+  # Mark two errors reviewed.
+  gcx et errors update 42 43 --project 314 --reviewed
+
+  # As an agent: resolve and check what changed.
+  gcx error-tracking errors update 42 --project 314 --status resolved -o json --jq '.summary'
+```
+
+**Flags**
+
+```text
+  -h, --help                 help for update
+      --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string          Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+      --more-events int      With --status ignored: ignore until this many more events arrive
+      --more-users int       With --status ignored: ignore until about this many more users are affected
+  -o, --output string        Output format. One of: agents, json, text, yaml (default "text")
+      --project string       Project: its ID from projects list (314), name (case-insensitive) or name-ID. Without it: GRAFANA_PROVIDER_ERRORTRACKING_PROJECT, then the stack's default (projects use)
+      --rate-events int      With --status ignored and --rate-window: ignore until this many events arrive within the window
+      --rate-window string   With --rate-events: the window, 15m to 7d in steps of 5m (15m, 1h, 1d)
+      --reviewed             Mark the errors reviewed instead of changing their status, so they no longer count as new. Error Tracking takes this only from a signed-in Grafana user with the Editor or Admin role, so a service account token is refused.
+      --status string        New status: resolved, open (reopens a resolved or ignored error) or ignored
+      --until string         With --status ignored: ignore until this time or for this long (7d, 2026-12-01T00:00:00Z, now+7d)
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking fields` {#gcx-error-tracking-fields}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+List the custom fields an Error Tracking project's events carry.
+
+**Flags**
+
+```text
+  -h, --help   help for fields
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking fields list` {#gcx-error-tracking-fields-list}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+List the custom field keys (SDK tags) an Error Tracking project's events
+carry, with how many distinct values, errors and events each has.
+
+With --since or --from/--to, only keys seen in that window are listed. The
+API returns at most 100, most events first; use fields list-values to see one
+key's values. A key is what --custom-field and heatmaps --field take.
+
+```shell
+gcx error-tracking fields list [flags]
+```
+
+**Examples**
+
+```shell
+# Keys seen in the last day.
+  gcx error-tracking fields list --project 314 --since 24h
+
+  # Key names only.
+  gcx et fields list --project 314 --json key
+
+  # As an agent: keys and their event counts only.
+  gcx error-tracking fields list --project 314 --since 24h --json key,eventCount
+```
+
+**Flags**
+
+```text
+      --from string      Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
+  -h, --help             help for list
+      --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string      Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string    Output format. One of: agents, json, table, yaml (default "table")
+      --project string   Project: its ID from projects list (314), name (case-insensitive) or name-ID. Without it: GRAFANA_PROVIDER_ERRORTRACKING_PROJECT, then the stack's default (projects use)
+      --since string     Duration before --to, or now if omitted (e.g., 30m, 6h, 7d); mutually exclusive with --from
+      --to string        End time (RFC3339, Unix timestamp, or relative like 'now')
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking fields list-values` {#gcx-error-tracking-fields-list-values}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+List the values one custom field key from fields list has in an Error
+Tracking project's events, with error and event counts and first and last
+event times. The API returns at most 100, most events first, and an unknown
+key gives an empty list that stderr explains.
+
+```shell
+gcx error-tracking fields list-values <key> [flags]
+```
+
+**Examples**
+
+```shell
+# Every value of the browser tag.
+  gcx error-tracking fields list-values browser --project 314
+
+  # Values that start with "Chrome".
+  gcx et fields list-values browser --project 314 --prefix Chrome
+
+  # As an agent: values and event counts only.
+  gcx error-tracking fields list-values browser --project 314 --json value,eventCount
+```
+
+**Flags**
+
+```text
+      --from string      Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
+  -h, --help             help for list-values
+      --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string      Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string    Output format. One of: agents, json, table, wide, yaml (default "table")
+      --prefix string    Keep values that start with this text (case-sensitive)
+      --project string   Project: its ID from projects list (314), name (case-insensitive) or name-ID. Without it: GRAFANA_PROVIDER_ERRORTRACKING_PROJECT, then the stack's default (projects use)
+      --since string     Duration before --to, or now if omitted (e.g., 30m, 6h, 7d); mutually exclusive with --from
+      --to string        End time (RFC3339, Unix timestamp, or relative like 'now')
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking heatmaps` {#gcx-error-tracking-heatmaps}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Manage Error Tracking heatmaps: event counts by one custom field across a set of projects.
+
+**Flags**
+
+```text
+  -h, --help   help for heatmaps
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking heatmaps breakdown` {#gcx-error-tracking-heatmaps-breakdown}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Split the event count of one heatmap row (one custom field value) across the
+heatmap's projects, most events first. --value is the VALUE column of heatmaps
+report ("" for events without custom fields). Without a window flag it uses
+the heatmap's own window, ending yesterday (UTC), which costs one heatmaps
+get; to match one cell, pass its bucket from -o json as --from and the next
+bucket as --to.
+
+```shell
+gcx error-tracking heatmaps breakdown <heatmap> [flags]
+```
+
+**Examples**
+
+```shell
+# Which projects sent region=eu events over the heatmap's window.
+  gcx error-tracking heatmaps breakdown 3 --value eu
+
+  # One day's cell, by name.
+  gcx et heatmaps breakdown "Checkout by region" --value eu --from 2026-11-16T00:00:00Z --to 2026-11-17T00:00:00Z
+
+  # Events without custom fields in the last 24 hours.
+  gcx et heatmaps breakdown 3 --value "" --since 24h
+
+  # As an agent: project IDs and counts only.
+  gcx error-tracking heatmaps breakdown 3 --value eu --json projects
+```
+
+**Flags**
+
+```text
+      --from string     Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
+  -h, --help            help for breakdown
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
+      --since string    Duration before --to, or now if omitted (e.g., 30m, 6h, 7d); mutually exclusive with --from
+      --to string       End time (RFC3339, Unix timestamp, or relative like 'now')
+      --value string    Custom field value of the cell; "" for events without custom fields (required)
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking heatmaps create` {#gcx-error-tracking-heatmaps-create}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Create a heatmap: the summed event counts of a set of projects, one row per
+value of a custom field and one column per day of a window that ends
+yesterday (UTC). Every flag is required and checked before the API is called,
+and names are unique in the stack. The result names the new heatmap's ID. No --dry-run.
+
+```shell
+gcx error-tracking heatmaps create [flags]
+```
+
+**Examples**
+
+```shell
+# Errors by region across two projects, last 14 days.
+  gcx error-tracking heatmaps create --name "Checkout by region" --field region --window-days 14 --projects 314 --projects 18
+
+  # Projects by name.
+  gcx et heatmaps create --name tenants --field tenant --window-days 7 --projects checkout-api --projects web
+
+  # As an agent: create it and keep the new heatmap's ID.
+  gcx error-tracking heatmaps create --name releases --field release --window-days 30 --projects 314 -o json --jq .target.id
+```
+
+**Flags**
+
+```text
+      --field string           Custom field key whose values are the heatmap's rows, a KEY from gcx error-tracking fields list --project <project> (required)
+  -h, --help                   help for create
+      --jq string              jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string            Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+      --name string            Heatmap name, unique in the stack (case-insensitive), at most 255 characters (required)
+  -o, --output string          Output format. One of: agents, json, text, yaml (default "text")
+      --projects stringArray   Project to include: its ID, name (case-insensitive) or name-ID. Repeat for more; the saved default project does not apply (required)
+      --window-days int        Days the heatmap covers, 1 to 90, ending yesterday (UTC) (required)
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking heatmaps delete` {#gcx-error-tracking-heatmaps-delete}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Delete a heatmap; its projects and their errors and events stay.
+
+&lt;heatmap&gt; is the heatmap ID from heatmaps list, name (case-insensitive) or
+name-ID.
+
+gcx asks first; --force or GCX_AUTO_APPROVE skips the question, agent mode
+refuses without one of them, and declining exits 5. With an ID, --force or
+GCX_AUTO_APPROVE still reads the heatmap first, to show its name. No --dry-run.
+
+```shell
+gcx error-tracking heatmaps delete <heatmap> [flags]
+```
+
+**Examples**
+
+```shell
+# Delete after a prompt.
+  gcx error-tracking heatmaps delete 3
+
+  # Delete by name.
+  gcx et heatmaps delete "Checkout by region" --force
+
+  # As an agent: delete without a prompt, as scripts and agents must.
+  gcx error-tracking heatmaps delete 3 --force -o json
+```
+
+**Flags**
+
+```text
+      --force           Delete without asking
+  -h, --help            help for delete
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking heatmaps get` {#gcx-error-tracking-heatmaps-get}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Get one Error Tracking heatmap's settings: its custom field, window and
+projects, named at the cost of one projects list. &lt;heatmap&gt; is its ID from
+heatmaps list, name (case-insensitive) or name-ID; a name costs one heatmaps
+list. heatmaps report shows its counts.
+
+```shell
+gcx error-tracking heatmaps get <heatmap> [flags]
+```
+
+**Examples**
+
+```shell
+# Get a heatmap by ID.
+  gcx error-tracking heatmaps get 3
+
+  # Get it by name.
+  gcx et heatmaps get "Checkout by region"
+
+  # As an agent: its field and project IDs only.
+  gcx error-tracking heatmaps get 3 --json spec.customFieldKey,spec.projectIds
+```
+
+**Flags**
+
+```text
+  -h, --help            help for get
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking heatmaps list` {#gcx-error-tracking-heatmaps-list}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+List the stack's Error Tracking heatmaps with their custom field, window and
+projects; the API returns them all, so there is no --limit. PROJECTS names up
+to 3 projects, at the cost of one projects list, and counts more; -o wide adds
+their IDs and when each heatmap was created and updated.
+
+```shell
+gcx error-tracking heatmaps list [flags]
+```
+
+**Examples**
+
+```shell
+# List every heatmap.
+  gcx error-tracking heatmaps list
+
+  # Show project IDs and when each was created and updated too.
+  gcx et heatmaps list -o wide
+
+  # As an agent: IDs, names and fields only.
+  gcx error-tracking heatmaps list --json spec.id,spec.name,spec.customFieldKey
+```
+
+**Flags**
+
+```text
+  -h, --help            help for list
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking heatmaps report` {#gcx-error-tracking-heatmaps-report}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Show a heatmap's grid: its projects' summed event count per value of its
+custom field, per UTC day over its window (ending yesterday), or per hour of
+one day with --day. Tables have one row per value, most events first, a
+column per bucket and a TOTAL, and JSON keeps the API's shape (bucket, from,
+to, cells, plus list_meta when 50 values came back). The API keeps only the 50
+values with the most events, so list_meta.returned counts values, not cells,
+and "(no fields)" ("" in JSON) counts events without custom fields.
+
+```shell
+gcx error-tracking heatmaps report <heatmap> [flags]
+```
+
+**Examples**
+
+```shell
+# The daily grid over the heatmap's window.
+  gcx error-tracking heatmaps report 3
+
+  # One day, per hour.
+  gcx et heatmaps report 3 --day 2026-11-16
+
+  # As an agent: the cells only.
+  gcx error-tracking heatmaps report 3 --json cells
+```
+
+**Flags**
+
+```text
+      --day string      Show this UTC day (2026-11-16) per hour instead of the window per day
+  -h, --help            help for report
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking heatmaps update` {#gcx-error-tracking-heatmaps-update}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Change a heatmap's name, custom field, window or projects; only the flags
+you pass change, and --projects replaces the whole set. &lt;heatmap&gt; is its ID,
+name (case-insensitive) or name-ID, and the flags follow the rules of
+heatmaps create. No --dry-run.
+
+```shell
+gcx error-tracking heatmaps update <heatmap> [flags]
+```
+
+**Examples**
+
+```shell
+# Widen the window to 30 days.
+  gcx error-tracking heatmaps update 3 --window-days 30
+
+  # Replace the projects.
+  gcx et heatmaps update 3 --projects 314 --projects 18 --projects 21
+
+  # Rename it and change its field.
+  gcx et heatmaps update 3 --name "Checkout by country" --field country
+
+  # As an agent: change the window and read the result.
+  gcx error-tracking heatmaps update 3 --window-days 30 -o json
+```
+
+**Flags**
+
+```text
+      --field string           Custom field key whose values are the heatmap's rows, a KEY from gcx error-tracking fields list --project <project>
+  -h, --help                   help for update
+      --jq string              jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string            Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+      --name string            Heatmap name, unique in the stack (case-insensitive), at most 255 characters
+  -o, --output string          Output format. One of: agents, json, text, yaml (default "text")
+      --projects stringArray   Project to include: its ID, name (case-insensitive) or name-ID. Repeat for more; the saved default project does not apply
+      --window-days int        Days the heatmap covers, 1 to 90, ending yesterday (UTC)
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking projects` {#gcx-error-tracking-projects}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Manage Error Tracking projects.
+
+**Flags**
+
+```text
+  -h, --help   help for projects
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking projects create` {#gcx-error-tracking-projects-create}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Create an Error Tracking project. The result names the new project's ID,
+which --project and projects get take.
+
+Names are unique in the stack. No --dry-run.
+
+```shell
+gcx error-tracking projects create [flags]
+```
+
+**Examples**
+
+```shell
+# Create a project.
+  gcx error-tracking projects create --name checkout-api
+
+  # With a description and the repository its stack frames link to.
+  gcx et projects create --name checkout-api --description "Checkout service" --repo-url https://git.example.com/acme/checkout
+
+  # As an agent: the new ID only.
+  gcx error-tracking projects create --name checkout-api -o json --jq .target.id
+```
+
+**Flags**
+
+```text
+      --description string   Project description
+  -h, --help                 help for create
+      --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string          Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+      --name string          Project name, at most 255 characters (required)
+  -o, --output string        Output format. One of: agents, json, text, yaml (default "text")
+      --repo-url string      http(s) URL of the source repository
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking projects delete` {#gcx-error-tracking-projects-delete}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Delete an Error Tracking project with all its errors, events, releases and
+timelines; it cannot be undone. Its ingest key stops working at once, so
+SDKs still sending to it get refused.
+
+gcx asks first; --force or GCX_AUTO_APPROVE skips the question, agent mode
+needs one of them, and declining exits 5. When the project is the saved default, delete clears the
+default and the JSON result says clearedDefault: true; later commands then
+need --project. When GRAFANA_PROVIDER_ERRORTRACKING_PROJECT is set or the saved
+default cannot be read, delete leaves the default alone, says so on stderr and
+the result has no clearedDefault. No --dry-run.
+
+```shell
+gcx error-tracking projects delete <project> [flags]
+```
+
+**Examples**
+
+```shell
+# Delete a project, after a prompt.
+  gcx error-tracking projects delete 314
+
+  # Delete by name.
+  gcx et projects delete checkout-api --force
+
+  # As an agent: delete without a prompt, as scripts and agents must.
+  gcx error-tracking projects delete 314 --force -o json
+```
+
+**Flags**
+
+```text
+      --force           Delete without asking
+  -h, --help            help for delete
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking projects get` {#gcx-error-tracking-projects-get}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Get one Error Tracking project with its counts and the last seven days of
+events. The table hides the ingest key and the DSN, and -o wide adds the DSN.
+Every data format (-o json, -o yaml, --json, --jq) includes spec.ingestKey and
+spec.dsn, so treat that output as holding the ingest key; projects list leaves
+both out.
+
+&lt;project&gt; is the project ID from projects list (314), name (case-insensitive)
+or name-ID. An ID costs no lookup; a name costs one projects list first.
+
+```shell
+gcx error-tracking projects get <project> [flags]
+```
+
+**Examples**
+
+```shell
+# Get a project by ID.
+  gcx error-tracking projects get 314
+
+  # Get it by name, with its DSN and repository.
+  gcx et projects get checkout-api -o wide
+
+  # As an agent: the DSN for an SDK, and nothing else.
+  gcx error-tracking projects get 314 --json spec.dsn
+```
+
+**Flags**
+
+```text
+  -h, --help            help for get
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking projects ingest-keys` {#gcx-error-tracking-projects-ingest-keys}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Rotate a project's ingest key, or stop the previous one.
+
+**Flags**
+
+```text
+  -h, --help   help for ingest-keys
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking projects ingest-keys delete-previous` {#gcx-error-tracking-projects-ingest-keys-delete-previous}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Stop the ingest key the last rotation replaced, before its grace period
+ends, for example when it leaked; the current key and DSN do not change and
+are not printed. A project with no previous key is left as it is, and the
+result says changed: false.
+
+gcx asks first; --force or GCX_AUTO_APPROVE skips the question, agent mode
+needs one of them, and declining exits 5. No --dry-run.
+
+```shell
+gcx error-tracking projects ingest-keys delete-previous <project> [flags]
+```
+
+**Examples**
+
+```shell
+# Stop the previous key, after a prompt.
+  gcx error-tracking projects ingest-keys delete-previous 314
+
+  # Without a prompt, as scripts and agents must.
+  gcx et projects ingest-keys delete-previous checkout-api --force
+
+  # As an agent: stop it and check whether anything changed.
+  gcx error-tracking projects ingest-keys delete-previous 314 --force -o json --jq .changed
+```
+
+**Flags**
+
+```text
+      --force           Go ahead without asking
+  -h, --help            help for delete-previous
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking projects ingest-keys rotate` {#gcx-error-tracking-projects-ingest-keys-rotate}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Give an Error Tracking project a new ingest key and DSN; the replaced key
+keeps working for --grace (0s stops it at once; without it, the server
+picks the grace period). The result says until when the old key works; the key
+and DSN are not printed, and projects get --json spec.dsn reads the new DSN. gcx asks first; --force
+or GCX_AUTO_APPROVE skips the question, agent mode needs one of them, and
+declining exits 5. No --dry-run.
+
+```shell
+gcx error-tracking projects ingest-keys rotate <project> [flags]
+```
+
+**Examples**
+
+```shell
+# Rotate, keeping the old key for a day.
+  gcx error-tracking projects ingest-keys rotate 314 --grace 24h
+
+  # A leaked key: rotate and stop the old one at once, without a prompt.
+  gcx et projects ingest-keys rotate checkout-api --grace 0s --force
+
+  # As an agent: rotate, then read the new DSN.
+  gcx error-tracking projects ingest-keys rotate 314 --force -o json --jq .previousIngestKeyUntil
+  gcx error-tracking projects get 314 --json spec.dsn
+```
+
+**Flags**
+
+```text
+      --force           Go ahead without asking
+      --grace string    How long the replaced key keeps working: 0s (stop it at once) to 7d; without it, the server picks the grace period
+  -h, --help            help for rotate
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking projects list` {#gcx-error-tracking-projects-list}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+List the stack's Error Tracking projects with their error and event counts;
+the ID, the name (case-insensitive) or name-ID is what --project and
+projects get take.
+
+The API returns every project in one response, so there is no --limit, and
+--search keeps the projects whose name contains the text, case-insensitive.
+The list leaves out the ingest key and the DSN in every format; projects get
+returns them.
+
+```shell
+gcx error-tracking projects list [flags]
+```
+
+**Examples**
+
+```shell
+# List every project.
+  gcx error-tracking projects list
+
+  # Projects whose name contains "checkout".
+  gcx et projects list --search checkout
+
+  # Show the repository and creation time too.
+  gcx et projects list -o wide
+
+  # As an agent: IDs and names only.
+  gcx error-tracking projects list --json spec.id,spec.name
+```
+
+**Flags**
+
+```text
+  -h, --help            help for list
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
+      --search string   Keep projects whose name contains this text (case-insensitive)
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking projects timeline` {#gcx-error-tracking-projects-timeline}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Show how many events an Error Tracking project received per time bucket
+across all its errors, over the last 24 hours unless --since or --from/--to
+say otherwise (at most 30 days). The filter flags count only the events of the
+errors they match.
+
+```shell
+gcx error-tracking projects timeline <project> [flags]
+```
+
+**Examples**
+
+```shell
+# Events per hour over the last day.
+  gcx error-tracking projects timeline 314
+
+  # Events per day over the last week, by name.
+  gcx et projects timeline checkout-api --since 7d
+
+  # Open and regressed errors' events per 5 minutes, from one browser.
+  gcx et projects timeline 314 --since 1h --step 5m --status open --status regressed --custom-field browser:Chrome
+
+  # As an agent: a fixed window as JSON.
+  gcx error-tracking projects timeline 314 --from 2026-11-16T00:00:00Z --to 2026-11-17T00:00:00Z -o json
+```
+
+**Flags**
+
+```text
+      --custom-field stringArray   Count the events of errors that carry this custom field: key:value, !key:value, has:key or key:[a,b]. Repeat for up to 8; all must match; keys and values match exactly, case-sensitive
+      --from string                Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
+  -h, --help                       help for timeline
+      --jq string                  jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string                Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string              Output format. One of: agents, json, table, yaml (default "table")
+      --release string             Count only the events of exactly this release, case-sensitive
+      --search string              Count the events of errors whose type, message or culprit contains this text (case-insensitive)
+      --since string               Duration before --to, or now if omitted (e.g., 30m, 6h, 7d); mutually exclusive with --from
+      --status stringArray         Count the events of errors in this status: open, regressed, resolved or ignored, repeated for any of several; or all, alone (default [all])
+      --step string                Bucket width: 5m, 15m, 1h or 1d (default: 1h up to 24 hours, 1d beyond)
+      --to string                  End time (RFC3339, Unix timestamp, or relative like 'now')
+      --transaction string         Count the events of errors last seen in exactly this transaction, case-sensitive
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking projects update` {#gcx-error-tracking-projects-update}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Change an Error Tracking project's name, description or repository URL.
+
+Only the flags you pass change; pass an empty value to clear the description
+or the repository. The result names what changed, and a rename shows the old
+and new names. No --dry-run.
+
+```shell
+gcx error-tracking projects update <project> [flags]
+```
+
+**Examples**
+
+```shell
+# Rename a project.
+  gcx error-tracking projects update 314 --name checkout
+
+  # Set the repository and clear the description.
+  gcx et projects update checkout-api --repo-url https://git.example.com/acme/checkout --description ""
+
+  # As an agent: change the description, read back what changed.
+  gcx error-tracking projects update 314 --description "Checkout service" -o json
+```
+
+**Flags**
+
+```text
+      --description string   New description; empty clears it
+  -h, --help                 help for update
+      --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string          Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+      --name string          New project name, at most 255 characters
+  -o, --output string        Output format. One of: agents, json, text, yaml (default "text")
+      --repo-url string      New http(s) source repository URL; empty clears it
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking projects use` {#gcx-error-tracking-projects-use}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Remember one Error Tracking project for the stack, so commands that take
+--project use it, silently, when the flag is not given; write results name
+the project in their output. With no argument it shows the default, --unset
+clears it, and GRAFANA_PROVIDER_ERRORTRACKING_PROJECT
+overrides it in one environment, with a warning when it hides what was
+saved; leaves that take a positional &lt;project&gt; never use it. It is saved by
+ID in the gcx config file already in use, and when there is none gcx creates
+the user config file; if no file takes it, the command fails. With no
+argument the JSON is the default's own shape: the stack, the project and
+where the default comes from. Setting or clearing returns the mutation
+result with those same fields: target.id is what was saved, while project
+and source are the default in effect, which GRAFANA_PROVIDER_ERRORTRACKING_PROJECT can
+override. No --dry-run.
+
+```shell
+gcx error-tracking projects use [project] [flags]
+```
+
+**Examples**
+
+```shell
+# Use a project by name from now on.
+  gcx error-tracking projects use checkout-api
+
+  # Show the default and where it comes from.
+  gcx et projects use
+
+  # Clear it.
+  gcx et projects use --unset
+
+  # As an agent: set it and read the result.
+  gcx error-tracking projects use 314 -o json
+```
+
+**Flags**
+
+```text
+  -h, --help            help for use
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
+      --unset           Clear the default project
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking raw-events` {#gcx-error-tracking-raw-events}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Check what an SDK sent to an Error Tracking project.
+
+**Flags**
+
+```text
+  -h, --help   help for raw-events
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking raw-events get` {#gcx-error-tracking-raw-events-get}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Get one item an SDK sent to an Error Tracking project, with the item itself
+in payload: embedded when it is JSON, else as a string. The payload can be
+large; select fields with --json.
+
+&lt;raw-event&gt; is the ID from raw-events list, or the SDK's EVENT ID, which
+costs one raw-events list --event-id first; when several items carry that
+EVENT ID, they are listed so you can pass one ID.
+
+```shell
+gcx error-tracking raw-events get <raw-event> [flags]
+```
+
+**Examples**
+
+```shell
+# Get an item.
+  gcx error-tracking raw-events get 981 --project 314
+
+  # Get the item an SDK event arrived in, by its EVENT ID.
+  gcx et raw-events get 0f6c2b1e9d4a4c3b8e7f6a5b4c3d2e1f --project checkout-api
+
+  # As an agent: what ingest did with it, and its size.
+  gcx error-tracking raw-events get 981 --project 314 --json outcome,size
+```
+
+**Flags**
+
+```text
+  -h, --help             help for get
+      --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string      Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string    Output format. One of: agents, json, table, wide, yaml (default "table")
+      --project string   Project: its ID from projects list (314), name (case-insensitive) or name-ID. Without it: GRAFANA_PROVIDER_ERRORTRACKING_PROJECT, then the stack's default (projects use)
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking raw-events list` {#gcx-error-tracking-raw-events-list}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+List the items an SDK sent to one Error Tracking project, newest first, with
+what ingest did with each (outcome) and its size in bytes; Error Tracking
+keeps only the latest items.
+
+Use it to check that an SDK event arrived: --event-id keeps the items with
+that SDK event ID, dashes and capitals allowed. --limit 0 pages through
+every item; a list cut off at --limit says so in list_meta and on stderr.
+Get one item's bytes with raw-events get.
+
+```shell
+gcx error-tracking raw-events list [flags]
+```
+
+**Examples**
+
+```shell
+# The latest items a project received.
+  gcx error-tracking raw-events list --project 314
+
+  # Did this event arrive, and what happened to it?
+  gcx et raw-events list --project checkout-api --event-id 0f6c2b1e9d4a4c3b8e7f6a5b4c3d2e1f
+
+  # As an agent: the last 20 outcomes only.
+  gcx error-tracking raw-events list --project 314 --limit 20 --json id,eventId,outcome
+```
+
+**Flags**
+
+```text
+      --event-id string   Keep the items with this SDK event ID
+  -h, --help              help for list
+      --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+      --limit int         Maximum number of raw events to return. 0 means all results are returned (default 50)
+  -o, --output string     Output format. One of: agents, json, table, wide, yaml (default "table")
+      --project string    Project: its ID from projects list (314), name (case-insensitive) or name-ID. Without it: GRAFANA_PROVIDER_ERRORTRACKING_PROJECT, then the stack's default (projects use)
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking releases` {#gcx-error-tracking-releases}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+List the releases an Error Tracking project saw, and what broke in one.
+
+**Flags**
+
+```text
+  -h, --help   help for releases
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking releases list` {#gcx-error-tracking-releases-list}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+List the releases an Error Tracking project received events from, with
+their event counts and first and last event times, as the SDK named them.
+
+Counts are lifetime counts; --since or --from/--to keeps the releases whose
+lifetime overlaps that window. The API returns at most 100, newest first, so
+there is no --limit; narrow the window instead. Use it after a deploy to check
+the SDK sends the release name you expect, and releases status to see what
+broke in it.
+
+```shell
+gcx error-tracking releases list [flags]
+```
+
+**Examples**
+
+```shell
+# Releases seen in the last week.
+  gcx error-tracking releases list --project 314 --since 7d
+
+  # Every release, by project name.
+  gcx et releases list --project checkout-api
+
+  # As an agent: release names and first events only.
+  gcx error-tracking releases list --project 314 --since 24h --json release,firstSeen
+```
+
+**Flags**
+
+```text
+      --from string      Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
+  -h, --help             help for list
+      --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string      Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string    Output format. One of: agents, json, table, wide, yaml (default "table")
+      --project string   Project: its ID from projects list (314), name (case-insensitive) or name-ID. Without it: GRAFANA_PROVIDER_ERRORTRACKING_PROJECT, then the stack's default (projects use)
+      --since string     Duration before --to, or now if omitted (e.g., 30m, 6h, 7d); mutually exclusive with --from
+      --to string        End time (RFC3339, Unix timestamp, or relative like 'now')
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking releases status` {#gcx-error-tracking-releases-status}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Show one release (the newest by default): its first and last event, the
+errors that regressed since its first event, the errors new since then, and
+the errors last seen in it. Each section is its own query, so an error can
+show in more than one; new means the New label (open, first seen in the last
+7 days and not reviewed), so it reaches back 7 days at most, and RELEASE
+shows each error's latest release because since counts events from any
+release. Each section lists at most --limit errors, says "first 3" when it is
+cut and points at the errors list command that shows the rest; a project with
+no releases prints nothing and says so on stderr.
+
+```shell
+gcx error-tracking releases status [release] [flags]
+```
+
+**Examples**
+
+```shell
+# The newest release of a project.
+  gcx error-tracking releases status --project 314
+
+  # One release, by project name.
+  gcx et releases status v1.2.3 --project checkout-api
+
+  # As an agent: the IDs of new and regressed errors.
+  gcx error-tracking releases status v1.2.3 --project 314 -o json --jq '{new: [.new.items[].id], regressed: [.regressed.items[].id]}'
+```
+
+**Flags**
+
+```text
+  -h, --help             help for status
+      --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string      Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+      --limit int        Errors to show per section, 1 to 200 (default 20)
+  -o, --output string    Output format. One of: agents, json, text, yaml (default "text")
+      --project string   Project: its ID from projects list (314), name (case-insensitive) or name-ID. Without it: GRAFANA_PROVIDER_ERRORTRACKING_PROJECT, then the stack's default (projects use)
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking sourcemaps` {#gcx-error-tracking-sourcemaps}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Manage the JavaScript source maps Error Tracking uses to show source frames.
+
+**Flags**
+
+```text
+  -h, --help   help for sourcemaps
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking sourcemaps delete` {#gcx-error-tracking-sourcemaps-delete}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Delete every source map uploaded to an Error Tracking project under one
+release, or with --file only one of them. --release is always required, so a
+whole project's maps cannot be deleted at once. The maps leave sourcemaps list
+at once, though ingest may keep using a cached map for about a minute. Other
+releases keep their maps, even identical files, and the release can be
+uploaded again afterwards. A delete that matches nothing
+succeeds with changed false and says so on stderr. It uses the context's
+Grafana sign-in or token, not the Cloud token upsert needs.
+
+gcx asks first; --force or GCX_AUTO_APPROVE skips the question, agent mode
+refuses without one of them, and declining exits 5. No --dry-run.
+
+```shell
+gcx error-tracking sourcemaps delete [flags]
+```
+
+**Examples**
+
+```shell
+# Delete a release's maps, after a prompt.
+  gcx error-tracking sourcemaps delete --project 314 --release v1.2.3
+
+  # Delete one map of the release.
+  gcx et sourcemaps delete --project 314 --release v1.2.3 --file main.3f2a1c.js.map --force
+
+  # As an agent: delete without a prompt and read how many went.
+  gcx error-tracking sourcemaps delete --project 314 --release v1.2.3 --force -o json --jq .deleted
+```
+
+**Flags**
+
+```text
+      --file string      Delete only this map of the release, its file name from sourcemaps list
+      --force            Delete without asking
+  -h, --help             help for delete
+      --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string      Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string    Output format. One of: agents, json, text, yaml (default "text")
+      --project string   Project: its ID from projects list (314), name (case-insensitive) or name-ID. Without it: GRAFANA_PROVIDER_ERRORTRACKING_PROJECT, then the stack's default (projects use)
+      --release string   Release whose maps to delete, matched exactly (required)
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking sourcemaps list` {#gcx-error-tracking-sourcemaps-list}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+List the source maps uploaded to an Error Tracking project, newest first:
+the release each belongs to, its file name and when it arrived. --release
+keeps the maps of one release.
+
+The command follows the API's pages until it has --limit maps; --limit 0
+shows every map. A list cut off at --limit says so in list_meta and on stderr
+with a command that shows more. An empty list can also mean the deployment
+has no source map upload service.
+
+```shell
+gcx error-tracking sourcemaps list [flags]
+```
+
+**Examples**
+
+```shell
+# The latest uploads.
+  gcx error-tracking sourcemaps list --project 314
+
+  # Check a release's maps arrived.
+  gcx et sourcemaps list --project checkout-api --release v1.2.3 --limit 0
+
+  # As an agent: the file names of one release.
+  gcx error-tracking sourcemaps list --project 314 --release v1.2.3 --limit 0 --json release,file
+```
+
+**Flags**
+
+```text
+  -h, --help             help for list
+      --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string      Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+      --limit int        Maximum number of source maps to show. 0 shows every map (default 50)
+  -o, --output string    Output format. One of: agents, json, table, wide, yaml (default "table")
+      --project string   Project: its ID from projects list (314), name (case-insensitive) or name-ID. Without it: GRAFANA_PROVIDER_ERRORTRACKING_PROJECT, then the stack's default (projects use)
+      --release string   Only the maps of this release, matched exactly
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking sourcemaps status` {#gcx-error-tracking-sourcemaps-status}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Show, for each source map of one release, whether Error Tracking has the
+method names from its bundle, such as Checkout.pay for the minified t.pay:
+waiting (the bundle is queued), ready, failed (with the reason, such as a
+bundle that does not parse) or none (no names, usually because no bundle went
+up with the map). A ready map can also carry the reason a newer bundle failed;
+the names from the earlier bundle stay. It uses the context's Grafana sign-in
+or token, as sourcemaps list does, not the Cloud token upsert needs.
+
+Names are built after the upload, usually within a minute. --wait asks again
+until no map is waiting, then shows the maps; it fails if one still is when
+the time is up, or if one failed.
+
+```shell
+gcx error-tracking sourcemaps status [flags]
+```
+
+**Examples**
+
+```shell
+# The method names of a release's maps.
+  gcx error-tracking sourcemaps status --project 314 --release v1.2.3
+
+  # Right after an upload in CI: wait for the names before the deploy.
+  gcx et sourcemaps status --project checkout-api --release "$RELEASE" --wait 10m
+
+  # As an agent: the maps whose names failed, and why.
+  gcx error-tracking sourcemaps status --project 314 --release v1.2.3 -o json --jq '.items[] | select(.names == "failed")'
+```
+
+**Flags**
+
+```text
+  -h, --help             help for status
+      --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string      Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string    Output format. One of: agents, json, table, yaml (default "table")
+      --project string   Project: its ID from projects list (314), name (case-insensitive) or name-ID. Without it: GRAFANA_PROVIDER_ERRORTRACKING_PROJECT, then the stack's default (projects use)
+      --release string   Release whose maps to check, as the SDK sends it (required)
+      --wait duration    Wait up to this long, such as 10m, until no map is waiting; fails if one still is or one failed
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking sourcemaps upsert` {#gcx-error-tracking-sourcemaps-upsert}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Upload the source maps of one release to an Error Tracking project,
+replacing maps with the same name in that release. -f takes .map files,
+bundles and directories (links to anything but a bundle, and other files in
+them, are skipped with a warning); every map is checked before anything is
+sent.
+
+Each map's bundle goes up with it: main.js with main.js.map, and the same for
+.mjs, .cjs and the React Native .jsbundle and .bundle. For each map, gcx takes
+the bundle whose //# sourceMappingURL= comment names the map, else the bundle
+next to the map, else a bundle of that name from another -f file or
+directory, so the maps and the bundles can be in different directories. With
+the bundle, frames show method names such as Checkout.pay instead of the
+minified t.pay. With only the map, the file, line and column are still mapped
+and frames keep the names the map alone gives; gcx warns about the maps whose
+bundles it did not find. A bundle without a map is not sent. A bundle that is
+over the 256 MiB limit is left out with a warning while its map still goes
+up, and so are two bundles of the same name from other directories, since
+gcx cannot tell which one the map needs. sourcemaps status shows whether the
+names are ready. gcx warns when none of the uploaded bundles contains the
+release, since an event carries the release only if the app's code sets it.
+
+The upload uses a Cloud token with the sourcemaps:write scope
+(cloud.&lt;name&gt;.token or GRAFANA_CLOUD_TOKEN), plus
+stacks:read to look up the stack and confirm its address. The upload host must
+share the Grafana server's registrable domain, which a custom domain normally
+does not. For Frontend Observability apps, use gcx frontend apps
+apply-sourcemap. No --dry-run.
+
+```shell
+gcx error-tracking sourcemaps upsert [flags]
+```
+
+**Examples**
+
+```shell
+# Upload every map in a build directory, with the bundle next to each.
+  gcx error-tracking sourcemaps upsert --project 314 --release v1.2.3 -f dist/
+
+  # Upload several maps.
+  gcx error-tracking sourcemaps upsert --project 314 --release v1.2.3 -f main.3f2a1c.js.map -f vendor.9b1e.js.map
+
+  # Upload maps and bundles that the build writes to different directories.
+  gcx error-tracking sourcemaps upsert --project 314 --release v1.2.3 -f build/maps/ -f build/js/
+
+  # Upload from CI with the Cloud token in the environment.
+  GRAFANA_CLOUD_TOKEN=<token> \
+  gcx et sourcemaps upsert --project 314 --release "$RELEASE" -f dist/
+
+  # As an agent: the names of the maps that went up.
+  gcx error-tracking sourcemaps upsert --project 314 --release v1.2.3 -f dist/ -o json --jq '.files[].file'
+```
+
+**Flags**
+
+```text
+  -f, --filename stringArray   A .map file, a bundle, or a directory of them (repeatable); each map is named after its bundle plus .map, must be JSON with version and mappings, and at most 256 MiB, as is the total. Each map's bundle (x.js for x.js.map, and the same for .mjs, .cjs, .jsbundle and .bundle), from any -f input or next to the map, goes up with it (required)
+  -h, --help                   help for upsert
+      --jq string              jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string            Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string          Output format. One of: agents, json, text, yaml (default "text")
+      --project string         Project: its ID from projects list (314), name (case-insensitive) or name-ID. Without it: GRAFANA_PROVIDER_ERRORTRACKING_PROJECT, then the stack's default (projects use)
+      --release string         Release the maps belong to, as the SDK sends it (required)
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking transactions` {#gcx-error-tracking-transactions}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+List the transactions an Error Tracking project's errors happened in.
+
+**Flags**
+
+```text
+  -h, --help   help for transactions
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking transactions list` {#gcx-error-tracking-transactions-list}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+List the transactions (routes, jobs or screens, as the SDK named them) an
+Error Tracking project's errors were last seen in, with error and event
+counts.
+
+The API returns the 100 with the most events, most first.
+
+```shell
+gcx error-tracking transactions list [flags]
+```
+
+**Examples**
+
+```shell
+# Busiest transactions.
+  gcx error-tracking transactions list --project 314
+
+  # Names and event counts only.
+  gcx et transactions list --project 314 --json transaction,eventCount
+
+  # Every transaction, by project name, as JSON.
+  gcx et transactions list --project checkout-api -o json
+
+  # As an agent: the busiest transactions with their error counts.
+  gcx error-tracking transactions list --project 314 --json transaction,errorCount,eventCount
+```
+
+**Flags**
+
+```text
+  -h, --help             help for list
+      --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string      Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string    Output format. One of: agents, json, table, yaml (default "table")
+      --project string   Project: its ID from projects list (314), name (case-insensitive) or name-ID. Without it: GRAFANA_PROVIDER_ERRORTRACKING_PROJECT, then the stack's default (projects use)
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking users` {#gcx-error-tracking-users}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+List the Grafana users of an Error Tracking project.
+
+**Flags**
+
+```text
+  -h, --help   help for users
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx error-tracking users list` {#gcx-error-tracking-users-list}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+List the stack's Grafana users who can use an Error Tracking project, by
+name, with the UID errors assignees add takes. It reads one page of at most
+100 users; narrow it with --search. A list cut off at --limit says so in
+list_meta and on stderr with a command that shows more. Error Tracking answers this only for a signed-in Grafana user, so a service account token is refused.
+
+```shell
+gcx error-tracking users list [flags]
+```
+
+**Examples**
+
+```shell
+# The first 50 users.
+  gcx error-tracking users list --project 314
+
+  # Find a user's UID.
+  gcx et users list --project 314 --search alex --json uid,login
+
+  # As an agent: up to 100 users' UIDs and logins.
+  gcx error-tracking users list --project 314 --limit 100 --json uid,login
+```
+
+**Flags**
+
+```text
+  -h, --help             help for list
+      --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string      Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+      --limit int        Maximum number of users to show, 1 to 100 (default 50)
+  -o, --output string    Output format. One of: agents, json, table, yaml (default "table")
+      --project string   Project: its ID from projects list (314), name (case-insensitive) or name-ID. Without it: GRAFANA_PROVIDER_ERRORTRACKING_PROJECT, then the stack's default (projects use)
+      --search string    Text to search users by; matching follows the server's rules; errors assignees add and delete take the UID it shows
+```
+
+Inherits `--config` from [`gcx error-tracking`](#gcx-error-tracking-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx ext` {#gcx-ext}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Extensions are third-party programs that run with your permissions and have the same access as you, including to the credentials gcx has saved. Grafana Labs does not review or support them. Install only extensions you trust.
+
+Run an installed extension with 'gcx ext NAME [ARGS]...'. gcx flags go before NAME; every argument after NAME is passed to the extension unchanged. Commands the extension runs use the same context, configuration file and agent mode unless the extension overrides them.
+
+```shell
+gcx ext [NAME] [ARGS]... [flags]
+```
+
+**Examples**
+
+```shell
+gcx ext install https://github.com/example/gcx-hello.git
+  gcx ext list
+  gcx ext hello --name world
+  gcx --context prod ext hello
+```
+
+**Flags**
+
+```text
+      --config string   Path to the configuration file to use
+  -h, --help            help for ext
+```
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx ext install` {#gcx-ext-install}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Extensions are third-party programs that run with your permissions and have the same access as you, including to the credentials gcx has saved. Grafana Labs does not review or support them. Install only extensions you trust.
+
+SOURCE is a git URL (https, ssh or file) or a local directory containing gcx-extension.yaml. A repository is installed at its latest semantic version tag; the release for this OS and architecture is downloaded, and checked against the manifest's sha256 when it has one. A local directory is installed in place, so rebuilding its executable needs no reinstall. gcx asks for confirmation before installing; --force or GCX_AUTO_APPROVE skips it, and agent mode requires one of them.
+
+```shell
+gcx ext install SOURCE [flags]
+```
+
+**Examples**
+
+```shell
+gcx ext install https://github.com/example/gcx-hello.git
+  gcx ext install git@github.com:example/gcx-hello.git
+  gcx ext install .
+  gcx ext install --force https://github.com/example/gcx-hello.git
+```
+
+**Flags**
+
+```text
+      --force           Install without asking for confirmation (required in agent mode unless GCX_AUTO_APPROVE is set)
+  -h, --help            help for install
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
+```
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx ext list` {#gcx-ext-list}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+List installed extensions
+
+```shell
+gcx ext list [flags]
+```
+
+**Examples**
+
+```shell
+gcx ext list
+```
+
+**Flags**
+
+```text
+  -h, --help            help for list
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
+```
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx ext uninstall` {#gcx-ext-uninstall}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Uninstall an extension. The source directory of a local install is left untouched.
+
+```shell
+gcx ext uninstall NAME [flags]
+```
+
+**Examples**
+
+```shell
+gcx ext uninstall hello
+```
+
+**Flags**
+
+```text
+  -h, --help            help for uninstall
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
+```
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx ext update` {#gcx-ext-update}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Update the named extensions, or all of them, to the latest semantic version tag of the repository they were installed from. Local installs are skipped: rebuild their executable instead. A failure to update one extension does not stop the others and exits with code 4.
+
+```shell
+gcx ext update [NAME]... [flags]
+```
+
+**Examples**
+
+```shell
+gcx ext update
+  gcx ext update hello
+```
+
+**Flags**
+
+```text
+  -h, --help            help for update
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
 Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
@@ -13630,7 +17253,7 @@ gcx fleet collectors create [flags]
   -f, --filename string   File containing the collector manifest (use - for stdin)
   -h, --help              help for create
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -13651,7 +17274,7 @@ gcx fleet collectors delete <id> [flags]
 ```text
   -h, --help            help for delete
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -13688,7 +17311,7 @@ gcx fleet collectors get <id|name> [flags]
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "yaml")
 ```
 
@@ -13725,7 +17348,7 @@ gcx fleet collectors list [flags]
 ```text
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int       Maximum number of collectors to return. 0 means all results are returned (default 50)
   -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
 ```
@@ -13748,7 +17371,7 @@ gcx fleet collectors update <id> [flags]
   -f, --filename string   File containing the collector manifest (use - for stdin)
   -h, --help              help for update
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -13787,7 +17410,7 @@ gcx fleet pipelines create [flags]
       --force             Override protection guard for instrumentation-managed pipelines
   -h, --help              help for create
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -13809,7 +17432,7 @@ gcx fleet pipelines delete <name> [flags]
       --force           Override protection guard for instrumentation-managed pipelines
   -h, --help            help for delete
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -13830,7 +17453,7 @@ gcx fleet pipelines get <id|name> [flags]
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -13851,7 +17474,7 @@ gcx fleet pipelines list [flags]
 ```text
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int       Maximum number of items to return (0 for all) (default 50)
   -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
 ```
@@ -13875,7 +17498,7 @@ gcx fleet pipelines update <name> [flags]
       --force             Override protection guard for instrumentation-managed pipelines
   -h, --help              help for update
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -13910,7 +17533,7 @@ gcx fleet tenant get-limits [flags]
 ```text
   -h, --help            help for get-limits
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -13984,7 +17607,7 @@ gcx frontend apps apply-sourcemap <slug-id|name> [flags]
   -f, --filename string    Path to the sourcemap file to upload
   -h, --help               help for apply-sourcemap
       --jq string          jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string        Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string        Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string      Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -14005,6 +17628,9 @@ label.
 Create and update send spec.settings. Set geolocationLevel to continent,
 country, subdivision, city, or network. Set geolocationCountryDenylist to ISO
 country codes, such as [DE], to skip enrichment for those sessions.
+
+The file may be a single manifest or the one-element list that
+"gcx frontend apps get -o yaml" prints.
 
 ```shell
 gcx frontend apps create [flags]
@@ -14035,7 +17661,7 @@ gcx frontend apps create [flags]
   -f, --filename string   File containing the Frontend Observability app manifest (use - for stdin)
   -h, --help              help for create
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -14065,7 +17691,7 @@ gcx frontend apps delete <slug-id|name> [flags]
 ```text
   -h, --help            help for delete
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -14100,7 +17726,7 @@ gcx frontend apps delete-sourcemap <slug-id|name> <bundle-id> [bundle-id...] [fl
 ```text
   -h, --help            help for delete-sourcemap
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -14134,7 +17760,7 @@ gcx frontend apps get <slug-id|name> [flags]
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
 ```
 
@@ -14155,7 +17781,7 @@ gcx frontend apps list [flags]
 ```text
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int       Maximum number of apps to return. 0 means all results are returned (default 50)
   -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
 ```
@@ -14194,7 +17820,7 @@ gcx frontend apps list-sourcemaps <slug-id|name> [flags]
 ```text
   -h, --help            help for list-sourcemaps
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int       Maximum number of sourcemaps to return (0 for all)
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
@@ -14214,6 +17840,9 @@ or map clears it. Omit spec.runtime to keep the stored runtime; an empty
 runtime is invalid. The API ignores changes to spec.appType. Omitted settings
 keep their stored values; an empty geolocationCountryDenylist clears it.
 
+The file may be a single manifest or the one-element list that
+"gcx frontend apps get -o yaml" prints.
+
 ```shell
 gcx frontend apps update <slug-id|name> [flags]
 ```
@@ -14231,7 +17860,7 @@ gcx frontend apps update <slug-id|name> [flags]
   -f, --filename string   File containing the Frontend Observability app manifest (use - for stdin)
   -h, --help              help for update
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -14321,6 +17950,66 @@ Inherits `--config` from [`gcx frontend`](#gcx-frontend-flags).
 
 Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
 
+### `gcx frontend sessions get-replay` {#gcx-frontend-sessions-get-replay}
+
+Save one recording from a session to a JSON file. The recording contains
+its complete rrweb event stream, assembled from its segments in order. Use
+sessions list-recordings to find the recording ID.
+
+```shell
+gcx frontend sessions get-replay <session-id> <recording-id> [flags]
+```
+
+**Examples**
+
+```shell
+# Save one recording to a private JSON file.
+  gcx frontend sessions get-replay abc-session-123 recording-456 --app my-web-app-42 --save replay.json
+```
+
+**Flags**
+
+```text
+      --app string      Frontend Observability app slug-id or numeric id (required)
+  -h, --help            help for get-replay
+  -o, --output string   Output format. One of: json (default "json")
+      --save string     Path for the selected recording's rrweb JSON file (required)
+```
+
+Inherits `--config` from [`gcx frontend`](#gcx-frontend-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx frontend sessions list-recordings` {#gcx-frontend-sessions-list-recordings}
+
+List the recording IDs available for a session. A session can contain
+multiple recordings; pass one of these IDs to sessions get-replay to export its
+rrweb event stream.
+
+```shell
+gcx frontend sessions list-recordings <session-id> [flags]
+```
+
+**Examples**
+
+```shell
+gcx frontend sessions list-recordings abc-session-123 --app my-web-app-42
+```
+
+**Flags**
+
+```text
+      --app string      Frontend Observability app slug-id or numeric id (required)
+  -h, --help            help for list-recordings
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
+```
+
+Inherits `--config` from [`gcx frontend`](#gcx-frontend-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
 ### `gcx help` {#gcx-help}
 
 Help provides help for any command in the application.
@@ -14356,7 +18045,7 @@ gcx help-tree [COMMAND...] [flags]
       --depth int       Maximum nesting depth (1 = root + direct children, 0 = unlimited)
   -h, --help            help for help-tree
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -14444,7 +18133,7 @@ gcx instrumentation check [components] [flags]
   -h, --help                           help for check
       --instrumentation-file string    Path to the JS instrumentation file. Required when --language=js and --manual-instrumentation.
       --jq string                      jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string                    Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string                    Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --language string                Application language. Required for sdk, beyla, alloy, grafana-cloud. Possible values: dotnet, go, java, js, python, ruby, php
       --manual-instrumentation         Application is using manual instrumentation (JS only).
   -o, --output string                  Output format. One of: agents, json, table, wide, yaml (default "table")
@@ -14524,7 +18213,7 @@ gcx instrumentation clusters apps configure <cluster> <namespace> [flags]
       --extended-metrics   Set extended Beyla metrics collection. Pass --extended-metrics=false to disable.
   -h, --help               help for configure
       --jq string          jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string        Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string        Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --logging            Set log collection. Pass --logging=false to disable.
   -o, --output string      Output format. One of: agents, json, text, yaml (default "text")
       --process-metrics    Set process-level metrics collection. Pass --process-metrics=false to disable.
@@ -14556,7 +18245,7 @@ gcx instrumentation clusters apps get <cluster> <namespace> [flags]
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, wide, yaml (default "text")
 ```
 
@@ -14581,7 +18270,7 @@ gcx instrumentation clusters apps list <cluster> [flags]
 ```text
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, wide, yaml (default "text")
 ```
 
@@ -14609,7 +18298,7 @@ gcx instrumentation clusters apps remove <cluster> <namespace> [flags]
 ```text
   -h, --help            help for remove
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
       --yes             Confirm removal of namespace app instrumentation
 ```
@@ -14686,7 +18375,7 @@ gcx instrumentation clusters configure <cluster> [flags]
       --energy-metrics   Set energyMetrics. Pass --energy-metrics=false to disable.
   -h, --help             help for configure
       --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string      Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string      Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --node-logs        Set nodeLogs. Pass --node-logs=false to disable.
   -o, --output string    Output format. One of: agents, json, text, yaml (default "text")
       --use-defaults     Apply canonical defaults (costMetrics=true, clusterEvents=true, energyMetrics=false, nodeLogs=false). Requires --yes.
@@ -14726,7 +18415,7 @@ gcx instrumentation clusters get <cluster> [flags]
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
 ```
 
@@ -14767,7 +18456,7 @@ gcx instrumentation clusters list [flags]
 ```text
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
 ```
 
@@ -14806,7 +18495,7 @@ gcx instrumentation clusters remove <cluster> [flags]
 ```text
   -h, --help            help for remove
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
       --yes             Confirm the remove operation (required)
 ```
@@ -14876,7 +18565,7 @@ gcx instrumentation explain <id> [flags]
 ```text
   -h, --help            help for explain
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -14900,7 +18589,7 @@ gcx instrumentation list-explanations [flags]
 ```text
   -h, --help            help for list-explanations
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
 ```
 
@@ -14958,7 +18647,7 @@ gcx instrumentation services clear <cluster> <namespace> <service> [flags]
 ```text
   -h, --help            help for clear
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -14998,7 +18687,7 @@ gcx instrumentation services exclude <cluster> <namespace> <service> [flags]
 ```text
   -h, --help            help for exclude
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -15030,7 +18719,7 @@ gcx instrumentation services get <cluster> <namespace> <service> [flags]
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, wide, yaml (default "text")
 ```
 
@@ -15070,7 +18759,7 @@ gcx instrumentation services include <cluster> <namespace> <service> [flags]
 ```text
   -h, --help            help for include
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -15123,7 +18812,7 @@ gcx instrumentation services list [flags]
       --cluster string     Filter by cluster name
   -h, --help               help for list
       --jq string          jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string        Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string        Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -n, --namespace string   Filter by Kubernetes namespace
   -o, --output string      Output format. One of: agents, json, text, wide, yaml (default "text")
       --status string      Filter by instrumentation status (e.g. ERROR, INSTRUMENTED)
@@ -15198,7 +18887,7 @@ gcx instrumentation status [flags]
       --cluster string     Filter output to a specific cluster
   -h, --help               help for status
       --jq string          jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string        Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string        Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --namespace string   Filter to a specific namespace; switches to workload-level view
   -o, --output string      Output format. One of: agents, json, yaml (default "table")
 ```
@@ -15274,7 +18963,7 @@ gcx irm incidents activity add <incident-id> [flags]
       --body string     Note body to add
   -h, --help            help for add
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -15295,7 +18984,7 @@ gcx irm incidents close <id> [flags]
 ```text
   -h, --help            help for close
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -15345,7 +19034,7 @@ gcx irm incidents create [flags]
   -f, --filename string   File containing the incident manifest (use - for stdin)
   -h, --help              help for create
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -15366,7 +19055,7 @@ gcx irm incidents get <id> [flags]
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -15397,7 +19086,7 @@ gcx irm incidents get-pir <incident-id> [flags]
 ```text
   -h, --help            help for get-pir
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -15426,7 +19115,7 @@ gcx irm incidents list [flags]
       --from string       Start of time range (RFC3339, unix timestamp, or relative e.g. now-7d)
   -h, --help              help for list
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --labels strings    Filter by label text or key:value, e.g. squad:mimir (may be repeated)
       --limit int         Maximum number of incidents to return (default 50)
   -o, --output string     Output format. One of: agents, json, table, wide, yaml (default "table")
@@ -15453,7 +19142,7 @@ gcx irm incidents list-activity <incident-id> [flags]
 ```text
   -h, --help            help for list-activity
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int       Maximum number of activity items to return (default 50)
   -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
 ```
@@ -15476,7 +19165,7 @@ gcx irm incidents list-contexts <incident-id> [flags]
       --alert-group-id string   Filter by linked alert group ID
   -h, --help                    help for list-contexts
       --jq string               jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string             Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string             Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int               Maximum number of contexts to return (0 = server default)
   -o, --output string           Output format. One of: agents, json, table, wide, yaml (default "table")
       --status string           Filter by context status
@@ -15534,7 +19223,7 @@ gcx irm incidents severities list [flags]
 ```text
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
 ```
 
@@ -15572,7 +19261,7 @@ gcx irm incidents update <id> [flags]
 ```text
   -h, --help              help for update
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, text, yaml (default "text")
       --severity string   New severity label (run 'gcx irm incidents severities list' for the valid values)
       --title string      New title
@@ -15644,7 +19333,7 @@ gcx irm oncall alert-groups acknowledge [<id>] [flags]
   -h, --help                  help for acknowledge
       --integration strings   Filter: integration PK (repeatable)
       --jq string             jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string           Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string           Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --max-age string        Filter: alert groups started within this duration (e.g. 1h, 24h, 7d)
       --mine                  Filter: limit to alert groups for the authenticated user
   -o, --output string         Output format. One of: agents, json, text, yaml (default "text")
@@ -15685,7 +19374,7 @@ gcx irm oncall alert-groups delete [<id>] [flags]
   -h, --help                  help for delete
       --integration strings   Filter: integration PK (repeatable)
       --jq string             jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string           Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string           Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --max-age string        Filter: alert groups started within this duration (e.g. 1h, 24h, 7d)
       --mine                  Filter: limit to alert groups for the authenticated user
   -o, --output string         Output format. One of: agents, json, text, yaml (default "text")
@@ -15711,7 +19400,7 @@ gcx irm oncall alert-groups get <id> [flags]
   -h, --help            help for get
       --include-raw     Include the unprocessed Alertmanager-shape payload under status.raw (hidden by default; the curated status.{target,links,...} blocks are the promoted view of the same data)
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
 ```
 
@@ -15778,7 +19467,7 @@ gcx irm oncall alert-groups list [flags]
       --include-child-groups       Include child groups (drops the is_root filter while keeping the status default)
       --integration strings        Filter by integration PK (repeatable, comma-separated)
       --jq string                  jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string                Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string                Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int                  Maximum number of alert groups to return. 0 means all results are returned (default 50)
       --max-age string             Exclude groups older than this duration (e.g. 1h, 24h, 7d)
       --mine                       Limit to alert groups for the authenticated user
@@ -15811,7 +19500,7 @@ gcx irm oncall alert-groups list-alerts <alert-group-id> [flags]
       --history         Opt out of collapse: emit every stored Alert as its own row with status.occurrences=1 (default behaviour collapses re-fires by alert label set)
       --include-raw     Include the unprocessed Alertmanager-shape payload under status.raw on each alert (hidden by default; status.{dimensions,links,...} are the promoted view of the same data)
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int       Cap on number of alerts retrieved (0 = no cap) (default 100)
   -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
       --slim            Skip per-alert retrieval; emit only metadata + alert-group back-pointer
@@ -15851,7 +19540,7 @@ gcx irm oncall alert-groups resolve [<id>] [flags]
   -h, --help                  help for resolve
       --integration strings   Filter: integration PK (repeatable)
       --jq string             jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string           Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string           Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --max-age string        Filter: alert groups started within this duration (e.g. 1h, 24h, 7d)
       --mine                  Filter: limit to alert groups for the authenticated user
   -o, --output string         Output format. One of: agents, json, text, yaml (default "text")
@@ -15894,7 +19583,7 @@ gcx irm oncall alert-groups silence [<id>] [flags]
   -h, --help                  help for silence
       --integration strings   Filter: integration PK (repeatable)
       --jq string             jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string           Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string           Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --max-age string        Filter: alert groups started within this duration (e.g. 1h, 24h, 7d)
       --mine                  Filter: limit to alert groups for the authenticated user
   -o, --output string         Output format. One of: agents, json, text, yaml (default "text")
@@ -15936,7 +19625,7 @@ gcx irm oncall alert-groups unacknowledge [<id>] [flags]
   -h, --help                  help for unacknowledge
       --integration strings   Filter: integration PK (repeatable)
       --jq string             jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string           Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string           Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --max-age string        Filter: alert groups started within this duration (e.g. 1h, 24h, 7d)
       --mine                  Filter: limit to alert groups for the authenticated user
   -o, --output string         Output format. One of: agents, json, text, yaml (default "text")
@@ -15978,7 +19667,7 @@ gcx irm oncall alert-groups unresolve [<id>] [flags]
   -h, --help                  help for unresolve
       --integration strings   Filter: integration PK (repeatable)
       --jq string             jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string           Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string           Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --max-age string        Filter: alert groups started within this duration (e.g. 1h, 24h, 7d)
       --mine                  Filter: limit to alert groups for the authenticated user
   -o, --output string         Output format. One of: agents, json, text, yaml (default "text")
@@ -16020,7 +19709,7 @@ gcx irm oncall alert-groups unsilence [<id>] [flags]
   -h, --help                  help for unsilence
       --integration strings   Filter: integration PK (repeatable)
       --jq string             jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string           Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string           Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --max-age string        Filter: alert groups started within this duration (e.g. 1h, 24h, 7d)
       --mine                  Filter: limit to alert groups for the authenticated user
   -o, --output string         Output format. One of: agents, json, text, yaml (default "text")
@@ -16062,7 +19751,7 @@ gcx irm oncall escalate [flags]
       --important            Mark as important
       --incident-id string   Incident ID to associate with the page (optional, must not be blank when set)
       --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string          Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string          Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --message string       Message for the escalation
   -o, --output string        Output format. One of: agents, json, text, yaml (default "text")
       --team string          Team ID
@@ -16104,7 +19793,7 @@ gcx irm oncall escalation-chains create [flags]
   -f, --filename string   File containing the resource definition (JSON/YAML, use - for stdin)
   -h, --help              help for create
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -16126,7 +19815,7 @@ gcx irm oncall escalation-chains delete <id> [flags]
       --force           Skip confirmation prompt
   -h, --help            help for delete
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -16147,7 +19836,7 @@ gcx irm oncall escalation-chains get <id> [flags]
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -16168,7 +19857,7 @@ gcx irm oncall escalation-chains list [flags]
 ```text
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
 ```
 
@@ -16190,7 +19879,7 @@ gcx irm oncall escalation-chains update <id> [flags]
   -f, --filename string   File containing the resource definition (JSON/YAML, use - for stdin)
   -h, --help              help for update
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -16228,7 +19917,7 @@ gcx irm oncall escalation-policies create [flags]
   -f, --filename string   File containing the resource definition (JSON/YAML, use - for stdin)
   -h, --help              help for create
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -16250,7 +19939,7 @@ gcx irm oncall escalation-policies delete <id> [flags]
       --force           Skip confirmation prompt
   -h, --help            help for delete
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -16271,7 +19960,7 @@ gcx irm oncall escalation-policies get <id> [flags]
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -16292,7 +19981,7 @@ gcx irm oncall escalation-policies list [flags]
 ```text
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
 ```
 
@@ -16326,7 +20015,7 @@ gcx irm oncall escalation-policies list-step-types [flags]
 ```text
   -h, --help            help for list-step-types
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
 ```
 
@@ -16374,7 +20063,7 @@ gcx irm oncall escalation-policies steps list [flags]
 ```text
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
 ```
 
@@ -16396,8 +20085,38 @@ gcx irm oncall escalation-policies update <id> [flags]
   -f, --filename string   File containing the resource definition (JSON/YAML, use - for stdin)
   -h, --help              help for update
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, yaml (default "yaml")
+```
+
+Inherits `--config` from [`gcx irm`](#gcx-irm-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx irm oncall escalation-policies update-position` {#gcx-irm-oncall-escalation-policies-update-position}
+
+Update the position of an escalation step in its chain.
+
+An escalation chain runs its steps in order, so the position decides when a
+step fires. The position is zero-based: 0 is the first step. The backend
+renumbers the other steps of the chain.
+
+This command is the only way to set the order. The backend does not report the
+position of a step or of a route, so a caller cannot read the current order
+back.
+
+```shell
+gcx irm oncall escalation-policies update-position <id> [flags]
+```
+
+**Flags**
+
+```text
+  -h, --help            help for update-position
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
+      --position int    Zero-based target position (required)
 ```
 
 Inherits `--config` from [`gcx irm`](#gcx-irm-flags).
@@ -16434,7 +20153,7 @@ gcx irm oncall integrations create [flags]
   -f, --filename string   File containing the resource definition (JSON/YAML, use - for stdin)
   -h, --help              help for create
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -16456,7 +20175,7 @@ gcx irm oncall integrations delete <id> [flags]
       --force           Skip confirmation prompt
   -h, --help            help for delete
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -16477,7 +20196,7 @@ gcx irm oncall integrations get <id> [flags]
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -16506,7 +20225,7 @@ gcx irm oncall integrations get-templates <id> [flags]
 ```text
   -h, --help            help for get-templates
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -16527,7 +20246,7 @@ gcx irm oncall integrations list [flags]
 ```text
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
 ```
 
@@ -16556,7 +20275,7 @@ gcx irm oncall integrations start-maintenance <id> [flags]
       --duration int    Maintenance duration in seconds (3600, 10800, 21600, 43200, 86400) (default 3600)
   -h, --help            help for start-maintenance
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --mode string     Maintenance mode (debug, maintenance) (default "maintenance")
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
@@ -16581,7 +20300,7 @@ gcx irm oncall integrations stop-maintenance <id> [flags]
 ```text
   -h, --help            help for stop-maintenance
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -16603,7 +20322,7 @@ gcx irm oncall integrations update <id> [flags]
   -f, --filename string   File containing the resource definition (JSON/YAML, use - for stdin)
   -h, --help              help for update
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -16631,7 +20350,7 @@ gcx irm oncall integrations update-templates <id> [flags]
   -f, --filename string   File containing the resource definition (JSON/YAML, use - for stdin)
   -h, --help              help for update-templates
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -16668,7 +20387,7 @@ gcx irm oncall organizations get [flags]
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -16709,7 +20428,7 @@ gcx irm oncall personal-notification-rules create [flags]
   -f, --filename string   File containing the resource definition (JSON/YAML, use - for stdin)
   -h, --help              help for create
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -16731,7 +20450,7 @@ gcx irm oncall personal-notification-rules delete <id> [flags]
       --force           Skip confirmation prompt
   -h, --help            help for delete
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -16752,7 +20471,7 @@ gcx irm oncall personal-notification-rules get <id> [flags]
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -16773,7 +20492,7 @@ gcx irm oncall personal-notification-rules list [flags]
 ```text
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
 ```
 
@@ -16795,7 +20514,7 @@ gcx irm oncall personal-notification-rules update <id> [flags]
   -f, --filename string   File containing the resource definition (JSON/YAML, use - for stdin)
   -h, --help              help for update
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -16833,7 +20552,7 @@ gcx irm oncall resolution-notes create [flags]
   -f, --filename string   File containing the resource definition (JSON/YAML, use - for stdin)
   -h, --help              help for create
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -16855,7 +20574,7 @@ gcx irm oncall resolution-notes delete <id> [flags]
       --force           Skip confirmation prompt
   -h, --help            help for delete
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -16876,7 +20595,7 @@ gcx irm oncall resolution-notes get <id> [flags]
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -16895,10 +20614,12 @@ gcx irm oncall resolution-notes list [flags]
 **Flags**
 
 ```text
-  -h, --help            help for list
-      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
-  -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
+      --alert-group string   Filter by alert group ID (must not be blank when set)
+  -h, --help                 help for list
+      --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string          Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+      --limit int            Maximum number of resolution notes to return. 0 means all results are returned (default 50)
+  -o, --output string        Output format. One of: agents, json, table, wide, yaml (default "table")
 ```
 
 Inherits `--config` from [`gcx irm`](#gcx-irm-flags).
@@ -16919,7 +20640,7 @@ gcx irm oncall resolution-notes update <id> [flags]
   -f, --filename string   File containing the resource definition (JSON/YAML, use - for stdin)
   -h, --help              help for update
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -16957,7 +20678,7 @@ gcx irm oncall routes create [flags]
   -f, --filename string   File containing the resource definition (JSON/YAML, use - for stdin)
   -h, --help              help for create
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -16979,7 +20700,7 @@ gcx irm oncall routes delete <id> [flags]
       --force           Skip confirmation prompt
   -h, --help            help for delete
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -17027,7 +20748,7 @@ gcx irm oncall routes filter-types list [flags]
 ```text
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
 ```
 
@@ -17048,7 +20769,7 @@ gcx irm oncall routes get <id> [flags]
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -17069,7 +20790,7 @@ gcx irm oncall routes list [flags]
 ```text
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
 ```
 
@@ -17103,7 +20824,7 @@ gcx irm oncall routes list-filter-types [flags]
 ```text
   -h, --help            help for list-filter-types
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
 ```
 
@@ -17125,8 +20846,38 @@ gcx irm oncall routes update <id> [flags]
   -f, --filename string   File containing the resource definition (JSON/YAML, use - for stdin)
   -h, --help              help for update
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, yaml (default "yaml")
+```
+
+Inherits `--config` from [`gcx irm`](#gcx-irm-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx irm oncall routes update-position` {#gcx-irm-oncall-routes-update-position}
+
+Update the position of a route in its integration.
+
+Routes match from the top down, and the first match wins, so the position
+decides which route handles an alert. The position is zero-based: 0 is the
+first route. The backend renumbers the other routes of the integration.
+
+This command is the only way to set the order. The backend does not report the
+position of a step or of a route, so a caller cannot read the current order
+back.
+
+```shell
+gcx irm oncall routes update-position <id> [flags]
+```
+
+**Flags**
+
+```text
+  -h, --help            help for update-position
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
+      --position int    Zero-based target position (required)
 ```
 
 Inherits `--config` from [`gcx irm`](#gcx-irm-flags).
@@ -17163,7 +20914,7 @@ gcx irm oncall schedules create [flags]
   -f, --filename string   File containing the resource definition (JSON/YAML, use - for stdin)
   -h, --help              help for create
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -17185,7 +20936,7 @@ gcx irm oncall schedules delete <id> [flags]
       --force           Skip confirmation prompt
   -h, --help            help for delete
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -17206,7 +20957,7 @@ gcx irm oncall schedules get <id> [flags]
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -17246,7 +20997,7 @@ gcx irm oncall schedules list [flags]
 ```text
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
 ```
 
@@ -17268,7 +21019,7 @@ gcx irm oncall schedules list-final-shifts <schedule-id> [flags]
       --end string        End date (YYYY-MM-DD) (default "YYYY-MM-DD")
   -h, --help              help for list-final-shifts
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, table, yaml (default "table")
       --start string      Start date (YYYY-MM-DD) (default "YYYY-MM-DD")
       --timezone string   IANA timezone for the shift boundaries (default: the timezone of the schedule, else UTC)
@@ -17292,7 +21043,7 @@ gcx irm oncall schedules update <id> [flags]
   -f, --filename string   File containing the resource definition (JSON/YAML, use - for stdin)
   -h, --help              help for update
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -17330,7 +21081,7 @@ gcx irm oncall shift-swaps create [flags]
   -f, --filename string   File containing the resource definition (JSON/YAML, use - for stdin)
   -h, --help              help for create
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -17352,7 +21103,7 @@ gcx irm oncall shift-swaps delete <id> [flags]
       --force           Skip confirmation prompt
   -h, --help            help for delete
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -17373,7 +21124,7 @@ gcx irm oncall shift-swaps get <id> [flags]
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -17394,7 +21145,7 @@ gcx irm oncall shift-swaps list [flags]
 ```text
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
 ```
 
@@ -17416,7 +21167,7 @@ gcx irm oncall shift-swaps update <id> [flags]
   -f, --filename string   File containing the resource definition (JSON/YAML, use - for stdin)
   -h, --help              help for update
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -17454,7 +21205,7 @@ gcx irm oncall shifts create [flags]
   -f, --filename string   File containing the resource definition (JSON/YAML, use - for stdin)
   -h, --help              help for create
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -17476,7 +21227,7 @@ gcx irm oncall shifts delete <id> [flags]
       --force           Skip confirmation prompt
   -h, --help            help for delete
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -17497,7 +21248,7 @@ gcx irm oncall shifts get <id> [flags]
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -17518,7 +21269,7 @@ gcx irm oncall shifts list [flags]
 ```text
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
 ```
 
@@ -17540,7 +21291,7 @@ gcx irm oncall shifts update <id> [flags]
   -f, --filename string   File containing the resource definition (JSON/YAML, use - for stdin)
   -h, --help              help for update
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -17577,7 +21328,7 @@ gcx irm oncall slack-channels list [flags]
 ```text
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
 ```
 
@@ -17614,7 +21365,7 @@ gcx irm oncall teams get <id> [flags]
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -17645,7 +21396,7 @@ gcx irm oncall teams get-team-hours <id> [flags]
 ```text
   -h, --help            help for get-team-hours
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
 ```
 
@@ -17666,7 +21417,7 @@ gcx irm oncall teams list [flags]
 ```text
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
 ```
 
@@ -17714,7 +21465,7 @@ gcx irm oncall teams update-team-hours <id> [flags]
       --force             Skip confirmation when clearing all team hours
   -h, --help              help for update-team-hours
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, table, yaml (default "yaml")
 ```
 
@@ -17751,7 +21502,7 @@ gcx irm oncall user-groups list [flags]
 ```text
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
 ```
 
@@ -17788,7 +21539,7 @@ gcx irm oncall users current [flags]
 ```text
   -h, --help            help for current
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -17809,7 +21560,7 @@ gcx irm oncall users get <id> [flags]
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -17830,7 +21581,7 @@ gcx irm oncall users list [flags]
 ```text
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
 ```
 
@@ -17868,7 +21619,7 @@ gcx irm oncall webhooks create [flags]
   -f, --filename string   File containing the resource definition (JSON/YAML, use - for stdin)
   -h, --help              help for create
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -17890,7 +21641,7 @@ gcx irm oncall webhooks delete <id> [flags]
       --force           Skip confirmation prompt
   -h, --help            help for delete
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -17911,7 +21662,7 @@ gcx irm oncall webhooks get <id> [flags]
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -17932,7 +21683,7 @@ gcx irm oncall webhooks list [flags]
 ```text
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
 ```
 
@@ -17966,7 +21717,7 @@ gcx irm oncall webhooks list-presets [flags]
 ```text
   -h, --help            help for list-presets
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
 ```
 
@@ -18000,7 +21751,7 @@ gcx irm oncall webhooks list-triggers [flags]
 ```text
   -h, --help            help for list-triggers
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
 ```
 
@@ -18048,7 +21799,7 @@ gcx irm oncall webhooks presets list [flags]
 ```text
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
 ```
 
@@ -18096,7 +21847,7 @@ gcx irm oncall webhooks triggers list [flags]
 ```text
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
 ```
 
@@ -18118,7 +21869,7 @@ gcx irm oncall webhooks update <id> [flags]
   -f, --filename string   File containing the resource definition (JSON/YAML, use - for stdin)
   -h, --help              help for update
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -18176,6 +21927,27 @@ Inherits `--config` from [`gcx k6`](#gcx-k6-flags).
 
 Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
 
+### `gcx k6 auth validate` {#gcx-k6-auth-validate}
+
+Validate k6 Cloud access for the selected stack.
+
+```shell
+gcx k6 auth validate [flags]
+```
+
+**Flags**
+
+```text
+  -h, --help            help for validate
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
+```
+
+Inherits `--config` from [`gcx k6`](#gcx-k6-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
 ### `gcx k6 env-vars` {#gcx-k6-env-vars}
 
 Manage k6 Cloud environment variables.
@@ -18206,7 +21978,7 @@ gcx k6 env-vars create [flags]
   -f, --filename string   File containing the env var JSON (use - for stdin)
   -h, --help              help for create
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -18227,7 +21999,7 @@ gcx k6 env-vars delete <id> [flags]
 ```text
   -h, --help            help for delete
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -18248,7 +22020,7 @@ gcx k6 env-vars list [flags]
 ```text
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int       Maximum number of items to return (0 for all) (default 50)
   -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
 ```
@@ -18271,8 +22043,123 @@ gcx k6 env-vars update <id> [flags]
   -f, --filename string   File containing the env var JSON (use - for stdin)
   -h, --help              help for update
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, text, yaml (default "text")
+```
+
+Inherits `--config` from [`gcx k6`](#gcx-k6-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx k6 label-keys` {#gcx-k6-label-keys}
+
+Manage k6 Cloud label keys.
+
+**Flags**
+
+```text
+  -h, --help   help for label-keys
+```
+
+Inherits `--config` from [`gcx k6`](#gcx-k6-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx k6 label-keys create` {#gcx-k6-label-keys-create}
+
+Create label keys from a YAML or JSON file with a value array. Each entry has key and an optional description.
+
+```shell
+gcx k6 label-keys create [flags]
+```
+
+**Examples**
+
+```shell
+# keys.yaml: value: [{key: team, description: Owning team}]
+  gcx k6 label-keys create -f keys.yaml
+```
+
+**Flags**
+
+```text
+  -f, --filename string   YAML or JSON request file (use - for stdin)
+  -h, --help              help for create
+      --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string     Output format. One of: agents, json, table, yaml (default "table")
+```
+
+Inherits `--config` from [`gcx k6`](#gcx-k6-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx k6 label-keys delete` {#gcx-k6-label-keys-delete}
+
+Delete a k6 Cloud label key.
+
+```shell
+gcx k6 label-keys delete <id> [flags]
+```
+
+**Flags**
+
+```text
+      --force           Delete without confirmation
+  -h, --help            help for delete
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
+```
+
+Inherits `--config` from [`gcx k6`](#gcx-k6-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx k6 label-keys list` {#gcx-k6-label-keys-list}
+
+List k6 Cloud label keys.
+
+```shell
+gcx k6 label-keys list [flags]
+```
+
+**Flags**
+
+```text
+  -h, --help            help for list
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
+```
+
+Inherits `--config` from [`gcx k6`](#gcx-k6-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx k6 label-keys update` {#gcx-k6-label-keys-update}
+
+Patch a label key from a YAML or JSON object. Set key or description; use description: null to clear the description.
+
+```shell
+gcx k6 label-keys update <id> [flags]
+```
+
+**Examples**
+
+```shell
+# key.yaml: description: Platform team
+  gcx k6 label-keys update 1 -f key.yaml
+```
+
+**Flags**
+
+```text
+  -f, --filename string   YAML or JSON patch file (use - for stdin)
+  -h, --help              help for update
+      --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string     Output format. One of: agents, json, table, yaml (default "table")
 ```
 
 Inherits `--config` from [`gcx k6`](#gcx-k6-flags).
@@ -18312,7 +22199,7 @@ gcx k6 load-tests create [flags]
   -f, --filename string   File containing the test definition (JSON/YAML)
   -h, --help              help for create
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --name string       Test name (required when --filename not used)
   -o, --output string     Output format. One of: agents, json, yaml (default "yaml")
       --project-id int    Project ID (required when --filename not used)
@@ -18336,7 +22223,7 @@ gcx k6 load-tests delete <id> [flags]
 ```text
   -h, --help            help for delete
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -18357,7 +22244,7 @@ gcx k6 load-tests delete-schedule <load-test-id> [flags]
 ```text
   -h, --help            help for delete-schedule
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -18378,9 +22265,49 @@ gcx k6 load-tests get <id-or-name> [flags]
 ```text
   -h, --help             help for get
       --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string      Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string      Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string    Output format. One of: agents, json, yaml (default "yaml")
       --project-id int   Project ID (required when looking up by name)
+```
+
+Inherits `--config` from [`gcx k6`](#gcx-k6-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx k6 load-tests get-schedule` {#gcx-k6-load-tests-get-schedule}
+
+Get the schedule for a k6 load test.
+
+```shell
+gcx k6 load-tests get-schedule <load-test-id> [flags]
+```
+
+**Flags**
+
+```text
+  -h, --help            help for get-schedule
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
+```
+
+Inherits `--config` from [`gcx k6`](#gcx-k6-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx k6 load-tests get-script` {#gcx-k6-load-tests-get-script}
+
+Download a k6 load-test script.
+
+```shell
+gcx k6 load-tests get-script <load-test-id> [flags]
+```
+
+**Flags**
+
+```text
+  -h, --help          help for get-script
+      --type string   Script type: auto, javascript, or archive (default "auto")
 ```
 
 Inherits `--config` from [`gcx k6`](#gcx-k6-flags).
@@ -18400,10 +22327,119 @@ gcx k6 load-tests list [flags]
 ```text
   -h, --help             help for list
       --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string      Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string      Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int        Maximum number of items to return (0 for all) (default 50)
   -o, --output string    Output format. One of: agents, json, table, wide, yaml (default "table")
       --project-id int   Filter by project ID
+```
+
+Inherits `--config` from [`gcx k6`](#gcx-k6-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx k6 load-tests list-metrics` {#gcx-k6-load-tests-list-metrics}
+
+List metric metadata across selected runs of one k6 load test. Selectors are mutually exclusive. If neither selector is set, the server uses the last 30 runs.
+
+**Aliases:** `metrics`
+
+```shell
+gcx k6 load-tests list-metrics <load-test-id> [flags]
+```
+
+**Examples**
+
+```shell
+gcx k6 load-tests list-metrics 12345
+  gcx k6 load-tests list-metrics 12345 --run-count 5
+  gcx k6 load-tests list-metrics 12345 --run-id 1001,1002 -o json
+```
+
+**Flags**
+
+```text
+  -h, --help            help for list-metrics
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
+      --run-count int   Use the last N test runs (default: the server uses the last 30 runs)
+      --run-id ints     Use specific test run IDs (repeatable or comma-separated)
+```
+
+Inherits `--config` from [`gcx k6`](#gcx-k6-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx k6 load-tests move` {#gcx-k6-load-tests-move}
+
+Move a k6 load test to another project.
+
+```shell
+gcx k6 load-tests move <load-test-id> [flags]
+```
+
+**Flags**
+
+```text
+  -h, --help             help for move
+      --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string      Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string    Output format. One of: agents, json, text, yaml (default "text")
+      --project-id int   Destination project ID (required)
+```
+
+Inherits `--config` from [`gcx k6`](#gcx-k6-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx k6 load-tests query` {#gcx-k6-load-tests-query}
+
+Run one aggregate metric query across selected runs of a k6 load test. Select the last N runs or explicit run IDs.
+
+```shell
+gcx k6 load-tests query <load-test-id> [EXPR] [flags]
+```
+
+**Examples**
+
+```shell
+gcx k6 load-tests query 12345 'histogram_quantile(0.95)' --metric http_req_duration --run-count 5
+  gcx k6 load-tests query 12345 'sum' --metric http_reqs --run-id 1001,1002 -o json
+```
+
+**Flags**
+
+```text
+      --expr string     Query expression (alternative to positional argument)
+  -h, --help            help for query
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+      --metric string   Metric name with optional label selectors (required)
+  -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
+      --run-count int   Query the last N test runs
+      --run-id ints     Query specific test run IDs (repeatable or comma-separated)
+```
+
+Inherits `--config` from [`gcx k6`](#gcx-k6-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx k6 load-tests start` {#gcx-k6-load-tests-start}
+
+Start a saved k6 Cloud load test. This operation can consume billable VUh.
+
+```shell
+gcx k6 load-tests start <load-test-id> [flags]
+```
+
+**Flags**
+
+```text
+  -h, --help                     help for start
+      --idempotency-key string   Idempotency key, 1 to 36 characters
+      --jq string                jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string              Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string            Output format. One of: agents, json, table, yaml (default "table")
 ```
 
 Inherits `--config` from [`gcx k6`](#gcx-k6-flags).
@@ -18424,7 +22460,7 @@ gcx k6 load-tests update <id> [flags]
   -f, --filename string   File containing the test definition (JSON/YAML)
   -h, --help              help for update
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -18446,7 +22482,7 @@ gcx k6 load-tests update-script <id> [flags]
   -f, --filename string   k6 script file to upload
   -h, --help              help for update-script
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -18485,7 +22521,7 @@ gcx k6 load-zones create [flags]
   -h, --help                 help for create
       --image string         k6 runner image (default "grafana/k6:latest")
       --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string          Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string          Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --memory string        Memory limit for load zone pods (default "1Gi")
       --name string          Load zone name (must be unique in your org)
   -o, --output string        Output format. One of: agents, json, text, yaml (default "text")
@@ -18509,7 +22545,7 @@ gcx k6 load-zones delete <name> [flags]
 ```text
   -h, --help            help for delete
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -18530,7 +22566,7 @@ gcx k6 load-zones list [flags]
 ```text
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int       Maximum number of items to return (0 for all) (default 50)
   -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
 ```
@@ -18552,7 +22588,7 @@ gcx k6 load-zones list-allowed-projects <load-zone-id> [flags]
 ```text
   -h, --help            help for list-allowed-projects
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
 ```
 
@@ -18574,8 +22610,88 @@ gcx k6 load-zones update-allowed-projects <load-zone-id> [flags]
   -f, --filename string   File containing the complete replacement set of project IDs (JSON array)
   -h, --help              help for update-allowed-projects
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, text, yaml (default "text")
+```
+
+Inherits `--config` from [`gcx k6`](#gcx-k6-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx k6 options` {#gcx-k6-options}
+
+Work with k6 Cloud test options.
+
+**Flags**
+
+```text
+  -h, --help   help for options
+```
+
+Inherits `--config` from [`gcx k6`](#gcx-k6-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx k6 options validate` {#gcx-k6-options-validate}
+
+Read a YAML or JSON object with an options mapping. Optional fields are project_id, k6_dependencies, k6_version, and is_local_execution.
+
+```shell
+gcx k6 options validate [flags]
+```
+
+**Examples**
+
+```shell
+# options.yaml: options: {vus: 10, duration: 30s}
+  gcx k6 options validate -f options.yaml
+```
+
+**Flags**
+
+```text
+  -f, --filename string   YAML or JSON request file (use - for stdin)
+  -h, --help              help for validate
+      --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string     Output format. One of: agents, json, table, yaml (default "table")
+```
+
+Inherits `--config` from [`gcx k6`](#gcx-k6-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx k6 project-limits` {#gcx-k6-project-limits}
+
+Inspect k6 Cloud project limits.
+
+**Flags**
+
+```text
+  -h, --help   help for project-limits
+```
+
+Inherits `--config` from [`gcx k6`](#gcx-k6-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx k6 project-limits list` {#gcx-k6-project-limits-list}
+
+List project limits. Use gcx k6 projects get-limits &lt;project-id&gt; to inspect one project.
+
+```shell
+gcx k6 project-limits list [flags]
+```
+
+**Flags**
+
+```text
+  -h, --help              help for list
+      --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+      --limit int         Maximum number of projects to return (1 to 1000) (default 50)
+  -o, --output string     Output format. One of: agents, json, table, yaml (default "table")
+      --project-id ints   Project IDs to include (maximum 30)
 ```
 
 Inherits `--config` from [`gcx k6`](#gcx-k6-flags).
@@ -18612,7 +22728,7 @@ gcx k6 projects create [flags]
   -f, --filename string   File containing the project manifest (use - for stdin)
   -h, --help              help for create
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -18633,7 +22749,7 @@ gcx k6 projects delete <id-or-name> [flags]
 ```text
   -h, --help            help for delete
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -18654,8 +22770,29 @@ gcx k6 projects get <id-or-name> [flags]
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, yaml (default "yaml")
+```
+
+Inherits `--config` from [`gcx k6`](#gcx-k6-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx k6 projects get-limits` {#gcx-k6-projects-get-limits}
+
+Get one project limit record. Use gcx k6 project-limits list to inspect several projects.
+
+```shell
+gcx k6 projects get-limits <project-id> [flags]
+```
+
+**Flags**
+
+```text
+  -h, --help            help for get-limits
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
 ```
 
 Inherits `--config` from [`gcx k6`](#gcx-k6-flags).
@@ -18675,7 +22812,7 @@ gcx k6 projects list [flags]
 ```text
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int       Maximum number of items to return (0 for all) (default 50)
   -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
 ```
@@ -18697,7 +22834,28 @@ gcx k6 projects list-allowed-load-zones <project-id> [flags]
 ```text
   -h, --help            help for list-allowed-load-zones
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
+```
+
+Inherits `--config` from [`gcx k6`](#gcx-k6-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx k6 projects list-labels` {#gcx-k6-projects-list-labels}
+
+List labels for a k6 Cloud project.
+
+```shell
+gcx k6 projects list-labels <project-id> [flags]
+```
+
+**Flags**
+
+```text
+  -h, --help            help for list-labels
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
 ```
 
@@ -18719,7 +22877,7 @@ gcx k6 projects update <id-or-name> [flags]
   -f, --filename string   File containing the project manifest (use - for stdin)
   -h, --help              help for update
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -18741,7 +22899,66 @@ gcx k6 projects update-allowed-load-zones <project-id> [flags]
   -f, --filename string   File containing the complete replacement set of load zone IDs (JSON array)
   -h, --help              help for update-allowed-load-zones
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string     Output format. One of: agents, json, text, yaml (default "text")
+```
+
+Inherits `--config` from [`gcx k6`](#gcx-k6-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx k6 projects update-labels` {#gcx-k6-projects-update-labels}
+
+Replace every project label from a YAML or JSON file with a value array. Each entry needs value and exactly one of key or key_id; value: [] removes all labels.
+
+```shell
+gcx k6 projects update-labels <project-id> [flags]
+```
+
+**Examples**
+
+```shell
+# labels.yaml: value: [{key: team, value: platform}]
+  gcx k6 projects update-labels 1 -f labels.yaml
+```
+
+**Flags**
+
+```text
+  -f, --filename string   YAML or JSON replacement file (use - for stdin)
+      --force             Replace without confirmation
+  -h, --help              help for update-labels
+      --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string     Output format. One of: agents, json, table, yaml (default "table")
+```
+
+Inherits `--config` from [`gcx k6`](#gcx-k6-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx k6 projects update-limits` {#gcx-k6-projects-update-limits}
+
+Patch project limits from a YAML or JSON object. Allowed fields are vuh_max_per_month, vu_max_per_test, vu_browser_max_per_test, and duration_max_per_test; null removes a limit.
+
+```shell
+gcx k6 projects update-limits <project-id> [flags]
+```
+
+**Examples**
+
+```shell
+# limits.yaml: vu_max_per_test: 100
+  gcx k6 projects update-limits 1 -f limits.yaml
+```
+
+**Flags**
+
+```text
+  -f, --filename string   YAML or JSON patch file (use - for stdin)
+  -h, --help              help for update-limits
+      --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -18763,11 +22980,217 @@ Inherits `--config` from [`gcx k6`](#gcx-k6-flags).
 
 Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
 
+### `gcx k6 runs abort` {#gcx-k6-runs-abort}
+
+Abort a running k6 Cloud test run.
+
+```shell
+gcx k6 runs abort <run-id> [flags]
+```
+
+**Flags**
+
+```text
+      --force           Run without confirmation
+  -h, --help            help for abort
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
+```
+
+Inherits `--config` from [`gcx k6`](#gcx-k6-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx k6 runs artifacts` {#gcx-k6-runs-artifacts}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+List and download browser screenshots that belong to k6 test runs.
+
+**Flags**
+
+```text
+  -h, --help   help for artifacts
+```
+
+Inherits `--config` from [`gcx k6`](#gcx-k6-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx k6 runs artifacts download` {#gcx-k6-runs-artifacts-download}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Discover and download browser screenshots for one k6 test run. With no artifact paths, download all discovered artifacts. Existing files are not overwritten.
+
+```shell
+gcx k6 runs artifacts download <run-id> [artifact-path...] [flags]
+```
+
+**Examples**
+
+```shell
+gcx k6 runs artifacts download 12345
+  gcx k6 runs artifacts download 12345 --output-dir ./screenshots
+  gcx k6 runs artifacts download 12345 '12345/files/screenshots/screenshots/home.png'
+```
+
+**Flags**
+
+```text
+  -h, --help                help for download
+  -d, --output-dir string   Directory for downloaded artifacts (default k6-run-<run-id>-artifacts)
+```
+
+Inherits `--config` from [`gcx k6`](#gcx-k6-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx k6 runs artifacts list` {#gcx-k6-runs-artifacts-list}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+List screenshot paths for one k6 browser test run.
+
+```shell
+gcx k6 runs artifacts list <run-id> [flags]
+```
+
+**Examples**
+
+```shell
+gcx k6 runs artifacts list 12345
+  gcx k6 runs artifacts list 12345 -o json
+```
+
+**Flags**
+
+```text
+  -h, --help            help for list
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
+```
+
+Inherits `--config` from [`gcx k6`](#gcx-k6-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx k6 runs delete` {#gcx-k6-runs-delete}
+
+Delete a k6 Cloud test run.
+
+```shell
+gcx k6 runs delete <run-id> [flags]
+```
+
+**Flags**
+
+```text
+      --force           Run without confirmation
+  -h, --help            help for delete
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
+```
+
+Inherits `--config` from [`gcx k6`](#gcx-k6-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx k6 runs get` {#gcx-k6-runs-get}
+
+Get a k6 Cloud test run.
+
+```shell
+gcx k6 runs get <run-id> [flags]
+```
+
+**Flags**
+
+```text
+  -h, --help            help for get
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
+```
+
+Inherits `--config` from [`gcx k6`](#gcx-k6-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx k6 runs get-distribution` {#gcx-k6-runs-get-distribution}
+
+Get distribution details for a k6 Cloud test run.
+
+```shell
+gcx k6 runs get-distribution <run-id> [flags]
+```
+
+**Flags**
+
+```text
+  -h, --help            help for get-distribution
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
+```
+
+Inherits `--config` from [`gcx k6`](#gcx-k6-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx k6 runs get-insights` {#gcx-k6-runs-get-insights}
+
+Get the latest Cloud Insights execution for one k6 test run. The command joins audit definitions with their results.
+
+```shell
+gcx k6 runs get-insights <run-id> [flags]
+```
+
+**Examples**
+
+```shell
+gcx k6 runs get-insights 12345
+  gcx k6 runs get-insights 12345 -o json
+```
+
+**Flags**
+
+```text
+  -h, --help            help for get-insights
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
+```
+
+Inherits `--config` from [`gcx k6`](#gcx-k6-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx k6 runs get-script` {#gcx-k6-runs-get-script}
+
+Download the script for a k6 Cloud test run.
+
+```shell
+gcx k6 runs get-script <run-id> [flags]
+```
+
+**Flags**
+
+```text
+  -h, --help          help for get-script
+      --type string   Script type: auto, javascript, or archive (default "auto")
+```
+
+Inherits `--config` from [`gcx k6`](#gcx-k6-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
 ### `gcx k6 runs list` {#gcx-k6-runs-list}
 
-List test runs for a load test.
-
-Use JSON or YAML to inspect the returned run configuration, including options.thresholds. Threshold expressions are configuration, not evaluated results.
+List k6 Cloud test runs. With no argument, list runs across the stack. With an ID or name argument, or with --id, list runs for one load test. Both list forms use the same result fields. Table output uses result, then legacy result_status, or - when neither is present. JSON omits absent result and result_status keys. Use JSON or YAML to inspect options.thresholds as configuration, not evaluated results. The --created-after and --created-before flags apply only to the global list.
 
 ```shell
 gcx k6 runs list [id-or-name] [flags]
@@ -18776,20 +23199,358 @@ gcx k6 runs list [id-or-name] [flags]
 **Examples**
 
 ```shell
-# Inspect configured run thresholds
-  gcx k6 runs list --id 6 --json id,options.thresholds
+gcx k6 runs list
+  gcx k6 runs list --created-after 2026-09-01T00:00:00Z --limit 50
+  gcx k6 runs list 12345
 ```
 
 **Flags**
 
 ```text
-  -h, --help             help for list
-      --id int           Load test ID (skip name lookup)
-      --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string      Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
-      --limit int        Maximum number of items to return (0 for all) (default 50)
-  -o, --output string    Output format. One of: agents, json, table, yaml (default "table")
-      --project-id int   Project ID (required when looking up by name)
+      --created-after string    Include runs created after this RFC3339 time
+      --created-before string   Include runs created before this RFC3339 time
+  -h, --help                    help for list
+      --id int                  Load test ID (skip name lookup)
+      --jq string               jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string             Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+      --limit int               Maximum number of runs to return (0 for all) (default 50)
+  -o, --output string           Output format. One of: agents, json, table, yaml (default "table")
+      --project-id int          Project ID (required when looking up by name)
+```
+
+Inherits `--config` from [`gcx k6`](#gcx-k6-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx k6 runs list-labels` {#gcx-k6-runs-list-labels}
+
+List metric label names for one k6 test run. Set --label to list values. Repeated --match selectors combine with OR.
+
+**Aliases:** `labels`
+
+```shell
+gcx k6 runs list-labels <run-id> [flags]
+```
+
+**Examples**
+
+```shell
+gcx k6 runs list-labels 12345
+  gcx k6 runs list-labels 12345 --label scenario
+  gcx k6 runs list-labels 12345 --match '{__name__="http_reqs"}' -o json
+```
+
+**Flags**
+
+```text
+  -h, --help                help for list-labels
+      --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+      --label string        List values for this label instead of label names
+      --match stringArray   Limit labels to matching series (repeatable; selectors combine with OR)
+  -o, --output string       Output format. One of: agents, json, table, yaml (default "table")
+```
+
+Inherits `--config` from [`gcx k6`](#gcx-k6-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx k6 runs list-logs` {#gcx-k6-runs-list-logs}
+
+List logs for one k6 test run. The optional LogQL pipeline must start with '|'. The command always limits the query to the selected run.
+
+```shell
+gcx k6 runs list-logs <run-id> [PIPELINE] [flags]
+```
+
+**Examples**
+
+```shell
+gcx k6 runs list-logs 12345
+  gcx k6 runs list-logs 12345 '|= `error`' --since 15m
+  gcx k6 runs list-logs 12345 --direction forward --limit 100 -o raw
+```
+
+**Flags**
+
+```text
+      --direction string   Read logs forward or backward (default "backward")
+      --from string        Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
+  -h, --help               help for list-logs
+      --jq string          jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string        Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+      --limit int          Maximum number of log entries (default 50)
+  -o, --output string      Output format. One of: agents, json, raw, table, wide, yaml (default "table")
+      --since string       Duration before --to, or now if omitted (e.g., 30m, 6h, 7d); mutually exclusive with --from
+      --to string          End time (RFC3339, Unix timestamp, or relative like 'now')
+```
+
+Inherits `--config` from [`gcx k6`](#gcx-k6-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx k6 runs list-metrics` {#gcx-k6-runs-list-metrics}
+
+List metric metadata for a k6 test run.
+
+**Aliases:** `metrics`
+
+```shell
+gcx k6 runs list-metrics <run-id> [flags]
+```
+
+**Examples**
+
+```shell
+gcx k6 runs list-metrics 12345
+  gcx k6 runs list-metrics 12345 -o json
+```
+
+**Flags**
+
+```text
+  -h, --help            help for list-metrics
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
+```
+
+Inherits `--config` from [`gcx k6`](#gcx-k6-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx k6 runs list-series` {#gcx-k6-runs-list-series}
+
+List metric series for one k6 test run. A positional selector and repeated --match selectors combine with OR.
+
+**Aliases:** `series`
+
+```shell
+gcx k6 runs list-series <run-id> [SELECTOR] [flags]
+```
+
+**Examples**
+
+```shell
+gcx k6 runs list-series 12345 http_reqs
+  gcx k6 runs list-series 12345 --match 'http_reqs{scenario="api"}' --match 'http_reqs{scenario="browser"}'
+```
+
+**Flags**
+
+```text
+  -h, --help                help for list-series
+      --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+      --match stringArray   Additional series selectors (repeatable; selectors combine with OR)
+  -o, --output string       Output format. One of: agents, json, table, yaml (default "table")
+```
+
+Inherits `--config` from [`gcx k6`](#gcx-k6-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx k6 runs query` {#gcx-k6-runs-query}
+
+Query metric values for one k6 test run. The default is a range query over the run duration. Set --aggregate to return one value per series.
+
+```shell
+gcx k6 runs query <run-id> [EXPR] [flags]
+```
+
+**Examples**
+
+```shell
+gcx k6 runs query 12345 'histogram_avg' --metric http_req_duration
+  gcx k6 runs query 12345 'histogram_quantile(0.95)' --metric 'http_req_duration{scenario="api"}' --aggregate
+  gcx k6 runs query 12345 'rate' --metric http_reqs --since 15m --step 30s -o wide
+```
+
+**Flags**
+
+```text
+      --aggregate       Return one value for the selected run duration
+      --expr string     Query expression (alternative to positional argument)
+      --from string     Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
+  -h, --help            help for query
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+      --metric string   Metric name with optional label selectors (required)
+  -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
+      --since string    Duration before --to, or now if omitted (e.g., 30m, 6h, 7d); mutually exclusive with --from
+      --step string     Query step (e.g., '15s', '1m')
+      --to string       End time (RFC3339, Unix timestamp, or relative like 'now')
+```
+
+Inherits `--config` from [`gcx k6`](#gcx-k6-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx k6 runs star` {#gcx-k6-runs-star}
+
+Star a k6 Cloud test run.
+
+```shell
+gcx k6 runs star <run-id> [flags]
+```
+
+**Flags**
+
+```text
+  -h, --help            help for star
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
+```
+
+Inherits `--config` from [`gcx k6`](#gcx-k6-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx k6 runs traces` {#gcx-k6-runs-traces}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Search and get browser traces that belong to k6 test runs.
+
+**Flags**
+
+```text
+  -h, --help   help for traces
+```
+
+Inherits `--config` from [`gcx k6`](#gcx-k6-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx k6 runs traces get` {#gcx-k6-runs-traces-get}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Get one full OTLP browser trace. Use the trace ID from gcx k6 runs traces list.
+
+```shell
+gcx k6 runs traces get <run-id> <trace-id> [flags]
+```
+
+**Examples**
+
+```shell
+gcx k6 runs traces get 12345 0123456789abcdef0123456789abcdef
+  gcx k6 runs traces get 12345 0123456789abcdef0123456789abcdef --json batches
+```
+
+**Flags**
+
+```text
+  -h, --help            help for get
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string   Output format. One of: agents, json, yaml (default "json")
+```
+
+Inherits `--config` from [`gcx k6`](#gcx-k6-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx k6 runs traces list` {#gcx-k6-runs-traces-list}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+List browser iteration traces for one k6 test run. Use --query to supply a narrower TraceQL expression.
+
+```shell
+gcx k6 runs traces list <run-id> [flags]
+```
+
+**Examples**
+
+```shell
+gcx k6 runs traces list 12345
+  gcx k6 runs traces list 12345 --query '{ span.test.scenario = "ui" && span.test.vu = 1 }' --limit 50 -o json
+```
+
+**Flags**
+
+```text
+  -h, --help            help for list
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+      --limit int       Maximum number of traces to return (default 500)
+  -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
+      --query string    TraceQL expression for trace search (default "{ name = \"iteration\" && span.test.iteration.number >= 0 && span.test.vu >= 0 && span.test.scenario != \"\" }")
+```
+
+Inherits `--config` from [`gcx k6`](#gcx-k6-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx k6 runs unstar` {#gcx-k6-runs-unstar}
+
+Unstar a k6 Cloud test run.
+
+```shell
+gcx k6 runs unstar <run-id> [flags]
+```
+
+**Flags**
+
+```text
+  -h, --help            help for unstar
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
+```
+
+Inherits `--config` from [`gcx k6`](#gcx-k6-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx k6 runs update` {#gcx-k6-runs-update}
+
+Update the note for a k6 Cloud test run.
+
+```shell
+gcx k6 runs update <run-id> [flags]
+```
+
+**Flags**
+
+```text
+  -h, --help            help for update
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+      --note string     New run note; an explicit empty value clears it
+  -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
+```
+
+Inherits `--config` from [`gcx k6`](#gcx-k6-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx k6 runs wait` {#gcx-k6-runs-wait}
+
+Poll a k6 test run until it completes or is aborted. The command waits through the processing_metrics status and exits with an error when the final result did not pass.
+
+```shell
+gcx k6 runs wait <run-id> [flags]
+```
+
+**Examples**
+
+```shell
+gcx k6 runs wait 12345
+  gcx k6 runs wait 12345 --timeout 30m -o json
+```
+
+**Flags**
+
+```text
+  -h, --help               help for wait
+      --jq string          jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string        Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string      Output format. One of: agents, json, table, yaml (default "table")
+      --timeout duration   Maximum time to wait for a terminal run result (default 15m0s)
 ```
 
 Inherits `--config` from [`gcx k6`](#gcx-k6-flags).
@@ -18812,6 +23573,27 @@ Inherits `--config` from [`gcx k6`](#gcx-k6-flags).
 
 Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
 
+### `gcx k6 schedules activate` {#gcx-k6-schedules-activate}
+
+Activate a k6 Cloud schedule.
+
+```shell
+gcx k6 schedules activate <schedule-id> [flags]
+```
+
+**Flags**
+
+```text
+  -h, --help            help for activate
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
+```
+
+Inherits `--config` from [`gcx k6`](#gcx-k6-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
 ### `gcx k6 schedules create` {#gcx-k6-schedules-create}
 
 Create a k6 schedule from a file.
@@ -18826,9 +23608,52 @@ gcx k6 schedules create [flags]
   -f, --filename string    File containing the schedule request (JSON/YAML)
   -h, --help               help for create
       --jq string          jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string        Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string        Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --load-test-id int   Load test ID (required)
   -o, --output string      Output format. One of: agents, json, text, yaml (default "text")
+```
+
+Inherits `--config` from [`gcx k6`](#gcx-k6-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx k6 schedules deactivate` {#gcx-k6-schedules-deactivate}
+
+Deactivate a k6 Cloud schedule.
+
+```shell
+gcx k6 schedules deactivate <schedule-id> [flags]
+```
+
+**Flags**
+
+```text
+  -h, --help            help for deactivate
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
+```
+
+Inherits `--config` from [`gcx k6`](#gcx-k6-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx k6 schedules delete` {#gcx-k6-schedules-delete}
+
+Delete a k6 Cloud schedule.
+
+```shell
+gcx k6 schedules delete <schedule-id> [flags]
+```
+
+**Flags**
+
+```text
+      --force           Delete without confirmation
+  -h, --help            help for delete
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
 Inherits `--config` from [`gcx k6`](#gcx-k6-flags).
@@ -18848,7 +23673,7 @@ gcx k6 schedules get <id> [flags]
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -18869,7 +23694,7 @@ gcx k6 schedules list [flags]
 ```text
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int       Maximum number of items to return (0 for all) (default 50)
   -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
 ```
@@ -18892,7 +23717,7 @@ gcx k6 schedules update <id> [flags]
   -f, --filename string   File containing the schedule request (JSON/YAML)
   -h, --help              help for update
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -18960,9 +23785,9 @@ Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `-
 
 ### `gcx k6 test-run runs list` {#gcx-k6-test-run-runs-list}
 
-List all test runs for a k6 load test.
+List all test runs for a k6 load test. Table output uses the current result, then legacy result_status, or - when neither is present. JSON omits absent result and result_status keys.
 
-Use JSON or YAML to inspect the returned run configuration, including options.thresholds. Threshold expressions are configuration, not evaluated results.
+JSON and YAML retain run configuration, including options.thresholds; threshold expressions are configuration, not evaluated results.
 
 ```shell
 gcx k6 test-run runs list [test-name] [flags]
@@ -18981,7 +23806,7 @@ gcx k6 test-run runs list [test-name] [flags]
   -h, --help             help for list
       --id int           Load test ID (skip name lookup)
       --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string      Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string      Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int        Maximum number of items to return (0 for all) (default 50)
   -o, --output string    Output format. One of: agents, json, table, yaml (default "table")
       --project-id int   k6 Cloud project ID (required when using name lookup)
@@ -18993,9 +23818,9 @@ Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `-
 
 ### `gcx k6 test-run status` {#gcx-k6-test-run-status}
 
-Show the most recent test run status for a k6 load test.
+Show the most recent test run status for a k6 load test. Text output uses the current result, then legacy result_status, or - when neither is present. JSON omits absent result and result_status keys.
 
-Use JSON or YAML to inspect the returned run configuration, including options.thresholds. Threshold expressions are configuration, not evaluated results.
+JSON and YAML retain run configuration, including options.thresholds; threshold expressions are configuration, not evaluated results.
 
 ```shell
 gcx k6 test-run status [test-name] [flags]
@@ -19014,7 +23839,7 @@ gcx k6 test-run status [test-name] [flags]
   -h, --help             help for status
       --id int           Load test ID (skip name lookup)
       --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string      Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string      Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string    Output format. One of: agents, json, text, yaml (default "text")
       --project-id int   k6 Cloud project ID (required when using name lookup)
 ```
@@ -19051,17 +23876,20 @@ near-empty result means the window is wrong, not that nothing exists. Pass
 Read:
   graph query  what calls or depends on an entity, what a failure would
                affect, paths between entities, counts (read-only Cypher)
-  entities     list entities of one type (--type is required), optionally
-               within an env, namespace or site, with their properties and
-               active insights (--insight); correlate maps an alert to its
-               entity
+  entities     'entities list --type &lt;T&gt;' lists entities of one type,
+               optionally within an env, namespace or site, with their
+               properties and active insights (--insight); correlate maps an
+               alert to its entity
   meta         entity and relationship types (meta schema), env/namespace/site
                values (meta scopes), and the entity-property to metric, log,
                trace and profile label mappings used to build queries (meta
                metrics|logs|traces|profiles)
   stats        entity and active-insight counts
+  kpi          KPI values of the entities a Cypher query returns, such as
+               request rate and error ratio, computed as Grafana's KPI panels
+               compute them (experimental)
 
-Configure: prom-rules, model-rules, thresholds, suppressions and
+Configure: prom-rules, model-rules, derivations, thresholds, suppressions and
 notifications change how the graph is built and when it raises insights.
 relabel-rules shows the relabel rules in effect (read-only). Custom entities
 and relationships are written with 'entities upsert|delete' and
@@ -19080,6 +23908,198 @@ and relationships are written with 'entities upsert|delete' and
 ```text
       --config string   Path to the configuration file to use
 ```
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx kg derivations` {#gcx-kg-derivations}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+A relationship derivation (KgRelationDerivation) tells the Knowledge Graph
+to link two entity types by matching their properties, for example your own
+entity type to the telemetry metrics.Service. The Knowledge Graph re-applies
+derivations every model build, so entities created later are linked too.
+
+push checks a derivation against the schemas the stack has loaded before it
+publishes it, because the Knowledge Graph accepts a derivation that cannot
+link anything and reports no error. The resource has no status, so these
+commands cannot show the links a derivation created.
+
+The same resources are kgrelationderivations.kgatlas.ext.grafana.app in
+'gcx resources'.
+
+**Flags**
+
+```text
+  -h, --help   help for derivations
+```
+
+Inherits `--config` from [`gcx kg`](#gcx-kg-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx kg derivations delete` {#gcx-kg-derivations-delete}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Delete one KgRelationDerivation. The Knowledge Graph stops re-asserting its
+links, and they expire a few minutes later. Without --force, delete asks for
+confirmation; in agent mode, pass --force.
+
+```shell
+gcx kg derivations delete <name> [flags]
+```
+
+**Examples**
+
+```shell
+# Delete a derivation after confirmation
+  gcx kg derivations delete checkout-component-service
+
+  # Delete without a prompt
+  gcx kg derivations delete checkout-component-service --force
+```
+
+**Flags**
+
+```text
+      --force           Skip the confirmation prompt
+  -h, --help            help for delete
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
+```
+
+Inherits `--config` from [`gcx kg`](#gcx-kg-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx kg derivations get` {#gcx-kg-derivations-get}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Get one KgRelationDerivation manifest by its metadata.name. The YAML output
+can be edited and published again with 'gcx kg derivations push'.
+
+```shell
+gcx kg derivations get <name> [flags]
+```
+
+**Examples**
+
+```shell
+# Show a derivation
+  gcx kg derivations get checkout-component-service
+
+  # Save it for editing
+  gcx kg derivations get checkout-component-service -o yaml > derivation.yaml
+```
+
+**Flags**
+
+```text
+  -h, --help            help for get
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "yaml")
+```
+
+Inherits `--config` from [`gcx kg`](#gcx-kg-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx kg derivations list` {#gcx-kg-derivations-list}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+List the stack's KgRelationDerivation resources with the entity types each
+one links and the properties it matches. Derivations shared across stacks
+(SystemKgRelationDerivation) are not listed.
+
+```shell
+gcx kg derivations list [flags]
+```
+
+**Examples**
+
+```shell
+# List derivations
+  gcx kg derivations list
+
+  # Show the imports as well
+  gcx kg derivations list -o wide
+
+  # Return the manifests as JSON
+  gcx kg derivations list -o json
+```
+
+**Flags**
+
+```text
+  -h, --help            help for list
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
+```
+
+Inherits `--config` from [`gcx kg`](#gcx-kg-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx kg derivations push` {#gcx-kg-derivations-push}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Create or update one KgRelationDerivation from a manifest. The namespace comes
+from the current context, so the manifest can omit it.
+
+Before publishing, push reads the schemas the stack has loaded (SystemKgSchema
+and the stack's own KgSchema) and checks that every import is loaded at its
+version and ready, that every reference prefix names an import, and that
+from and to are declared by their schema. Any of these errors stops the push.
+It warns when a match property or the relationship type is not declared, or
+when the derivation falls outside the first 20 by name, which are the ones
+the Knowledge Graph applies. --skip-validation publishes without the checks;
+the manifest must still be a KgRelationDerivation.
+
+--dry-run runs the checks and sends nothing; the result action is "checked",
+meaning only gcx checked it. Listing
+kgrelationderivations.kgatlas.ext.grafana.app in the context's
+resources.assume-server-dry-run sends the dry run to the server instead. gcx
+does not verify that kgatlas honors server-side dry run: add it only if you
+know it does, because an API that ignores dry run writes the derivation.
+
+```shell
+gcx kg derivations push -f <file> [flags]
+```
+
+**Examples**
+
+```shell
+# Check and publish a derivation
+  gcx kg derivations push -f derivation.yaml
+
+  # Check a derivation and change nothing
+  gcx kg derivations push -f derivation.yaml --dry-run
+
+  # Publish from stdin and return a JSON result
+  cat derivation.yaml | gcx kg derivations push -f - -o json
+```
+
+**Flags**
+
+```text
+      --dry-run           Run the checks and a dry-run push; change nothing
+  -f, --file string       Path to one KgRelationDerivation manifest in YAML or JSON ('-' reads stdin)
+  -h, --help              help for push
+      --include-managed   Push even if the manifest is marked as managed by another tool
+      --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string     Output format. One of: agents, json, text, yaml (default "text")
+      --skip-validation   Publish without checking the derivation against the stack's loaded schemas
+```
+
+Inherits `--config` from [`gcx kg`](#gcx-kg-flags).
 
 Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
 
@@ -19115,7 +24135,7 @@ gcx kg diagnose
       --env string          Environment scope
   -h, --help                help for diagnose
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --namespace string    Namespace scope
   -o, --output string       Output format. One of: agents, json, table, yaml (default "table")
       --site string         Site scope
@@ -19150,7 +24170,7 @@ gcx kg diagnose labels
   -d, --datasource string   Prometheus datasource UID (auto-discovered if omitted)
   -h, --help                help for labels
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string       Output format. One of: agents, json, table, yaml (default "table")
 ```
 
@@ -19183,7 +24203,7 @@ gcx kg diagnose service api-gateway
       --env string          Environment scope
   -h, --help                help for service
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --namespace string    Namespace scope
   -o, --output string       Output format. One of: agents, json, table, yaml (default "table")
       --site string         Site scope
@@ -19208,6 +24228,15 @@ Pick the read verb by what you start with:
   list       Default for listing and basic lookups: an entity's identity, scope,
              and properties. Filter to one known entity with
              '--property name=&lt;name&gt;'. Cheap — use this for plain lookups.
+             It returns at most --limit entities (default 50); when it
+             stops there, only a hint on stderr says so. --limit 0 follows
+             the backend's pages, up to 50 per type; pages can leave out
+             rows at their boundaries, and when they repeat rows, a hint
+             says how many. For an exact count, use 'gcx kg graph query'
+             with count(); for a complete list, page through it with SKIP
+             and LIMIT, ordered by keys that are unique per row (with ties
+             in the ORDER BY keys, pages can repeat rows and leave out
+             others).
   correlate  You have a firing alert (its labels) but not the entity → find
              which entity the alert hangs off. The "I have an alert, which
              entity is it?" entry point.
@@ -19268,7 +24297,7 @@ gcx kg entities correlate --alert-labels 'alertname=ErrorRatioBreach,job=cart' -
       --from string                Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
   -h, --help                       help for correlate
       --jq string                  jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string                Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string                Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string              Output format. One of: agents, json, table, yaml (default "table")
       --since string               Duration before --to (or now); mutually exclusive with --from/--to (default 1h; e.g. 1h, 30m, 7d)
       --to string                  End time (RFC3339, Unix timestamp, or relative like 'now')
@@ -19300,7 +24329,7 @@ gcx kg entities delete [Type--Name] [flags]
       --force                  Skip confirmation prompt
   -h, --help                   help for delete
       --jq string              jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string            Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string            Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --name string            Entity name (or use positional Type--Name)
   -o, --output string          Output format. One of: agents, json, text, yaml (default "text")
       --scope stringToString   Scope as key=value (repeatable or comma-separated; must match upsert-time scope) (default [])
@@ -19324,6 +24353,30 @@ Do not use 'inspect' just to read an entity's identity or properties — for tha
 use 'gcx kg entities list' (optionally with '--property name=&lt;exact-name&gt;' to
 narrow to one entity), which is cheaper and returns those fields directly.
 
+Each top-level insight timeline carries, beside its name, category and labels:
+  onset         when its first firing run in the window started (epoch ms);
+                it can be well before the window
+  until         "windowEnd" if it was firing at the last sample in the window,
+                otherwise when it was last seen firing (epoch ms)
+  peakSeverity  the highest severity seen in the window's samples
+  presence      the share of the window it was firing (0.001 to 1)
+
+until and peakSeverity are estimates from samples. An insight that stopped
+just before the window's last sample can still show "windowEnd".
+
+onset to until can span several separate runs. A presence well below that
+span's share of the window means the insight came and went, not that it fired
+throughout. A timeline that did not fire inside the window, such as one that
+resolved at its start, carries none of the four.
+
+Each timeline also carries its healthStates by default. Pass
+--include-health-states=false to leave them out; a later release will make that
+the default. On a crowded timeline healthStates are merged states, so they can
+differ from the fields. onset is not always the first healthStates start: a
+state that began before the window can give a later onset. Nested timelines
+keep their healthStates and carry no fields, and a server older than these
+fields returns healthStates only.
+
 ```shell
 gcx kg entities inspect [Type--Name] [flags]
 ```
@@ -19335,12 +24388,13 @@ gcx kg entities inspect [Type--Name] [flags]
       --env string                         Environment scope (run 'gcx kg meta scopes' to see valid values)
       --from string                        Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
   -h, --help                               help for inspect
+      --include-health-states              Include each insight timeline's healthStates (start, end and severity of its states) beside onset, until, peakSeverity and presence. A later release will default this to false (default true)
       --insight-categories strings         Filter insights by category (comma-separated, e.g. saturation,anomaly,failure,error,amend); empty = all categories
       --insight-hide-chronic-above int     Hide insights present more than this percent of the window (0-100); overrides --insight-hide-noise on this axis
       --insight-hide-noise                 Apply RCA Workbench noise filter: hide insights older than 48h or present >90% of the window
       --insight-hide-older-than duration   Hide insights older than a whole number of hours (e.g. 24h); overrides --insight-hide-noise on this axis
       --jq string                          jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string                        Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string                        Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --name string                        Entity name
       --namespace string                   Namespace scope (run 'gcx kg meta scopes' to see valid values)
       --open                               Open the entity in the RCA Workbench in your browser
@@ -19365,6 +24419,17 @@ one: its identity (name, type, scope), properties (the labels used to build
 PromQL/Loki queries — job, namespace, container, image, etc.), and a small
 snapshot of its current insights. Filter to a single entity with
 '--property name=&lt;exact-name&gt;'.
+
+It returns at most --limit entities (default 50); when the limit cuts the
+list short, the rows carry no marker and only a hint on stderr says so.
+--limit 0 follows the backend's pages, up to 50 per type. The backend can
+leave out some rows at page boundaries, so the row count can fall short of
+the true count; list drops the rows a later page repeats, and a hint on
+stderr says how many. For an exact count, use 'gcx kg graph query' with
+count(); for a complete list, page through it with SKIP and LIMIT, ordered
+by keys that are unique per row. With ties in the ORDER BY keys, pages can
+repeat some rows and leave out others. Entities can share a name and scope,
+so check the keys first: a count() grouped by them shows any that repeat.
 
 For an entity's full insight timeline or related entities for root-cause
 analysis, use 'gcx kg entities inspect' instead.
@@ -19391,11 +24456,11 @@ gcx kg entities list --type Service --env <env> --namespace <namespace> --proper
   -h, --help                   help for list
       --insight stringArray    Filter to entities with an active insight: 'any' (has any insight) or key=value (key=~value for substring; name only); valid keys: name, severity (critical|warning|info); repeatable — multiple predicates must match the same assertion
       --jq string              jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string            Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
-      --limit int              Maximum number of items to return (0 for all; the backend may still page results — use --page to paginate) (default 50)
+      --json string            Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+      --limit int              Maximum number of entities to return; list fetches further backend pages as needed, up to 10 per type when --limit is not passed and 50 when it is (0 means no limit, still at most 50 pages) (default 50)
       --namespace string       Namespace scope (run 'gcx kg meta scopes' to see valid values)
   -o, --output string          Output format. One of: agents, json, table, yaml (default "table")
-      --page int               Page number (0-based)
+      --page int               Return only this backend page (0-based); without --page, list follows the backend's pages until --limit is reached
       --property stringArray   Filter by property: name=value (exact) or name=~value (contains); repeatable (run 'gcx kg meta schema' to list property names)
       --since string           Duration before --to (or now); mutually exclusive with --from/--to (e.g. 1h, 30m, 7d)
       --site string            Site scope (run 'gcx kg meta scopes' to see valid values)
@@ -19458,7 +24523,7 @@ gcx kg entities query "MATCH (s:Service) RETURN s LIMIT 10"
   -h, --help            help for query
       --insights-only   Return only entities with active insights
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
       --page int        Page number (0-based)
       --since string    Duration before --to (or now); mutually exclusive with --from/--to (e.g. 1h, 30m, 7d)
@@ -19506,7 +24571,7 @@ gcx kg entities upsert --domain myapp --type Service --name checkout --scope env
   -f, --file string               Input file (YAML/JSON), or '-' for stdin; mutually exclusive with flags
   -h, --help                      help for upsert
       --jq string                 jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string               Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string               Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --name string               Entity name (required)
   -o, --output string             Output format. One of: agents, json, table, yaml (default "json")
       --property stringToString   Property as key=value (repeatable or comma-separated) (default [])
@@ -19539,7 +24604,9 @@ Run a read-only Cypher query against the Knowledge Graph using /v1/query/cypher.
 The response has columns, rows and stats (rowCount, columnCount, elapsedMs).
 Each row is an array aligned with columns, values keep their JSON shape, and
 node/relationship refs are local to one response. Output is a table by
-default, or -o json or -o yaml; unlike kg meta, there is no -o text.
+default and the agents format (JSON) in agent mode; -o picks table, json, yaml
+or agents, and unlike kg meta, there is no -o text. --json list prints the
+response fields without running the query, which it still takes as an argument.
 
 Time window. Every query runs over a window: --since (ending now) or both
 --from and --to, the last hour by default. A node or relationship matches if
@@ -19563,28 +24630,38 @@ supported (CYPHER_PARAMETERS_NOT_SUPPORTED). Only a fixed subset of Cypher is
 accepted, and anything else is refused (CYPHER_UNSUPPORTED_CONSTRUCT) with a
 message naming the supported form. Common refusals: disconnected or multiple
 MATCH patterns, more than one OPTIONAL MATCH, UNION, id()/elementId(),
-shortestPath(), EXISTS{}/COUNT{} subqueries, unbounded variable-length paths,
-and functions whose output size cannot be bounded, such as collect(), split(),
-reduce() and list comprehensions.
+shortestPath(), EXISTS{}/COUNT{} subqueries, and functions whose output size
+cannot be bounded, such as collect(), split(), reduce() and list
+comprehensions. A variable-length relationship needs an upper bound of at most
+5 hops, so [:TYPE*1..5] is the longest (CYPHER_UNBOUNDED_PATH otherwise); name
+the nodes of a path with nodes(p)[i], as in the last example.
 
-Scope. Match an entity on name, type (node label, e.g. :Service) and scope
+Scope. Match an entity on name, type (node label, e.g. :&lt;Type&gt;) and scope
 (env, site, namespace) together. Scope is stack-specific: relabel rules decide
 which label feeds each dimension (often cluster becomes env), and not every
 type carries all three. Discover values with 'gcx kg meta scopes', over the same
 window and once per window; never guess them. A dimension that scopes lists only
 as "none" is unset: leave it out rather than filling it with another
 dimension's value. Scope values are plain node properties, e.g.
-'MATCH (s:Service {name: "&lt;name&gt;", env: "&lt;env&gt;"}) RETURN s.name AS name, s.namespace AS namespace LIMIT 5'.
+'MATCH (e:&lt;Type&gt; {name: "&lt;name&gt;", env: "&lt;env&gt;"}) RETURN e.name AS name, e.namespace AS namespace LIMIT 5'.
 
 Schema. Read it once per window, before writing queries:
 'gcx kg meta schema --from &lt;start&gt; --to &lt;end&gt; -o text' prints each entity type
 with its properties, then every 'A --TYPE--> B' relationship ('gcx kg meta all'
 with the same flags also prints scopes, metrics, logs, traces and profiles).
 Use only the labels, properties, relationship types and directions it lists.
-Types, properties and relationships differ between stacks and windows. A
-relationship is stored in the direction the schema lists; the undirected form
-'(a)-[r:TYPE]-(b)' matches it from either end, so one query returns both
-directions, and startNode(r)/endNode(r) return its stored ends.
+In this help, &lt;Type&gt;, &lt;TypeA&gt; and &lt;TypeB&gt; stand for entity types, &lt;REL&gt; for a
+relationship type and &lt;prop1&gt; and &lt;prop2&gt; for properties that it lists. The
+examples also match on scope keys (env, namespace): keep only the keys that
+the schema lists for the type you fill in, since a key the type lacks matches
+nothing. Types, properties and relationships differ between stacks and
+windows. A relationship is stored in the direction the schema lists; the
+undirected form '(a)-[r:TYPE]-(b)' matches it from either end, so one query
+returns both directions, and startNode(r)/endNode(r) return its stored ends.
+The graph also holds its own catalog records, nodes labeled Account,
+EntityType, Env and Schema that the schema does not list: a node pattern
+without a label matches them next to observed entities, and a label on each
+node leaves them out.
 
 Queries are not checked against the schema. A label, property, relationship
 type, direction or scope value that does not exist matches nothing, and a
@@ -19609,17 +24686,17 @@ gcx kg graph query <cypher-query> [flags]
 **Examples**
 
 ```shell
-# Project two properties of one Volume, matched on name and scope
-  gcx kg graph query "MATCH (v:Volume {name: '<name>', env: '<env>', namespace: '<namespace>'}) RETURN v.storageclass AS storageclass, v.capacity_bytes AS capacity_bytes LIMIT 5" --from <start> --to <end>
+# Project two properties of one entity, matched on type, name and scope
+  gcx kg graph query "MATCH (e:<Type> {name: '<name>', env: '<env>', namespace: '<namespace>'}) RETURN e.<prop1> AS <prop1>, e.<prop2> AS <prop2> LIMIT 5" --from <start> --to <end>
 
-  # Count an env's Nodes per zone and instance type, 50 groups per page (the next page is SKIP 50)
-  gcx kg graph query "MATCH (n:Node {env: '<env>'}) RETURN n.zone AS zone, n.instance_type AS instance_type, count(n) AS nodes ORDER BY zone, instance_type SKIP 0 LIMIT 50" --from <start> --to <end>
+  # Count an env's entities of one type per pair of property values, 50 groups per page (the next page is SKIP 50)
+  gcx kg graph query "MATCH (e:<Type> {env: '<env>'}) RETURN e.<prop1> AS <prop1>, e.<prop2> AS <prop2>, count(e) AS n ORDER BY <prop1>, <prop2> SKIP 0 LIMIT 50" --from <start> --to <end>
 
-  # List the entity types at each end of the HOSTS edges that touch an env's Nodes, in stored direction
-  gcx kg graph query "MATCH (n:Node {env: '<env>'})-[r:HOSTS]-(x) RETURN DISTINCT labels(startNode(r))[0] AS from_type, labels(endNode(r))[0] AS to_type ORDER BY from_type, to_type LIMIT 50" --from <start> --to <end>
+  # List the entity types at each end of the <REL> relationships that touch an env's entities of one type, in stored direction
+  gcx kg graph query "MATCH (e:<Type> {env: '<env>'})-[r:<REL>]-(x) RETURN DISTINCT labels(startNode(r))[0] AS from_type, labels(endNode(r))[0] AS to_type ORDER BY from_type, to_type LIMIT 50" --from <start> --to <end>
 
-  # Name the hops of HOSTS paths up to 4 long from an env's cluster to one ServiceInstance; hops past a path's length are null
-  gcx kg graph query "MATCH p = (c:KubeCluster {env: '<env>'})-[:HOSTS*1..4]->(i:ServiceInstance {name: '<name>', env: '<env>', namespace: '<namespace>'}) RETURN length(p) AS hops, nodes(p)[1].name AS hop1, nodes(p)[2].name AS hop2, nodes(p)[3].name AS hop3, nodes(p)[4].name AS hop4 ORDER BY hops LIMIT 50" --from <start> --to <end>
+  # Name the hops of <REL> paths up to 5 long (the longest allowed) from an env's <TypeA> entities to one <TypeB> entity; hops past a path's length are null
+  gcx kg graph query "MATCH p = (a:<TypeA> {env: '<env>'})-[:<REL>*1..5]->(b:<TypeB> {name: '<name>', env: '<env>', namespace: '<namespace>'}) RETURN length(p) AS hops, nodes(p)[1].name AS hop1, nodes(p)[2].name AS hop2, nodes(p)[3].name AS hop3, nodes(p)[4].name AS hop4, nodes(p)[5].name AS hop5 ORDER BY hops LIMIT 50" --from <start> --to <end>
 ```
 
 **Flags**
@@ -19628,7 +24705,7 @@ gcx kg graph query <cypher-query> [flags]
       --from string     Start time (RFC3339, Unix seconds, or relative like 'now-1h'); requires --to
   -h, --help            help for query
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
       --since string    Positive duration ending now (e.g. 1h, 30m, 7d); defaults to 1h; mutually exclusive with --from/--to
       --to string       End time (RFC3339, Unix seconds, or relative like 'now'); requires --from
@@ -19669,7 +24746,7 @@ gcx kg insights chart [Type--Name] [flags]
   -h, --help                help for chart
       --insight string      Insight name (e.g. LatencyAverageBreach, ResourceRateAnomaly) — sets the 'alertname' label
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --label stringArray   Extra assertion label as key=value (repeatable; e.g. asserts_resource_type=jvm:live_threads to narrow ResourceRateAnomaly to a specific resource)
       --name string         Entity name
       --namespace string    Namespace scope
@@ -19701,7 +24778,7 @@ gcx kg insights sources [Type--Name] [flags]
   -h, --help                help for sources
       --insight string      Insight name (e.g. LatencyAverageBreach, ResourceRateAnomaly) — sets the 'alertname' label
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --label stringArray   Assertion label as key=value (repeatable; typically copied from 'kg entities inspect' timeLines[].labels)
       --name string         Entity name
       --namespace string    Namespace scope
@@ -19710,6 +24787,134 @@ gcx kg insights sources [Type--Name] [flags]
       --site string         Site scope
       --to string           End time (RFC3339, Unix timestamp, or relative like 'now')
       --type string         Entity type
+```
+
+Inherits `--config` from [`gcx kg`](#gcx-kg-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx kg kpi` {#gcx-kg-kpi}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+List and query the KPIs of Knowledge Graph entities, such as request rate,
+error ratio and latency.
+
+A KPI is computed by the Knowledge Graph datasource, the same way the KPI
+panels and Explore compute it: 'list' shows the KPIs an entity type supports,
+and 'query' finds entities with a Cypher query and returns a KPI's value for
+each of them. Use them instead of building PromQL from 'kg meta metrics', so
+values match what users see in Grafana.
+
+KPIs must be enabled for the stack. When they aren't, both commands fail with
+the reason the datasource reports.
+
+Datasource. A stack can have several Knowledge Graph datasources, some reading
+another stack's graph. Pick one with -d. Without it, gcx uses
+datasources.knowledgegraph from the context config, the only Knowledge Graph
+datasource, or the stack's grafanacloud-&lt;stack&gt;-knowledgegraph (saved to the
+context config for later runs), and fails listing the choices otherwise.
+'kg graph query' always reads the stack's own graph, so find entities and
+query KPIs on the same stack.
+
+**Flags**
+
+```text
+  -h, --help   help for kpi
+```
+
+Inherits `--config` from [`gcx kg`](#gcx-kg-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx kg kpi list` {#gcx-kg-kpi-list}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+List the KPIs the Knowledge Graph datasource can compute: name, title, unit,
+the entity types each applies to, and a description. Pass a KPI's name to
+'kg kpi query'. --type keeps the KPIs for one entity type, written bare
+(Service) or qualified with its domain (metrics.Service).
+
+```shell
+gcx kg kpi list [flags]
+```
+
+**Examples**
+
+```shell
+gcx kg kpi list
+  gcx kg kpi list --type Service
+  gcx kg kpi list --type Service --json name,unit,description
+```
+
+**Flags**
+
+```text
+  -d, --datasource string   Knowledge Graph datasource UID
+  -h, --help                help for list
+      --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string       Output format. One of: agents, json, table, yaml (default "table")
+      --type string         Only KPIs for this entity type: bare (Service) or domain-qualified (metrics.Service)
+```
+
+Inherits `--config` from [`gcx kg`](#gcx-kg-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx kg kpi query` {#gcx-kg-kpi-query}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Compute a KPI for the entities a Cypher query returns, as the Knowledge
+Graph datasource computes it for KPI panels and Explore.
+
+The Cypher query must return entity nodes, such as RETURN n, not projected
+properties. Each series gets its entity, scope, and the average, maximum and
+last value of its samples in the window, taken about 300 times across it, so
+a spike shorter than that step can be missed. Prefer avg and max: the last
+sample can be a partial bucket that reads low. --points adds every sample; it
+needs -o json or -o yaml. --share-link prints a Grafana Explore URL that
+charts the same KPI, and --open opens it. Explore keeps the KPI only when the
+Cypher names an entity type the KPI applies to in a node pattern, such as
+(n:Service); otherwise it shows the Cypher's graph.
+
+Entities without data in the window are left out. The datasource can add
+notices, for example that the KPI isn't available for a type, but it doesn't
+list every entity left out. With table output the notices go to stderr. queries holds the PromQL the datasource ran.
+
+The KPI name comes from 'gcx kg kpi list', bare (RequestRate) or qualified
+with its domain (metrics.RequestRate). The window defaults to the last hour.
+
+```shell
+gcx kg kpi query <kpi> [flags]
+```
+
+**Examples**
+
+```shell
+gcx kg kpi query RequestRate --cypher "MATCH (n:Service {name: '<name>'}) RETURN n LIMIT 10"
+  gcx kg kpi query ErrorRatio --cypher "MATCH (n:Service {namespace: '<namespace>'}) RETURN n LIMIT 100" --since 6h
+  gcx kg kpi query LatencyP95 --cypher "MATCH (n:Service {name: '<name>'}) RETURN n LIMIT 10" --points -o json
+  gcx kg kpi query RequestRate --cypher "MATCH (n:Service {name: '<name>'}) RETURN n LIMIT 10" --share-link
+```
+
+**Flags**
+
+```text
+      --cypher string       Read-only Cypher query that returns the entities, such as "MATCH (n:Service {namespace: 'shop'}) RETURN n LIMIT 100"
+  -d, --datasource string   Knowledge Graph datasource UID
+      --from string         Start time (RFC3339, Unix seconds, or relative like 'now-1h'); requires --to
+  -h, --help                help for query
+      --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+      --open                Open the KPI query in Grafana Explore
+  -o, --output string       Output format. One of: agents, json, table, yaml (default "table")
+      --points              Include every sample of each series (with -o json or -o yaml)
+      --share-link          Print the Grafana Explore URL for the KPI query to stderr
+      --since string        Positive duration ending now (e.g. 1h, 30m, 7d); defaults to 1h; mutually exclusive with --from/--to
+      --to string           End time (RFC3339, Unix seconds, or relative like 'now'); requires --from
 ```
 
 Inherits `--config` from [`gcx kg`](#gcx-kg-flags).
@@ -19744,7 +24949,7 @@ gcx kg meta all [flags]
       --from string     Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
   -h, --help            help for all
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
       --since string    Duration before --to (or now); mutually exclusive with --from/--to (e.g. 1h, 30m, 7d)
       --to string       End time (RFC3339, Unix timestamp, or relative like 'now')
@@ -19767,7 +24972,7 @@ gcx kg meta logs [flags]
 ```text
   -h, --help            help for logs
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -19788,7 +24993,7 @@ gcx kg meta metrics [flags]
 ```text
   -h, --help            help for metrics
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -19809,7 +25014,7 @@ gcx kg meta profiles [flags]
 ```text
   -h, --help            help for profiles
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -19854,7 +25059,7 @@ gcx kg meta schema [flags]
       --from string     Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
   -h, --help            help for schema
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
       --since string    Duration before --to (or now); mutually exclusive with --from/--to (e.g. 1h, 30m, 7d)
       --to string       End time (RFC3339, Unix timestamp, or relative like 'now')
@@ -19878,7 +25083,7 @@ gcx kg meta scopes [flags]
       --from string     Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
   -h, --help            help for scopes
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
       --since string    Duration before --to (or now); mutually exclusive with --from/--to (e.g. 1h, 30m, 7d)
       --to string       End time (RFC3339, Unix timestamp, or relative like 'now')
@@ -19901,7 +25106,7 @@ gcx kg meta traces [flags]
 ```text
   -h, --help            help for traces
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -19937,7 +25142,7 @@ gcx kg model-rules delete <name> [flags]
       --force           Skip confirmation prompt
   -h, --help            help for delete
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -19958,7 +25163,7 @@ gcx kg model-rules get <name> [flags]
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -19979,7 +25184,7 @@ gcx kg model-rules list [flags]
 ```text
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
 ```
 
@@ -20002,7 +25207,7 @@ gcx kg model-rules schema [flags]
 ```text
   -h, --help            help for schema
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, yaml (default "json")
 ```
 
@@ -20034,7 +25239,7 @@ gcx kg model-rules upsert -f model-rules.yaml
   -f, --file string     Input file (YAML), or '-' for stdin.
   -h, --help            help for upsert
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -20074,7 +25279,7 @@ gcx kg notifications delete <name> [flags]
       --force           Skip confirmation prompt
   -h, --help            help for delete
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -20095,7 +25300,7 @@ gcx kg notifications get <name> [flags]
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -20117,7 +25322,7 @@ gcx kg notifications list [flags]
       --category string   Filter by category: request, resource, health, or slo.
   -h, --help              help for list
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, table, yaml (default "table")
 ```
 
@@ -20160,7 +25365,7 @@ gcx kg notifications upsert -f notifications.yaml
   -f, --file string     Input file (YAML), or '-' for stdin. Reads from stdin if omitted.
   -h, --help            help for upsert
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -20181,7 +25386,7 @@ gcx kg open [flags]
 ```text
   -h, --help            help for open
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -20217,7 +25422,7 @@ gcx kg prom-rules delete <name> [flags]
       --force           Skip confirmation prompt
   -h, --help            help for delete
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -20238,7 +25443,7 @@ gcx kg prom-rules get <name> [flags]
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -20259,7 +25464,7 @@ gcx kg prom-rules list [flags]
 ```text
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int       Maximum number of items to return (0 for all) (default 50)
   -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
 ```
@@ -20283,7 +25488,7 @@ gcx kg prom-rules schema [flags]
 ```text
   -h, --help            help for schema
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, yaml (default "json")
 ```
 
@@ -20318,7 +25523,7 @@ gcx kg prom-rules upsert -f rules.yaml
   -f, --file string        Input file (YAML), or '-' for stdin.
   -h, --help               help for upsert
       --jq string          jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string        Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string        Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string      Output format. One of: agents, json, text, yaml (default "text")
       --skip-promql-eval   Skip the backend's remote PromQL validation (each expression is otherwise executed against the stack's metrics datasource). Use for expensive rules that time out. Syntax and Asserts metadata checks still run, so a rule that parses but is invalid is accepted and fails later at ruler evaluation. Backends without support for the parameter ignore it and validate as before.
 ```
@@ -20369,7 +25574,7 @@ gcx kg quality get my-service --env <env>
       --env string         Environment scope (required)
   -h, --help               help for get
       --jq string          jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string        Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string        Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --namespace string   Namespace scope
   -o, --output string      Output format. One of: agents, json, table, yaml (default "table")
       --site string        Site scope
@@ -20405,7 +25610,7 @@ gcx kg quality list --env <env>
       --failed-check stringArray   Only report entities with these failed check IDs; repeatable
   -h, --help                       help for list
       --jq string                  jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string                Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string                Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --namespace string           Namespace scope
   -o, --output string              Output format. One of: agents, json, table, yaml (default "table")
       --page int                   Page number (0-based)
@@ -20446,7 +25651,7 @@ gcx kg relabel-rules get [flags]
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
       --type string     Rule group to fetch: prologue, epilogue, or generated (default "generated")
 ```
@@ -20503,7 +25708,7 @@ gcx kg relationships delete --type CALLS \
       --from-scope stringToString   Scope for --from as key=value (repeatable or comma-separated) (default [])
   -h, --help                        help for delete
       --jq string                   jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string                 Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string                 Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string               Output format. One of: agents, json, text, yaml (default "text")
       --to string                   Target entity ref as domain/Type/name, or tenant/<name>/Type/name for a tenant domain (required)
       --to-scope stringToString     Scope for --to as key=value (repeatable or comma-separated) (default [])
@@ -20549,7 +25754,7 @@ gcx kg relationships upsert --type CALLS --domain myapp \
       --from-scope stringToString   Scope for --from as key=value (repeatable or comma-separated) (default [])
   -h, --help                        help for upsert
       --jq string                   jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string                 Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string                 Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string               Output format. One of: agents, json, table, yaml (default "json")
       --property stringToString     Property as key=value (repeatable or comma-separated) (default [])
       --to string                   Target entity ref as domain/Type/name, or tenant/<name>/Type/name for a tenant domain (required)
@@ -20564,7 +25769,30 @@ Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `-
 
 ### `gcx kg stats` {#gcx-kg-stats}
 
-Show entity and active-insight counts, broken down by type, severity, and insight name.
+Show entity counts by type and active-insight counts by category (with
+per-name counts) and severity, for the requested window (the last hour by
+default; pass --from/--to for older data).
+
+entities.total and entities.byType leave out the graph's catalog records: the
+counted types that 'kg meta schema' does not list for the same window. They are
+listed separately under entities.internal, and insights on them still count in
+the insight totals. If the schema cannot be read, stats warns on stderr and
+leaves out only the graph's catalog record types (Account, EntityType, Env and
+Schema).
+
+--type limits only the insight counts; the entity counts always cover every
+type.
+
+insights.byCategory splits insights.total by the insights' categories (for
+example failure, error, anomaly, saturation and amend; insights without one count
+under unknown), each with its own total and byName. Every active insight counts
+in exactly one category, so the byCategory totals add up to insights.total.
+
+stats follows each entity type's search pages while the server reports more,
+up to 50 pages per type. insights.incompleteTypes lists every type whose
+insight-carrying entities it could not read in full (the server's result limit,
+more pages than that, a server error, or a rate limit that persisted through
+gcx's retries); insights on the entities it did not read are not counted.
 
 ```shell
 gcx kg stats [flags]
@@ -20577,13 +25805,13 @@ gcx kg stats [flags]
       --from string        Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
   -h, --help               help for stats
       --jq string          jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string        Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string        Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --namespace string   Namespace scope
   -o, --output string      Output format. One of: agents, json, yaml (default "json")
       --since string       Duration before --to (or now); mutually exclusive with --from/--to (e.g. 1h, 30m, 7d)
       --site string        Site scope
       --to string          End time (RFC3339, Unix timestamp, or relative like 'now')
-      --type string        Limit to a specific entity type
+      --type string        Limit the insight counts to one entity type (entity counts always cover every type)
 ```
 
 Inherits `--config` from [`gcx kg`](#gcx-kg-flags).
@@ -20607,7 +25835,7 @@ gcx kg status [flags]
 ```text
   -h, --help            help for status
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, yaml (default "json")
 ```
 
@@ -20643,7 +25871,7 @@ gcx kg suppressions delete <name> [flags]
       --force           Skip confirmation prompt
   -h, --help            help for delete
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -20664,7 +25892,7 @@ gcx kg suppressions list [flags]
 ```text
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
 ```
 
@@ -20681,6 +25909,13 @@ updating it when present. Remote suppressions absent from the file are never
 deleted. Use --dry-run to validate against the backend and preview the diff,
 scoped to the entries in the input file, without uploading.
 
+The input may be a disabledAlertConfigs wrapper, one bare suppression, or a bare
+list of suppressions (what suppressions list prints). Field names are
+case-sensitive and unknown fields are rejected.
+
+managedBy is sent as given: keep it, as list prints it, to preserve a Terraform
+owner. An entry that omits it is stored without one.
+
 ```shell
 gcx kg suppressions upsert [flags]
 ```
@@ -20689,6 +25924,9 @@ gcx kg suppressions upsert [flags]
 
 ```shell
 gcx kg suppressions upsert -f suppressions.yaml
+
+  # Re-apply everything list prints:
+  gcx kg suppressions list -o yaml | gcx kg suppressions upsert -f -
 
   # Validate against the backend and preview the diff without uploading:
   gcx kg suppressions upsert -f suppressions.yaml --dry-run
@@ -20707,7 +25945,7 @@ gcx kg suppressions upsert -f suppressions.yaml
   -f, --file string     Input file (YAML), or '-' for stdin. Reads from stdin if omitted.
   -h, --help            help for upsert
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -20757,7 +25995,7 @@ gcx kg thresholds delete --record asserts:resource:rate:critical --expr 200e6 \
       --force                  Skip confirmation prompt
   -h, --help                   help for delete
       --jq string              jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string            Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string            Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --label stringToString   Threshold label as key=value (repeatable or comma-separated; identity-significant) (default [])
   -o, --output string          Output format. One of: agents, json, text, yaml (default "text")
       --record string          Threshold record name, e.g. asserts:resource:rate:critical (required)
@@ -20783,7 +26021,7 @@ gcx kg thresholds get [flags]
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
 ```
 
@@ -20807,7 +26045,7 @@ gcx kg thresholds list [flags]
       --category string   Threshold category to list: request or resource (required)
   -h, --help              help for list
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, table, wide, yaml (default "table")
 ```
 
@@ -20844,7 +26082,7 @@ gcx kg thresholds get -o yaml > thresholds.yaml
       --force           Skip confirmation prompt
   -h, --help            help for update
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -20878,7 +26116,7 @@ gcx kg thresholds upsert --record asserts:resource:rate:critical --expr 200e6 \
       --expr string            PromQL threshold expression (required)
   -h, --help                   help for upsert
       --jq string              jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string            Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string            Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --label stringToString   Threshold label as key=value (repeatable or comma-separated; identity-significant) (default [])
   -o, --output string          Output format. One of: agents, json, text, yaml (default "text")
       --record string          Threshold record name, e.g. asserts:resource:rate:critical (required)
@@ -20942,7 +26180,7 @@ gcx login
       --context string            Name of the context to use
   -h, --help                      help for login
       --jq string                 jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string               Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string               Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --oauth                     Authenticate via browser-based OAuth (recommended for Grafana Cloud). Works non-interactively and in agent mode: opens a browser for the user to approve.
       --oauth-callback-port int   Fixed local port for the OAuth callback server (default: auto-pick an ephemeral port). Useful when only specific ports are forwarded between a remote host and your browser
       --oauth-manual              Complete browser OAuth without a local callback server: gcx prints the URL, then reads the redirect URL that you copy from the browser address bar. Use this when gcx runs on a remote host and the browser runs on your own computer. Implies --oauth
@@ -21024,7 +26262,7 @@ gcx logs adaptive drop-rules create [flags]
   -f, --filename string   File containing the drop rule definition (use - for stdin)
   -h, --help              help for create
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, yaml (default "json")
 ```
 
@@ -21046,7 +26284,7 @@ gcx logs adaptive drop-rules delete ID [flags]
       --force           Skip confirmation prompt
   -h, --help            help for delete
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -21069,7 +26307,7 @@ gcx logs adaptive drop-rules get ID [flags]
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
 ```
 
@@ -21091,7 +26329,7 @@ gcx logs adaptive drop-rules list [flags]
       --expiration-filter string   Filter by expiration: all, active, or expired (default "all")
   -h, --help                       help for list
       --jq string                  jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string                Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string                Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int                  Maximum number of drop rules to return (0 for no limit) (default 50)
   -o, --output string              Output format. One of: agents, json, table, wide, yaml (default "table")
 ```
@@ -21116,7 +26354,7 @@ gcx logs adaptive drop-rules update ID [flags]
   -f, --filename string   File containing the drop rule definition (use - for stdin)
   -h, --help              help for update
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, yaml (default "json")
 ```
 
@@ -21151,7 +26389,7 @@ gcx logs adaptive exemptions create [flags]
 ```text
   -h, --help                     help for create
       --jq string                jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string              Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string              Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string            Output format. One of: agents, json, yaml (default "json")
       --reason string            Reason for the exemption
       --stream-selector string   Log stream selector (required)
@@ -21175,7 +26413,7 @@ gcx logs adaptive exemptions delete ID [flags]
       --force           Skip confirmation prompt
   -h, --help            help for delete
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -21196,7 +26434,7 @@ gcx logs adaptive exemptions list [flags]
 ```text
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int       Maximum number of exemptions to return (0 for no limit) (default 50)
   -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
 ```
@@ -21218,7 +26456,7 @@ gcx logs adaptive exemptions update ID [flags]
 ```text
   -h, --help                     help for update
       --jq string                jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string              Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string              Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string            Output format. One of: agents, json, yaml (default "json")
       --reason string            Reason for the exemption
       --stream-selector string   Log stream selector
@@ -21255,7 +26493,7 @@ gcx logs adaptive patterns list [flags]
 ```text
   -h, --help             help for list
       --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string      Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string      Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string    Output format. One of: agents, json, table, wide, yaml (default "table")
       --segment string   Only include patterns for this segment (ID column from patterns stats, or API map key / selector)
       --top int          Table only: show top N patterns by volume; 0 shows all rows with no rollup (default 10)
@@ -21278,7 +26516,7 @@ gcx logs adaptive patterns stats [flags]
 ```text
   -h, --help            help for stats
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
 ```
 
@@ -21314,7 +26552,7 @@ gcx logs adaptive segments create [flags]
       --fallback-to-default   Fall back to default segment
   -h, --help                  help for create
       --jq string             jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string           Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string           Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --name string           Segment name (required)
   -o, --output string         Output format. One of: agents, json, yaml (default "json")
       --selector string       Log stream selector (required)
@@ -21338,7 +26576,7 @@ gcx logs adaptive segments delete ID [flags]
       --force           Skip confirmation prompt
   -h, --help            help for delete
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -21359,7 +26597,7 @@ gcx logs adaptive segments list [flags]
 ```text
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int       Maximum number of segments to return (0 for no limit) (default 50)
   -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
 ```
@@ -21382,7 +26620,7 @@ gcx logs adaptive segments update ID [flags]
       --fallback-to-default   Fall back to default segment
   -h, --help                  help for update
       --jq string             jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string           Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string           Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --name string           Segment name
   -o, --output string         Output format. One of: agents, json, yaml (default "json")
       --selector string       Log stream selector
@@ -21483,7 +26721,7 @@ gcx logs archive destinations create [flags]
   -f, --filename string          File containing the destination definition (YAML or JSON; use - for stdin). Cannot be combined with the field flags
   -h, --help                     help for create
       --jq string                jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string              Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string              Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --name string              Destination name, unique in the stack
   -o, --output string            Output format. One of: agents, json, yaml (default "yaml")
       --path-prefix string       Prefix for archived objects in the bucket
@@ -21522,7 +26760,7 @@ gcx logs archive destinations delete ID [flags]
       --force           Skip confirmation prompt
   -h, --help            help for delete
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -21555,7 +26793,7 @@ gcx logs archive destinations get ID [flags]
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
 ```
 
@@ -21588,7 +26826,7 @@ gcx logs archive destinations list [flags]
 ```text
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
 ```
 
@@ -21639,7 +26877,7 @@ gcx logs archive principal get [flags]
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
 ```
 
@@ -21695,7 +26933,7 @@ gcx logs archive streams create [flags]
       --destination string   ID of the destination to archive to (required)
   -h, --help                 help for create
       --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string          Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string          Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --name string          Stream name, unique within the destination (required)
   -o, --output string        Output format. One of: agents, json, yaml (default "yaml")
       --selector string      Log stream selector, such as '{service="payments"}' (required)
@@ -21731,7 +26969,7 @@ gcx logs archive streams delete ID [flags]
       --force           Skip confirmation prompt
   -h, --help            help for delete
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -21764,7 +27002,7 @@ gcx logs archive streams get ID [flags]
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
 ```
 
@@ -21801,7 +27039,7 @@ gcx logs archive streams list [flags]
       --destination string   Only list streams archived to the destination with this ID
   -h, --help                 help for list
       --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string          Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string          Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string        Output format. One of: agents, json, table, wide, yaml (default "table")
 ```
 
@@ -21836,7 +27074,7 @@ gcx logs archive streams update ID [flags]
 ```text
   -h, --help              help for update
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --name string       New stream name
   -o, --output string     Output format. One of: agents, json, yaml (default "yaml")
       --selector string   New log stream selector
@@ -21879,7 +27117,7 @@ gcx logs labels [flags]
   -d, --datasource string   Datasource UID (required unless datasources.loki is configured)
   -h, --help                help for labels
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -l, --label string        Get values for this label (omit to list all labels)
   -o, --output string       Output format. One of: agents, json, table, yaml (default "table")
   -q, --query string        LogQL stream selector to scope labels, e.g. '{app="foo"}' (pipeline stages are not supported)
@@ -21945,7 +27183,7 @@ gcx logs metrics [EXPR] [flags]
       --from string         Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
   -h, --help                help for metrics
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --open                Open the executed query in Grafana Explore
   -o, --output string       Output format. One of: agents, csv, graph, json, table, wide, yaml (default "table")
       --share-link          Print the Grafana Explore URL for the executed query to stderr
@@ -21964,6 +27202,27 @@ Execute a LogQL query against a Loki datasource.
 
 EXPR is the LogQL expression to evaluate.
 Datasource is resolved from -d flag or datasources.loki in your context.
+
+Use --trace-id TRACE_ID to find the logs of a trace without knowing how they
+are labeled. EXPR is then optional and, when given, must be a bare stream
+selector such as '{service_name="app"}'. Candidate queries (structured trace id
+fields such as traceID, trace_id, traceId, TraceID, TraceId and otel_trace_id,
+then a plain line filter) are tried in order until one returns lines, mirroring
+the trace-to-logs discovery in Grafana Explore.
+
+Queries run one after another, 7 per stream selector, and stop at the first one
+that returns lines. A stream selector in EXPR means 7 queries at most;
+--trace-service or label discovery means 14 (discovery derives up to two
+catch-all selectors from the labels seen in the queried time range). Add
+--span-id SPAN_ID to also match a span (falling back to the trace alone), which
+doubles every figure: 28 at most. The number of queries about to run and the
+matched query are reported on stderr. If no query returns lines and at least
+one failed (for example a timeout), the search is incomplete and the command
+fails with exit code 4 instead of reporting an empty result. --trace-service and a stream selector are
+mutually exclusive. The time range defaults to the last hour; a narrower
+selector or time range makes each query cheaper. The cost guardrail below runs
+once per stream selector; label discovery uses broad catch-all selectors, so on
+a guarded Grafana Cloud tenant prefer --trace-service or a selector.
 
 CSV preserves original cell values. Spreadsheet apps may interpret values as
 formulas; import untrusted CSV columns as text.
@@ -21992,6 +27251,24 @@ a query you know is wide. In agent mode a query whose cost estimate fails is
 also refused; a query gcx cannot parse is passed to Loki, which reports its own
 syntax error. Self-hosted Grafana targets are not guarded.
 
+When Adaptive Logs sampling dropped some matching lines, a stderr hint gives
+the --dropped-logs command that queries the Adaptive Logs time machine for the
+same window. A missing hint does not prove nothing was dropped: rules that
+drop every line of a kind leave no surviving line to report it.
+
+--dropped-logs (experimental) returns only the dropped lines, never the lines
+a normal query returns; each carries __time_machine__ structured metadata.
+Merge them with a normal query's results yourself, matching on stream labels
+and timestamp. It accepts log queries only (no metric queries or --step),
+returns at most 10000 lines (--limit 0 uses the time machine's default of
+100), and cannot be combined with Explore or Drilldown links or with
+--trace-id, --span-id or --trace-service. After a --trace-id query, the hint
+gives the --dropped-logs command for the query that matched. Lines older
+than the time machine's retention are not available; stderr notes when the
+window was cut short. It reads the time machine, not Loki, so the cost
+guardrail does not apply. It needs a Grafana Cloud Logs datasource on a stack
+with the time machine enabled.
+
 ```shell
 gcx logs query [EXPR] [flags]
 ```
@@ -22011,6 +27288,12 @@ gcx logs query [EXPR] [flags]
   # Log volume over time, colored by level
   gcx logs query -d abc123 '{job="varlogs"}' -o graph
 
+  # Logs for a trace (candidate queries are discovered automatically)
+  gcx logs query -d abc123 --trace-id 0000000000000000237857c3f3e35e37
+
+  # Logs for a trace, narrowed to a service and a span
+  gcx logs query -d abc123 --trace-id 0000000000000000237857c3f3e35e37 --trace-service app --span-id 46be9af5ba3e6a15 --since 6h
+
   # Raw line bodies only
   gcx logs query -d abc123 '{job="varlogs"}' -o raw
 
@@ -22021,23 +27304,27 @@ gcx logs query [EXPR] [flags]
 **Flags**
 
 ```text
-  -d, --datasource string   Datasource UID (required unless datasources.loki is configured)
-      --drilldown-link      Print the Grafana Logs Drilldown URL for the executed query to stderr
-      --error-on-empty      Fail if the query returns no results
-      --expr string         Query expression (alternative to positional argument)
-      --force               Run the query even if the Grafana Cloud cost guardrail would refuse it
-      --from string         Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
-  -h, --help                help for query
-      --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
-      --limit int           Maximum number of log lines to return (0 omits the limit, so Loki's default applies) (default 50)
-      --open                Open the executed query in Grafana Explore
-      --open-drilldown      Open the executed query in Grafana Logs Drilldown
-  -o, --output string       Output format. One of: agents, csv, graph, json, raw, table, wide, yaml (default "table")
-      --share-link          Print the Grafana Explore URL for the executed query to stderr
-      --since string        Duration before --to, or now if omitted (e.g., 30m, 6h, 7d); mutually exclusive with --from
-      --step string         Query step (e.g., '15s', '1m')
-      --to string           End time (RFC3339, Unix timestamp, or relative like 'now')
+  -d, --datasource string      Datasource UID (required unless datasources.loki is configured)
+      --drilldown-link         Print the Grafana Logs Drilldown URL for the executed query to stderr
+      --dropped-logs           [experimental] Query logs dropped by Adaptive Logs
+      --error-on-empty         Fail if the query returns no results
+      --expr string            Query expression (alternative to positional argument)
+      --force                  Run the query even if the Grafana Cloud cost guardrail would refuse it
+      --from string            Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
+  -h, --help                   help for query
+      --jq string              jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string            Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+      --limit int              Maximum number of log lines to return (0 omits the limit, so Loki's default applies) (default 50)
+      --open                   Open the executed query in Grafana Explore
+      --open-drilldown         Open the executed query in Grafana Logs Drilldown
+  -o, --output string          Output format. One of: agents, csv, graph, json, raw, table, wide, yaml (default "table")
+      --share-link             Print the Grafana Explore URL for the executed query to stderr
+      --since string           Duration before --to, or now if omitted (e.g., 30m, 6h, 7d); mutually exclusive with --from
+      --span-id string         With --trace-id, also match this hex span id (falls back to the trace alone)
+      --step string            Query step (e.g., '15s', '1m')
+      --to string              End time (RFC3339, Unix timestamp, or relative like 'now')
+      --trace-id string        Find logs for this hex trace id by trying candidate queries one by one; makes EXPR optional (a bare stream selector). At most 7 queries with EXPR, 14 with --trace-service or label discovery, doubled by --span-id (28 max)
+      --trace-service string   With --trace-id, restrict the search to this service name (service_name or job label); mutually exclusive with EXPR
 ```
 
 Inherits `--config` from [`gcx logs`](#gcx-logs-flags).
@@ -22066,6 +27353,16 @@ JSON and YAML add totalCount, the sum of each pattern's sample counts.
 Table and wide output show this total in SAMPLES.
 The total describes the returned samples, not all logs in the window.
 
+--level keeps only patterns whose level matches (case-insensitive, repeatable
+or comma-separated, e.g. --level error,warn). It filters the returned patterns
+client-side using the level Loki reports for each pattern, so patterns for which
+Loki reports no level are dropped when --level is set. Loki's own levels are
+trace, debug, info, warn, error, critical, fatal and unknown (warning is read as
+warn). Other values are accepted, since Loki passes through any detected_level a
+client sets, so a misspelled level matches nothing: when the filter empties the
+result, the message lists the levels Loki did return. Wide output adds a LEVEL
+column.
+
 Default time range is the last hour when no time flags are given. --step is
 optional: a positive duration (e.g., 30s, 1d) or a positive number of seconds
 (e.g., 1.5); when omitted, Loki chooses the bucket size.
@@ -22083,6 +27380,9 @@ gcx logs query-patterns [EXPR] [flags]
   # Detect patterns over a specific window
   gcx logs query-patterns -d UID '{job="varlogs"}' --since 3h
 
+  # Only error and warning patterns
+  gcx logs query-patterns -d UID '{job="varlogs"}' --level error,warn
+
   # Output as JSON
   gcx logs query-patterns -d UID '{job="varlogs"}' -o json
 ```
@@ -22095,7 +27395,8 @@ gcx logs query-patterns [EXPR] [flags]
       --from string         Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
   -h, --help                help for query-patterns
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+      --level stringArray   Only show patterns with these levels, e.g. error,warn (case-insensitive; repeatable or comma-separated)
   -o, --output string       Output format. One of: agents, json, table, wide, yaml (default "table")
       --since string        Duration before --to, or now if omitted (e.g., 30m, 6h, 7d); mutually exclusive with --from
       --step string         Query step (e.g., '15s', '1m')
@@ -22133,7 +27434,7 @@ gcx logs series [flags]
   -d, --datasource string   Datasource UID (required unless datasources.loki is configured)
   -h, --help                help for series
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -M, --match stringArray   LogQL stream selector (required, e.g., '{job="varlogs"}')
   -o, --output string       Output format. One of: agents, json, table, yaml (default "table")
 ```
@@ -22203,7 +27504,7 @@ gcx metrics adaptive exemptions create [flags]
       --disable-recommendations   Disable all recommendations for matched metrics
   -h, --help                      help for create
       --jq string                 jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string               Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string               Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --keep-labels strings       Labels to keep (comma-separated)
       --managed-by string         Manager identifier
       --match-type string         Match type: exact, prefix, or suffix (default "exact")
@@ -22231,7 +27532,7 @@ gcx metrics adaptive exemptions delete <id> [flags]
       --force            Skip confirmation prompt
   -h, --help             help for delete
       --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string      Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string      Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string    Output format. One of: agents, json, text, yaml (default "text")
       --segment string   Segment ID
 ```
@@ -22253,7 +27554,7 @@ gcx metrics adaptive exemptions get <id> [flags]
 ```text
   -h, --help             help for get
       --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string      Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string      Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string    Output format. One of: agents, json, table, wide, yaml (default "json")
       --segment string   Segment ID
 ```
@@ -22276,7 +27577,7 @@ gcx metrics adaptive exemptions list [flags]
       --all-segments     List exemptions across all segments
   -h, --help             help for list
       --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string      Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string      Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int        Maximum number of exemptions to return (0 for no limit)
   -o, --output string    Output format. One of: agents, json, table, wide, yaml (default "table")
       --segment string   Segment ID
@@ -22301,7 +27602,7 @@ gcx metrics adaptive exemptions update <id> [flags]
       --disable-recommendations   Disable all recommendations for matched metrics
   -h, --help                      help for update
       --jq string                 jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string               Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string               Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --keep-labels strings       Labels to keep (comma-separated)
       --managed-by string         Manager identifier
       --match-type string         Match type: exact, prefix, or suffix
@@ -22342,7 +27643,7 @@ gcx metrics adaptive metrics get <metric> [flags]
 ```text
   -h, --help             help for get
       --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string      Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string      Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string    Output format. One of: agents, json, yaml (default "yaml")
       --segment string   Segment ID
 ```
@@ -22365,7 +27666,7 @@ gcx metrics adaptive metrics list [flags]
       --action stringArray   Filter by action: add, update, remove, keep, none (repeatable)
   -h, --help                 help for list
       --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string          Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string          Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int            Maximum number of metrics to return. 0 means all results are returned (default 50)
   -o, --output string        Output format. One of: agents, json, table, wide, yaml (default "table")
       --segment string       Segment ID
@@ -22408,7 +27709,7 @@ gcx metrics adaptive recommendations apply [<metric>...|--all] [flags]
       --force            Skip confirmation prompt
   -h, --help             help for apply
       --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string      Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string      Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string    Output format. One of: agents, json, text, yaml (default "text")
       --segment string   Segment ID
 ```
@@ -22430,7 +27731,7 @@ gcx metrics adaptive recommendations diff <metric>... [flags]
 ```text
   -h, --help             help for diff
       --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string      Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string      Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string    Output format. One of: agents, json, table, yaml (default "table")
       --segment string   Segment ID
 ```
@@ -22453,7 +27754,7 @@ gcx metrics adaptive recommendations list [flags]
       --action stringArray   Filter by action: add, update, remove, keep (repeatable)
   -h, --help                 help for list
       --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string          Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string          Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string        Output format. One of: agents, json, table, wide, yaml (default "table")
       --reverse              Reverse the default sort order
       --segment string       Segment ID
@@ -22497,7 +27798,7 @@ gcx metrics adaptive rules create [flags]
       --drop-labels strings           Labels to drop (comma-separated)
   -h, --help                          help for create
       --jq string                     jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string                   Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string                   Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --keep-labels strings           Labels to keep (comma-separated)
       --match-type string             Match type: exact, prefix, or suffix (default "exact")
       --metric string                 Metric name (required)
@@ -22523,7 +27824,7 @@ gcx metrics adaptive rules delete <metric> [flags]
       --force            Skip confirmation prompt
   -h, --help             help for delete
       --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string      Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string      Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string    Output format. One of: agents, json, text, yaml (default "text")
       --segment string   Segment ID
 ```
@@ -22545,7 +27846,7 @@ gcx metrics adaptive rules get <metric> [flags]
 ```text
   -h, --help             help for get
       --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string      Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string      Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string    Output format. One of: agents, json, yaml (default "json")
       --segment string   Segment ID
 ```
@@ -22567,7 +27868,7 @@ gcx metrics adaptive rules list [flags]
 ```text
   -h, --help             help for list
       --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string      Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string      Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int        Maximum number of rules to return. 0 means all results are returned (default 50)
   -o, --output string    Output format. One of: agents, json, table, wide, yaml (default "table")
       --segment string   Segment ID
@@ -22595,7 +27896,7 @@ gcx metrics adaptive rules update <metric> [flags]
       --drop-labels strings           Labels to drop (comma-separated)
   -h, --help                          help for update
       --jq string                     jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string                   Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string                   Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --keep-labels strings           Labels to keep (comma-separated)
       --match-type string             Match type: exact, prefix, or suffix
   -o, --output string                 Output format. One of: agents, json, yaml (default "json")
@@ -22635,7 +27936,7 @@ gcx metrics adaptive segments create [flags]
       --fallback-to-default   Fall back to default segment when no rules match
   -h, --help                  help for create
       --jq string             jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string           Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string           Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --name string           Segment name (required)
   -o, --output string         Output format. One of: agents, json, yaml (default "json")
       --selector string       PromQL label selector (required)
@@ -22659,7 +27960,7 @@ gcx metrics adaptive segments delete <id> [flags]
       --force           Skip confirmation prompt
   -h, --help            help for delete
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -22680,7 +27981,7 @@ gcx metrics adaptive segments get <id> [flags]
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "json")
 ```
 
@@ -22701,7 +28002,7 @@ gcx metrics adaptive segments list [flags]
 ```text
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int       Maximum number of segments to return (0 for no limit)
   -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
 ```
@@ -22725,7 +28026,7 @@ gcx metrics adaptive segments update <id> [flags]
       --fallback-to-default   Fall back to default segment when no rules match
   -h, --help                  help for update
       --jq string             jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string           Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string           Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --name string           Segment name
   -o, --output string         Output format. One of: agents, json, yaml (default "json")
       --selector string       PromQL label selector
@@ -22780,7 +28081,7 @@ gcx metrics billing labels [flags]
   -d, --datasource string   Datasource UID (required unless datasources.prometheus is configured)
   -h, --help                help for labels
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -l, --label string        Get values for this label (omit to list all labels)
       --match stringArray   Series selector(s) to scope results; repeatable (repeated selectors combine as a union, per the Prometheus match[] API)
       --metric string       Only results from series of this metric (narrows every --match selector)
@@ -22801,6 +28102,12 @@ Datasource is resolved from -d flag or datasources.prometheus in your context.
 
 CSV preserves original cell values. Spreadsheet apps may interpret values as
 formulas; import untrusted CSV columns as text.
+
+For range queries, --step must be at least 1ms and is sent in whole milliseconds;
+--step 0s, like omitting it, uses the default interval. An explicit step sets
+the point budget to floor(range / step) + 1.
+The datasource may still impose a coarser interval. JSON output reports observed
+timestamp spacing in resolution; gaps in data can also increase that spacing.
 
 Use --share-link to print the equivalent Grafana Explore URL, or --open to
 open it in your browser after the query succeeds. Use --drilldown-link or
@@ -22839,7 +28146,7 @@ gcx metrics billing query [EXPR] [flags]
       --from string         Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
   -h, --help                help for query
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --open                Open the executed query in Grafana Explore
       --open-drilldown      Open the executed query in Grafana Metrics Drilldown
   -o, --output string       Output format. One of: agents, csv, graph, json, table, wide, yaml (default "table")
@@ -22885,7 +28192,7 @@ gcx metrics billing series [SELECTOR] [flags]
       --from string         Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
   -h, --help                help for series
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --match stringArray   Additional series selector(s); repeatable
   -o, --output string       Output format. One of: agents, json, table, yaml (default "table")
       --since string        Duration before --to, or now if omitted (e.g., 30m, 6h, 7d); mutually exclusive with --from
@@ -22941,7 +28248,7 @@ gcx metrics cardinality label-names [flags]
   -d, --datasource string     Datasource UID (required unless datasources.prometheus is configured)
   -h, --help                  help for label-names
       --jq string             jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string           Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string           Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int             Maximum number of items to return (0-500) (default 20)
   -o, --output string         Output format. One of: agents, json, table, yaml (default "table")
       --selector string       PromQL series selector scoping the analysis
@@ -22976,7 +28283,7 @@ gcx metrics cardinality label-values [flags]
   -d, --datasource string     Datasource UID (required unless datasources.prometheus is configured)
   -h, --help                  help for label-values
       --jq string             jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string           Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string           Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -l, --label stringArray     Label name to analyze; repeatable (required)
       --limit int             Maximum number of items to return per label (0-500) (default 20)
   -o, --output string         Output format. One of: agents, json, table, yaml (default "table")
@@ -23023,7 +28330,7 @@ gcx metrics labels [flags]
   -d, --datasource string   Datasource UID (required unless datasources.prometheus is configured)
   -h, --help                help for labels
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -l, --label string        Get values for this label (omit to list all labels)
       --match stringArray   Series selector(s) to scope results; repeatable (repeated selectors combine as a union, per the Prometheus match[] API)
       --metric string       Only results from series of this metric (narrows every --match selector)
@@ -23071,7 +28378,7 @@ gcx metrics list-names [flags]
   -d, --datasource string   Datasource UID (required unless datasources.prometheus is configured)
   -h, --help                help for list-names
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int           Maximum number of metric names to return. 0 means all results are returned (default 100)
       --match stringArray   Series selector(s) to scope results; repeatable (repeated selectors combine as a union, per the Prometheus match[] API)
   -o, --output string       Output format. One of: agents, json, table, yaml (default "table")
@@ -23110,7 +28417,7 @@ gcx metrics metadata [flags]
   -d, --datasource string   Datasource UID (required unless datasources.prometheus is configured)
   -h, --help                help for metadata
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -m, --metric string       Filter by metric name
   -o, --output string       Output format. One of: agents, json, table, yaml (default "table")
 ```
@@ -23129,6 +28436,12 @@ Datasource is resolved from -d flag or datasources.prometheus in your context.
 
 CSV preserves original cell values. Spreadsheet apps may interpret values as
 formulas; import untrusted CSV columns as text.
+
+For range queries, --step must be at least 1ms and is sent in whole milliseconds;
+--step 0s, like omitting it, uses the default interval. An explicit step sets
+the point budget to floor(range / step) + 1.
+The datasource may still impose a coarser interval. JSON output reports observed
+timestamp spacing in resolution; gaps in data can also increase that spacing.
 
 Use --share-link to print the equivalent Grafana Explore URL, or --open to
 open it in your browser after the query succeeds. Use --drilldown-link or
@@ -23173,7 +28486,7 @@ gcx metrics query [EXPR] [flags]
       --from string         Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
   -h, --help                help for query
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --open                Open the executed query in Grafana Explore
       --open-drilldown      Open the executed query in Grafana Metrics Drilldown
   -o, --output string       Output format. One of: agents, csv, graph, json, table, wide, yaml (default "table")
@@ -23273,7 +28586,7 @@ gcx metrics search label-names [TERM...] [flags]
   -h, --help                  help for label-names
       --include-score         Include each result's relevance score (0 to 1; higher is a closer match)
       --jq string             jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string           Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string           Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int             Maximum results to return (0: unlimited on Mimir, subject to server-side caps; Prometheus requires a positive value) (default 50)
       --match stringArray     PromQL series selector(s) restricting candidates; repeatable (repeated selectors combine as a union, per the Prometheus match[] API)
       --metric string         Only results from series of this metric name; mutually exclusive with --metric-regex
@@ -23350,7 +28663,7 @@ gcx metrics search label-values LABEL [TERM...] [flags]
   -h, --help                  help for label-values
       --include-score         Include each result's relevance score (0 to 1; higher is a closer match)
       --jq string             jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string           Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string           Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int             Maximum results to return (0: unlimited on Mimir, subject to server-side caps; Prometheus requires a positive value) (default 50)
       --match stringArray     PromQL series selector(s) restricting candidates; repeatable (repeated selectors combine as a union, per the Prometheus match[] API)
       --metric string         Only results from series of this metric name; mutually exclusive with --metric-regex
@@ -23424,7 +28737,7 @@ gcx metrics search metric-names TERM... [flags]
       --include-metadata     Include each result's metric type, help text, and unit (when available)
       --include-score        Include each result's relevance score (0 to 1; higher is a closer match)
       --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string          Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string          Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int            Maximum results to return (0: unlimited on Mimir, subject to server-side caps; Prometheus requires a positive value) (default 50)
       --match stringArray    PromQL series selector(s) restricting candidates; repeatable (repeated selectors combine as a union, per the Prometheus match[] API)
   -o, --output string        Output format. One of: agents, json, table, yaml (default "table")
@@ -23469,7 +28782,7 @@ gcx metrics series [SELECTOR] [flags]
       --from string         Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
   -h, --help                help for series
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --match stringArray   Additional series selector(s); repeatable
   -o, --output string       Output format. One of: agents, json, table, yaml (default "table")
       --since string        Duration before --to, or now if omitted (e.g., 30m, 6h, 7d); mutually exclusive with --from
@@ -23533,7 +28846,7 @@ gcx ml holidays create -f resource.json
   -f, --filename string   JSON or YAML file, or - for stdin
   -h, --help              help for create
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -23562,7 +28875,7 @@ gcx ml holidays delete <id> --force
       --force           Delete without a confirmation prompt
   -h, --help            help for delete
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -23589,7 +28902,7 @@ gcx ml holidays get <id> -o yaml
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
 ```
 
@@ -23616,7 +28929,7 @@ gcx ml holidays list --limit 10
 ```text
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int       Maximum number of holidays to return. 0 means all results are returned (default 50)
   -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
 ```
@@ -23646,7 +28959,7 @@ gcx ml holidays update <id> -f resource.json
   -f, --filename string   JSON or YAML file, or - for stdin
   -h, --help              help for update
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -23689,7 +29002,7 @@ gcx ml jobs create -f resource.json
   -f, --filename string   JSON or YAML file, or - for stdin
   -h, --help              help for create
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -23718,7 +29031,7 @@ gcx ml jobs create-alert <parent-id> -f alert.json
   -f, --filename string   JSON or YAML file, or - for stdin
   -h, --help              help for create-alert
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -23747,7 +29060,7 @@ gcx ml jobs delete <id> --force
       --force           Delete without a confirmation prompt
   -h, --help            help for delete
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -23776,7 +29089,7 @@ gcx ml jobs delete-alert <parent-id> <alert-id> --force
       --force           Delete without a confirmation prompt
   -h, --help            help for delete-alert
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -23803,7 +29116,7 @@ gcx ml jobs get <id> -o yaml
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
 ```
 
@@ -23830,7 +29143,7 @@ gcx ml jobs get-alert <parent-id> <alert-id> -o yaml
 ```text
   -h, --help            help for get-alert
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
 ```
 
@@ -23857,7 +29170,7 @@ gcx ml jobs list --limit 10
 ```text
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int       Maximum number of forecast jobs to return. 0 means all results are returned (default 50)
   -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
 ```
@@ -23885,7 +29198,7 @@ gcx ml jobs list-alerts <parent-id> --limit 10
 ```text
   -h, --help            help for list-alerts
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int       Maximum number of alerts to return. 0 means all results are returned (default 50)
   -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
 ```
@@ -23915,7 +29228,7 @@ gcx ml jobs update <id> -f resource.json
   -f, --filename string   JSON or YAML file, or - for stdin
   -h, --help              help for update
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -23944,7 +29257,7 @@ gcx ml jobs update-alert <parent-id> <alert-id> -f resource.json
   -f, --filename string   JSON or YAML file, or - for stdin
   -h, --help              help for update-alert
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -23987,7 +29300,7 @@ gcx ml outlier-detectors create -f resource.json
   -f, --filename string   JSON or YAML file, or - for stdin
   -h, --help              help for create
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -24016,7 +29329,7 @@ gcx ml outlier-detectors create-alert <parent-id> -f alert.json
   -f, --filename string   JSON or YAML file, or - for stdin
   -h, --help              help for create-alert
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -24045,7 +29358,7 @@ gcx ml outlier-detectors delete <id> --force
       --force           Delete without a confirmation prompt
   -h, --help            help for delete
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -24074,7 +29387,7 @@ gcx ml outlier-detectors delete-alert <parent-id> <alert-id> --force
       --force           Delete without a confirmation prompt
   -h, --help            help for delete-alert
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -24101,7 +29414,7 @@ gcx ml outlier-detectors get <id> -o yaml
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
 ```
 
@@ -24128,7 +29441,7 @@ gcx ml outlier-detectors get-alert <parent-id> <alert-id> -o yaml
 ```text
   -h, --help            help for get-alert
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
 ```
 
@@ -24155,7 +29468,7 @@ gcx ml outlier-detectors list --limit 10
 ```text
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int       Maximum number of outlier detectors to return. 0 means all results are returned (default 50)
   -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
 ```
@@ -24183,7 +29496,7 @@ gcx ml outlier-detectors list-alerts <parent-id> --limit 10
 ```text
   -h, --help            help for list-alerts
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int       Maximum number of alerts to return. 0 means all results are returned (default 50)
   -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
 ```
@@ -24213,7 +29526,7 @@ gcx ml outlier-detectors update <id> -f resource.json
   -f, --filename string   JSON or YAML file, or - for stdin
   -h, --help              help for update
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -24242,11 +29555,336 @@ gcx ml outlier-detectors update-alert <parent-id> <alert-id> -f resource.json
   -f, --filename string   JSON or YAML file, or - for stdin
   -h, --help              help for update-alert
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, text, yaml (default "text")
 ```
 
 Inherits `--config` from [`gcx ml`](#gcx-ml-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx org` {#gcx-org}
+
+Manage the organization on the Grafana server selected by the current context or --context. Use gcx cloud orgs to inspect Grafana Cloud account organizations.
+
+**Flags**
+
+```text
+  -h, --help   help for org
+```
+
+#### Shared flags {#gcx-org-flags}
+
+```text
+      --config string   Path to the configuration file to use
+```
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx org roles` {#gcx-org-roles}
+
+Inspect RBAC roles
+
+**Flags**
+
+```text
+  -h, --help   help for roles
+```
+
+Inherits `--config` from [`gcx org`](#gcx-org-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx org roles list` {#gcx-org-roles-list}
+
+Fetch all RBAC roles. Filter names locally by a case-sensitive substring. An empty filter selects all roles. This API requires Grafana Enterprise or Grafana Cloud RBAC.
+
+```shell
+gcx org roles list [flags]
+```
+
+**Flags**
+
+```text
+      --filter string   Case-sensitive substring of the role name; empty selects all (client-side)
+  -h, --help            help for list
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+      --limit int       Maximum number of roles to return. 0 means all results are returned (default 50)
+  -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
+```
+
+Inherits `--config` from [`gcx org`](#gcx-org-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx org service-accounts` {#gcx-org-service-accounts}
+
+Manage service accounts in the selected organization
+
+**Flags**
+
+```text
+  -h, --help   help for service-accounts
+```
+
+Inherits `--config` from [`gcx org`](#gcx-org-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx org service-accounts add-role` {#gcx-org-service-accounts-add-role}
+
+Resolve the exact role UID from the role list and require a fixed: role name. Add the organization-scoped assignment to the service account. Existing role assignments remain. This does not change the basic organization role. A dry run reads roles but sends no write request. Use roles list --filter fixed:org.users:writer to find the user writer role.
+
+```shell
+gcx org service-accounts add-role <service-account-id> <role-uid> [flags]
+```
+
+**Flags**
+
+```text
+      --dry-run         Show the local plan without a write request or a file write
+  -h, --help            help for add-role
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
+```
+
+Inherits `--config` from [`gcx org`](#gcx-org-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx org service-accounts create` {#gcx-org-service-accounts-create}
+
+Create a service account with a basic organization role. Use None with a later fixed RBAC role assignment for narrow access. A dry run validates inputs locally.
+
+```shell
+gcx org service-accounts create <name> [flags]
+```
+
+**Flags**
+
+```text
+      --dry-run         Show the local plan without a write request or a file write
+  -h, --help            help for create
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
+      --role string     Basic organization role: None, Viewer, Editor, or Admin (case-sensitive) (default "None")
+```
+
+Inherits `--config` from [`gcx org`](#gcx-org-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx org service-accounts create-token` {#gcx-org-service-accounts-create-token}
+
+Create a service account token. Write its key and a newline to a new private file. Use mode 0600 outside Windows and a protected ACL on Windows. The file must not exist. Stdout contains a receipt, never the key. If the file write fails after creation, revoke the token. A dry run validates inputs locally and does not reserve the file.
+
+```shell
+gcx org service-accounts create-token <service-account-id> <name> [flags]
+```
+
+**Flags**
+
+```text
+      --dry-run              Show the local plan without a write request or a file write
+  -h, --help                 help for create-token
+      --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string          Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string        Output format. One of: agents, json, table, yaml (default "table")
+      --output-file string   New file for the token key (required; existing files are rejected)
+      --ttl string           Token lifetime as a duration in whole seconds, for example 24h; zero means no expiry (default "1h")
+```
+
+Inherits `--config` from [`gcx org`](#gcx-org-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx org service-accounts delete` {#gcx-org-service-accounts-delete}
+
+Delete a service account and its tokens
+
+```shell
+gcx org service-accounts delete <service-account-id> [flags]
+```
+
+**Flags**
+
+```text
+      --dry-run         Show the local plan without a write request or a file write
+      --force           Skip the confirmation prompt
+  -h, --help            help for delete
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
+```
+
+Inherits `--config` from [`gcx org`](#gcx-org-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx org service-accounts delete-token` {#gcx-org-service-accounts-delete-token}
+
+Revoke a service account token
+
+```shell
+gcx org service-accounts delete-token <service-account-id> <token-id> [flags]
+```
+
+**Flags**
+
+```text
+      --dry-run         Show the local plan without a write request or a file write
+      --force           Skip the confirmation prompt
+  -h, --help            help for delete-token
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
+```
+
+Inherits `--config` from [`gcx org`](#gcx-org-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx org service-accounts list` {#gcx-org-service-accounts-list}
+
+Fetch all service account pages from the selected organization. Apply the output limit after the fetch.
+
+```shell
+gcx org service-accounts list [flags]
+```
+
+**Flags**
+
+```text
+  -h, --help            help for list
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+      --limit int       Maximum number of service accounts to return. 0 means all results are returned (default 50)
+  -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
+```
+
+Inherits `--config` from [`gcx org`](#gcx-org-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx org users` {#gcx-org-users}
+
+Manage users in the selected organization.
+
+**Flags**
+
+```text
+  -h, --help   help for users
+```
+
+Inherits `--config` from [`gcx org`](#gcx-org-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx org users get` {#gcx-org-users-get}
+
+Get one user by exact, case-sensitive login, email, or numeric ID. Lookup reads all users in the selected organization. Missing or ambiguous identities fail.
+
+```shell
+gcx org users get <login|email|id> [flags]
+```
+
+**Examples**
+
+```shell
+# Get a user by login.
+  gcx org users get alice
+
+  # Get a user by email.
+  gcx org users get alice@example.com
+
+  # Get a user by ID with all table columns.
+  gcx org users get 42 -o wide
+```
+
+**Flags**
+
+```text
+  -h, --help            help for get
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
+```
+
+Inherits `--config` from [`gcx org`](#gcx-org-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx org users list` {#gcx-org-users-list}
+
+List users in the selected organization. The API returns the full list. The limit trims the output after the fetch. Structured output contains users and, when truncated, list_meta.
+
+```shell
+gcx org users list [flags]
+```
+
+**Examples**
+
+```shell
+# List the first 50 users.
+  gcx org users list
+
+  # Include user names in the table.
+  gcx org users list -o wide
+
+  # Return every user as JSON.
+  gcx org users list --limit 0 -o json
+```
+
+**Flags**
+
+```text
+  -h, --help            help for list
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+      --limit int       Maximum number of users to return. 0 means all results are returned (default 50)
+  -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
+```
+
+Inherits `--config` from [`gcx org`](#gcx-org-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx org users remove` {#gcx-org-users-remove}
+
+Remove organization membership only. Other organizations and the Grafana user account remain. Resolve each argument by exact, case-sensitive login, email, or numeric ID in the selected organization. Missing or ambiguous identities fail before any write. Duplicate users are removed once. A dry run shows the resolved users. A batch reports each failed removal.
+
+```shell
+gcx org users remove <login|email|id>... [flags]
+```
+
+**Examples**
+
+```shell
+# Preview a removal without a write request.
+  gcx org users remove alice@example.com --dry-run
+
+  # Remove one membership after confirmation.
+  gcx org users remove alice@example.com
+
+  # Remove several memberships without a prompt.
+  gcx org users remove alice@example.com bob@example.com --force
+```
+
+**Flags**
+
+```text
+      --dry-run         Resolve users and show the removal plan without a write request
+      --force           Skip the confirmation prompt
+  -h, --help            help for remove
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string   Output format. One of: agents, json, yaml (default "yaml")
+```
+
+Inherits `--config` from [`gcx org`](#gcx-org-flags).
 
 Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
 
@@ -24300,6 +29938,7 @@ Find and read the pages published to the page catalog: their details, versions a
 ```shell
 gcx pages catalog list --section mine
   gcx pages catalog get checkout-health-0a1b2c3d4e5f --source -o json
+  gcx pages catalog list-versions checkout-health-0a1b2c3d4e5f
 ```
 
 **Flags**
@@ -24316,7 +29955,7 @@ Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `-
 
 This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
 
-Read a published page by ID or link: its details, its named queries (the bindings it runs as each viewer) and, with --source, its source text. To change the page, pull it into a directory instead.
+Read a published page by ID or link: its details, its named queries (the bindings it runs as each viewer) and, with --source, its source text and, with --speaker-notes, its presenter notes by slide. To change the page, pull it into a directory instead.
 
 ```shell
 gcx pages catalog get PAGE [flags]
@@ -24327,6 +29966,7 @@ gcx pages catalog get PAGE [flags]
 ```shell
 gcx pages catalog get checkout-health-0a1b2c3d4e5f
   gcx pages catalog get https://example.grafana.net/a/grafana-assistant-app/pages/checkout-health-0a1b2c3d4e5f --source -o json
+  gcx pages catalog get q3-review-0a1b2c3d4e5f --speaker-notes
 ```
 
 **Flags**
@@ -24334,9 +29974,10 @@ gcx pages catalog get checkout-health-0a1b2c3d4e5f
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
       --source          Include the page's source text (bindings and src/, without the SDK)
+      --speaker-notes   Include the page's presenter notes, by slide ID
 ```
 
 Inherits `--config` from [`gcx pages`](#gcx-pages-flags).
@@ -24365,11 +30006,45 @@ gcx pages catalog list --section mine
 ```text
   -h, --help             help for list
       --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string      Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
-      --limit int        Maximum number of pages to return. 0 means all results are returned (default 30)
+      --json string      Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+      --limit int        Maximum number of pages to return (0 for up to 1000, the most this command lists) (default 30)
   -o, --output string    Output format. One of: agents, json, text, yaml (default "text")
       --search string    Only pages whose title or description match
-      --section string   Which pages: discover, mine, starred, unlisted. Default lists every page you can find
+      --section string   Which pages: discover, mine, starred, unlisted. Default: discover, the pages in folders you can open; use mine or unlisted for your unlisted pages
+```
+
+Inherits `--config` from [`gcx pages`](#gcx-pages-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx pages catalog list-versions` {#gcx-pages-catalog-list-versions}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+List the versions of a published page by ID or link, newest first: each
+publish, republish and restore, with who published it, when, its title then,
+and a summary of what changed. A draft's pushes are not versions; only
+publishing makes one.
+
+```shell
+gcx pages catalog list-versions PAGE [flags]
+```
+
+**Examples**
+
+```shell
+gcx pages catalog list-versions checkout-health-0a1b2c3d4e5f
+  gcx pages catalog list-versions checkout-health-0a1b2c3d4e5f --limit 0 -o json
+```
+
+**Flags**
+
+```text
+  -h, --help            help for list-versions
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+      --limit int       Maximum number of versions to return (0 for up to 1000, the most this command lists) (default 20)
+  -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
 Inherits `--config` from [`gcx pages`](#gcx-pages-flags).
@@ -24382,7 +30057,8 @@ This command is experimental. It may be removed, or its subcommands, flags and r
 
 A draft is a private copy of a page that you write in a local directory
 and the stack builds. Create one from the template, or pull a published
-page; push to build it, snapshot to see it, and publish it to share it.
+page; push to build it, snapshot to see it, and publish it to share it. A slide
+deck's presenter notes travel separately, with speaker-notes.
 
 **Examples**
 
@@ -24410,6 +30086,13 @@ Start a draft page from the Pages template in a new conversation on the
 stack, build the starter, and write its whole project (page.json,
 pages.bindings.json, src/, and the Pages SDK with its docs under
 packages/pages-sdk/) into a local directory. Edit the files, then push.
+When the draft can't start, gcx archives its new conversation.
+
+With --runtime html, the draft is an HTML Page instead: plain HTML, CSS and
+JavaScript in index.html and the files it loads, which the stack saves
+without a sandbox or a build. gcx writes index.html and page.json, and
+with --style pages.design.json, which applies the style pack's fonts,
+palettes and element kit; push saves the page in a second.
 
 The draft is private to you until you publish it. No Assistant turn runs.
 
@@ -24422,18 +30105,21 @@ gcx pages drafts create [flags]
 ```shell
 gcx pages drafts create --title "Checkout health"
   gcx pages drafts create --title "Q3 review" --dir ./q3-review --style keynote
+  gcx pages drafts create --title "Incident summary" --runtime html
+  gcx pages drafts create --title "Launch review" --runtime html --style keynote
 ```
 
 **Flags**
 
 ```text
-      --dir string      Directory to write the page's project into; must be new or empty. Default: a folder named after the title
-  -h, --help            help for create
-      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
-  -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
-      --style string    A style pack from the SDK, such as keynote, newsroom or grafana-native
-      --title string    The page's title (required)
+      --dir string       Directory to write the page's project into; must be new or empty. Default: a folder named after the title
+  -h, --help             help for create
+      --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string      Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string    Output format. One of: agents, json, text, yaml (default "text")
+      --runtime string   react for a React and TypeScript project the stack builds, or html for an HTML Page: plain HTML, CSS and JavaScript in index.html, saved without a sandbox or a build (default "react")
+      --style string     A style pack, such as keynote, newsroom or grafana-native; an HTML Page declares it in pages.design.json
+      --title string     The page's title (required)
 ```
 
 Inherits `--config` from [`gcx pages`](#gcx-pages-flags).
@@ -24473,7 +30159,7 @@ gcx pages drafts publish --dir ./checkout-health --folder ops-reports --category
       --folder string        First publish only: the folder UID that shares the page with everyone who can view the folder
   -h, --help                 help for publish
       --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string          Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string          Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --link-sharing         With --unlisted: anyone in the organization who has the link can open the page
   -o, --output string        Output format. One of: agents, json, text, yaml (default "text")
       --tag strings          Tag the page; repeat or separate with commas, at most 12
@@ -24489,15 +30175,24 @@ Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `-
 
 This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
 
-With PAGE (an ID or link), write a published page's source into a new
-directory: pages.bindings.json, page.json and src/, as text. It only reads;
-the SDK under packages/ and the stylesheets stay on the stack. The first push
-from the directory builds a draft from the page, and publishing that draft
-makes your changes the page's next version.
+With PAGE (an ID or link), write a published page's whole project into a
+new directory: page.json, pages.bindings.json, src/ with its styles, the SDK
+under packages/ and the page's assets. Saved agent guidance stays on the
+stack. It only reads. The whole project needs permission to create pages;
+without it, or with a service account token, pull writes the page's source
+text as a reader sees it and lists what it left out. The first push from the
+directory builds a draft from the page, and publishing that draft makes your
+changes the page's next version.
+
+With the link of a draft started in Grafana (its conversation's
+.../workspace/ID, or the draft's .../pages/new/ID?page=PAGE_ID), write that
+draft into a new directory instead, so push and publish continue it. A
+conversation with several pages needs ?page= in its link.
 
 Without PAGE, download the directory's page into it again, for changes made
 in Grafana, such as by Grafana Assistant: its draft's current version, or the
-published version while it has no draft.
+published version while it has no draft. It downloads from the page's own
+stack only, not from copies a push made on other stacks.
 
 ```shell
 gcx pages drafts pull [PAGE] [flags]
@@ -24507,6 +30202,7 @@ gcx pages drafts pull [PAGE] [flags]
 
 ```shell
 gcx pages drafts pull checkout-health-0a1b2c3d4e5f --dir ./checkout-health
+  gcx pages drafts pull https://example.grafana.net/a/grafana-assistant-app/workspace/0a1b2c3d-0000-4000-8000-000000000000 --dir ./checkout-health-draft
   gcx pages drafts pull --dir ./checkout-health
 ```
 
@@ -24517,7 +30213,7 @@ gcx pages drafts pull checkout-health-0a1b2c3d4e5f --dir ./checkout-health
       --force           Without PAGE, discard unpushed local changes
   -h, --help            help for pull
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -24531,12 +30227,24 @@ This command is experimental. It may be removed, or its subcommands, flags and r
 
 Write the files that changed in a page's project directory into its
 sandbox on the stack, which type-checks and builds the page. The first push
-from a pulled directory builds a draft from its page. A build that
+from a pulled directory builds a draft from its page; when the copy fails,
+gcx archives the draft's new conversation. A build that
 compiles becomes the draft's version, which Grafana shows and snapshot
 captures; a failed build returns the compiler's errors and keeps the
 previous version.
 
 Push changes only your draft. Publish shares it.
+
+With the --context of another stack, the first push copies the page there:
+it makes a draft on that stack and writes the directory's files into it.
+Later pushes with that context keep the copy in step with the directory, and
+publish with that context publishes it on that stack. A copy keeps its
+stack's SDK and agent guidance. Datasource UIDs are copied as they are, so
+check that each UID in pages.bindings.json names the intended datasource on
+that stack.
+
+gcx writes UTF-8 text files and PNG, JPEG, GIF, WebP and AVIF images of at
+most 1400 KiB. Other binary files can't be pushed.
 
 ```shell
 gcx pages drafts push [flags]
@@ -24547,6 +30255,7 @@ gcx pages drafts push [flags]
 ```shell
 gcx pages drafts push --dir ./checkout-health
   gcx pages drafts push -o json
+  gcx pages drafts push --dir ./checkout-health --context staging
 ```
 
 **Flags**
@@ -24555,8 +30264,50 @@ gcx pages drafts push --dir ./checkout-health
       --dir string      The page's project directory (default ".")
   -h, --help            help for push
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
+```
+
+Inherits `--config` from [`gcx pages`](#gcx-pages-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx pages drafts serve` {#gcx-pages-drafts-serve}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Download the draft's latest build and serve it on 127.0.0.1 until you stop
+the command, so you can open the page in any browser, click through it and
+use its developer tools, or drive it with a browser automation tool. The page
+runs in a sandboxed frame, as in Grafana.
+
+The preview has no Grafana: queries, native panels and Grafana actions fail
+with a message saying so, and nothing is sent to the stack after the build is
+downloaded. The command prints what the page reports, such as when it is
+ready, its errors and the queries it asked for. Use snapshot to see the page
+with live data. After a push, run serve again to see the new build.
+
+```shell
+gcx pages drafts serve [flags]
+```
+
+**Examples**
+
+```shell
+gcx pages drafts serve --dir ./checkout-health
+  gcx pages drafts serve --dir ./checkout-health --port 8123 --theme light
+```
+
+**Flags**
+
+```text
+      --dir string      The page's project directory (default ".")
+  -h, --help            help for serve
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
+      --port int        Port on 127.0.0.1 to serve the preview on. Default: a free one
+      --theme string    light or dark (default "dark")
 ```
 
 Inherits `--config` from [`gcx pages`](#gcx-pages-flags).
@@ -24569,9 +30320,13 @@ This command is experimental. It may be removed, or its subcommands, flags and r
 
 Render the draft's latest build on the stack's server, with live data, and
 write the image (PNG or JPEG, at most 1568 pixels on its longer side) into
---output-dir. Look at the image after each meaningful push: a build that
-compiles can still render wrongly. A page that failed to render shows why
-in the image and fails the command.
+--output-dir. A capture covers the first 2,400 pixels of the page; with
+--click or --scroll-to it covers the 1080-pixel viewport after them instead,
+which is how to see a section further down. Look at the image after each
+meaningful push: a build that compiles can still render wrongly. A page that
+failed to render shows why in the image and fails the command. A capture the
+stack can't make, such as of a failed build or a page whose code keeps the
+browser busy, fails with the stack's reason.
 
 ```shell
 gcx pages drafts snapshot [flags]
@@ -24582,22 +30337,133 @@ gcx pages drafts snapshot [flags]
 ```shell
 gcx pages drafts snapshot --dir ./checkout-health
   gcx pages drafts snapshot --dir ./checkout-health --theme light --width 800
-  gcx pages drafts snapshot --dir ./q3-review --click '[aria-label="Next slide"]'
+  gcx pages drafts snapshot --dir ./q3-review --click '[aria-label="Next slide"]' --name slide-2
+  gcx pages drafts snapshot --dir ./checkout-health --scroll-to '#errors' --name errors
 ```
 
 **Flags**
 
 ```text
-      --click stringArray   CSS selector to click before the capture, such as a tab; repeat for several, in order
+      --click stringArray   CSS selector to click before the capture, such as a tab; repeat for several, in order. The capture is then the 1080-pixel viewport at that point
       --dir string          The page's project directory (default ".")
   -h, --help                help for snapshot
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+      --name string         File name of the image, without its extension, so captures of different views don't replace each other. Default: the page's directory name
   -o, --output string       Output format. One of: agents, json, text, yaml (default "text")
       --output-dir string   Directory to write the image into (default ".")
-      --scroll-to string    CSS selector to scroll to before the capture
+      --scroll-to string    CSS selector to scroll to before the capture, to see a section below the first 2,400 pixels. The capture is then the 1080-pixel viewport there
       --theme string        light or dark. Default: the renderer's default (dark)
       --width int           Page width in CSS pixels, 320 to 2400 (default 1200)
+```
+
+Inherits `--config` from [`gcx pages`](#gcx-pages-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx pages drafts speaker-notes` {#gcx-pages-drafts-speaker-notes}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Presenter notes belong to a slide deck page, by slide ID. They are stored
+with the draft and shared with its published page, so notes written here show
+in the published page's presenter view straight away, without a publish. push
+and pull do not carry them: use these commands. With another stack's
+context, they read and write the notes of the page's copy there, and update
+--from-context brings the page's notes to that copy.
+
+**Examples**
+
+```shell
+gcx pages drafts speaker-notes get --dir ./q3-review
+  gcx pages drafts speaker-notes update --dir ./q3-review --file notes.json
+  gcx pages drafts speaker-notes update --dir ./q3-review --from-context production --context staging
+```
+
+**Flags**
+
+```text
+  -h, --help   help for speaker-notes
+```
+
+Inherits `--config` from [`gcx pages`](#gcx-pages-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx pages drafts speaker-notes get` {#gcx-pages-drafts-speaker-notes-get}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Read the presenter notes of the draft in --dir, by slide ID. The published page shares them. A slide without notes is left out.
+
+```shell
+gcx pages drafts speaker-notes get [flags]
+```
+
+**Examples**
+
+```shell
+gcx pages drafts speaker-notes get --dir ./q3-review
+  gcx pages drafts speaker-notes get --dir ./q3-review -o json > notes.json
+```
+
+**Flags**
+
+```text
+      --dir string      The page's project directory (default ".")
+  -h, --help            help for get
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
+```
+
+Inherits `--config` from [`gcx pages`](#gcx-pages-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx pages drafts speaker-notes update` {#gcx-pages-drafts-speaker-notes-update}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Write presenter notes for the slides a JSON file names, such as
+{"intro": "Welcome everyone", "demo": ""}. Slides the file leaves out keep
+their notes, and "" clears a slide's notes; --prune clears the slides the file
+leaves out too. The published page shares the draft's notes, so a change shows
+in its presenter view without a publish. Whoever saves last wins: update does
+not merge with notes someone else changes meanwhile.
+
+With --from-context instead of --file, the notes come from the directory's
+page on that context's stack: its draft, or for a page pulled but not pushed
+there, its published page. Push copies a page to another stack without its
+notes; run update --from-context with the page's own stack after that first
+push, and again when the notes change.
+
+Limits: 200 slides with notes, 4,000 characters per slide, and slide IDs of 1
+to 64 letters, digits, underscores, dots or hyphens.
+
+```shell
+gcx pages drafts speaker-notes update [flags]
+```
+
+**Examples**
+
+```shell
+gcx pages drafts speaker-notes update --dir ./q3-review --file notes.json
+  gcx pages drafts speaker-notes update --dir ./q3-review --file notes.json --prune
+  gcx pages drafts speaker-notes update --dir ./q3-review --from-context production --context staging
+```
+
+**Flags**
+
+```text
+      --dir string            The page's project directory (default ".")
+      --file string           JSON file mapping slide IDs to notes, such as {"intro": "Welcome"}; "-" reads standard input
+      --from-context string   Instead of --file, the notes of the directory's page on this context's stack, such as the stack it was pulled from
+  -h, --help                  help for update
+      --jq string             jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string           Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string         Output format. One of: agents, json, text, yaml (default "text")
+      --prune                 Also clear the notes of slides the file, or the other stack, leaves out. Default: slides left out keep their notes
 ```
 
 Inherits `--config` from [`gcx pages`](#gcx-pages-flags).
@@ -24677,7 +30543,7 @@ gcx profiles data-range [flags]
   -d, --datasource string   Datasource UID (required unless datasources.pyroscope is configured)
   -h, --help                help for data-range
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string       Output format. One of: agents, json, table, yaml (default "table")
 ```
 
@@ -24716,7 +30582,7 @@ gcx profiles diff BEFORE AFTER [flags]
       --drilldown-link        Print the Grafana Profiles Drilldown URL for the profile comparison to stderr
   -h, --help                  help for diff
       --jq string             jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string           Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string           Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --max-nodes int         Backend graph node budget shared by both sides (positive); pruned costs are disclosed in omitted and complete (default 50000)
       --open                  Open the profile comparison (two Explore panes) in Grafana Explore
       --open-drilldown        Open the profile comparison in Grafana Profiles Drilldown
@@ -24795,7 +30661,7 @@ gcx profiles exemplars profile [EXPR] [flags]
       --from string             Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
   -h, --help                    help for profile
       --jq string               jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string             Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string             Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --max-label-columns int   Max label columns in table output (0 hides label columns) (default 3)
   -o, --output string           Output format. One of: agents, json, table, yaml (default "table")
       --profile-type string     Profile type ID (default "process_cpu:cpu:nanoseconds:cpu:nanoseconds")
@@ -24841,7 +30707,7 @@ gcx profiles exemplars span [EXPR] [flags]
       --from string             Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
   -h, --help                    help for span
       --jq string               jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string             Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string             Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --max-label-columns int   Max label columns in table output (0 hides label columns) (default 3)
   -o, --output string           Output format. One of: agents, json, table, yaml (default "table")
       --profile-type string     Profile type ID (default "process_cpu:cpu:nanoseconds:cpu:nanoseconds")
@@ -24882,7 +30748,7 @@ gcx profiles labels [flags]
       --from string         Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
   -h, --help                help for labels
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -l, --label string        Get values for this label (omit to list all labels)
   -o, --output string       Output format. One of: agents, json, table, yaml (default "table")
       --since string        Duration before --to, or now if omitted (e.g., 30m, 6h, 7d); mutually exclusive with --from
@@ -24920,7 +30786,7 @@ gcx profiles list-profile-types [flags]
       --from string         Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
   -h, --help                help for list-profile-types
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string       Output format. One of: agents, json, table, yaml (default "table")
       --since string        Duration before --to, or now if omitted (e.g., 30m, 6h, 7d); mutually exclusive with --from
       --to string           End time (RFC3339, Unix timestamp, or relative like 'now')
@@ -24974,7 +30840,7 @@ gcx profiles metrics [EXPR] [flags]
       --group-by strings      Group series by label (repeatable, defaults to service_name)
   -h, --help                  help for metrics
       --jq string             jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string           Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string           Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int             Maximum number of series to return (default 10)
   -o, --output string         Output format. One of: agents, graph, json, table, wide, yaml (default "table")
       --profile-type string   Profile type ID (e.g., 'process_cpu:cpu:nanoseconds:cpu:nanoseconds') (required)
@@ -25061,7 +30927,7 @@ gcx profiles query [EXPR] [flags]
       --from string                   Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
   -h, --help                          help for query
       --jq string                     jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string                   Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string                   Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --max-nodes int                 Maximum nodes in the result (defaults: pprof 0/unlimited, dot 100-node call graph rendered server-side, 50000 for all other formats)
       --open                          Open the executed query in Grafana Explore
       --open-drilldown                Open the executed query in Grafana Profiles Drilldown
@@ -25124,7 +30990,7 @@ gcx profiles query-anomalies [EXPR] [flags]
       --from string             Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
   -h, --help                    help for query-anomalies
       --jq string               jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string             Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string             Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --max-label-columns int   Max label columns in table output (0 hides label columns) (default 3)
   -o, --output string           Output format. One of: agents, json, table, yaml (default "table")
       --profile-type string     Profile type ID (default "process_cpu:cpu:nanoseconds:cpu:nanoseconds")
@@ -25174,7 +31040,7 @@ gcx profiles series [SELECTOR] [flags]
       --from string          Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
   -h, --help                 help for series
       --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string          Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string          Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --label-name strings   Label name to return (repeatable; limit labels to reduce response size and speed up discovery)
       --match stringArray    Profile label selector (repeatable; selectors are combined as a union)
   -o, --output string        Output format. One of: agents, json, table, wide, yaml (default "table")
@@ -25211,7 +31077,7 @@ gcx providers list [flags]
 ```text
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -25289,7 +31155,7 @@ gcx resources delete [RESOURCE_SELECTOR]... [flags]
       --force                           Delete all resources of the specified resource types
   -h, --help                            help for delete
       --jq string                       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string                     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string                     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --max-concurrent int              Maximum number of concurrent operations (default 10)
       --on-error string                 How to handle errors during resource operations:
                                           ignore — continue processing all resources and exit 0
@@ -25416,7 +31282,7 @@ gcx resources get [RESOURCE_SELECTOR]... [flags]
 ```text
   -h, --help              help for get
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int         Maximum number of items to fetch per resource type (0 for all) (default 50)
       --on-error string   How to handle errors during resource operations:
                             ignore — continue processing all resources and exit 0
@@ -25455,7 +31321,7 @@ gcx resources list-examples
 ```text
   -h, --help            help for list-examples
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, wide, yaml (default "text")
 ```
 
@@ -25465,7 +31331,7 @@ Inherits `--agent`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`
 
 ### `gcx resources list-types` {#gcx-resources-list-types}
 
-List available Grafana API resource types and their schemas by querying a live Grafana instance. Requires a connection to Grafana. Use --no-schema to skip OpenAPI spec fetching for faster results. Optionally filter by a resource selector.
+List available Grafana API resource types and their schemas by querying a live Grafana instance. Requires a connection to Grafana. Use --no-schema to skip OpenAPI spec fetching for faster results. Optionally filter by a resource selector. The wide, JSON and YAML outputs show each type's scope: Namespaced or Cluster. Cluster-scoped types support get only: pull, push, edit and delete refuse them. When schemas are fetched, the JSON and YAML outputs leave out namespaced types that have no OpenAPI schema; use --no-schema to list every type.
 
 ```shell
 gcx resources list-types [RESOURCE_SELECTOR] [flags]
@@ -25488,7 +31354,7 @@ gcx resources list-types
 ```text
   -h, --help            help for list-types
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --no-schema       Skip fetching OpenAPI spec schemas (faster, omits schema info and unlistable resource types)
   -o, --output string   Output format. One of: agents, json, text, wide, yaml (default "text")
 ```
@@ -25583,6 +31449,8 @@ Inherits `--agent`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`
 
 Push resources to Grafana using a specific format. See examples below for more details.
 
+Push is an idempotent upsert: resources that do not exist on the server are created, and resources that already exist are updated. Running it repeatedly with the same input is safe, for example in CI/CD pipelines.
+
 ```shell
 gcx resources push [RESOURCE_SELECTOR]... [flags]
 ```
@@ -25652,7 +31520,7 @@ gcx resources push [RESOURCE_SELECTOR]... [flags]
       --include-managed                 If set, resources managed by other tools will be included in the push operation
       --include-successes               Include requested and returned resource identities in structured push results
       --jq string                       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string                     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string                     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --max-concurrent int              Maximum number of concurrent operations (default 10)
       --omit-manager-fields             If set, the manager fields will not be appended to the resources
       --on-error string                 How to handle errors during resource operations:
@@ -25691,7 +31559,7 @@ gcx resources search 'kubernetes memory problems'
       --folder stringArray     Filter by exact folder UID (repeatable; empty or general selects root)
   -h, --help                   help for search
       --jq string              jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string            Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string            Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int              Maximum number of top matches (1-200) (default 50)
   -o, --output string          Output format. One of: agents, json, table, wide, yaml (default "table")
       --resource stringArray   Search a resource.group type (repeatable; overrides server defaults)
@@ -25734,7 +31602,7 @@ gcx resources validate [RESOURCE_SELECTOR]... [flags]
       --assume-server-dry-run strings   Assert that the given resources honor server-side dry-run, augmenting the built-in allowlist. Repeatable or comma-separated, each value a GroupResource string (<resource>.<group>), e.g. alertrules.rules.alerting.grafana.app
   -h, --help                            help for validate
       --jq string                       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string                     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string                     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --max-concurrent int              Maximum number of concurrent operations (default 10)
       --on-error string                 How to handle errors during resource operations:
                                           ignore — continue processing all resources and exit 0
@@ -25799,7 +31667,7 @@ gcx scim endpoint get -o json
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -25840,7 +31708,7 @@ gcx scim settings get -o json
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -25873,7 +31741,7 @@ gcx scim settings update --user-sync=true --dry-run
       --group-sync               Set SCIM group sync; true enables, false disables; omit to keep unchanged
   -h, --help                     help for update
       --jq string                jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string              Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string              Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string            Output format. One of: agents, json, text, yaml (default "text")
       --reject-non-provisioned   Set rejection of users that SCIM did not provision; true enables, false disables; omit to keep unchanged
       --user-sync                Set SCIM user sync; true enables, false disables; omit to keep unchanged
@@ -25922,7 +31790,7 @@ gcx scim users create --user-name test@example.com --external-id test-0001 --tok
       --external-id string    Stable identity provider user ID (required for create)
   -h, --help                  help for create
       --jq string             jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string           Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string           Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string         Output format. One of: agents, json, text, yaml (default "text")
       --token-file string     Read the SCIM service account token from a file (- for standard input; required)
       --user-name string      SCIM user name (required for create)
@@ -25953,7 +31821,7 @@ gcx scim users deactivate 12345 --token-file ./scim-token
       --force               Skip the deactivation confirmation
   -h, --help                help for deactivate
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string       Output format. One of: agents, json, text, yaml (default "text")
       --token-file string   Read the SCIM service account token from a file (- for standard input; required)
 ```
@@ -25981,7 +31849,7 @@ gcx scim users get 12345 --token-file ./scim-token
 ```text
   -h, --help                help for get
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string       Output format. One of: agents, json, yaml (default "yaml")
       --token-file string   Read the SCIM service account token from a file (- for standard input; required)
 ```
@@ -26010,7 +31878,7 @@ gcx scim users list --token-file ./scim-token
       --filter string       SCIM filter expression sent to Grafana
   -h, --help                help for list
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string       Output format. One of: agents, json, table, yaml (default "table")
       --token-file string   Read the SCIM service account token from a file (- for standard input; required)
 ```
@@ -26042,7 +31910,7 @@ gcx scim users update 12345 --display-name 'Test User' --token-file ./scim-token
       --external-id string    Stable identity provider user ID (required for create)
   -h, --help                  help for update
       --jq string             jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string           Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string           Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string         Output format. One of: agents, json, text, yaml (default "text")
       --token-file string     Read the SCIM service account token from a file (- for standard input; required)
       --user-name string      SCIM user name (required for create)
@@ -26083,7 +31951,7 @@ gcx setup status [flags]
 ```text
   -h, --help            help for status
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -26138,7 +32006,7 @@ gcx signup
       --context string            Name of the context to use
   -h, --help                      help for signup
       --jq string                 jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string               Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string               Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --oauth-callback-port int   Fixed local port for the OAuth callback server (default: auto-pick an ephemeral port). Useful when only specific ports are forwarded between a remote host and your browser
       --oauth-manual              Complete browser OAuth without a local callback server: gcx prints the URL, then reads the redirect URL that you copy from the browser address bar. Use this when gcx runs on a remote host and the browser runs on your own computer
   -o, --output string             Output format. One of: agents, json, text, yaml (default "text")
@@ -26197,7 +32065,7 @@ gcx slo definitions delete UUID... [flags]
       --force           Skip confirmation prompt
   -h, --help            help for delete
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -26218,7 +32086,7 @@ gcx slo definitions get UUID [flags]
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -26239,7 +32107,7 @@ gcx slo definitions list [flags]
 ```text
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int       Maximum number of items to return after fetch (0 for all; use a positive value to trim output only)
   -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
 ```
@@ -26292,7 +32160,7 @@ gcx slo definitions push FILE... [flags]
       --dry-run         Preview changes without making them
   -h, --help            help for push
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -26336,7 +32204,7 @@ gcx slo definitions status [UUID] [flags]
 ```text
   -h, --help            help for status
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, graph, json, table, wide, yaml (default "table")
 ```
 
@@ -26381,7 +32249,7 @@ gcx slo definitions timeline [UUID] [flags]
       --from string     Start of the time range (e.g. now-7d, now-24h, RFC3339, Unix timestamp) (default "now-7d")
   -h, --help            help for timeline
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, graph, json, table, yaml (default "graph")
       --since string    Duration before now (e.g. 1h, 7d). Equivalent to --from now-<since> --to now.
       --step string     Query step (e.g. 5m, 1h). Defaults to auto-computed value.
@@ -26422,7 +32290,7 @@ gcx slo reports delete UUID... [flags]
       --force           Skip confirmation prompt
   -h, --help            help for delete
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -26443,7 +32311,7 @@ gcx slo reports get UUID [flags]
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -26464,7 +32332,7 @@ gcx slo reports list [flags]
 ```text
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int       Maximum number of items to return (0 for all) (default 50)
   -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
 ```
@@ -26517,7 +32385,7 @@ gcx slo reports push FILE... [flags]
       --dry-run         Preview changes without making them
   -h, --help            help for push
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -26560,7 +32428,7 @@ gcx slo reports status [UUID] [flags]
 ```text
   -h, --help            help for status
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, graph, json, table, wide, yaml (default "table")
 ```
 
@@ -26606,7 +32474,7 @@ gcx slo reports timeline [UUID] [flags]
       --from string     Start of the time range (e.g. now-7d, now-24h, RFC3339, Unix timestamp) (default "now-7d")
   -h, --help            help for timeline
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, graph, json, table, yaml (default "graph")
       --since string    Duration before now (e.g. 1h, 7d). Equivalent to --from now-<since> --to now.
       --step string     Query step (e.g. 5m, 1h). Defaults to auto-computed value.
@@ -26688,7 +32556,7 @@ gcx synthetic-monitoring checks create [flags]
   -f, --filename string    File containing the check manifest (YAML)
   -h, --help               help for create
       --jq string          jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string        Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string        Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string      Output format. One of: agents, json, text, yaml (default "text")
       --show-status        Query and display check status after creation
       --validate-targets   Pre-flight HTTP HEAD request for HTTP check targets (warning only)
@@ -26712,7 +32580,7 @@ gcx synthetic-monitoring checks delete NAME... [flags]
       --force           Skip confirmation prompt
   -h, --help            help for delete
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -26750,7 +32618,7 @@ gcx synthetic-monitoring checks get NAME [flags]
       --decode-script   Decode a scripted/browser check's base64 script to plaintext (yaml/json output only, for editing and 'checks update')
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
       --show-status     Query and display the check's current execution status (reachability) from the Synthetic Monitoring datasource
 ```
@@ -26786,7 +32654,7 @@ gcx synthetic-monitoring checks list [flags]
   -h, --help                help for list
       --job string          Filter by job name glob pattern (e.g. --job 'shopk8s-*')
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --label stringArray   Filter by label key=value (repeatable, e.g. --label env=prod)
       --limit int           Maximum number of items to return (0 for all) (default 50)
   -o, --output string       Output format. One of: agents, json, table, wide, yaml (default "table")
@@ -26837,7 +32705,7 @@ gcx synthetic-monitoring checks status [ID] [flags]
   -h, --help                help for status
       --job string          Filter by job name glob pattern (e.g. --job 'shopk8s-*')
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --label stringArray   Filter by label key=value (repeatable, e.g. --label env=prod)
   -o, --output string       Output format. One of: agents, graph, json, table, wide, yaml (default "table")
       --status string       Filter results by status: OK, FAILING, or NODATA
@@ -26887,7 +32755,7 @@ gcx synthetic-monitoring checks test [NAME] [flags]
   -f, --filename string              File containing the check manifest (YAML)
   -h, --help                         help for test
       --jq string                    jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string                  Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string                  Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --logs-datasource-uid string   UID of the Loki datasource to poll for ad-hoc results
   -o, --output string                Output format. One of: agents, json, text, yaml (default "text")
 ```
@@ -26934,7 +32802,7 @@ gcx synthetic-monitoring checks timeline ID [flags]
       --from string             Start of the time range (e.g. now-6h, now-24h, RFC3339, Unix timestamp)
   -h, --help                    help for timeline
       --jq string               jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string             Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string             Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string           Output format. One of: agents, graph, json, table, yaml (default "graph")
       --since string            Duration before now to display (e.g. 1h, 6h, 24h, 7d) (default "6h")
       --to string               End of the time range (e.g. now, RFC3339, Unix timestamp)
@@ -26976,7 +32844,7 @@ gcx synthetic-monitoring checks update <name> [flags]
   -f, --filename string    File containing the check manifest (YAML)
   -h, --help               help for update
       --jq string          jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string        Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string        Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string      Output format. One of: agents, json, text, yaml (default "text")
       --show-status        Query and display the previous check status after update
       --validate-targets   Pre-flight HTTP HEAD request for HTTP check targets (warning only)
@@ -27025,7 +32893,7 @@ gcx synthetic-monitoring probes create [flags]
 ```text
   -h, --help              help for create
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --labels strings    Labels in key=value format
       --latitude float    Probe latitude
       --longitude float   Probe longitude
@@ -27052,7 +32920,7 @@ gcx synthetic-monitoring probes delete ID... [flags]
       --force           Skip confirmation prompt
   -h, --help            help for delete
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -27110,7 +32978,7 @@ gcx synthetic-monitoring probes list [flags]
 ```text
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int       Maximum number of items to return (0 for all) (default 50)
   -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
 ```
@@ -27142,7 +33010,7 @@ gcx synthetic-monitoring probes reset-token ID [flags]
 ```text
   -h, --help            help for reset-token
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -27186,7 +33054,7 @@ gcx synthetic-monitoring queries get checks_uptime
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
 ```
 
@@ -27218,7 +33086,7 @@ gcx synthetic-monitoring queries list
 ```text
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
 ```
 
@@ -27256,73 +33124,10 @@ gcx synthetic-monitoring query NAME [flags]
       --from string         Start of the time range (default "now-3h")
   -h, --help                help for query
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string       Output format. One of: agents, json, table, yaml (default "table")
   -p, --param stringArray   Query parameter as key=value (repeatable), e.g. -p job=my-check
       --to string           End of the time range (default "now")
-```
-
-Inherits `--config` from [`gcx synthetic-monitoring`](#gcx-synthetic-monitoring-flags).
-
-Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
-
-### `gcx synthetic-monitoring suggestions` {#gcx-synthetic-monitoring-suggestions}
-
-This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
-
-Check suggestions come from the Synthetic Monitoring Reliability Inbox, an
-experimental service that analyses a stack's telemetry.
-
-**Flags**
-
-```text
-  -h, --help   help for suggestions
-```
-
-Inherits `--config` from [`gcx synthetic-monitoring`](#gcx-synthetic-monitoring-flags).
-
-Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
-
-### `gcx synthetic-monitoring suggestions list` {#gcx-synthetic-monitoring-suggestions-list}
-
-This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
-
-List the checks the Synthetic Monitoring Reliability Inbox suggests for this stack.
-
-Generating suggestions sends a summary of the stack's telemetry to an LLM. The
-service is free while it is experimental and will become a paid feature in the
-future. Unlike the Synthetic Monitoring app, gcx cannot check that Grafana
-Assistant is available or that its AI terms were accepted; that is your
-responsibility before running this. Each run generates anew.
-
-The service is deployed per region and is not available everywhere.
-
-The service has no pagination and returns everything it generated (up to about
-30 suggestions) in one response, so --limit only trims what is printed: it does
-not reduce what is generated. A truncated page carries list_meta and a stderr hint. Suggestions
-are kept in the service's order, highest confidence first, which is not sorted by
-score. Use --json to print only some fields.
-
-```shell
-gcx synthetic-monitoring suggestions list [flags]
-```
-
-**Examples**
-
-```shell
-gcx synthetic-monitoring suggestions list
-  gcx synthetic-monitoring suggestions list --limit 0 -o json
-  gcx synthetic-monitoring suggestions list --json id,target,confidence,score
-```
-
-**Flags**
-
-```text
-  -h, --help            help for list
-      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
-      --limit int       Maximum number of suggestions to return. 0 means all results are returned (default 10)
-  -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
 ```
 
 Inherits `--config` from [`gcx synthetic-monitoring`](#gcx-synthetic-monitoring-flags).
@@ -27389,7 +33194,7 @@ gcx traces adaptive policies create [flags]
   -f, --filename string   File containing the policy definition (use - for stdin)
   -h, --help              help for create
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -27411,7 +33216,7 @@ gcx traces adaptive policies delete <id>... [flags]
       --force           Skip confirmation prompt
   -h, --help            help for delete
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -27432,7 +33237,7 @@ gcx traces adaptive policies get <id> [flags]
 ```text
   -h, --help            help for get
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -27453,7 +33258,7 @@ gcx traces adaptive policies list [flags]
 ```text
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int       Maximum number of policies to return (0 for no limit) (default 50)
   -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
 ```
@@ -27476,7 +33281,7 @@ gcx traces adaptive policies update <id> [flags]
   -f, --filename string   File containing the policy definition (use - for stdin)
   -h, --help              help for update
       --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string       Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string     Output format. One of: agents, json, yaml (default "yaml")
 ```
 
@@ -27513,7 +33318,7 @@ gcx traces adaptive recommendations apply <id> [flags]
       --force           Skip confirmation prompt
   -h, --help            help for apply
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -27536,7 +33341,7 @@ gcx traces adaptive recommendations dismiss <id> [flags]
       --force           Skip confirmation prompt
   -h, --help            help for dismiss
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -27557,7 +33362,7 @@ gcx traces adaptive recommendations list [flags]
 ```text
   -h, --help            help for list
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
 ```
 
@@ -27618,7 +33423,7 @@ gcx traces baseline TRACE_ID [flags]
       --from string          Absolute start time override (RFC3339, Unix timestamp, or relative like 'now-1h'); requires --to
   -h, --help                 help for baseline
       --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string          Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string          Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int            Maximum number of candidates to return; must be at least 1 (default 20)
   -o, --output string        Output format. One of: agents, csv, json, table, wide, yaml (default "table")
       --to string            Absolute end time override (RFC3339, Unix timestamp, or relative like 'now'); requires --from
@@ -27678,8 +33483,65 @@ gcx traces diff TRACE_A TRACE_B [flags]
       --from string         Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
   -h, --help                help for diff
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string       Output format. One of: agents, json, yaml (default "json")
+      --since string        Duration before --to, or now if omitted (e.g., 30m, 6h, 7d); mutually exclusive with --from
+      --to string           End time (RFC3339, Unix timestamp, or relative like 'now')
+```
+
+Inherits `--config` from [`gcx traces`](#gcx-traces-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx traces exceptions` {#gcx-traces-exceptions}
+
+List exception groups from error spans on a Tempo datasource.
+
+TRACEQL is an optional spanset such as '{ resource.service.name = "checkout" }'.
+Omit it to include every service. The command adds status = error, samples at
+most --limit traces (default 300, 10 spans each), and groups messages the way
+the Exceptions tab does, with one row per service. Counts are occurrences of
+that row. If Tempo omits matching spans, the counts are lower bounds; narrow
+the spanset rather than raising --limit.
+
+Each row links to the Exceptions tab for that service and exception type.
+With no time flags, the window is the last hour. Use --share-link or --open
+for the span query in Explore, and --drilldown-link or --open-drilldown for
+this spanset in the Exceptions tab. Those tab URLs do not carry --limit.
+
+```shell
+gcx traces exceptions [TRACEQL] [flags]
+```
+
+**Examples**
+
+```shell
+# Group error-span exceptions for one service over the last hour
+  gcx traces exceptions -d UID '{ resource.service.name = "checkout" }' --since 1h
+
+  # Every service
+  gcx traces exceptions --since 1h
+
+  # JSON for an agent, with a smaller sample
+  gcx traces exceptions -d UID '{ resource.service.name = "checkout" }' --since 1h --limit 50 -o json
+```
+
+**Flags**
+
+```text
+  -d, --datasource string   Datasource UID (required unless datasources.tempo is configured)
+      --drilldown-link      Print the Grafana Traces Drilldown Exceptions URL for the exception sample to stderr
+      --error-on-empty      Fail if the sample contains no exception groups
+      --expr string         TraceQL spanset (alternative to the positional argument). Omit both to include every service
+      --from string         Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
+  -h, --help                help for exceptions
+      --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+      --limit int           Maximum traces to sample (1-300). Each trace contributes at most 10 spans (default 300)
+      --open                Open the executed query in Grafana Explore
+      --open-drilldown      Open the exception sample in Grafana Traces Drilldown Exceptions
+  -o, --output string       Output format. One of: agents, csv, json, table, wide, yaml (default "table")
+      --share-link          Print the Grafana Explore URL for the executed query to stderr
       --since string        Duration before --to, or now if omitted (e.g., 30m, 6h, 7d); mutually exclusive with --from
       --to string           End time (RFC3339, Unix timestamp, or relative like 'now')
 ```
@@ -27753,7 +33615,7 @@ gcx traces get TRACE_ID [flags]
       --from string                  Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
   -h, --help                         help for get
       --jq string                    jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string                  Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string                  Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --keep-hierarchy               [experimental] Include each matched span's ancestor path to the root (ignored without --filter)
       --llm                          [experimental] Request LLM-friendly trace format by sending the 'Accept: application/vnd.grafana.llm' header. Falls back to default JSON
       --match-depth int              [experimental] Levels of descendants to keep below each matched span: -1 = all, 0 = matched spans only, n = n levels (ignored without --filter)
@@ -27810,7 +33672,7 @@ gcx traces labels [flags]
   -d, --datasource string   Datasource UID (required unless datasources.tempo is configured)
   -h, --help                help for labels
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -l, --label string        Get values for this label (omit to list all labels)
       --llm                 [experimental] Request LLM-friendly label values format by sending the 'Accept: application/vnd.grafana.llm' header. Falls back to default JSON (requires --label)
   -o, --output string       Output format. One of: agents, json, table, yaml (default "table")
@@ -27871,7 +33733,7 @@ gcx traces metrics [TRACEQL] [flags]
   -h, --help                help for metrics
       --instant             Run an instant query over the selected time range instead of a range query
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string         Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --open                Open the executed query in Grafana Explore
   -o, --output string       Output format. One of: agents, csv, graph, json, table, wide, yaml (default "table")
       --share-link          Print the Grafana Explore URL for the executed query to stderr
@@ -27935,7 +33797,7 @@ gcx traces query [TRACEQL] [flags]
       --from string             Start time (RFC3339, Unix timestamp, or relative like 'now-1h')
   -h, --help                    help for query
       --jq string               jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string             Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string             Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
       --limit int               Maximum number of traces to return (0 means no limit) (default 20)
       --open                    Open the executed query in Grafana Explore
       --open-drilldown          Open the executed query in Grafana Traces Drilldown
@@ -27976,7 +33838,7 @@ gcx version [flags]
 ```text
   -h, --help            help for version
       --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of fields to include in JSON output, or 'list' (or '?') to discover available fields
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
 ```
 
@@ -28017,8 +33879,12 @@ no disable it. The --agent flag takes precedence.
 ### `GCX_AGENT_NAME`
 
 Name identifies the calling agent and enables agent mode unless disabled
-explicitly. Use a supported name from the agent detection reference.
-Unknown names are ignored and are never sent in usage telemetry.
+explicitly. Supported names are `aider`, `amazon-q`, `amp`, `augment`,
+`claude-code`, `cline`, `codex`, `crush`, `cursor`, `devin`,
+`factory-droid`, `gemini-cli`, `github-copilot`, `goose`, `hermes`,
+`junie`, `kilo-code`, `kiro`, `openclaw`, `opencode`, `openhands`, `pi`,
+and `qwen-code`. Unknown names are ignored and are never sent in usage
+telemetry.
 
 ### `GCX_AUTO_APPROVE`
 
@@ -28168,10 +34034,15 @@ Overrides the sm provider's url configuration.
 
 ### `GCX_AGENT_SPILL_BYTES`
 
-Spill threshold in bytes for the `agents` codec (default `102400` = 100 KiB). `0` disables spilling. Invalid values use the default. See output.md.
+Spill threshold in bytes for the `agents` codec (default `102400` = 100 KiB). `0` disables spilling. Invalid values use the default.
 
 
-### `CLAUDECODE`, `CLAUDE_CODE`
+### `CLAUDECODE`
+
+Boolean identity signal
+
+
+### `CLAUDE_CODE`
 
 Boolean identity signal
 
@@ -28181,7 +34052,12 @@ Boolean identity signal
 Boolean identity signal
 
 
-### `GITHUB_COPILOT`, `COPILOT_CLI`
+### `GITHUB_COPILOT`
+
+Boolean identity signal
+
+
+### `COPILOT_CLI`
 
 Boolean identity signal
 
@@ -28216,7 +34092,12 @@ Boolean identity signal
 Boolean identity signal
 
 
-### `CODEX_THREAD_ID`, `CODEX_SESSION_ID`
+### `CODEX_THREAD_ID`
+
+Non-empty session marker
+
+
+### `CODEX_SESSION_ID`
 
 Non-empty session marker
 

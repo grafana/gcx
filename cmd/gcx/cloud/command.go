@@ -14,6 +14,7 @@ import (
 	"github.com/grafana/gcx/internal/auth"
 	"github.com/grafana/gcx/internal/config"
 	"github.com/grafana/gcx/internal/gcxerrors"
+	"github.com/grafana/gcx/internal/providers/accesspolicies"
 	"github.com/grafana/gcx/internal/providers/stacks"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -46,16 +47,16 @@ func (opts *loginOpts) bindFlags(flags *pflag.FlagSet) {
 
 func (opts *loginOpts) Validate() error {
 	if opts.oauthURL == "" {
-		return errors.New("--oauth-url must not be empty")
+		return &gcxerrors.UsageError{Message: "--oauth-url must not be empty"}
 	}
 	if opts.apiURL == "" {
-		return errors.New("--api-url must not be empty")
+		return &gcxerrors.UsageError{Message: "--api-url must not be empty"}
 	}
 	if opts.cloudToken == "" && len(opts.scopes) == 0 {
-		return errors.New("--scope must not be empty for interactive OAuth login")
+		return &gcxerrors.UsageError{Message: "--scope must not be empty for interactive OAuth login"}
 	}
 	if opts.cloudToken != "" && opts.oauthManual {
-		return errors.New("--oauth-manual has no effect with --cloud-token")
+		return &gcxerrors.UsageError{Message: "--oauth-manual has no effect with --cloud-token"}
 	}
 	return nil
 }
@@ -67,6 +68,7 @@ func Command() *cobra.Command {
 		Short: "Manage your Grafana Cloud resources",
 	}
 
+	cmd.AddCommand(accesspolicies.NewCommand())
 	cmd.AddCommand(stacks.NewCommand())
 	cmd.AddCommand(orgsCommand())
 	cmd.AddCommand(loginCmd())
@@ -283,6 +285,12 @@ func runOAuthLogin(
 
 	result, err := flow.Run(ctx)
 	if err != nil {
+		// A Cancel on the consent page is not a failure. Return it unwrapped so
+		// the error converter maps it to "Operation cancelled" (exit 5); a
+		// DetailedError here would be returned as-is and exit 1.
+		if errors.Is(err, auth.ErrBrowserCancelled) {
+			return err
+		}
 		return &gcxerrors.DetailedError{
 			Summary: "Authentication failed",
 			Parent:  err,

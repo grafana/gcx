@@ -195,20 +195,18 @@ func resolveTimeEpochMs(since string) (int64, int64, error) {
 		return now - 3600000, now, nil
 	}
 	d, err := time.ParseDuration(since)
-	//nolint:nestif
 	if err != nil {
-		// Try common suffixes: 7d, 30d, etc.
-		if strings.HasSuffix(since, "d") {
-			days := since[:len(since)-1]
-			var n int
-			if _, err := fmt.Sscanf(days, "%d", &n); err == nil {
-				d = time.Duration(n) * 24 * time.Hour
-			} else {
-				return 0, 0, fmt.Errorf("invalid duration %q", since)
-			}
-		} else {
+		// Try the "Nd" day suffix (7d, 30d). Atoi, not Sscanf, so trailing
+		// junk such as "1.5d" errors instead of being read as one day.
+		days, ok := strings.CutSuffix(since, "d")
+		if !ok {
 			return 0, 0, fmt.Errorf("invalid duration %q: %w", since, err)
 		}
+		n, perr := strconv.Atoi(days)
+		if perr != nil {
+			return 0, 0, fmt.Errorf("invalid duration %q", since)
+		}
+		d = time.Duration(n) * 24 * time.Hour
 	}
 	return now - d.Milliseconds(), now, nil
 }
@@ -266,14 +264,27 @@ func scopeStr(scope map[string]string) string {
 //	name=value   — exact match (EQUALS)
 //	name=~value  — substring match (CONTAINS); mirrors PromQL label-selector syntax
 func parsePropertyFlag(s string) (PropertyMatcher, error) {
-	if name, value, ok := strings.Cut(s, "=~"); ok && name != "" {
-		return PropertyMatcher{Name: name, Op: "CONTAINS", Value: value}, nil
-	}
-	name, value, ok := strings.Cut(s, "=")
-	if !ok || name == "" {
+	name, op, value, ok := splitMatcher(s)
+	if !ok {
 		return PropertyMatcher{}, fmt.Errorf("--property %q: expected format name=value or name=~value", s)
 	}
-	return PropertyMatcher{Name: name, Op: "=", Value: value}, nil
+	return PropertyMatcher{Name: name, Op: op, Value: value}, nil
+}
+
+// splitMatcher splits a "name=value" or "name=~value" filter at its first "="
+// and reports the operator: "=" for an exact match, "CONTAINS" when the "="
+// is directly followed by "~". Splitting at the first "=" keeps a value that
+// itself contains "=~" (for example "pattern=a=~b") intact. The last result is
+// false when there is no "=" or the name is empty.
+func splitMatcher(s string) (string, string, string, bool) {
+	name, value, found := strings.Cut(s, "=")
+	if !found || name == "" {
+		return "", "", "", false
+	}
+	if rest, contains := strings.CutPrefix(value, "~"); contains {
+		return name, "CONTAINS", rest, true
+	}
+	return name, "=", value, true
 }
 
 // insightMatcher is one predicate from --insight, applied client-side against
@@ -302,18 +313,11 @@ func parseInsightFlag(s string) (insightMatcher, error) {
 	if strings.HasPrefix(s, "-") {
 		return insightMatcher{}, fmt.Errorf("--insight %q: a predicate cannot start with \"-\"; use --insight any to match any insight, or --insight key=value", s)
 	}
-	if name, value, ok := strings.Cut(s, "=~"); ok && name != "" {
-		m := insightMatcher{Key: strings.ToLower(name), Op: "CONTAINS", Value: value}
-		if err := validateInsightMatcher(m); err != nil {
-			return insightMatcher{}, err
-		}
-		return m, nil
-	}
-	name, value, ok := strings.Cut(s, "=")
-	if !ok || name == "" {
+	name, op, value, ok := splitMatcher(s)
+	if !ok {
 		return insightMatcher{}, fmt.Errorf("--insight %q: expected 'any' or format key=value / key=~value", s)
 	}
-	m := insightMatcher{Key: strings.ToLower(name), Op: "=", Value: value}
+	m := insightMatcher{Key: strings.ToLower(name), Op: op, Value: value}
 	if err := validateInsightMatcher(m); err != nil {
 		return insightMatcher{}, err
 	}
@@ -872,7 +876,10 @@ scoped to the entries in the input file, without uploading.
 
 The input may be a disabledAlertConfigs wrapper, one bare suppression, or a bare
 list of suppressions (what suppressions list prints). Field names are
-case-sensitive and unknown fields are rejected.`,
+case-sensitive and unknown fields are rejected.
+
+managedBy is sent as given: keep it, as list prints it, to preserve a Terraform
+owner. An entry that omits it is stored without one.`,
 		Example: `  gcx kg suppressions upsert -f suppressions.yaml
 
   # Re-apply everything list prints:
@@ -1370,17 +1377,17 @@ func runSuppressionsDryRun(cmd *cobra.Command, ioOpts *cmdio.Options, client *Cl
 // absent from the file are ignored — `upsert` never deletes — so surfacing
 // them would only add noise.
 //
-// System-managed fields (see withoutSystemFields) are excluded from both the comparison and
-// the diff: they are populated by the backend, not the user, so showing them as
-// added/removed would misrepresent what `upsert` actually changes.
+// managedBy is compared like any other field: an upsert replaces the stored entry
+// of the same name with the request as sent, so a file that omits managedBy
+// clears a "terraform" owner.
 func buildSuppressionsDryRunResult(remote, local *Suppressions) (SuppressionsDryRunResult, error) {
 	remoteByName := make(map[string]Suppression, len(remote.DisabledAlertConfigs))
 	for _, s := range remote.DisabledAlertConfigs {
 		remoteByName[s.Name] = s
 	}
 
-	// remoteScoped/localScoped hold the entries the diff compares — file order,
-	// system fields stripped. Added entries appear only in localScoped.
+	// remoteScoped/localScoped hold the entries the diff compares, in file
+	// order. Added entries appear only in localScoped.
 	// changes is non-nil so it serializes as [] rather than null when empty.
 	changes := []SuppressionChange{}
 	var (
@@ -1388,17 +1395,15 @@ func buildSuppressionsDryRunResult(remote, local *Suppressions) (SuppressionsDry
 		localScoped  Suppressions
 	)
 	for _, s := range local.DisabledAlertConfigs {
-		localCmp := withoutSystemFields(s)
 		r, ok := remoteByName[s.Name]
 		if !ok {
 			changes = append(changes, SuppressionChange{Name: s.Name, Action: "add"})
-			localScoped.DisabledAlertConfigs = append(localScoped.DisabledAlertConfigs, localCmp)
+			localScoped.DisabledAlertConfigs = append(localScoped.DisabledAlertConfigs, s)
 			continue
 		}
-		remoteCmp := withoutSystemFields(r)
-		remoteScoped.DisabledAlertConfigs = append(remoteScoped.DisabledAlertConfigs, remoteCmp)
-		localScoped.DisabledAlertConfigs = append(localScoped.DisabledAlertConfigs, localCmp)
-		if !suppressionEqual(remoteCmp, localCmp) {
+		remoteScoped.DisabledAlertConfigs = append(remoteScoped.DisabledAlertConfigs, r)
+		localScoped.DisabledAlertConfigs = append(localScoped.DisabledAlertConfigs, s)
+		if !suppressionEqual(r, s) {
 			changes = append(changes, SuppressionChange{Name: s.Name, Action: "modify"})
 		}
 	}
@@ -1422,16 +1427,6 @@ func buildSuppressionsDryRunResult(remote, local *Suppressions) (SuppressionsDry
 	}
 	result.Diff = diff
 	return result, nil
-}
-
-// withoutSystemFields returns a copy of s with system-managed fields cleared, so dry-run
-// comparison and diffing consider only the user-authored fields (name,
-// matchLabels). managedBy is set by the backend (e.g. "terraform"), not the
-// input file, so including it would flag unchanged entries as modified and show
-// spurious removals in the diff.
-func withoutSystemFields(s Suppression) Suppression {
-	s.ManagedBy = ""
-	return s
 }
 
 func suppressionEqual(a, b Suppression) bool {
@@ -1718,10 +1713,10 @@ func reportRulesDryRun(cmd *cobra.Command, kind string, result RulesDryRunResult
 	}
 }
 
-// modelRulesForDiff returns a copy of m with system-managed fields cleared, so
-// dry-run comparison and diffing consider only the user-authored fields.
-// managedBy is set by the backend (e.g. "terraform"), not the input file, so
-// including it would flag unchanged configs as modified.
+// modelRulesForDiff returns a copy of m with managedBy cleared, so dry-run
+// comparison and diffing consider only the user-authored fields. Unlike
+// suppressions (see buildSuppressionsDryRunResult), whether the model-rules
+// backend clears an omitted managedBy is unverified, so it stays out of the diff.
 func modelRulesForDiff(m ModelRules) ModelRules {
 	m.ManagedBy = ""
 	return m
@@ -2568,7 +2563,31 @@ endpoint and can return large output.
 
 Do not use 'inspect' just to read an entity's identity or properties — for that,
 use 'gcx kg entities list' (optionally with '--property name=<exact-name>' to
-narrow to one entity), which is cheaper and returns those fields directly.`,
+narrow to one entity), which is cheaper and returns those fields directly.
+
+Each top-level insight timeline carries, beside its name, category and labels:
+  onset         when its first firing run in the window started (epoch ms);
+                it can be well before the window
+  until         "windowEnd" if it was firing at the last sample in the window,
+                otherwise when it was last seen firing (epoch ms)
+  peakSeverity  the highest severity seen in the window's samples
+  presence      the share of the window it was firing (0.001 to 1)
+
+until and peakSeverity are estimates from samples. An insight that stopped
+just before the window's last sample can still show "windowEnd".
+
+onset to until can span several separate runs. A presence well below that
+span's share of the window means the insight came and went, not that it fired
+throughout. A timeline that did not fire inside the window, such as one that
+resolved at its start, carries none of the four.
+
+Each timeline also carries its healthStates by default. Pass
+--include-health-states=false to leave them out; a later release will make that
+the default. On a crowded timeline healthStates are merged states, so they can
+differ from the fields. onset is not always the first healthStates start: a
+state that began before the window can give a later onset. Nested timelines
+keep their healthStates and carry no fields, and a server older than these
+fields returns healthStates only.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := ioOpts.Validate(cmd.Flags()); err != nil {
@@ -2621,6 +2640,8 @@ narrow to one entity), which is cheaper and returns those fields directly.`,
 					HideAssertionsPresentMoreThanPercentageOfTime: hideChronicPct,
 					IncludeSuggestions:                            true,
 					IncludeRcaPatterns:                            false,
+					IncludeHealthStates:                           ioOpts.IncludeHealthStates,
+					IncludeTimelineFields:                         true,
 				}
 				result, err := client.LLMSummary(cmd.Context(), llmReq)
 				if err != nil {
@@ -2710,6 +2731,7 @@ type inspectOpts struct {
 	InsightHideNoise        bool
 	InsightHideOlderThan    time.Duration
 	InsightHideChronicAbove int
+	IncludeHealthStates     bool
 }
 
 func (o *inspectOpts) setup(flags *pflag.FlagSet) {
@@ -2721,6 +2743,7 @@ func (o *inspectOpts) setup(flags *pflag.FlagSet) {
 	flags.BoolVar(&o.InsightHideNoise, "insight-hide-noise", false, "Apply RCA Workbench noise filter: hide insights older than 48h or present >90% of the window")
 	flags.DurationVar(&o.InsightHideOlderThan, "insight-hide-older-than", 0, "Hide insights older than a whole number of hours (e.g. 24h); overrides --insight-hide-noise on this axis")
 	flags.IntVar(&o.InsightHideChronicAbove, "insight-hide-chronic-above", 0, "Hide insights present more than this percent of the window (0-100); overrides --insight-hide-noise on this axis")
+	flags.BoolVar(&o.IncludeHealthStates, "include-health-states", true, "Include each insight timeline's healthStates (start, end and severity of its states) beside onset, until, peakSeverity and presence. A later release will default this to false")
 }
 
 func (o *inspectOpts) Validate(flags *pflag.FlagSet) error {

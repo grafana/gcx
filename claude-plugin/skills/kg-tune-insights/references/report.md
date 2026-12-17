@@ -38,6 +38,7 @@ Always give the entity count next to the series count, because entities are what
 | flags per series | times each *item* was flagged |
 | repeat flaggers (10 or more flags) | *items* flagged again and again |
 | daily repeaters | *items* flagged on most days |
+| always-on series (flagged at least 90% of the window) | *items* flagged nearly all the time |
 | footprint | how many *items* are flagged at once |
 | avg concurrent firing | flagged at a typical moment |
 | max concurrent firing | peak, spike |
@@ -59,14 +60,18 @@ Always give the entity count next to the series count, because entities are what
 
 Open the summary with one of these lines. Pick the first that fits:
 
-1. **Mostly driven by spikes**: the peak is at least 10× the typical moment (Step 2), and the top
+1. **Always on**: always-on entities are at least half of flagged entities, both counted in
+   SKILL.md Step 3b. Name the condition that stays true and the services it covers. Then ask whether anyone
+   acts on it, before suggesting a suppression.
+2. **Mostly driven by spikes**: the peak is at least 10× the typical moment (Step 2), and the top
    hour's drill-down shows the spike spread across many environments or jobs at once.
-2. **Tuning recommended**: at least one change simulates a cut of 20% or more, in flags or in
-   flagged at a typical moment.
-3. **Fits your traffic well**: no change simulates a cut of 20% or more. Say so plainly, and do not
+3. **Tuning recommended**: at least one change simulates a cut of 20% or more: in flags, in
+   flagged at a typical moment, or in flagged entities for a suppression of always-on entities.
+4. **Fits your traffic well**: no change simulates a cut of 20% or more. Say so plainly, and do not
    invent changes.
 
-A run can carry both 1 and 2. Then lead with 1 and still list the changes.
+A run can carry both a pattern (1 or 2) and 3. Then lead with the pattern and still list the
+changes.
 
 ## Template
 
@@ -93,6 +98,8 @@ what it shows. Never leave this line as a placeholder.>
   <p90> or more times). Each flag lasted about <N> minutes.
 - **Flagged again and again:** <P>% of operations were flagged 10 or more times, producing <P>% of
   all flags. The most frequent, <name>, was flagged <N> times, about <N> a day.
+- **Flagged nearly all the time** (when any): <N> of <N> <entities, by type> stayed flagged for
+  at least 90% of the window, such as <name>.
 - **Where it concentrates:** <top job or service> accounts for <P>% of all flags.
 - **Early warning** (optional, SKILL.md Step 6b): this insight was already flagging the service up
   to 30 minutes before <P>% of <Breach in plain words> alerts started.
@@ -140,6 +147,7 @@ the first column.>
 | Times flagged per operation (median / 90th percentile / most) | <N> / <N> / <N> |
 | Operations flagged 10 or more times (share of operations / share of flags) | <P>% / <P>% |
 | Operations flagged on 5 or more days | <N> |
+| Operations flagged at least 90% of the window | <N> across <N> services |
 | Time flagged per operation (median / mean) | <N> / <N> minutes |
 | Length of one flag (average) | <N> minutes |
 ````

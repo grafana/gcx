@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/grafana/gcx/internal/providers"
@@ -142,6 +143,9 @@ func transitionsFromFrame(frame *dataframe.Frame) ([]StateTransition, error) {
 	for i, f := range frame.Schema.Fields {
 		cols[f.Name] = i
 	}
+	if _, ok := cols["prev"]; ok {
+		return transitionsFromAnnotations(frame, cols), nil
+	}
 
 	timeCol := columnValues(frame, cols, dfColTime, 0)
 	lineCol := columnValues(frame, cols, dfColLine, 1)
@@ -182,6 +186,66 @@ func transitionsFromFrame(frame *dataframe.Frame) ([]StateTransition, error) {
 		return transitions[i].Time.After(transitions[j].Time)
 	})
 	return transitions, nil
+}
+
+// transitionsFromAnnotations reads the frame Grafana returns when state
+// history is kept as annotations, the default without a Loki historian, as
+// on OSS Grafana: columns time, text, prev, next and data. text is
+// "<rule title> {<labels>} - <values>", and data holds the values as JSON.
+func transitionsFromAnnotations(frame *dataframe.Frame, cols map[string]int) []StateTransition {
+	at := func(name string, i int) any {
+		v := columnValues(frame, cols, name, -1)
+		if i < len(v) {
+			return v[i]
+		}
+		return nil
+	}
+	ruleUID := ""
+	if i, ok := cols["text"]; ok {
+		ruleUID = frame.Schema.Fields[i].Labels["ruleUID"]
+	}
+	times := columnValues(frame, cols, dfColTime, 0)
+	transitions := make([]StateTransition, 0, len(times))
+	for i := range times {
+		st := StateTransition{Time: frameTime(times[i]), RuleUID: ruleUID}
+		st.Previous, _ = at("prev", i).(string)
+		st.Current, _ = at("next", i).(string)
+		text, _ := at("text", i).(string)
+		st.RuleTitle, st.Labels = annotationText(text)
+		if data, ok := at("data", i).(string); ok {
+			var d struct {
+				Values map[string]any `json:"values"`
+				Error  string         `json:"error"`
+			}
+			if json.Unmarshal([]byte(data), &d) == nil {
+				st.Values, st.Error = d.Values, d.Error
+			}
+		}
+		transitions = append(transitions, st)
+	}
+	sort.SliceStable(transitions, func(i, j int) bool {
+		return transitions[i].Time.After(transitions[j].Time)
+	})
+	return transitions
+}
+
+// annotationText is the rule title and labels in a state annotation's text,
+// "<title> {k=v, k=v} - <values>".
+// ponytail: splits labels on ", ", so a label value holding ", " is cut;
+// read them from the annotation's own labels if that ever matters.
+func annotationText(text string) (string, map[string]string) {
+	open := strings.Index(text, " {")
+	end := strings.LastIndex(text, "}")
+	if open < 0 || end < open {
+		return text, nil
+	}
+	labels := map[string]string{}
+	for kv := range strings.SplitSeq(text[open+2:end], ", ") {
+		if k, v, ok := strings.Cut(kv, "="); ok {
+			labels[k] = v
+		}
+	}
+	return text[:open], labels
 }
 
 // columnValues returns the values for the named schema field, falling back to
@@ -225,15 +289,16 @@ func decodeLabels(v any) (map[string]string, error) {
 	return labels, nil
 }
 
-// frameTime converts a data-frame time value (epoch milliseconds) to a UTC
-// time. It returns the zero time for unrecognized encodings.
+// frameTime converts a data-frame time value (epoch milliseconds, or
+// microseconds as the annotation frame sends them) to a UTC time. It
+// returns the zero time for unrecognized encodings.
 func frameTime(v any) time.Time {
 	switch t := v.(type) {
 	case float64:
-		return time.UnixMilli(int64(t)).UTC()
+		return epochTime(int64(t))
 	case json.Number:
-		if ms, err := t.Int64(); err == nil {
-			return time.UnixMilli(ms).UTC()
+		if n, err := t.Int64(); err == nil {
+			return epochTime(n)
 		}
 	case string:
 		if parsed, err := time.Parse(time.RFC3339, t); err == nil {
@@ -241,4 +306,13 @@ func frameTime(v any) time.Time {
 		}
 	}
 	return time.Time{}
+}
+
+// epochTime reads an epoch time in milliseconds, or in microseconds when it
+// is too large to be milliseconds (past the year 33658).
+func epochTime(n int64) time.Time {
+	if n > 1e15 {
+		return time.UnixMicro(n).UTC()
+	}
+	return time.UnixMilli(n).UTC()
 }

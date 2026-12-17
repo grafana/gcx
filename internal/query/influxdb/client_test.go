@@ -681,3 +681,17 @@ func TestQuery_ReturnsTypedAPIErrorWithBadRequestFallbackWhenStatusMissing(t *te
 	assert.Equal(t, http.StatusBadRequest, apiErr.StatusCode)
 	assert.Equal(t, "unknown field", apiErr.Message)
 }
+
+func TestBuildQueryModel(t *testing.T) {
+	flux := influxdb.BuildQueryModel("influxdb", "uid-1", `from(bucket:"b")`, influxdb.ModeFlux)
+	assert.Equal(t, map[string]any{"type": "influxdb", "uid": "uid-1"}, flux["datasource"])
+	assert.Equal(t, `from(bucket:"b")`, flux["query"])
+	assert.NotContains(t, flux, "rawQuery")
+	assert.NotContains(t, flux, "resultFormat")
+
+	for _, mode := range []influxdb.Mode{influxdb.ModeInfluxQL, influxdb.ModeSQL} {
+		q := influxdb.BuildQueryModel("influxdb", "uid-1", "SELECT 1", mode)
+		assert.Equal(t, true, q["rawQuery"])
+		assert.Equal(t, "table", q["resultFormat"])
+	}
+}

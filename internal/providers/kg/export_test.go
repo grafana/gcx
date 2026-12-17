@@ -32,6 +32,11 @@ func ParseInsightFlag(s string) (InsightMatcher, error) {
 	return parseInsightFlag(s)
 }
 
+// ParsePropertyFlag wraps the unexported parsePropertyFlag for testing.
+func ParsePropertyFlag(s string) (PropertyMatcher, error) {
+	return parsePropertyFlag(s)
+}
+
 // FilterByInsightMatchers wraps the unexported filterByInsightMatchers for testing.
 func FilterByInsightMatchers(results []SearchResult, matchers []InsightMatcher) []SearchResult {
 	return filterByInsightMatchers(results, matchers)
@@ -155,6 +160,8 @@ func ValidateIdentifier(s, field string) error            { return validateIdent
 type FakeWriteLoader struct {
 	Cfg    internalconfig.NamespacedRESTConfig
 	CfgErr error
+	// SavedDatasources records kind=uid pairs that datasource resolution saved.
+	SavedDatasources []string
 }
 
 func (f *FakeWriteLoader) LoadGrafanaConfig(_ context.Context) (internalconfig.NamespacedRESTConfig, error) {
@@ -313,3 +320,19 @@ func SetStatsMaxSearchPages(n int) func() {
 	statsMaxSearchPages = n
 	return func() { statsMaxSearchPages = old }
 }
+
+// ScopesFromMap exposes scopesFromMap for tests.
+func ScopesFromMap(m map[string][]string) []Scope { return scopesFromMap(m) }
+
+// --- KPI command test entry points ---
+
+func (f *FakeWriteLoader) LoadFullConfig(_ context.Context) (*internalconfig.Config, error) {
+	return &internalconfig.Config{}, nil
+}
+
+func (f *FakeWriteLoader) SaveDatasourceUID(_ context.Context, kind, uid string) error {
+	f.SavedDatasources = append(f.SavedDatasources, kind+"="+uid)
+	return nil
+}
+
+func NewKPICommand(loader KPILoader) *cobra.Command { return newKPICommand(loader) }

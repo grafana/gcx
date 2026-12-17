@@ -21,7 +21,7 @@ type EntryView struct {
 }
 
 // EntryListEnvelope is the canonical items envelope for JSON output
-// (docs/design/output.md §101).
+// (docs/design/output.md#shape-and-bound-structured-results).
 type EntryListEnvelope struct {
 	Items []EntryView `json:"items"`
 }

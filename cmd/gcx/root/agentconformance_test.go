@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-// Agent output contract conformance smoke test (docs/design/agent-mode.md):
+// Agent output contract conformance smoke test (docs/design/output.md#declare-the-output-protocol):
 // runs a freshly built gcx binary against offline-runnable commands and
 // asserts, per protocol class:
 //

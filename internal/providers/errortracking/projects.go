@@ -34,10 +34,11 @@ type project struct {
 }
 
 type projectStats struct {
-	UnresolvedErrors int64                 `json:"unresolvedErrors"`
-	EventsLast24h    int64                 `json:"eventsLast24h"`
-	LastEventAt      *string               `json:"lastEventAt,omitempty"`
-	DailyEvents      list[dailyEventCount] `json:"dailyEvents"`
+	OpenErrors      int64                 `json:"openErrors"`
+	RegressedErrors int64                 `json:"regressedErrors"`
+	EventsLast24h   int64                 `json:"eventsLast24h"`
+	LastEventAt     *string               `json:"lastEventAt,omitempty"`
+	DailyEvents     list[dailyEventCount] `json:"dailyEvents"`
 }
 
 type dailyEventCount struct {
@@ -72,7 +73,8 @@ func (c *client) listProjects(ctx context.Context) ([]project, error) {
 func projectTable(dsn bool) cmdio.Table[projectObject] {
 	columns := []cmdio.Column[projectObject]{
 		{Header: "NAME", Content: func(o projectObject) string { return o.Spec.GetResourceName() }},
-		{Header: "UNRESOLVED", Content: func(o projectObject) string { return strconv.FormatInt(o.Spec.Stats.UnresolvedErrors, 10) }},
+		{Header: "OPEN", Content: func(o projectObject) string { return strconv.FormatInt(o.Spec.Stats.OpenErrors, 10) }},
+		{Header: "REGRESSED", Content: func(o projectObject) string { return strconv.FormatInt(o.Spec.Stats.RegressedErrors, 10) }},
 		{Header: "EVENTS 24H", Content: func(o projectObject) string { return strconv.FormatInt(o.Spec.Stats.EventsLast24h, 10) }},
 		{Header: "LAST EVENT", Visible: when, Content: func(o projectObject) string { return optTime(o.Spec.Stats.LastEventAt) }},
 	}
@@ -474,7 +476,7 @@ type projectsTimelineOpts struct {
 	timelineWindow
 
 	Project      projectRef
-	Status       string
+	Status       []string
 	Search       string
 	Transaction  string
 	Release      string
@@ -483,7 +485,7 @@ type projectsTimelineOpts struct {
 
 func (o *projectsTimelineOpts) setup(flags *pflag.FlagSet) {
 	o.timelineWindow.setup(flags)
-	flags.StringVar(&o.Status, "status", "all", "Count the events of errors in this status: unresolved, regressed, resolved, ignored or all")
+	flags.StringArrayVar(&o.Status, "status", []string{"all"}, "Count the events of errors in this status: open, regressed, resolved or ignored, repeated for any of several; or all, alone")
 	flags.StringVar(&o.Search, "search", "", "Count the events of errors whose type, message or culprit contains this text (case-insensitive)")
 	flags.StringVar(&o.Transaction, "transaction", "", "Count the events of errors last seen in exactly this transaction, case-sensitive")
 	flags.StringVar(&o.Release, "release", "", "Count only the events of exactly this release, case-sensitive")
@@ -497,13 +499,21 @@ func (o *projectsTimelineOpts) Validate(cmd *cobra.Command) error {
 	if err := nonEmpty(cmd, "search", "transaction", "release"); err != nil {
 		return err
 	}
-	statuses := []string{"unresolved", "regressed", "resolved", "ignored", "all"}
-	if !slices.Contains(statuses, o.Status) {
-		return usage(cmd, fmt.Sprintf("--status %q: use one of %s", o.Status, strings.Join(statuses, ", ")))
+	statuses := []string{"open", "regressed", "resolved", "ignored", "all"}
+	for _, status := range o.Status {
+		if !slices.Contains(statuses, status) {
+			return usage(cmd, fmt.Sprintf("--status %q: use one of %s", status, strings.Join(statuses, ", ")))
+		}
+		if status == "all" && len(o.Status) > 1 {
+			return usage(cmd, "--status all goes alone: it is every status")
+		}
 	}
 	o.filter = url.Values{}
-	for key, v := range map[string]string{"status": o.Status, "search": o.Search, "transaction": o.Transaction, "release": o.Release} {
-		if v = strings.TrimSpace(v); v != "" && (key != "status" || v != "all") {
+	if !slices.Equal(o.Status, []string{"all"}) {
+		o.filter["status"] = slices.Clone(o.Status)
+	}
+	for key, v := range map[string]string{"search": o.Search, "transaction": o.Transaction, "release": o.Release} {
+		if v = strings.TrimSpace(v); v != "" {
 			o.filter.Set(key, v)
 		}
 	}
@@ -528,8 +538,8 @@ errors they match.`,
   # Events per day over the last week, by name.
   gcx et projects timeline checkout-api --since 7d
 
-  # Unresolved errors' events per 5 minutes, from one browser.
-  gcx et projects timeline 314 --since 1h --step 5m --status unresolved --custom-field browser:Chrome
+  # Open and regressed errors' events per 5 minutes, from one browser.
+  gcx et projects timeline 314 --since 1h --step 5m --status open --status regressed --custom-field browser:Chrome
 
   # As an agent: a fixed window as JSON.
   gcx error-tracking projects timeline 314 --from 2026-11-16T00:00:00Z --to 2026-11-17T00:00:00Z -o json`,

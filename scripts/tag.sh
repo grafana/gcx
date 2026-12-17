@@ -68,13 +68,15 @@ echo "Bumping ${LAST_TAG} → ${NEW_TAG}"
 
 generate_entry() {
 	local from_ref="$1" to_ref="$2" display_tag="$3" entry_date="$4"
-	local commits diffstat
+	local commits diffstat sdk_commits
 
 	if [[ "$from_ref" == "v0.0.0" ]]; then
 		commits=$(git log --oneline "$to_ref" 2>/dev/null || echo "")
+		sdk_commits=$(git log --oneline "$to_ref" -- extsdk 2>/dev/null || echo "")
 		diffstat=$(git diff --stat "$(git rev-list --max-parents=0 HEAD)" "$to_ref" 2>/dev/null || echo "")
 	else
 		commits=$(git log --oneline "${from_ref}..${to_ref}" 2>/dev/null || echo "")
+		sdk_commits=$(git log --oneline "${from_ref}..${to_ref}" -- extsdk 2>/dev/null || echo "")
 		diffstat=$(git diff --stat "${from_ref}" "${to_ref}" 2>/dev/null || echo "")
 	fi
 
@@ -85,9 +87,14 @@ generate_entry() {
 Summarize the following commits into a concise bullet-point list for version ${display_tag}.
 Group related changes. Use plain English. Keep each bullet under 80 chars.
 Do not include version header — just the bullets.
+Prefix bullets for changes to the Go extension SDK (the commits listed under
+SDK commits) with [extsdk], and keep them separate from gcx changes.
 
 Commits:
 ${commits}
+
+SDK commits:
+${sdk_commits:-none}
 
 Diffstat:
 ${diffstat}"

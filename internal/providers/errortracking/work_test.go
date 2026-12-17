@@ -17,8 +17,8 @@ func TestErrorsUpdate(t *testing.T) {
 	f.reply(get, 200, errorFixture)
 	f.reply(route, 200, `{"id":42,"status":"ignored","history":[]}`)
 	f.reply("GET projects/314/errors/43", 200, `{"id":43,"projectName":"Checkout API","status":"resolved","exceptionType":"Error","message":"gateway timeout","history":[]}`)
-	f.reply("GET projects/314/errors/44", 200, `{"id":44,"projectName":"Checkout API","status":"unresolved","exceptionType":"Error","message":"x","history":[]}`)
-	f.reply("PATCH projects/314/errors/44", http.StatusConflict, `{"error":{"code":"invalid_transition","message":"cannot move an error from unresolved to resolved","currentStatus":"unresolved"}}`)
+	f.reply("GET projects/314/errors/44", 200, `{"id":44,"projectName":"Checkout API","status":"open","exceptionType":"Error","message":"x","history":[]}`)
+	f.reply("PATCH projects/314/errors/44", http.StatusConflict, `{"error":{"code":"invalid_transition","message":"the error changed while it was being updated","currentStatus":"ignored"}}`)
 	resolved := func(f *fakeET) { f.reply(route, 200, `{"id":42,"status":"resolved","history":[]}`) }
 
 	update := func(args ...string) []string {
@@ -95,8 +95,12 @@ func TestErrorsUpdate(t *testing.T) {
 		{name: "a 409 for the status it already has is changed: false", setup: func(f *fakeET) {
 			f.reply(route, http.StatusConflict, `{"error":{"code":"invalid_transition","message":"cannot move an error from resolved to resolved","currentStatus":"resolved"}}`)
 		}, args: update("--status", "resolved", "-o", "json"), calls: []string{get, route}, has: []string{`"changed": false`, `"status": "resolved"`}},
+		{name: "--status open reopens a resolved error", setup: func(f *fakeET) {
+			f.reply(get, 200, `{"id":42,"projectName":"Checkout API","status":"resolved","history":[]}`)
+			f.reply(route, 200, `{"id":42,"status":"open","history":[]}`)
+		}, args: update("--status", "open"), calls: []string{get, route}, body: `{"status":"open"}`, has: []string{"Reopened 1 of 1"}},
 		{name: "another refused move says how to see the status", exit: gcxerrors.ExitGeneralError, args: []string{"errors", "update", "44", "--project", "314", "--status", "resolved"},
-			calls: []string{"GET projects/314/errors/44", "PATCH projects/314/errors/44"}, err: "cannot move an error from unresolved to resolved (current status: unresolved)",
+			calls: []string{"GET projects/314/errors/44", "PATCH projects/314/errors/44"}, err: "the error changed while it was being updated (current status: ignored)",
 			check: func(t *testing.T, _ string, err error, _ []etCall) {
 				t.Helper()
 				assert.Contains(t, rendered(t, err), "See its status: gcx error-tracking errors get 44 --project 314")
@@ -111,13 +115,13 @@ func TestErrorsUpdate(t *testing.T) {
 				t.Helper()
 				assert.JSONEq(t, `{"type":"gcx.mutation_batch","schema_version":"1","action":"updated",
 					"summary":{"succeeded":1,"failed":1},
-					"failures":[{"target":{"kind":"Error","id":"44","namespace":"stacks-123"},"error":"cannot move an error from unresolved to resolved (current status: unresolved)"}],
+					"failures":[{"target":{"kind":"Error","id":"44","namespace":"stacks-123"},"error":"the error changed while it was being updated (current status: ignored)"}],
 					"project":{"id":314,"name":"Checkout API"},
 					"results":[]}`, out)
 			}},
 		{name: "a failure in text is flagged in the summary and exits 4", setup: resolved, args: []string{"errors", "update", "42", "44", "--project", "314", "--status", "resolved"},
 			calls: []string{get, "GET projects/314/errors/44", route, "PATCH projects/314/errors/44"}, anyOrd: true, exit: gcxerrors.ExitPartialFailure,
-			has:    []string{"⚠ Resolved 1 of 2 errors in project Checkout API (ID 314); 1 failed", "44: cannot move an error from unresolved to resolved (current status: unresolved)"},
+			has:    []string{"⚠ Resolved 1 of 2 errors in project Checkout API (ID 314); 1 failed", "44: the error changed while it was being updated (current status: ignored)"},
 			hasNot: []string{"✔"}},
 		{name: "every ID failing exits with the shared code and lists each failure once", setup: func(f *fakeET) {
 			f.reply(get, 404, `{"error":{"code":"not_found","message":"not found"}}`)
@@ -164,9 +168,9 @@ func TestErrorsUpdate(t *testing.T) {
 		{"--status", "ignored", "--more-users", "1000001"},
 		{"--status", "ignored", "--more-events", "1000000001"},
 		{"--status", "resolved", "--rate-events", "5", "--rate-window", "1h"},
-		{"--status", "unresolved", "--more-users", "3"},
+		{"--status", "open", "--more-users", "3"},
 		{"--status", "resolved", "--until", "7d"},
-		{"--status", "unresolved", "--more-events", "3"},
+		{"--status", "open", "--more-events", "3"},
 		{"--status", "ignored", "--more-events", "0"},
 		{"--status", "ignored", "--until", "now-1h"},
 		{"--status", "ignored", "--until", "soon"},

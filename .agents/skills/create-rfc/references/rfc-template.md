@@ -5,9 +5,9 @@ Adapted from the [Rust RFC template](https://github.com/rust-lang/rfcs/blob/mast
 Suggested outline:
 
 ```markdown
-# RFC NNN: <Title>
+# <Title>
 
-**Status**: proposed
+**Status**: open
 
 ## Summary
 

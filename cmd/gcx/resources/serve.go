@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"os/exec"
 	"runtime"
 	"slices"
+	"strings"
 
 	cmdconfig "github.com/grafana/gcx/cmd/gcx/config"
 	"github.com/grafana/gcx/internal/format"
@@ -20,6 +22,7 @@ import (
 	"github.com/grafana/gcx/internal/server"
 	"github.com/grafana/gcx/internal/server/livereload"
 	"github.com/grafana/gcx/internal/server/watch"
+	"github.com/grafana/gcx/internal/shared"
 	"github.com/grafana/grafana-app-sdk/logging"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -36,13 +39,13 @@ type serveOpts struct {
 }
 
 func (opts *serveOpts) setup(flags *pflag.FlagSet) {
-	flags.StringVar(&opts.Address, "address", "127.0.0.1", "Address to bind (default loopback; use 0.0.0.0 to expose on all interfaces)")
+	flags.StringVar(&opts.Address, "address", "127.0.0.1", "Address to bind. Cross-site request checks are only complete on loopback, so keep the default unless you need remote access")
 	flags.IntVar(&opts.Port, "port", 8080, "Port on which the server will listen")
 	flags.StringArrayVarP(&opts.WatchPaths, "watch", "w", nil, "Paths to watch for changes")
 	flags.BoolVar(&opts.NoWatch, "no-watch", opts.NoWatch, "Do not watch for changes")
 	flags.StringVarP(&opts.Script, "script", "S", "", "Script to execute to generate a resource")
 	flags.StringVarP(&opts.ScriptFormat, "script-format", "f", "json", "Format of the data returned by the script")
-	flags.IntVar(&opts.MaxConcurrent, "max-concurrent", 10, "Maximum number of concurrent operations")
+	flags.IntVar(&opts.MaxConcurrent, "max-concurrent", shared.DefaultMaxConcurrency, "Maximum number of concurrent operations")
 }
 
 func (opts *serveOpts) watchTargets(args []string) []string {
@@ -191,6 +194,9 @@ support for file notifications.
 			resourceServer := server.New(serverCfg, cfg.GetCurrentContext(), parsedResources)
 
 			logger.Debug(fmt.Sprintf("Listening on %s:%d", opts.Address, opts.Port))
+			if !isLoopbackAddress(opts.Address) {
+				cmdio.Warning(cmd.ErrOrStderr(), "--address %s is not a loopback address: cross-site request checks are only complete on loopback, so use 127.0.0.1 unless you need remote access", opts.Address)
+			}
 			cmdio.Info(cmd.OutOrStdout(), "Server will be available on http://localhost:%d/", opts.Port)
 
 			return resourceServer.Start(cmd.Context())
@@ -200,6 +206,18 @@ support for file notifications.
 	opts.setup(cmd.Flags())
 
 	return cmd
+}
+
+// isLoopbackAddress reports whether addr only accepts connections from this
+// machine. Browsers send Fetch Metadata over plain HTTP only to loopback, so
+// the dev server's cross-site checks are complete there alone.
+func isLoopbackAddress(addr string) bool {
+	addr = strings.Trim(addr, "[]")
+	if strings.EqualFold(addr, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(addr)
+	return ip != nil && ip.IsLoopback()
 }
 
 func executeWatchScript(ctx context.Context, command string) ([]byte, error) {

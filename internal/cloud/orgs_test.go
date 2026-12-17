@@ -19,7 +19,7 @@ func TestListOrgs(t *testing.T) {
 		want       []cloud.OrgMembership
 		fail       bool
 	}{
-		{"memberships", `[{"login":"example-org","role":"Admin"},{"login":"another-org","role":"Viewer"}]`, 200, []cloud.OrgMembership{{Slug: "example-org", Role: "Admin"}, {Slug: "another-org", Role: "Viewer"}}, false},
+		{"memberships", `[{"id":12345,"login":"example-org","role":"Admin"},{"id":67890,"login":"another-org","role":"Viewer"}]`, 200, []cloud.OrgMembership{{ID: 12345, Slug: "example-org", Role: "Admin"}, {ID: 67890, Slug: "another-org", Role: "Viewer"}}, false},
 		{"empty", `[]`, 200, []cloud.OrgMembership{}, false},
 		{"no user", `null`, 200, nil, true},
 		{"invalid JSON", `broken`, 200, nil, true},
@@ -37,7 +37,7 @@ func TestListOrgs(t *testing.T) {
 				_, _ = fmt.Fprint(w, tc.body)
 			}))
 			defer srv.Close()
-			client, err := cloud.NewGCOMClient(srv.URL, "test-token")
+			client, err := cloud.NewGCOMClient(t.Context(), srv.URL, "test-token")
 			require.NoError(t, err)
 			got, err := client.ListOrgs(context.Background())
 			if tc.fail {

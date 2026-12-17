@@ -1,6 +1,6 @@
 ---
 name: review-rfc
-description: Review an engineering RFC before it is shared or accepted. Checks its claims against code and documentation, its scope against the originating request, repository rules, internal consistency and template structure, then reports author decisions, fixes and side-channel questions. Trigger on "review this RFC", "check the RFC against <issue>", "is this RFC ready to share". Not for drafting or revising an RFC (create-rfc), reconciling one with implementation (update-rfc), or reviewing a code PR (review-pr).
+description: Review an engineering RFC before it is shared or approved. Checks its claims against code and documentation, its scope against the originating request, repository rules, internal consistency and template structure, then reports author decisions, fixes and side-channel questions. Trigger on "review this RFC", "check the RFC against <issue>", "is this RFC ready to share". Not for drafting or revising an RFC (create-rfc), reconciling one with implementation (update-rfc), or reviewing a code PR (review-pr).
 ---
 
 # Review RFC

@@ -88,7 +88,7 @@ func TestListCmd_Flags(t *testing.T) {
 	}
 
 	// Name filters are provider-specific options and must not have shorthands
-	// (docs/design/naming.md 9.4).
+	// (docs/design/command-naming.md#name-arguments-and-flags).
 	for _, name := range []string{"match", "prefix", "suffix", "contains", "limit"} {
 		assert.Empty(t, cmd.Flags().Lookup(name).Shorthand, "--%s must not have a shorthand", name)
 	}

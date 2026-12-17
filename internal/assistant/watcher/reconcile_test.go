@@ -22,7 +22,7 @@ func minimalWatcher(t *testing.T) Watcher {
 	return w
 }
 func TestOpenValuesRetainStrictShape(t *testing.T) {
-	for _, field := range []string{"sensitivity", "slack", "teams", "webhook", "alerting", "slack target"} {
+	for _, field := range []string{"sensitivity", "slack", "teams", "webhook", "alerting", "slack target", "investigation"} {
 		t.Run(field, func(t *testing.T) {
 			w := minimalWatcher(t)
 			path := "spec.sensitivity"
@@ -32,6 +32,9 @@ func TestOpenValuesRetainStrictShape(t *testing.T) {
 			case "slack target":
 				path = "spec.notifications.slack.targetType"
 				w.Notifications.Slack.TargetType = "future-value"
+			case "investigation":
+				path = "spec.investigation.severity"
+				w.Investigation.Severity = "future-value"
 			default:
 				path = "spec.notifications." + field + ".severity"
 				switch field {
@@ -284,6 +287,60 @@ func TestReconcileRefusesBeforeSources(t *testing.T) {
 			require.ErrorContains(t, err, "unrepresented")
 			assert.Zero(t, fixture.MutationCalls())
 			assert.NotContains(t, err.Error(), "private")
+		})
+	}
+}
+
+func TestReconcileInvestigationLaunchSettings(t *testing.T) {
+	tests := []struct {
+		name           string
+		saved          *watchers.InvestigationAction
+		wantSeverity   string
+		wantLimit      int
+		edit           func(*Watcher)
+		wantWrite      string
+		configurations int
+	}{
+		{"API defaults omitted", &watchers.InvestigationAction{Enabled: true, TeamNames: []string{"ops"}}, "critical", 0, nil, "", 0},
+		{"warnings and a limit set in Grafana", &watchers.InvestigationAction{Enabled: true, TeamNames: []string{"ops"}, MinSeverity: "warning", MaxPer24Hours: new(3)}, "warning-and-critical", 3, nil, "", 0},
+		{
+			"limit raised", &watchers.InvestigationAction{Enabled: true, TeamNames: []string{"ops"}, MinSeverity: "warning", MaxPer24Hours: new(3)}, "warning-and-critical", 3,
+			func(w *Watcher) { w.Investigation.MaxPer24Hours = 10 },
+			`{"enabled":true,"teamNames":["ops"],"minSeverity":"warning","maxPer24Hours":10}`, 1,
+		},
+		{
+			"back to critical only and unlimited", &watchers.InvestigationAction{Enabled: true, TeamNames: []string{"ops"}, MinSeverity: "warning", MaxPer24Hours: new(3)}, "warning-and-critical", 3,
+			func(w *Watcher) { w.Investigation.Severity = "critical"; w.Investigation.MaxPer24Hours = 0 },
+			`{"enabled":true,"teamNames":["ops"],"minSeverity":"critical","maxPer24Hours":0}`, 1,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			raw := watchers.Watcher{ID: "id-one", Name: "Example", Prompt: "Watch errors", TriggerIntervalSeconds: 600, Sensitivity: "balanced", DefinitionVersion: 1}
+			raw.Actions.Investigation = tt.saved
+			fixture := &watcherstest.Server{AllowWrites: true, Current: [][]watchers.Watcher{{raw}}, Enrollment: map[string]bool{"id-one": false}}
+			client := clientForServer(t, fixture.ServeHTTP)
+			desired := WatcherFromResponse(raw, false)
+			assert.Equal(t, tt.wantSeverity, desired.Investigation.Severity)
+			assert.Equal(t, tt.wantLimit, desired.Investigation.MaxPer24Hours)
+			if tt.edit != nil {
+				tt.edit(&desired)
+			}
+
+			_, err := reconcile(t.Context(), client, desired, raw.ID)
+			require.NoError(t, err)
+
+			requests := fixture.MutationRequests()
+			require.Len(t, requests, tt.configurations)
+			if tt.wantWrite != "" {
+				var body struct {
+					Actions struct {
+						Investigation json.RawMessage `json:"investigation"`
+					} `json:"actions"`
+				}
+				require.NoError(t, json.Unmarshal(requests[0].Body, &body))
+				assert.JSONEq(t, tt.wantWrite, string(body.Actions.Investigation))
+			}
 		})
 	}
 }

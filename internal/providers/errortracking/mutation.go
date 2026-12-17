@@ -62,6 +62,11 @@ type sourceMapMutation struct {
 	Files        []uploadedMap `json:"files,omitempty"`
 	Skipped      []string      `json:"skipped,omitempty"`
 	SkippedLinks []string      `json:"skippedLinks,omitempty"`
+	// SkippedBundles are bundles a map would take that were not sent: a
+	// bundle over the size limit, or two or more that tie because they have
+	// the map's bundle name and none is next to the map or named in its
+	// sourceMappingURL comment. Their maps still went up.
+	SkippedBundles []string `json:"skippedBundles,omitempty"`
 }
 
 type sourceMapDeleteMutation struct {
@@ -80,6 +85,9 @@ type uploadedMap struct {
 	File   string `json:"file"`
 	Bundle string `json:"bundle"`
 	Size   int64  `json:"size"`
+	// BundleSize is the size of the bundle sent with the map, or 0 when only
+	// the map went up.
+	BundleSize int64 `json:"bundleSize,omitempty"`
 }
 
 type hint struct{ summary, command string }

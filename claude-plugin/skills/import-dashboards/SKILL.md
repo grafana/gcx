@@ -62,7 +62,10 @@ gcx dev import dashboards/foo
 ```
 
 The converter produces Go code using the grafana-foundation-sdk builder
-pattern — the same pattern used by `dev generate` and `dev scaffold`.
+pattern — the same pattern used by `dev generate` and `dev scaffold`. The SDK
+package follows the dashboard's API version: `dashboardv2` for
+`dashboard.grafana.app/v2` (what current Grafana serves), `dashboard` for
+`v0alpha1`, `v1beta1` and `v1`, and `dashboardv2beta1` for `v2beta1`.
 
 ## Output Format
 
@@ -72,7 +75,7 @@ Each imported file looks like:
 package dashboards
 
 import (
-    "github.com/grafana/grafana-foundation-sdk/go/dashboardv2beta1"
+    "github.com/grafana/grafana-foundation-sdk/go/dashboardv2"
     "github.com/grafana/grafana-foundation-sdk/go/resource"
 )
 

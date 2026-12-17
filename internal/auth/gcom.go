@@ -22,7 +22,7 @@ const DefaultGCOMClientID = "gcx"
 
 // DefaultGCOMScopes returns the grafana.com API scopes gcx needs across all
 // commands: profile (organisation memberships), stacks (discovery + management),
-// and the signal write scopes for
+// access policies, and the signal write scopes for
 // minting the Synthetic Monitoring token (metrics/logs/traces:write). Both
 // `gcx cloud login` and the `gcx login` cloud followup request this set. A
 // fresh slice is returned on each call so callers (e.g. a Cobra flag default)
@@ -35,6 +35,7 @@ func DefaultGCOMScopes() []string {
 	return []string{
 		"profile",
 		"stacks:read", "stacks:write", "stacks:delete",
+		"accesspolicies:read", "accesspolicies:write", "accesspolicies:delete",
 		"metrics:write",
 		"logs:write",
 		"traces:write",
@@ -257,9 +258,11 @@ func (f *GCOMFlow) exchangeGCOMToken(ctx context.Context, code, codeVerifier, re
 	}
 	req.Header.Set("Content-Type", "application/json")
 
-	// NewClient (not NewDefaultClient): NewDefaultClient logs payloads from ctx,
-	// which would dump the OAuth code/code_verifier secrets.
-	client := httputils.NewClient(httputils.ClientOpts{
+	// The body carries the OAuth code and code_verifier, and the response the
+	// access token, so the payload dump stays off. The request log still shows
+	// method, URL, status and duration.
+	client := httputils.NewClient(ctx, httputils.ClientOpts{
+		OmitPayloadDump: true,
 		CheckRedirect: func(req *http.Request, _ []*http.Request) error {
 			redirectEndpoint := req.URL.Scheme + "://" + req.URL.Host
 			if err := ValidateEndpointURL(redirectEndpoint); err != nil {

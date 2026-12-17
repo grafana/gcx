@@ -20,11 +20,12 @@ column literally — some rows are CI-enforced and some only look like it:
 | Token cost | `internal/agent/command_annotations.go`, or inline `cmd.Annotations` (signal specs use `CommandSpec.TokenCost`) | `TestConsistency_AllLeafCommandsHaveTokenCost` |
 | LLM hint (medium/large costs) | same as token cost | `TestConsistency_NonSmallCommandsHaveLLMHint` |
 | Cloud-only availability | `internal/agent/availability.go` (path prefix, covers subtrees) | **review only.** `TestConsistency_CloudOnlyPathsResolveToCommands` walks the declared paths and checks each resolves to a command — it catches a stale entry, not a missing one |
+| Bundled skill set | `internal/skills/testdata/bundled_skill_allowlist.txt` | `TestBundledSkillsAreAllowlisted` (shrink-only: fails on a new skill directory and on a stale entry) |
 | Command→skill mapping | `internal/agent/command_skills.go` | **review only**, same direction: `TestConsistency_SkillMappingResolvesToCommands` validates declared keys, never requires one |
 | Resource-type agent metadata, **native K8s types** | `internal/agent/known_resources.go` | `internal/agent/known_resources_test.go` |
 | Resource-type agent metadata, **adapter-backed** | adapter `Registration.Operations` | **nothing.** `known_resources_test.go` only walks `agent.KnownResources`; no test asserts `Operations` is populated on an adapter registration. Review-enforced only |
 | Released reference | `mise run tag` includes references in the release changelog PR; leave unchanged in command PRs | Generator tests in CI |
-| Architecture guidance, when boundaries or contracts change | Relevant document in `docs/architecture/` | [Documentation maintenance](../../../../docs/reference/doc-maintenance.md) (review-enforced) |
+| Architecture guidance, when boundaries or contracts change | Relevant document in `docs/architecture/` | [Documentation maintenance](../../../../docs/contributing/doc-maintenance.md) (review-enforced) |
 
 ### The gap CI does not cover, and it is a judgement call
 
@@ -133,8 +134,7 @@ Notes:
   deciding what to format.
 - If a tool is unavailable locally (Docker for the docs build, for instance),
   report that gate as SKIPPED with the reason — never as green. CI covers it.
-- The authoritative checklists live in AGENTS.md (Mandatory Pre-Commit /
-  Pull Request). This is the command form, not a replacement.
+- The authoritative checklists live in AGENTS.md (Mandatory Checklists). This is the command form, not a replacement.
 
 ## When CI fails
 

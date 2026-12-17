@@ -142,6 +142,7 @@ func TestParseInsightFlag(t *testing.T) {
 		{in: "name=~Sat", want: kg.InsightMatcher{Key: "name", Op: "CONTAINS", Value: "Sat"}},
 		{in: "severity=critical", want: kg.InsightMatcher{Key: "severity", Op: "=", Value: "critical"}},
 		{in: "Name=Foo", want: kg.InsightMatcher{Key: "name", Op: "=", Value: "Foo"}},
+		{in: "name=a=~b", want: kg.InsightMatcher{Key: "name", Op: "=", Value: "a=~b"}},
 		{in: "severity=~crit", wantErr: "substring match"},
 		{in: "scope=foo", wantErr: "unsupported key"},
 		{in: "no-equals", wantErr: "expected 'any'"},
@@ -156,6 +157,36 @@ func TestParseInsightFlag(t *testing.T) {
 			if tt.wantErr != "" {
 				require.Error(t, err)
 				assert.Contains(t, err.Error(), tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func TestParsePropertyFlag(t *testing.T) {
+	tests := []struct {
+		in      string
+		want    kg.PropertyMatcher
+		wantErr bool
+	}{
+		{in: "env=prod", want: kg.PropertyMatcher{Name: "env", Op: "=", Value: "prod"}},
+		{in: "env=~pro", want: kg.PropertyMatcher{Name: "env", Op: "CONTAINS", Value: "pro"}},
+		{in: "env=", want: kg.PropertyMatcher{Name: "env", Op: "=", Value: ""}},
+		{in: "env=~", want: kg.PropertyMatcher{Name: "env", Op: "CONTAINS", Value: ""}},
+		// An exact match whose value happens to contain "=~" stays exact.
+		{in: "pattern=a=~b", want: kg.PropertyMatcher{Name: "pattern", Op: "=", Value: "a=~b"}},
+		{in: "pattern=~a=b", want: kg.PropertyMatcher{Name: "pattern", Op: "CONTAINS", Value: "a=b"}},
+		{in: "no-equals", wantErr: true},
+		{in: "=value", wantErr: true},
+		{in: "=~value", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.in, func(t *testing.T) {
+			got, err := kg.ParsePropertyFlag(tt.in)
+			if tt.wantErr {
+				require.Error(t, err)
 				return
 			}
 			require.NoError(t, err)
@@ -576,38 +607,86 @@ func TestSuppressionsUpsert_DryRun_RemoteOnlyIgnored(t *testing.T) {
 	assert.False(t, writeHit, "dry-run must not write")
 }
 
-// System-managed fields (managedBy) are populated by the backend, not the input
-// file, so an entry whose user fields match remote must report no change even
-// when remote carries a managedBy the file omits — otherwise the diff would show
-// a spurious removal for a field upsert does not touch.
-func TestSuppressionsUpsert_DryRun_SystemFieldsIgnored(t *testing.T) {
-	writeHit := false
-	remote := kg.Suppressions{DisabledAlertConfigs: []kg.Suppression{
-		{Name: "my-suppression", MatchLabels: map[string]string{"alertname": "ErrorRatioBreach"}, ManagedBy: "terraform"},
-	}}
-	server := httptest.NewServer(suppressionsDryRunHandler(t, http.StatusOK, "", remote, &writeHit))
-	defer server.Close()
+// managedBy is sent on upsert and stored as given, so dry-run must treat it like
+// any other field: every managedBy difference is a change shown in the diff.
+func TestSuppressionsUpsert_DryRun_ManagedBy(t *testing.T) {
+	entry := func(managedBy string) kg.Suppression {
+		return kg.Suppression{Name: "my-suppression", MatchLabels: map[string]string{"alertname": "ErrorRatioBreach"}, ManagedBy: managedBy}
+	}
+	tests := []struct {
+		name        string
+		remote      []kg.Suppression
+		input       string
+		wantChanges []kg.SuppressionChange
+		wantDiffHas []string
+	}{
+		{
+			name:        "file omits remote managedBy",
+			remote:      []kg.Suppression{entry("terraform")},
+			input:       localSuppressionYAML,
+			wantChanges: []kg.SuppressionChange{{Name: "my-suppression", Action: "modify"}},
+			wantDiffHas: []string{"-      managedBy: terraform"},
+		},
+		{
+			name:   "file keeps remote managedBy",
+			remote: []kg.Suppression{entry("terraform")},
+			input:  localSuppressionYAML + "    managedBy: terraform\n",
+		},
+		{
+			name:        "file adds managedBy the remote lacks",
+			remote:      []kg.Suppression{entry("")},
+			input:       localSuppressionYAML + "    managedBy: terraform\n",
+			wantChanges: []kg.SuppressionChange{{Name: "my-suppression", Action: "modify"}},
+			wantDiffHas: []string{"+      managedBy: terraform"},
+		},
+		{
+			name:        "file and remote managedBy differ",
+			remote:      []kg.Suppression{entry("terraform")},
+			input:       localSuppressionYAML + "    managedBy: ui\n",
+			wantChanges: []kg.SuppressionChange{{Name: "my-suppression", Action: "modify"}},
+			wantDiffHas: []string{"-      managedBy: terraform", "+      managedBy: ui"},
+		},
+		{
+			name:        "added entry carries managedBy",
+			input:       localSuppressionYAML + "    managedBy: terraform\n",
+			wantChanges: []kg.SuppressionChange{{Name: "my-suppression", Action: "add"}},
+			wantDiffHas: []string{"+      managedBy: terraform"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			writeHit := false
+			remote := kg.Suppressions{DisabledAlertConfigs: tt.remote}
+			server := httptest.NewServer(suppressionsDryRunHandler(t, http.StatusOK, "", remote, &writeHit))
+			defer server.Close()
 
-	var stdout, stderr bytes.Buffer
-	cmd := kg.NewSuppressionsCommand(writeLoaderFor(server))
-	cmd.SilenceUsage = true
-	cmd.SilenceErrors = true
-	cmd.SetArgs([]string{"upsert", "-f", "-", "--dry-run", "-o", "json"})
-	// localSuppressionYAML has the same name/matchLabels but no managedBy.
-	cmd.SetIn(bytes.NewBufferString(localSuppressionYAML))
-	cmd.SetOut(&stdout)
-	cmd.SetErr(&stderr)
+			var stdout bytes.Buffer
+			cmd := kg.NewSuppressionsCommand(writeLoaderFor(server))
+			cmd.SilenceUsage = true
+			cmd.SilenceErrors = true
+			cmd.SetArgs([]string{"upsert", "-f", "-", "--dry-run", "-o", "json"})
+			cmd.SetIn(bytes.NewBufferString(tt.input))
+			cmd.SetOut(&stdout)
+			cmd.SetErr(&bytes.Buffer{})
 
-	require.NoError(t, cmd.Execute())
+			require.NoError(t, cmd.Execute())
 
-	var got kg.SuppressionsDryRunResult
-	require.NoError(t, json.Unmarshal(stdout.Bytes(), &got))
-	assert.True(t, got.Valid)
-	assert.False(t, got.Changed, "managedBy is a system field; user fields are unchanged")
-	assert.Empty(t, got.Changes)
-	assert.Empty(t, got.Diff, "system-only differences must not appear in the diff")
-	assert.NotContains(t, stdout.String(), "managedBy")
-	assert.False(t, writeHit, "dry-run must not write")
+			var got kg.SuppressionsDryRunResult
+			require.NoError(t, json.Unmarshal(stdout.Bytes(), &got))
+			assert.True(t, got.Valid)
+			assert.Equal(t, len(tt.wantChanges) > 0, got.Changed)
+			if len(tt.wantChanges) == 0 {
+				assert.Empty(t, got.Changes)
+				assert.Empty(t, got.Diff)
+			} else {
+				assert.Equal(t, tt.wantChanges, got.Changes)
+			}
+			for _, line := range tt.wantDiffHas {
+				assert.Contains(t, got.Diff, line)
+			}
+			assert.False(t, writeHit, "dry-run must not write")
+		})
+	}
 }
 
 // TestRcaWorkbenchURL_CompoundUnitSince pins down that a compound PromQL

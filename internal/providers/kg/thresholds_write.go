@@ -47,7 +47,7 @@ func (f *thresholdIdentityFlags) identity() ThresholdIdentity {
 
 // confirmThresholdWrite gates a destructive threshold write behind the shared
 // confirmation guard. A declined prompt returns an ExitCancelled error, per
-// docs/design/exit-codes.md §2.4, so scripts can tell a decline from a success.
+// docs/design/errors.md#map-the-outcome-to-an-exit-code, so scripts can tell a decline from a success.
 func confirmThresholdWrite(cmd *cobra.Command, force bool, prompt string) error {
 	proceed, err := providers.ConfirmDestructive(cmd.InOrStdin(), cmd.ErrOrStderr(), force, prompt)
 	if err != nil {

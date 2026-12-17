@@ -18,6 +18,8 @@ func TestDashboardInvalidOptionsAreUsageErrors(t *testing.T) {
 		detail string
 	}{
 		{"negative limit", []string{"list", "--limit", "-1"}, "--limit must be >= 0"},
+		{"search negative limit", []string{"search", "foo", "--limit", "-1"}, "--limit must not be negative"},
+		{"list-versions negative limit", []string{"list-versions", "foo", "--limit", "-1"}, "--limit must not be negative"},
 		{"continue without limit", []string{"list", "--continue", "next", "--limit", "0"}, "--continue requires --limit > 0"},
 		{"unknown output", []string{"get", "some-uid", "-o", "potato"}, "unknown output format 'potato'"},
 		{"create unknown output", []string{"create", "-f", "-", "-o", "potato"}, "unknown output format 'potato'"},

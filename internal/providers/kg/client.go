@@ -14,11 +14,12 @@ import (
 
 	"github.com/grafana/gcx/internal/config"
 	kgquery "github.com/grafana/gcx/internal/query/kg"
+	"github.com/grafana/gcx/internal/shared"
 	"golang.org/x/sync/errgroup"
 )
 
 // ruleFetchConcurrency caps parallel GetRule calls during ListRules fan-out.
-const ruleFetchConcurrency = 10
+const ruleFetchConcurrency = shared.DefaultMaxConcurrency
 
 const pluginResourcePath = kgquery.PluginResourcePath
 
@@ -293,7 +294,8 @@ type Suppressions struct {
 }
 
 // UpsertSuppression creates or updates a single suppression without affecting others.
-// It uses the single-item endpoint so the backend performs a read-modify-write upsert.
+// It uses the single-item endpoint: the backend replaces the entry with this name
+// as sent and leaves the others alone.
 func (c *Client) UpsertSuppression(ctx context.Context, s Suppression) error {
 	return c.PostJSON(ctx, suppressionPath, s, nil)
 }

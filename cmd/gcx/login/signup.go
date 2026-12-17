@@ -3,7 +3,6 @@ package login
 import (
 	"fmt"
 	"os"
-	"sort"
 	"strconv"
 	"strings"
 
@@ -138,14 +137,7 @@ func signupTargetConflict(cfg config.Config, contextName string) error {
 		return signupTargetTakenError(fmt.Sprintf("A stack entry named %q already exists, and a new context %q would reuse it.", contextName, contextName))
 	}
 
-	var sharing []string
-	for name, other := range cfg.Contexts {
-		if name != contextName && other != nil && other.Stack == contextName {
-			sharing = append(sharing, name)
-		}
-	}
-	if len(sharing) > 0 {
-		sort.Strings(sharing)
+	if sharing := login.ContextsSharingStack(cfg, contextName); len(sharing) > 0 {
 		return signupTargetTakenError(fmt.Sprintf(
 			"%s already point at a stack entry named %q, so saving the new stack there would move them too.",
 			quotedList(sharing), contextName,

@@ -16,7 +16,7 @@ import (
 	"github.com/spf13/pflag"
 )
 
-// scoreListMeta builds finalized §15.4 truncation metadata for a score list
+// scoreListMeta builds finalized truncation metadata for a score list
 // page: nil when the page is complete, otherwise a ListMeta carrying the
 // safety-cap flag (when safetyCap bounded the fetch) and an argv-derived
 // continuation command. safetyCap is 0 for sources with no client-side cap.
@@ -56,9 +56,17 @@ func NewListScoresCommand(loader *providers.ConfigLoader) *cobra.Command {
 		Use:   "list-scores <generation-id>",
 		Short: "List evaluation scores for a generation.",
 		Long:  `List evaluation scores produced by online rules for a generation.`,
-		Args:  cobra.ExactArgs(1),
+		Example: `  # List the scores for a generation.
+  gcx agento11y generations list-scores gen-123
+
+  # Fetch at most 10.
+  gcx agento11y generations list-scores gen-123 --limit 10`,
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := opts.IO.Validate(); err != nil {
+				return err
+			}
+			if err := agento11yhttp.ValidateLimit(cmd, opts.Limit); err != nil {
 				return err
 			}
 			client, err := newClient(cmd, loader)
@@ -80,7 +88,7 @@ func NewListScoresCommand(loader *providers.ConfigLoader) *cobra.Command {
 
 // ruleScoresEnvelope wraps rule score rows in the list envelope so stdout is
 // `{"items": [...]}` — never a bare array — and truncation metadata can ride
-// in-band in list_meta (output.md §15.2/§15.6). The table/wide codec recognizes
+// in-band in list_meta (docs/design/output.md#shape-and-bound-structured-results). The table/wide codec recognizes
 // this shape; json/yaml/agents codecs serialize it verbatim and `--json list`
 // discovery follows the items key.
 type ruleScoresEnvelope struct {

@@ -1,7 +1,7 @@
 name: Feature proposal
 description: Propose a new capability, command or improvement
 type: Feature
-labels: ["action/needs-triage"]
+labels: ["status/needs-triage"]
 body:
   - type: markdown
     attributes:

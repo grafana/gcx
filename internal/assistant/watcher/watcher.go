@@ -93,9 +93,19 @@ type WebhookNotification struct {
 }
 
 type Investigation struct {
-	Enabled    bool     `json:"enabled"`
-	TeamAccess []string `json:"teamAccess"`
+	Enabled       bool     `json:"enabled"`
+	TeamAccess    []string `json:"teamAccess"`
+	Severity      string   `json:"severity"`
+	MaxPer24Hours int      `json:"maxPer24Hours"`
 }
+
+// Investigations launch for critical findings unless asked to include warnings,
+// unlike notifications, which include warnings by default.
+const defaultInvestigationSeverity = "critical"
+
+// maxInvestigationsPer24Hours mirrors the API's upper bound for the automatic
+// launch limit; 0 means unlimited.
+const maxInvestigationsPer24Hours = 100
 
 // SecretInput describes intent only. Validation never resolves its sources.
 type SecretInput struct {
@@ -126,7 +136,7 @@ func (w *Watcher) UnmarshalJSON(data []byte) error {
 		Interval: (time.Duration(watchers.DefaultIntervalSeconds) * time.Second).String(), Sensitivity: watchers.DefaultSensitivity, SkipReviewOnCleanRuns: true,
 		DatasourceUIDs: []string{}, Labels: map[string]string{},
 		Notifications: Notifications{Slack: SlackNotification{TargetType: "channel", Severity: "warning-and-critical"}, Teams: ChannelNotification{Severity: "warning-and-critical"}, Alerting: AlertingNotification{Severity: "warning-and-critical"}, Webhook: WebhookNotification{Severity: "warning-and-critical"}},
-		Investigation: Investigation{TeamAccess: []string{}},
+		Investigation: Investigation{TeamAccess: []string{}, Severity: defaultInvestigationSeverity},
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
@@ -259,6 +269,12 @@ func (w Watcher) Validate() error {
 	}
 	if webhook.Enabled && (webhook.URL == nil || webhook.URL.Clear) {
 		return errors.New("spec.notifications.webhook.url requires a source or preserve: true when enabled")
+	}
+	if err := validateSeverity("spec.investigation.severity", w.Investigation.Severity); err != nil {
+		return err
+	}
+	if limit := w.Investigation.MaxPer24Hours; limit < 0 || limit > maxInvestigationsPer24Hours {
+		return fmt.Errorf("spec.investigation.maxPer24Hours must be 0 for unlimited, or 1 to %d", maxInvestigationsPer24Hours)
 	}
 	return nil
 }

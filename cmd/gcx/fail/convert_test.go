@@ -119,7 +119,7 @@ func TestErrorToDetailedError_ContextNotFoundListsAvailable(t *testing.T) {
 	require.NotNil(t, got)
 	assert.Equal(t, "Invalid configuration", got.Summary)
 	require.NotEmpty(t, got.Suggestions)
-	// The first suggestion is a runnable command (docs/design/errors.md 4.2).
+	// The first suggestion is a runnable command (docs/design/errors.md#write-an-actionable-diagnostic).
 	assert.Equal(t,
 		"Use one of the configured contexts (auth, default, dev), for example: gcx config use-context auth",
 		got.Suggestions[0])
@@ -1349,60 +1349,6 @@ func TestErrorToDetailedError_MutuallyExclusiveFlagsSentinel(t *testing.T) {
 		"converter must only match the typed sentinel, not arbitrary strings")
 }
 
-// TestErrorToDetailedError_UnknownFieldSelectionError verifies that
-// UnknownFieldSelectionError is converted to a DetailedError with:
-//   - Summary: "Invalid command usage"
-//   - ExitCode: 2 (ExitUsageError)
-//   - Details containing the offending field names
-//   - A suggestion to run --json list
-func TestErrorToDetailedError_UnknownFieldSelectionError(t *testing.T) {
-	tests := []struct {
-		name           string
-		fields         []string
-		wantInDetails  string
-		wantExitCode   int
-		wantSuggestion string
-	}{
-		{
-			name:           "single unknown field",
-			fields:         []string{"bogus"},
-			wantInDetails:  "bogus",
-			wantExitCode:   gcxerrors.ExitUsageError,
-			wantSuggestion: "--json list",
-		},
-		{
-			name:          "multiple unknown fields",
-			fields:        []string{"foo", "bar"},
-			wantInDetails: "foo",
-			wantExitCode:  gcxerrors.ExitUsageError,
-		},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			err := cmdoutput.UnknownFieldSelectionError{Fields: tc.fields}
-
-			got := toDetailedError(t, err)
-
-			require.NotNil(t, got)
-			assert.Equal(t, "Invalid command usage", got.Summary)
-			require.NotNil(t, got.ExitCode)
-			assert.Equal(t, tc.wantExitCode, *got.ExitCode)
-			assert.Contains(t, got.Details, tc.wantInDetails)
-			if tc.wantSuggestion != "" {
-				found := false
-				for _, s := range got.Suggestions {
-					if strings.Contains(s, tc.wantSuggestion) {
-						found = true
-						break
-					}
-				}
-				assert.True(t, found, "expected suggestion containing %q in %v", tc.wantSuggestion, got.Suggestions)
-			}
-		})
-	}
-}
-
 // TestErrorToDetailedError_JQRuntimeError verifies that JQRuntimeError (a --jq
 // expression failed against the actual output) is converted to a DetailedError
 // with:
@@ -2204,4 +2150,20 @@ func TestErrorToDetailedError_TunneledPermissionDenial(t *testing.T) {
 			"a 401 summary says the caller's credential failed; the details must not blame an upstream denial")
 		assert.Contains(t, got.Suggestions, "Review your Grafana credentials: gcx config view")
 	})
+}
+
+func TestErrorToDetailedError_UsageErrorCarriesCorrections(t *testing.T) {
+	corrections := []gcxerrors.Correction{
+		{Command: "gcx resources get dashboards --format json", Hint: "Rendering format"},
+	}
+
+	got := fail.ErrorToDetailedError(&fail.UsageError{
+		Message:     "unknown flag: --formt",
+		Corrections: corrections,
+	})
+
+	require.NotNil(t, got)
+	assert.Equal(t, corrections, got.Corrections)
+	require.NotNil(t, got.ExitCode)
+	assert.Equal(t, gcxerrors.ExitUsageError, *got.ExitCode)
 }

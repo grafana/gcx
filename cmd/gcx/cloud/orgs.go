@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 
 	"github.com/grafana/gcx/internal/agent"
 	cloudapi "github.com/grafana/gcx/internal/cloud"
@@ -34,7 +35,7 @@ func orgsCommand() *cobra.Command {
 		Use: "list", Short: "List your Grafana Cloud organisations.",
 		Long: `List all organisation memberships returned by the Grafana Cloud.
 
-Returns organisation slugs and membership roles. To list stacks within
+Returns organisation IDs, slugs and membership roles. To list stacks within
 an organisation, use gcx cloud stacks list --org <slug>.`,
 		Example: "  gcx cloud orgs list\n  gcx cloud orgs list -o json\n  gcx cloud orgs list --json slug,role",
 		Args:    cobra.NoArgs,
@@ -71,9 +72,9 @@ func (*orgTableCodec) Encode(w io.Writer, v any) error {
 	if !ok {
 		return errors.New("invalid organisation table data")
 	}
-	table := style.NewTable("SLUG", "ROLE")
+	table := style.NewTable("ID", "SLUG", "ROLE")
 	for _, org := range orgs {
-		table.Row(org.Slug, org.Role)
+		table.Row(strconv.Itoa(org.ID), org.Slug, org.Role)
 	}
 	return table.Render(w)
 }

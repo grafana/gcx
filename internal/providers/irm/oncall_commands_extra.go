@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -32,7 +33,7 @@ const alertGroupsListAlertsCap = 100
 const alertGroupListDefaultLimit = 50
 
 // alertGroupsListAlertsConcurrency bounds the N+1 retrieve fan-out.
-const alertGroupsListAlertsConcurrency = 10
+const alertGroupsListAlertsConcurrency = shared.DefaultMaxConcurrency
 
 // ---------------------------------------------------------------------------
 // alert-groups command: list, get, actions, list-alerts
@@ -48,7 +49,7 @@ type alertGroupListOpts struct {
 	// endpoint's `next` cursors to exhaustion.
 	Limit int
 
-	// Filter flags. See RFC 020 § 1 (alert-groups list defaults).
+	// Filter flags. See alert-group RFC § 1 (alert-groups list defaults).
 	States             []string
 	Teams              []string
 	Integrations       []string
@@ -248,7 +249,7 @@ type alertGroupListFilters struct {
 }
 
 // resolveAlertGroupListFilters validates and normalizes the user-facing flag
-// set into wire-ready filters, applying RFC 020 § 1 defaults:
+// set into wire-ready filters, applying alert-group RFC § 1 defaults:
 //   - status defaults to firing+acknowledged+silenced (excluding resolved),
 //   - is_root=true is always applied (excluding child groups merged into parents),
 //   - --all bypasses both defaults,
@@ -372,7 +373,7 @@ func newAlertGroupListCommand(loader OnCallConfigLoader) *cobra.Command {
 		Example: alertGroupListExample,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := opts.Validate(); err != nil {
-				return err
+				return gcxerrors.NewCommandUsageError(cmd, "", err)
 			}
 			if err := opts.IO.Validate(); err != nil {
 				return err
@@ -380,7 +381,7 @@ func newAlertGroupListCommand(loader OnCallConfigLoader) *cobra.Command {
 
 			filters, err := resolveAlertGroupListFilters(cmd, opts)
 			if err != nil {
-				return err
+				return gcxerrors.NewCommandUsageError(cmd, "", err)
 			}
 
 			client, namespace, err := loader.LoadOnCallClient(cmd.Context())
@@ -456,8 +457,7 @@ func newAlertGroupListCommand(loader OnCallConfigLoader) *cobra.Command {
 			}
 
 			// Truncation hint: the standardized shape shared by all list
-			// commands (see docs/design/output.md § List Truncation
-			// Contract), emitted only when the metadata says the page is
+			// commands (see docs/design/output.md#shape-and-bound-structured-results), emitted only when the metadata says the page is
 			// partial. Replaces the bespoke D2-round-14 doubled-limit hint —
 			// the shared helper suggests the same doubled limit for a
 			// user-bounded page and renders the argv-derived continuation
@@ -825,9 +825,7 @@ type alertGroupPageInfo struct {
 // pagination ends at or before the limit, and always at limit == 0. Nothing
 // is silenced here; each caller decides how to surface the page info. The
 // list command emits list_meta plus stderr hints; resolveBulkTargets
-// discards it, so a bounded bulk-by-filter sweep is still silent. See the
-// open disclosure decision in docs/design/output.md § 15.7
-// (IRM bulk-by-filter mutations).
+// discards it, so a bounded bulk-by-filter sweep is still silent.
 func listAlertGroupsRaw(ctx context.Context, c *OnCallClient, filters alertGroupListFilters, limit int) ([]json.RawMessage, alertGroupPageInfo, error) {
 	params := url.Values{}
 	if w := filters.StartedAt; w != nil {
@@ -950,10 +948,14 @@ func listAlertGroupsRaw(ctx context.Context, c *OnCallClient, filters alertGroup
 }
 
 func parseDuration(s string) (time.Duration, error) {
-	if len(s) > 1 && s[len(s)-1] == 'd' {
-		var days int
-		if _, err := fmt.Sscanf(s, "%dd", &days); err == nil {
-			return time.Duration(days) * 24 * time.Hour, nil
+	if days, ok := strings.CutSuffix(s, "d"); ok && days != "" {
+		// Atoi, not Sscanf, so trailing text such as "7dd" is an error
+		// instead of being dropped.
+		if n, err := strconv.Atoi(days); err == nil {
+			if n < 0 || n > int(math.MaxInt64/int64(24*time.Hour)) {
+				return 0, fmt.Errorf("invalid duration %q: day count out of range", s)
+			}
+			return time.Duration(n) * 24 * time.Hour, nil
 		}
 	}
 	return time.ParseDuration(s)
@@ -1005,7 +1007,7 @@ func alertCollapseKey(env alertEnvelope) string {
 	return "id:" + env.Metadata.Name
 }
 
-// applyAlertCollapse implements the RFC 020 §6 collapse semantics for
+// applyAlertCollapse implements the alert-group RFC §6 collapse semantics for
 // `alert-groups list-alerts`. With history=false (default), groups stored
 // alerts by alertCollapseKey; emits one envelope per unique key with
 // status.occurrences = count within that group; preserves the first-seen
@@ -1063,7 +1065,7 @@ type alertGroupGetRichOpts struct {
 func (o *alertGroupGetRichOpts) setup(flags *pflag.FlagSet) {
 	// Register the table codec so `get` renders the same
 	// single-row layout as `list` and call DefaultFormat("table") — uniform
-	// with the CRUD-data-command default model in CONSTITUTION/DESIGN.
+	// with the CRUD-data-command default model in DESIGN.md.
 	// The codec.Encode method accepts a single `alertGroupEnvelope` value as
 	// well as the list envelope shapes (see alertGroupTableCodec.Encode).
 	o.IO.RegisterCustomCodec("table", &alertGroupTableCodec{})
@@ -1075,7 +1077,7 @@ func (o *alertGroupGetRichOpts) setup(flags *pflag.FlagSet) {
 	flags.BoolVar(&o.IncludeRaw, "include-raw", false, "Include the unprocessed Alertmanager-shape payload under status.raw (hidden by default; the curated status.{target,links,...} blocks are the promoted view of the same data)")
 }
 
-// Validate is a stub to satisfy the CONSTITUTION-required
+// Validate is a stub to satisfy the CONTRIBUTING.md options-pattern
 // opts/setup/Validate/constructor quartet. The flag set has no cross-field
 // invariants beyond what opts.IO.Validate() already enforces.
 func (o *alertGroupGetRichOpts) Validate() error { return nil }
@@ -1152,7 +1154,7 @@ func (o *alertGroupListAlertsOpts) setup(flags *pflag.FlagSet) {
 	flags.BoolVar(&o.History, "history", false, "Opt out of collapse: emit every stored Alert as its own row with status.occurrences=1 (default behaviour collapses re-fires by alert label set)")
 }
 
-// Validate is a stub to satisfy the CONSTITUTION-required
+// Validate is a stub to satisfy the CONTRIBUTING.md options-pattern
 // opts/setup/Validate/constructor quartet. The flag set has no cross-field
 // invariants beyond what opts.IO.Validate() already enforces.
 func (o *alertGroupListAlertsOpts) Validate() error { return nil }
@@ -1229,7 +1231,7 @@ func newAlertGroupListAlertsCommand(loader OnCallConfigLoader) *cobra.Command {
 				return err
 			}
 
-			// Collapse semantics (RFC 020 §6 + brief A2): default mode groups
+			// Collapse semantics (alert-group RFC §6 + brief A2): default mode groups
 			// stored alerts by their AM fingerprint (== hash of labels) and
 			// emits one row per unique label set with occurrences=N. With
 			// --history the collapse is bypassed: every stored alert is its
@@ -1756,7 +1758,7 @@ type alertGroupItemsEnvelope struct {
 	Items []alertGroupEnvelope `json:"items" yaml:"items"`
 	// ListMeta is attached only when the output is a truncated page, so
 	// agents cannot mistake a page for the complete set. Reserved key —
-	// see docs/design/output.md § List Truncation Contract.
+	// see docs/design/output.md#shape-and-bound-structured-results.
 	ListMeta *cmdio.ListMeta `json:"list_meta,omitempty" yaml:"list_meta,omitempty"`
 }
 

@@ -12,7 +12,7 @@ import (
 // truncation metadata. The field-selection and discovery paths in this
 // package treat the key specially:
 //
-//   - `--json field1,field2` selection re-attaches the metadata object to the
+//   - `--json <path>,<path>` selection re-attaches the metadata object to the
 //     output, so the truncation signal survives field selection;
 //   - `--json list` / `--json ?` discovery samples the first item and never
 //     lists `list_meta.*` paths;
@@ -23,7 +23,7 @@ import (
 // envelopes (whose values may be native Go types — they are JSON-normalized
 // before envelope handling). unstructured.UnstructuredList output does not
 // participate in the contract yet: no producer attaches truncation metadata
-// to unstructured lists (see docs/design/output.md § 15.5).
+// to unstructured lists (see docs/design/output.md#shape-and-bound-structured-results).
 //
 // Commands must attach the metadata with exactly this key and `omitempty`:
 //

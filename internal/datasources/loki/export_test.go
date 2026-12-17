@@ -25,3 +25,7 @@ func SetPolicyURLOverride(tb testing.TB, url string) {
 	policyURLOverride = url
 	tb.Cleanup(func() { policyURLOverride = prev })
 }
+
+func NormalizePatternsLevels(levels []string) ([]string, error) {
+	return normalizePatternsLevels(levels)
+}

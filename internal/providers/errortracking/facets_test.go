@@ -136,7 +136,7 @@ func TestUsersList(t *testing.T) {
 func TestAPIRefusalsNameTheInput(t *testing.T) {
 	f := newFakeET(t)
 	f.reply("GET projects/314/customFields/values", http.StatusBadRequest, `{"error":{"code":"invalid_request","message":"key is required and must be a custom field key"}}`)
-	f.reply("GET projects/314/errors/42", 200, `{"id":42,"projectName":"Checkout API","status":"unresolved","history":[]}`)
+	f.reply("GET projects/314/errors/42", 200, `{"id":42,"projectName":"Checkout API","status":"open","history":[]}`)
 	f.reply("PATCH projects/314/errors/42", http.StatusBadRequest, `{"error":{"code":"invalid_request","message":"Users are not counted on this deployment, so a users condition can never be met."}}`)
 	f.reply("GET projects/314/errors/42/assignees", 200, `{"assignees":[]}`)
 	f.reply("PUT projects/314/errors/42/assignees/u9", http.StatusBadRequest, `{"error":{"code":"invalid_request","message":"assignee must be an active user of this organization"}}`)

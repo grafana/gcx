@@ -229,24 +229,29 @@ func (c *Client) TagValues(ctx context.Context, datasourceUID string, key string
 	return extractTagValues(&grafanaResp), nil
 }
 
-func (c *Client) buildQueryBody(datasourceUID string, req QueryRequest) ([]byte, error) {
+// BuildQueryModel returns the InfluxDB query model sent to /api/ds/query and
+// embedded in Explore URLs, so both stay identical. Flux carries only the query
+// text; InfluxQL and SQL are raw queries with table result format.
+func BuildQueryModel(dsType, datasourceUID, queryText string, mode Mode) map[string]any {
 	query := map[string]any{
 		"refId": "A",
 		"datasource": map[string]any{
-			"type": "influxdb",
+			"type": dsType,
 			"uid":  datasourceUID,
 		},
-		"query": req.Query,
+		"query": queryText,
 	}
 
-	switch req.Mode {
-	case ModeFlux:
-		// Flux mode: just the query, no rawQuery or resultFormat.
-	default:
-		// InfluxQL (and SQL): use rawQuery and resultFormat.
+	if mode != ModeFlux {
 		query["rawQuery"] = true
 		query["resultFormat"] = "table"
 	}
+
+	return query
+}
+
+func (c *Client) buildQueryBody(datasourceUID string, req QueryRequest) ([]byte, error) {
+	query := BuildQueryModel("influxdb", datasourceUID, req.Query, req.Mode)
 
 	var from, to string
 	if req.IsRange() {

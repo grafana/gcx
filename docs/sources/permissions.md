@@ -7,7 +7,8 @@ labels:
     - cloud
     - enterprise
     - oss
-weight: 6
+description: Roles and access policy scopes that `gcx` commands need, and how to fix authorization errors.
+weight: 7
 ---
 
 # Roles and permissions
@@ -66,6 +67,8 @@ Dashboards, folders, and data sources use Grafana basic roles, or custom role-ba
 | Push and edit dashboards and folders | Editor basic role |
 | Manage data source configuration | Admin basic role |
 
+When you create a dashboard or folder with `gcx resources push` or `gcx dashboards create`, `gcx` asks Grafana to grant you the creator permissions, so you can read and update it afterward. Dashboards and folders created with `gcx` 1.10 or earlier might have no permissions, so non-admin users get a `403` error on them. To fix this, ask an admin to add permissions in the dashboard or folder settings. For a dashboard, the admin can also delete it so you can push it again, but this deletes its version history. Don't delete a folder to fix this: that also deletes the dashboards and alert rules in it.
+
 On Grafana Cloud and Grafana Enterprise, you can use RBAC custom roles to scope query access more tightly, for example `datasources:read` plus `datasources:query` on specific data sources.
 
 To learn more about roles and permissions for dashboards, folders, and data sources, refer to [Manage dashboard permissions](https://grafana.com/docs/grafana/latest/administration/user-management/manage-dashboard-permissions/) and [Data source management](https://grafana.com/docs/grafana/latest/administration/data-source-management/).
@@ -75,6 +78,8 @@ To learn more about roles and permissions for dashboards, folders, and data sour
 Adaptive Metrics rules, the analyzed metrics catalog (`gcx metrics adaptive metrics`), `recommendations diff`, and `recommendations apply` use your Grafana sign-in by default. You need access to the Adaptive Metrics plugin and the **Rules Reader** role (`grafana-adaptive-metrics-app.rules:read`) for reads, or **Rules Editor** for writes. Creating, updating, or deleting a rule needs both `grafana-adaptive-metrics-app.rules:read` and `grafana-adaptive-metrics-app.rules:write`, because `gcx` reads the rule before it changes it. `gcx` uses the direct Cloud API if no usable Grafana credential is available, or if the plugin proxy denies access with a 403 and the configured Grafana server URL matches the stack URL returned by the Cloud API.
 
 Adaptive Metrics `recommendations list`, segments, and exemptions always use the direct Cloud API. Adaptive Logs, Logs Archive, and Adaptive Traces also use the direct Cloud API. These APIs use a Grafana Cloud credential.
+
+`gcx logs query --dropped-logs` (experimental) doesn't use the Cloud API. It reads the lines that Adaptive Logs dropped through your Loki data source, with your Grafana sign-in, so it needs the same access as other log queries.
 
 | Access or commands | Required role or permission |
 | --- | --- |
@@ -115,6 +120,10 @@ To learn more about roles and permissions for Agent Observability, refer to [Sec
 | Create, update, or delete data source-managed rules (`gcx alert ruler groups upsert`, `gcx alert ruler groups delete`, `gcx alert ruler namespaces delete`) | `alert.rules.external:write` on the data source |
 | View contact points, mute timings, templates, and notification policies | `alert.provisioning:read` or `alert.notifications.provisioning:read` (or the per-resource `alert.notifications.*:read` actions) |
 | Create, update, or delete contact points, mute timings, templates, and notification policies | `alert.provisioning:write` or `alert.notifications.provisioning:write` |
+| Stage or replace an imported Alertmanager configuration: `gcx alert alertmanager-imports upsert` | For a new identifier, `notifications.alerting.grafana.app/alertmanagerimports:create` (the Admin basic role has it). For an identifier that is already staged, `alert.notifications:write` or `notifications.alerting.grafana.app/alertmanagerimports:update` on the import. With `--from-datasource`, also `datasources:read` and `datasources:query` on the data source. With `--force-replace`, also `alert.notifications:write` or `notifications.alerting.grafana.app/alertmanagerimports:delete` on any other staged import. With `--promote`, also the permissions that promote needs for the resources that the import adds: `alert.notifications.receivers:create`, `notifications.alerting.grafana.app/routingtrees:create`, `alert.notifications.templates:write`, `alert.notifications.time-intervals:write`, and `alert.notifications.inhibition-rules:write` |
+| View a staged Alertmanager configuration: `gcx alert alertmanager-imports get` | `alert.notifications:read` or `notifications.alerting.grafana.app/alertmanagerimports:get` on the import |
+| Delete a staged Alertmanager configuration: `gcx alert alertmanager-imports delete` | `alert.notifications:write` or `notifications.alerting.grafana.app/alertmanagerimports:delete` on the import |
+| Promote a staged Alertmanager configuration: `gcx alert alertmanager-imports promote` | `alert.notifications.receivers:create`, `notifications.alerting.grafana.app/routingtrees:create`, and `notifications.alerting.grafana.app/alertmanagerimports:get` and `notifications.alerting.grafana.app/alertmanagerimports:delete` on the import. If the import adds them, also `alert.notifications.templates:write`, `alert.notifications.time-intervals:write`, and `alert.notifications.inhibition-rules:write` |
 
 To learn more about roles and permissions for Grafana Alerting, refer to [Configure RBAC](https://grafana.com/docs/grafana/latest/alerting/set-up/configure-rbac/).
 
@@ -161,7 +170,7 @@ To learn more about roles and permissions for Database Observability, refer to [
 | Review errors and change their assignees (`gcx error-tracking errors update --reviewed`, `errors assignees add`, `errors assignees delete`) | Signed-in Grafana user with the Editor or Admin basic role. `gcx` refuses a `glsa_` service account token before it sends the request. |
 | List assignees or filter by them (`gcx error-tracking errors assignees list`, `users list`, `errors list --assignee`, `--assigned` or `--mine`) | Signed-in Grafana user. `gcx` refuses a `glsa_` service account token before it sends the request. |
 | Upload source maps (`gcx error-tracking sourcemaps upsert`) | Grafana Cloud token with the `sourcemaps:write` scope, plus `stacks:read` to look up the stack and confirm its address, and your Grafana sign-in or token to read the project and its upload address. The upload host must share the Grafana server's registrable domain, which a custom domain normally does not. |
-| Delete source maps (`gcx error-tracking sourcemaps delete`) | Your Grafana sign-in or token, as for the other commands, not the Grafana Cloud token that `sourcemaps upsert` uses. |
+| Check whether source maps have method names (`gcx error-tracking sourcemaps status`) or delete them (`gcx error-tracking sourcemaps delete`) | Your Grafana sign-in or token, as for the other commands, not the Grafana Cloud token that `sourcemaps upsert` uses. |
 
 ### Fleet Management
 
@@ -177,7 +186,7 @@ To learn more about roles and permissions for Fleet Management, refer to [Role-b
 
 ### Frontend Observability
 
-`gcx frontend` commands use the Frontend Observability plugin (`grafana-kowalski-app`), except `apply-sourcemap`, which uploads directly to the Faro API using a Grafana Cloud credential. `gcx frontend sessions get` also queries the Loki or Pinot data source that stores your session data.
+`gcx frontend` commands use the Frontend Observability plugin (`grafana-kowalski-app`), except `apply-sourcemap`, which uploads directly to the Faro API using a Grafana Cloud credential. `gcx frontend sessions get` also queries the Loki or Pinot data source that stores your session data. `gcx frontend sessions list-recordings` lists recording IDs, and `gcx frontend sessions get-replay` exports one recording through the Session Replay plugin (`grafana-sessionreplay-app`).
 
 | Access or commands | Required role or permission |
 | --- | --- |
@@ -185,6 +194,7 @@ To learn more about roles and permissions for Fleet Management, refer to [Role-b
 | Create or update apps (`gcx frontend apps create`, `gcx frontend apps update`) | `grafana-kowalski-app.apps:write` (`plugins:grafana-kowalski-app:frontend-observability-editor` or Editor basic role) |
 | Delete apps or source map bundles (`gcx frontend apps delete`, `gcx frontend apps delete-sourcemap`) | `grafana-kowalski-app.apps:delete` (`plugins:grafana-kowalski-app:frontend-observability-admin` or Admin basic role) |
 | Read user sessions (`gcx frontend sessions get`) | `plugins:grafana-kowalski-app:frontend-observability-viewer` (or Viewer basic role), plus `datasources:read` and `datasources:query` on the Loki or Pinot data source |
+| List recordings or export a session replay (`gcx frontend sessions list-recordings`, `gcx frontend sessions get-replay`) | `grafana-sessionreplay-app.recordings:read` (Recordings Viewer role) |
 | Upload source maps (`gcx frontend apps apply-sourcemap`) | Grafana Cloud credential (plus Grafana sign-in if resolving app names by display name) |
 
 An account with only `grafana-kowalski-app.apps:write` can create and update apps, but can't delete apps or source map bundles.
@@ -217,7 +227,7 @@ To learn more about roles and permissions for Grafana Assistant, refer to [Manag
 
 ### Grafana Cloud k6
 
-`gcx k6` permissions depend on whether you sign in with OAuth or a service account token. When you sign in with OAuth, commands go through the k6 plugin on your stack. When you sign in with a service account token, `gcx` exchanges the token with the k6 API directly and also uses a Grafana Cloud credential to look up your stack.
+`gcx k6` permissions depend on whether you sign in with OAuth or a service account token. When you sign in with OAuth, commands go through the k6 plugin on your stack, with two exceptions: creating a load test, with `gcx k6 load-tests create` or `gcx resources push`, and `gcx k6 auth validate`. For these, `gcx` gets your k6 API token through the plugin, then calls the k6 API directly, at `https://api.k6.io` by default or the stack's `providers.k6.api-domain` setting. If your network only allows your Grafana stack, also allow the k6 API domain. When you sign in with a service account token, `gcx` exchanges the token with the k6 API directly and also uses a Grafana Cloud credential to look up your stack.
 
 | Access or commands | Required role or permission |
 | --- | --- |
@@ -270,7 +280,7 @@ Every Pages command needs `plugins.app:access` scoped to `plugins:id:grafana-ass
 
 | Access or commands | Required role or permission |
 | --- | --- |
-| Read or pull published pages (`gcx pages catalog list`, `get`, and `gcx pages drafts pull PAGE`) | `assistant.ext.grafana.app/pages:get` |
+| Read or pull published pages (`gcx pages catalog list`, `get`, `list-versions`, and `gcx pages drafts pull PAGE`) | `assistant.ext.grafana.app/pages:get` |
 | Create, push, snapshot, and publish drafts, or refresh an existing draft (`gcx pages drafts`) | `assistant.ext.grafana.app/pages:get`, `assistant.ext.grafana.app/pages:create`, `assistant.ext.grafana.app/pages:update`, and `grafana-assistant-app.chats:access` (refreshing an existing draft needs only `pages:get` and `chats:access`) |
 
 `gcx pages drafts snapshot` renders the page in Grafana, which also uses `grafana-assistant-app.settings.pages:read` (included in the built-in Assistant roles). Add this permission to custom roles so pages can load their network access policy.
@@ -296,6 +306,7 @@ To learn more about roles and permissions for Instrumentation, refer to [Role-ba
 ### Knowledge Graph
 
 `gcx kg` commands use the Knowledge Graph plugin (`grafana-asserts-app`) on your stack through your Grafana sign-in.
+`gcx kg derivations` is the exception: it uses the stack's `kgatlas.ext.grafana.app` API, which decides access itself. Refer to [Manage Knowledge Graph relationship derivations](../resources/manage-kg-derivations/#permissions).
 
 | Access or commands | Required role or permission |
 | --- | --- |
@@ -369,7 +380,7 @@ Grafana Cloud sign-in is separate from your Grafana sign-in. It gives `gcx` a Gr
 You can sign in to Grafana Cloud in two ways:
 
 - **Grafana Cloud access policy token:** Recommended for automation. The scopes you give the access policy decide which commands work.
-- **Grafana Cloud OAuth:** The experimental browser flow, with `gcx cloud login` or the Grafana Cloud step of `gcx login`. By default, it requests `profile`, `stacks:read`, `stacks:write`, `stacks:delete`, `metrics:write`, `logs:write`, and `traces:write`. Not every Grafana Cloud product command accepts it yet. However, `gcx cloud orgs list` requires it: listing your organizations needs the `profile` scope, and access policy tokens can't enumerate user organization memberships.
+- **Grafana Cloud OAuth:** The experimental browser flow, with `gcx cloud login` or the Grafana Cloud step of `gcx login`. By default, it requests `profile`, `stacks:read`, `stacks:write`, `stacks:delete`, `accesspolicies:read`, `accesspolicies:write`, `accesspolicies:delete`, `metrics:write`, `logs:write`, and `traces:write`. Not every Grafana Cloud product command accepts it yet. However, `gcx cloud orgs list` requires it: listing your organizations needs the `profile` scope, and access policy tokens can't enumerate user organization memberships.
 
 If you use a Grafana Cloud access policy token, scope the access policy to the commands you use. Every policy needs `stacks:read`, which `gcx` checks when you sign in and when it validates the token. Add the scopes for the products you use:
 
@@ -378,6 +389,9 @@ If you use a Grafana Cloud access policy token, scope the access policy to the c
 | Stack discovery, which resolves the stack slug for all Grafana Cloud commands, plus `gcx k6` reads | `stacks:read` (required) |
 | Create or update stacks | `stacks:write` |
 | Delete stacks (`gcx cloud stacks delete`) | `stacks:delete` |
+| List or get access policies (`gcx cloud access-policies list`, `get`) | `accesspolicies:read` |
+| Create or update access policies | `accesspolicies:write` |
+| Delete access policies (`gcx cloud access-policies delete`) | `accesspolicies:delete` |
 | Read Adaptive Metrics rules or analyzed metrics (`metrics list`, `metrics get`), diff recommendations, or preview an apply | `adaptive-metrics-rules:read` |
 | Create or update an Adaptive Metrics rule with `rules create` or `rules update` | `adaptive-metrics-rules:read` and `adaptive-metrics-rules:write` |
 | Delete an Adaptive Metrics rule with `rules delete` | `adaptive-metrics-rules:read` and `adaptive-metrics-rules:write` |
