@@ -62,8 +62,9 @@ func TestFromInfluxDBResponse(t *testing.T) {
 		{
 			name: "Flux multi-label with several fields",
 			resp: &influxdb.QueryResponse{
-				Columns:     []string{"Time", "user", "sys", "host", "region"},
-				TimeColumns: map[int]bool{0: true},
+				Columns:      []string{"Time", "user", "sys", "host", "region"},
+				TimeColumns:  map[int]bool{0: true},
+				LabelColumns: map[int]bool{3: true, 4: true},
 				Rows: [][]any{
 					{float64(t0), 1.0, 2.0, "a", "eu"},
 					{float64(t0), 3.0, 4.0, "b", "eu"},
@@ -75,6 +76,37 @@ func TestFromInfluxDBResponse(t *testing.T) {
 				{Name: `user{host="b", region="eu"}`, Labels: map[string]string{"host": "b", "region": "eu"}, Points: []graph.Point{pt(t0, 3)}},
 				{Name: `sys{host="a", region="eu"}`, Labels: map[string]string{"host": "a", "region": "eu"}, Points: []graph.Point{pt(t0, 2)}},
 				{Name: `sys{host="b", region="eu"}`, Labels: map[string]string{"host": "b", "region": "eu"}, Points: []graph.Point{pt(t0, 4)}},
+			},
+		},
+		{
+			name: "Flux string field is not a label",
+			resp: &influxdb.QueryResponse{
+				Columns:      []string{"Time", "cpu", "state", "host"},
+				TimeColumns:  map[int]bool{0: true},
+				LabelColumns: map[int]bool{3: true},
+				Rows: [][]any{
+					{float64(t0), 1.0, "ok", "a"},
+					{float64(t1), 2.0, "warn", "a"},
+				},
+			},
+			want: []graph.Series{
+				{Name: `cpu{host="a"}`, Labels: map[string]string{"host": "a"}, Points: []graph.Point{pt(t0, 1), pt(t1, 2)}},
+			},
+		},
+		{
+			name: "null and empty tag are the same series",
+			resp: &influxdb.QueryResponse{
+				Columns:     []string{"Time", "mean", "host"},
+				TimeColumns: map[int]bool{0: true},
+				Rows: [][]any{
+					{float64(t0), 1.0, nil},
+					{float64(t1), 2.0, ""},
+					{float64(t0), 3.0, "a"},
+				},
+			},
+			want: []graph.Series{
+				{Name: `mean{host=""}`, Labels: map[string]string{"host": ""}, Points: []graph.Point{pt(t0, 1), pt(t1, 2)}},
+				{Name: `mean{host="a"}`, Labels: map[string]string{"host": "a"}, Points: []graph.Point{pt(t0, 3)}},
 			},
 		},
 		{

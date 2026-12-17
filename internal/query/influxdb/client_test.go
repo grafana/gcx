@@ -229,10 +229,11 @@ func TestConvertGrafanaResponse(t *testing.T) {
 
 func TestConvertGrafanaResponse_Labels(t *testing.T) {
 	tests := []struct {
-		name        string
-		input       *influxdb.GrafanaQueryResponse
-		wantColumns []string
-		wantRows    [][]any
+		name             string
+		input            *influxdb.GrafanaQueryResponse
+		wantColumns      []string
+		wantLabelColumns map[int]bool
+		wantRows         [][]any
 	}{
 		{
 			name: "multiple frames with labels adds label columns",
@@ -272,7 +273,8 @@ func TestConvertGrafanaResponse_Labels(t *testing.T) {
 					},
 				},
 			},
-			wantColumns: []string{"Time", "_value", "host"},
+			wantColumns:      []string{"Time", "_value", "host"},
+			wantLabelColumns: map[int]bool{2: true},
 			wantRows: [][]any{
 				{float64(1000), float64(10.5), "server-a"},
 				{float64(2000), float64(20.3), "server-a"},
@@ -318,7 +320,8 @@ func TestConvertGrafanaResponse_Labels(t *testing.T) {
 					},
 				},
 			},
-			wantColumns: []string{"Time", "_value", "env", "host", "region"},
+			wantColumns:      []string{"Time", "_value", "env", "host", "region"},
+			wantLabelColumns: map[int]bool{2: true, 3: true, 4: true},
 			wantRows: [][]any{
 				{float64(1000), float64(10.0), "", "server-a", "us-east"},
 				{float64(2000), float64(20.0), "prod", "server-b", ""},
@@ -359,7 +362,8 @@ func TestConvertGrafanaResponse_Labels(t *testing.T) {
 					},
 				},
 			},
-			wantColumns: []string{"Time", "_value", "host"},
+			wantColumns:      []string{"Time", "_value", "host"},
+			wantLabelColumns: map[int]bool{2: true},
 			wantRows: [][]any{
 				{float64(3000), float64(30.0), "server-b"},
 			},
@@ -372,6 +376,7 @@ func TestConvertGrafanaResponse_Labels(t *testing.T) {
 			require.NotNil(t, got)
 
 			assert.Equal(t, tt.wantColumns, got.Columns)
+			assert.Equal(t, tt.wantLabelColumns, got.LabelColumns)
 
 			require.Len(t, got.Rows, len(tt.wantRows))
 			for i, wantRow := range tt.wantRows {

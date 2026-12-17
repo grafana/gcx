@@ -11,9 +11,9 @@ import (
 
 // FromInfluxDBResponse converts an InfluxDB query response to ChartData.
 // It looks for the first time column (millisecond-epoch) as the X axis and
-// creates one series per numeric column. String columns are labels: series
-// are keyed by column name plus label values and named Prometheus-style, for
-// example mean{host="a"}. Points are sorted by time.
+// creates one series per numeric column. Label columns split each value
+// column into series named Prometheus-style, for example mean{host="a"}.
+// Points are sorted by time.
 func FromInfluxDBResponse(resp *influxdb.QueryResponse) (*ChartData, error) {
 	if resp == nil || len(resp.Rows) == 0 {
 		return &ChartData{}, nil
@@ -30,15 +30,16 @@ func FromInfluxDBResponse(resp *influxdb.QueryResponse) (*ChartData, error) {
 		return nil, errors.New("graph output requires a time column; use -o table for tabular results")
 	}
 
-	// String columns are labels (InfluxQL GROUP BY tag, Flux tags, SQL group
-	// columns); every other non-time column is a value column.
+	// Flux tags arrive as field labels. InfluxQL table results and SQL group
+	// columns arrive as plain string fields, so for those string columns are
+	// taken as labels.
 	var labelIdxs []int
 	isLabel := make(map[int]bool)
 	for colIdx := range resp.Columns {
 		if resp.TimeColumns[colIdx] {
 			continue
 		}
-		if influxIsLabelColumn(resp.Rows, colIdx) {
+		if resp.LabelColumns[colIdx] || (len(resp.LabelColumns) == 0 && influxIsLabelColumn(resp.Rows, colIdx)) {
 			labelIdxs = append(labelIdxs, colIdx)
 			isLabel[colIdx] = true
 		}
@@ -83,12 +84,13 @@ func FromInfluxDBResponse(resp *influxdb.QueryResponse) (*ChartData, error) {
 				continue
 			}
 
+			// A null tag is an empty label, as in the SQL graph path, so one
+			// series isn't split by null versus "".
 			labels := map[string]string{}
 			for _, li := range labelIdxs {
 				if li < len(row) {
-					if s, ok := row[li].(string); ok {
-						labels[resp.Columns[li]] = s
-					}
+					s, _ := row[li].(string)
+					labels[resp.Columns[li]] = s
 				}
 			}
 			name := colName
