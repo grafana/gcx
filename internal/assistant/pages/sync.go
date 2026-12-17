@@ -358,16 +358,23 @@ func pickDraft(drafts []Page, chatID, pageID string) (Page, error) {
 var errNeverPublished = errors.New("the page was never published")
 
 // draftPublication is the publication page's draft saves to, with the
-// version it started from, or errNeverPublished. A version the
-// history doesn't show is 0, so publishing merges the newest one first, which
-// changes nothing when the draft already has it.
+// version it started from, or errNeverPublished. That is the newest version
+// the draft itself published or its base names, as the Assistant decides when
+// it merges: the draft's own build or its editBaseRevisionId. The history
+// doesn't say which page built a version, so a draft changed since it last
+// published, with no base, can get an older version, or 0 when the history
+// doesn't show one; publishing then merges first, which changes nothing when
+// the draft already has the newest version.
 func (c *Client) draftPublication(ctx context.Context, page Page) (*Publication, error) {
 	current, err := c.publicationOf(ctx, page)
 	if err != nil {
 		return nil, err
 	}
 	publication := &Publication{ID: current.ID}
-	if page.EditBaseRevisionID == current.RevisionID {
+	startedFrom := func(revision string) bool {
+		return revision != "" && (revision == page.ReleaseID || revision == page.EditBaseRevisionID)
+	}
+	if startedFrom(current.RevisionID) {
 		publication.Version = current.Version
 		return publication, nil
 	}
@@ -378,7 +385,7 @@ func (c *Client) draftPublication(ctx context.Context, page Page) (*Publication,
 			return nil, err
 		}
 		for _, version := range batch.Versions {
-			if page.EditBaseRevisionID != "" && version.RevisionID == page.EditBaseRevisionID {
+			if startedFrom(version.RevisionID) {
 				publication.Version = version.Version
 				return publication, nil
 			}
