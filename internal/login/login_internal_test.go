@@ -230,7 +230,7 @@ func TestTLSawareClientScopesHeadersToServerHost(t *testing.T) {
 
 	serverURL, err := url.Parse(server.URL)
 	require.NoError(t, err)
-	client, err := tlsAwareClient(t.Context(), nil, map[string]string{"X-Auth-Token": "secret"}, []string{serverURL.Host})
+	client, err := tlsAwareClient(t.Context(), nil, map[string]string{"X-Auth-Token": "secret"}, []string{serverURL.Scheme + "://" + serverURL.Host})
 	require.NoError(t, err)
 
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL, nil)

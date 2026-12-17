@@ -930,6 +930,19 @@ func ValidateHeaders(headers map[string]string, contextName string) error {
 				},
 			}
 		}
+		// Reject names that are not valid HTTP field tokens (RFC 7230) before
+		// quoting them anywhere: a `--header 'X-Auth-Token: a=b'` misspelled
+		// with ':' swallows part of the value into the name, and only a valid
+		// token may ever appear quoted in an error message.
+		if !httpguts.ValidHeaderFieldName(name) {
+			return ValidationError{
+				Path:    path,
+				Message: "header name is not a valid HTTP header name",
+				Suggestions: []string{
+					"Use a valid field name (letters, digits, and !#$%&'*+-.^_`|~)",
+				},
+			}
+		}
 		// Names differing only by case would be applied in random map order by
 		// the transport, so reject them up front.
 		if other, dup := seen[strings.ToLower(name)]; dup {
@@ -949,15 +962,6 @@ func ValidateHeaders(headers map[string]string, contextName string) error {
 				Suggestions: []string{
 					"Remove the Authorization header from stacks.<name>.grafana.headers",
 					"Configure authentication with the dedicated grafana fields (token, oauth-token, or user/password)",
-				},
-			}
-		}
-		if !httpguts.ValidHeaderFieldName(name) {
-			return ValidationError{
-				Path:    path,
-				Message: "header name is not a valid HTTP header name",
-				Suggestions: []string{
-					"Use a valid field name (letters, digits, and !#$%&'*+-.^_`|~)",
 				},
 			}
 		}

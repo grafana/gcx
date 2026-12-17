@@ -414,15 +414,16 @@ func parseRFC3339OrZero(s string) time.Time {
 	return t
 }
 
-// HeaderHosts returns the lowercase authority (host[:port]) of the Grafana
-// server — the only host the configured headers may be sent to. The headers
-// are a credential for that server's gateway, so the OAuth proxy endpoint is
-// deliberately not added: the exchange chooses api_endpoint, which can be a
-// different backend from the server behind the gateway, and the credential
-// must not follow it there. A proxy parked on the server's own authority (e.g.
-// <stack>.grafana.net/a/grafana-assistant-app) fronts the same gateway and is
-// already covered. The port is part of the match so a same-hostname
-// different-port endpoint never receives the credential.
+// HeaderHosts returns the scheme-qualified authority (scheme://host[:port]) of
+// the Grafana server — the only authority the configured headers may be sent
+// to. The headers are a credential for that server's gateway, so the OAuth
+// proxy endpoint is deliberately not added: the exchange chooses api_endpoint,
+// which can be a different backend from the server behind the gateway, and the
+// credential must not follow it there. A proxy parked on the server's own
+// authority (e.g. <stack>.grafana.net/a/grafana-assistant-app) fronts the same
+// gateway and is already covered. The port and scheme are part of the match,
+// so a same-hostname different-port endpoint — or an https-to-http downgrade
+// on a redirect — never receives the credential.
 func HeaderHosts(cfg GrafanaConfig) []string {
 	if cfg.Server == "" {
 		return nil
@@ -432,7 +433,11 @@ func HeaderHosts(cfg GrafanaConfig) []string {
 		return nil
 	}
 	if host := strings.ToLower(parsed.Host); host != "" {
-		return []string{host}
+		scheme := strings.ToLower(parsed.Scheme)
+		if scheme == "" {
+			scheme = "https"
+		}
+		return []string{scheme + "://" + host}
 	}
 	return nil
 }

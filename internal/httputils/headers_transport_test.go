@@ -27,7 +27,7 @@ func TestHeadersTransportAddsHeaders(t *testing.T) {
 	client := &http.Client{Transport: &httputils.HeadersTransport{
 		Base:    http.DefaultTransport,
 		Headers: map[string]string{"X-Auth-Token": "secret"},
-		Hosts:   []string{serverURL.Host},
+		Hosts:   []string{serverURL.Scheme + "://" + serverURL.Host},
 	}}
 	req := &http.Request{
 		Method: http.MethodGet,
@@ -82,7 +82,7 @@ func TestHeadersTransportPreservesExistingHeader(t *testing.T) {
 	client := &http.Client{Transport: &httputils.HeadersTransport{
 		Base:    http.DefaultTransport,
 		Headers: map[string]string{"X-Auth-Token": "configured"},
-		Hosts:   []string{serverURL.Host},
+		Hosts:   []string{serverURL.Scheme + "://" + serverURL.Host},
 	}}
 	req := &http.Request{Method: http.MethodGet, URL: serverURL}
 	req.Header = http.Header{}
@@ -115,7 +115,7 @@ func TestHeadersTransportScopesHeadersToAllowedHosts(t *testing.T) {
 	client := &http.Client{Transport: &httputils.HeadersTransport{
 		Base:    http.DefaultTransport,
 		Headers: map[string]string{"X-Auth-Token": "secret"},
-		Hosts:   []string{allowedURL.Host},
+		Hosts:   []string{allowedURL.Scheme + "://" + allowedURL.Host},
 	}}
 	for _, target := range []string{allowed.URL, other.URL} {
 		u, err := url.Parse(target)
@@ -127,4 +127,38 @@ func TestHeadersTransportScopesHeadersToAllowedHosts(t *testing.T) {
 	}
 	assert.Equal(t, "secret", allowedGot)
 	assert.Empty(t, otherGot, "host outside Hosts must not receive the header")
+}
+
+// The authority identity includes the scheme: an https-configured gateway must
+// not leak its credential to the same host over plain HTTP after an https-to-
+// http redirect, because a downgrade changes the request's URL.Scheme even
+// when host and port are unchanged.
+func TestHeadersTransportScopesSchemeToAvoidHttpsDowngrade(t *testing.T) {
+	base := &recordingTransport{}
+	client := &http.Client{Transport: &httputils.HeadersTransport{
+		Base:    base,
+		Headers: map[string]string{"X-Auth-Token": "secret"},
+		Hosts:   []string{"https://g.example"},
+	}}
+
+	for _, tc := range []struct {
+		name   string
+		scheme string
+		want   bool
+	}{
+		{"same https authority keeps the header", "https", true},
+		{"https-to-http downgrade drops the header", "http", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resp, err := client.Do(&http.Request{Method: http.MethodGet, URL: &url.URL{Scheme: tc.scheme, Host: "g.example"}})
+			require.NoError(t, err)
+			resp.Body.Close()
+			got := base.req.Header.Get("X-Auth-Token")
+			if tc.want {
+				assert.Equal(t, "secret", got)
+			} else {
+				assert.Empty(t, got, "an https-to-http downgrade must not receive the credential")
+			}
+		})
+	}
 }
