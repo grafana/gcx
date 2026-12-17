@@ -1,15 +1,18 @@
 package prometheus_test
 
 import (
+	"encoding/json"
 	"errors"
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/grafana/gcx/internal/agent"
 	dsprometheus "github.com/grafana/gcx/internal/datasources/prometheus"
+	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/grafana/gcx/internal/providers"
 	"github.com/grafana/gcx/internal/query/prometheus"
 	"github.com/spf13/cobra"
@@ -171,7 +174,13 @@ func TestSearchCmds_ServerWithoutCursors(t *testing.T) {
 
 	stdout, _, err := p.run("search-metric-names", "go", "-d", "prom-uid", "-o", "json", "--limit", "1")
 	require.NoError(t, err)
-	assert.Contains(t, stdout, "--limit 2")
+	// The --limit continuation comes from os.Args, the test binary here, so
+	// its quoting depends on the OS.
+	var page struct {
+		ListMeta cmdio.ListMeta `json:"list_meta"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(stdout), &page))
+	assert.Equal(t, cmdio.BuildListLimitCommand(os.Args, 2), page.ListMeta.Continue)
 	assert.NotContains(t, stdout, "--cursor")
 
 	_, _, err = p.run("search-metric-names", "-d", "prom-uid", "--next")
@@ -213,6 +222,9 @@ func TestSearchCmds_IncompleteCursorPageKeepsTheCursor(t *testing.T) {
 }
 
 func TestSearchCmds_CursorFileIsPrivate(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no Unix permission bits")
+	}
 	p := newPagedSearch(t,
 		[]string{`{"results":[{"name":"up"}]}`, `{"status":"success","has_more":true,"next_cursor":"c1"}`},
 	)
@@ -430,10 +442,12 @@ func TestSearchCmds_CursorDeleteFailureIsAWarning(t *testing.T) {
 	p := newPagedSearch(t,
 		[]string{`{"results":[{"name":"up"}]}`, `{"status":"success","has_more":false}`},
 	)
-	// A file where the state directory must be makes the delete fail.
-	stateFile := filepath.Join(t.TempDir(), "state")
-	require.NoError(t, os.WriteFile(stateFile, nil, 0o600))
-	t.Setenv("XDG_STATE_HOME", stateFile)
+	// A directory where the cursor file must be makes the delete fail. A file
+	// in place of the state directory does not: on Windows the read of a
+	// path through a file reports that the path does not exist.
+	stateDir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(stateDir, "gcx", "search-cursors.json"), 0o700))
+	t.Setenv("XDG_STATE_HOME", stateDir)
 
 	_, stderr, err := p.run("search-metric-names", "up", "-d", "prom-uid")
 	require.NoError(t, err)
