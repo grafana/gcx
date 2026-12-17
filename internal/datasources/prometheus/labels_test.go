@@ -153,6 +153,30 @@ func TestLabelsCmd_MatchSelectors(t *testing.T) {
 			path:      labelValuesPath,
 			wantMatch: []string{`{cluster="prod",__name__="http_requests_total"}`},
 		},
+		{
+			name:      "metric-regex alone becomes a __name__ regex selector, used exactly as given",
+			args:      []string{"--metric-regex", "kube"},
+			path:      labelsPath,
+			wantMatch: []string{`{__name__=~"kube"}`},
+		},
+		{
+			name:      "metric-regex folds into every match selector",
+			args:      []string{"--metric-regex", "http_.*", "--match", `{cluster="prod"}`, "--match", `{region=~"eu-.*"}`},
+			path:      labelsPath,
+			wantMatch: []string{`{cluster="prod",__name__=~"http_.*"}`, `{region=~"eu-.*",__name__=~"http_.*"}`},
+		},
+		{
+			name:      "metric-regex keeps a consistent __name__ equality in the selector",
+			args:      []string{"--metric-regex", "http_.*", "--match", `http_requests_total{job="api"}`},
+			path:      labelsPath,
+			wantMatch: []string{`{job="api",__name__="http_requests_total",__name__=~"http_.*"}`},
+		},
+		{
+			name:      "label values path gets the folded metric-regex selector",
+			args:      []string{"--label", "job", "--metric-regex", "http_.*"},
+			path:      labelValuesPath,
+			wantMatch: []string{`{__name__=~"http_.*"}`},
+		},
 	}
 
 	for _, tc := range tests {
@@ -179,7 +203,7 @@ func TestLabelsCmd_TableOutputThroughCodec(t *testing.T) {
 }
 
 func TestLabelsCmd_RejectsExplicitlyEmptyFlagValues(t *testing.T) {
-	for _, flag := range []string{"metric", "label"} {
+	for _, flag := range []string{"metric", "metric-regex", "label"} {
 		t.Run(flag, func(t *testing.T) {
 			captured, err := runLabelsCmd(t, "--"+flag, "")
 			require.Error(t, err)
@@ -237,6 +261,10 @@ func TestLabelsCmd_ContradictoryMetricFailsBeforeAnyRequest(t *testing.T) {
 			name: "negative equality excludes the metric",
 			args: []string{"--metric", "up", "--match", `{__name__!="up"}`},
 		},
+		{
+			name: "metric-regex excludes the selector's metric",
+			args: []string{"--metric-regex", "http_.*", "--match", `up{job="api"}`},
+		},
 	}
 
 	for _, tc := range tests {
@@ -244,6 +272,34 @@ func TestLabelsCmd_ContradictoryMetricFailsBeforeAnyRequest(t *testing.T) {
 			captured, err := runLabelsCmd(t, tc.args...)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "the intersection matches nothing")
+			assert.Empty(t, captured)
+		})
+	}
+}
+
+func TestLabelsCmd_InvalidMetricRegexFailsBeforeAnyRequest(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    []string
+		wantErr string
+	}{
+		{
+			name:    "both --metric and --metric-regex",
+			args:    []string{"--metric", "up", "--metric-regex", "up.*"},
+			wantErr: "--metric and --metric-regex are mutually exclusive",
+		},
+		{
+			name:    "regex does not compile",
+			args:    []string{"--metric-regex", "("},
+			wantErr: `invalid --metric-regex pattern "("`,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			captured, err := runLabelsCmd(t, tc.args...)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.wantErr)
 			assert.Empty(t, captured)
 		})
 	}

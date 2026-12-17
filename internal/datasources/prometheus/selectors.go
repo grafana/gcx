@@ -27,8 +27,8 @@ func newRegexNameMatcher(pattern string) (*promlabels.Matcher, error) {
 	return m, nil
 }
 
-// resolveNameMatcher builds the __name__ matcher for the search commands'
-// --metric / --metric-regex flags, which are mutually exclusive. It returns
+// resolveNameMatcher builds the __name__ matcher for the labels and search
+// commands' --metric / --metric-regex flags, which are mutually exclusive. It returns
 // (nil, "", nil) when neither is set.
 func resolveNameMatcher(metric, metricRegex string) (*promlabels.Matcher, string, error) {
 	switch {
@@ -51,9 +51,8 @@ func resolveNameMatcher(metric, metricRegex string) (*promlabels.Matcher, string
 // always narrows. A nil nameMatcher validates match's syntax and returns it
 // unchanged. Repeated match selectors remain a union: the Prometheus/Mimir
 // API returns results from series matching any match[] parameter. flagName
-// names the offending flag in error messages (e.g. "metric" for the labels
-// command's or search commands' --metric, "metric-regex" for the search
-// commands' --metric-regex).
+// names the offending flag in error messages (e.g. "metric" for --metric,
+// "metric-regex" for --metric-regex).
 func foldNameMatcherSelector(flagName string, nameMatcher *promlabels.Matcher, match []string) ([]string, error) {
 	parser := promparser.NewParser(promparser.Options{})
 

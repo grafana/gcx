@@ -13,11 +13,12 @@ import (
 )
 
 type labelsOpts struct {
-	IO         cmdio.Options
-	Datasource string
-	Label      string
-	Metric     string
-	Match      []string
+	IO          cmdio.Options
+	Datasource  string
+	Label       string
+	Metric      string
+	MetricRegex string
+	Match       []string
 }
 
 func (opts *labelsOpts) setup(flags *pflag.FlagSet) {
@@ -36,19 +37,21 @@ func (opts *labelsOpts) setup(flags *pflag.FlagSet) {
 
 	flags.StringVarP(&opts.Datasource, "datasource", "d", "", "Datasource UID (required unless datasources.prometheus is configured)")
 	flags.StringVarP(&opts.Label, "label", "l", "", "Get values for this label (omit to list all labels)")
-	flags.StringVar(&opts.Metric, "metric", "", "Only results from series of this metric (narrows every --match selector)")
+	flags.StringVar(&opts.Metric, "metric", "", "Only results from series of this metric (narrows every --match selector); mutually exclusive with --metric-regex")
+	flags.StringVar(&opts.MetricRegex, "metric-regex", "", `Only results from series whose metric name matches this regex (narrows every --match selector). Used exactly as given. To match all metric names which contain "kube" use ".*kube.*". Mutually exclusive with --metric`)
 	flags.StringArrayVar(&opts.Match, "match", nil, "Series selector(s) to scope results; repeatable (repeated selectors combine as a union, per the Prometheus match[] API)")
 }
 
-// selectors returns the match[] selectors to send. When --metric is set it is
-// folded into every --match selector as a __name__ matcher, so --metric always
-// narrows. Repeated --match selectors remain a union: the Prometheus API
-// returns results from series matching any match[] parameter.
+// selectors returns the match[] selectors to send. When --metric or
+// --metric-regex is set it is folded into every --match selector as a __name__
+// matcher, so it always narrows. Repeated --match selectors remain a union: the
+// Prometheus API returns results from series matching any match[] parameter.
 func (opts *labelsOpts) selectors() ([]string, error) {
-	if opts.Metric == "" {
-		return foldNameMatcherSelector("metric", nil, opts.Match)
+	nameMatcher, flagName, err := resolveNameMatcher(opts.Metric, opts.MetricRegex)
+	if err != nil {
+		return nil, err
 	}
-	return foldNameMatcherSelector("metric", newEqualNameMatcher(opts.Metric), opts.Match)
+	return foldNameMatcherSelector(flagName, nameMatcher, opts.Match)
 }
 
 func (opts *labelsOpts) Validate() error {
@@ -82,6 +85,9 @@ func LabelsCmdWithDefault(loader *providers.ConfigLoader, defaultDS string) *cob
 	# Get values a label takes on a metric
 	gcx datasources prometheus labels -d UID --metric http_requests_total --label job
 
+	# List labels present on metrics whose name matches a regex
+	gcx datasources prometheus labels -d UID --metric-regex '.*http_requests.*'
+
 	# Scope with an arbitrary series selector
 	gcx datasources prometheus labels -d UID --match '{job="api"}'
 
@@ -92,12 +98,13 @@ func LabelsCmdWithDefault(loader *providers.ConfigLoader, defaultDS string) *cob
 				return err
 			}
 
-			// An explicitly empty --metric or --label (typically an unset
-			// shell variable, as in --metric "$METRIC") would silently answer
-			// a different question than the one asked: --metric "" drops
-			// scoping, --label "" returns label names instead of label
-			// values, in the same response shape. Error instead.
-			if err := rejectExplicitlyEmptyFlags(cmd, "metric", "label"); err != nil {
+			// An explicitly empty --metric, --metric-regex or --label
+			// (typically an unset shell variable, as in --metric "$METRIC")
+			// would silently answer a different question than the one asked:
+			// --metric "" and --metric-regex "" drop scoping, --label ""
+			// returns label names instead of label values, in the same
+			// response shape. Error instead.
+			if err := rejectExplicitlyEmptyFlags(cmd, "metric", "metric-regex", "label"); err != nil {
 				return err
 			}
 

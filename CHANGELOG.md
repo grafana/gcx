@@ -1,3 +1,12 @@
+## Unreleased
+
+### New commands and improvements
+
+- `gcx metrics labels` and `gcx datasources prometheus labels` accept
+  `--metric-regex` to scope results to metrics whose name matches a regex.
+  (#2113)
+
+
 ## v1.11.0 (2026-12-14)
 
 ### Breaking changes
