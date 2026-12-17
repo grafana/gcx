@@ -257,50 +257,46 @@ To make accuracy claims reproducible and prevent tuning overfitting, this RFC in
    - **Governance rule:** never used to pick BM25 weights, add per-query synonyms, or tune stopword/word-form tables. PRs that modify ranking logic may not edit existing held-out queries to make the gate pass. New entries are added only when new top-level areas ship, phrased as realistic user/agent tasks without copying `Short` help text verbatim. If the first implementation fails graduation targets on the holdout, it remains `[experimental]` while generalizable ranking improvements are developed against `command_search_tuning.json`.
    - **Required strata:**
      - `area_coverage`: at least one realistic query for **every** public non-plumbing top-level area in the native build (currently `38` areas, excluding `help`, `completion`, `version`, `commands`), including areas with zero hand-curated synonyms.
-     - `unseen_nl`: natural-language task descriptions avoiding exact command path tokens (e.g., `"mute a noisy paging notification temporarily"`, `"where are alert notifications sent"`).
-     - `typo`: single-character substitutions, deletions, insertions, and adjacent transpositions (`"list alert rulos"`, `"list dataosources"`, `"dashbaords search"`, `"list fleet colectors"`).
+     - `unseen_nl`: natural-language task descriptions avoiding exact command path tokens (illustrative examples, not in the fixture: `"pause alert delivery during maintenance"`, `"find who is currently paged for an incident"`).
+     - `typo`: single-character substitutions, deletions, insertions, and adjacent transpositions (illustrative examples, not in the fixture: `"list dashbaord folders"`, `"queyr prometheus metrics"`, `"show oncal schedules"`, `"get synthethic probes"`).
      - `negation_read_write`: read-shaped queries that must suppress mutations and explicit `"without ..."` / `"not ..."` exclusions, carrying explicit `forbidden` command paths that must not appear anywhere in the returned results.
-     - `out_of_scope`: unrelated or impossible requests that must abstain (`[]`) (e.g., `"reserve a hotel room in tokyo"`, `"order pizza for the engineering team"`, `"compile a rust cargo workspace"`).
+     - `out_of_scope`: unrelated or impossible requests that must abstain (`[]`) (illustrative examples, not in the fixture: `"book a train ticket to berlin"`, `"translate a paragraph into spanish"`, `"format a python virtualenv"`).
 
 #### Benchmark fixture schema
 
-The frozen held-out fixture (`61` queries: `56` in-scope covering all `38` public non-plumbing native top-level areas plus `unseen_nl`, `typo`, and `negation_read_write` strata, and `5` `out_of_scope` abstention queries) ships with this RFC at [`cmd/gcx/root/testdata/command_search_holdout.json`](../../cmd/gcx/root/testdata/command_search_holdout.json). Each entry follows:
+The frozen held-out fixture (`61` queries: `56` in-scope covering all `38` public non-plumbing native top-level areas plus `unseen_nl`, `typo`, and `negation_read_write` strata, and `5` `out_of_scope` abstention queries) ships with this RFC at [`cmd/gcx/root/testdata/command_search_holdout.json`](../../cmd/gcx/root/testdata/command_search_holdout.json). Each entry follows this schema (illustrative entries below, not copied from the fixture):
 
 ```json
 [
   {
-    "id": "H-02",
+    "id": "EX-01",
     "stratum": "area_coverage",
-    "area": "agento11y",
-    "query": "debug llm agent conversation generations",
+    "area": "slo",
+    "query": "inspect service-level objective reports",
     "accepted": [
-      "gcx agento11y generations get",
-      "gcx agento11y conversations get",
-      "gcx agento11y conversations list",
-      "gcx agento11y conversations search"
+      "gcx slo reports list",
+      "gcx slo reports get"
     ],
     "expect_empty": false
   },
   {
-    "id": "H-54",
+    "id": "EX-02",
     "stratum": "negation_read_write",
-    "area": "synthetic-monitoring",
-    "query": "list checks",
+    "area": "annotations",
+    "query": "list annotations not delete",
     "accepted": [
-      "gcx synthetic-monitoring checks list"
+      "gcx annotations list"
     ],
     "forbidden": [
-      "gcx synthetic-monitoring checks create",
-      "gcx synthetic-monitoring checks update",
-      "gcx synthetic-monitoring checks delete"
+      "gcx annotations delete"
     ],
     "expect_empty": false
   },
   {
-    "id": "H-57",
+    "id": "EX-03",
     "stratum": "out_of_scope",
     "area": "",
-    "query": "reserve a hotel room in tokyo",
+    "query": "book a train ticket to berlin",
     "accepted": [],
     "expect_empty": true
   }

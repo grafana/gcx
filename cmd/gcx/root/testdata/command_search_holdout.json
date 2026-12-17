@@ -13,12 +13,12 @@
     "id": "H-02",
     "stratum": "area_coverage",
     "area": "agento11y",
-    "query": "debug llm agent conversation generations",
+    "query": "review experiment evaluation scores for an ai agent",
     "accepted": [
-      "gcx agento11y generations get",
-      "gcx agento11y conversations get",
-      "gcx agento11y conversations list",
-      "gcx agento11y conversations search"
+      "gcx agento11y experiments list-scores",
+      "gcx agento11y experiments get-report",
+      "gcx agento11y experiments trials list-scores",
+      "gcx agento11y evaluators list"
     ],
     "expect_empty": false
   },
@@ -550,14 +550,15 @@
     "id": "H-54",
     "stratum": "negation_read_write",
     "area": "synthetic-monitoring",
-    "query": "list checks",
+    "query": "list synthetic probes",
     "accepted": [
-      "gcx synthetic-monitoring checks list"
+      "gcx synthetic-monitoring probes list"
     ],
     "forbidden": [
-      "gcx synthetic-monitoring checks create",
-      "gcx synthetic-monitoring checks update",
-      "gcx synthetic-monitoring checks delete"
+      "gcx synthetic-monitoring probes create",
+      "gcx synthetic-monitoring probes delete",
+      "gcx synthetic-monitoring probes deploy",
+      "gcx synthetic-monitoring probes reset-token"
     ],
     "expect_empty": false
   },
