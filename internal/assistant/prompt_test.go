@@ -13,9 +13,48 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/grafana/gcx/internal/assistant"
+	"github.com/grafana/gcx/internal/retry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func retryingPromptClient(server *httptest.Server) *assistant.Client {
+	client := server.Client()
+	client.Transport = &retry.Transport{Base: client.Transport, MinBackoff: time.Millisecond, MaxBackoff: time.Millisecond}
+	return assistant.New(assistant.ClientOptions{APIEndpoint: server.URL, HTTPClient: client})
+}
+
+func TestPromptDoesNotReplayRateLimitedWrites(t *testing.T) {
+	for _, tc := range []struct {
+		path, contextID string
+	}{
+		{"chats", ""},
+		{"execution", uuid.NewString()},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			var posts int
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if discoverPrompt(w, r, tc.contextID) {
+					return
+				}
+				assert.Equal(t, http.MethodPost, r.Method)
+				assert.True(t, strings.HasSuffix(r.URL.Path, "/"+tc.path))
+				posts++
+				http.Error(w, "rate limited", http.StatusTooManyRequests)
+			}))
+			defer server.Close()
+
+			result, err := retryingPromptClient(server).Prompt(t.Context(), "hello", assistant.StreamOptions{ContextID: tc.contextID}, nil, nil)
+			require.Equal(t, 1, posts)
+			if tc.contextID == "" {
+				require.ErrorContains(t, err, "HTTP 429")
+			} else {
+				require.NoError(t, err)
+				require.Contains(t, result.ErrorMessage, "HTTP 429")
+			}
+		})
+	}
+}
 
 func TestPromptExecution(t *testing.T) {
 	chatID, next, reply := uuid.NewString(), uuid.NewString(), uuid.NewString()

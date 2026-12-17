@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/grafana/gcx/internal/retry"
 )
 
 var errTurnStopped = errors.New("turn stopped")
@@ -233,11 +234,14 @@ func (t *promptTurn) follow(ctx context.Context, requestID string, body map[stri
 	var sendErr error
 	for retries := 0; ; retries++ {
 		url := t.endpoint()
+		reqCtx := ctx
 		if body == nil {
+			// This loop owns the reconnect budget.
+			reqCtx = retry.WithoutRetries(ctx)
 			url += fmt.Sprintf("/%s/events?after=%d", requestID, seg.sequence)
 		}
 		before := seg.sequence
-		resp, err := t.client.promptRequest(ctx, url, body)
+		resp, err := t.client.promptRequest(reqCtx, url, body)
 		switch {
 		case err == nil:
 			err = t.readEvents(resp, seg)

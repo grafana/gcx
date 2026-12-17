@@ -1,6 +1,7 @@
 package assistant //nolint:testpackage // exercises the unexported stream emitter directly
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -617,6 +618,35 @@ func TestPromptHTTPFailureAfterStreamStart(t *testing.T) {
 			require.False(t, end.OK)
 			require.NotNil(t, end.Error)
 			require.Equal(t, tc.code, end.Error.ExitCode)
+		})
+	}
+}
+
+func TestUnknownStreamPreservesScannerError(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		mode streamMode
+	}{
+		{"ndjson", modeJSONStream},
+		{"agent", modeAgent},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client, _ := newSSEFixture(t, "data: "+strings.Repeat("x", 1<<20)+"\n")
+			var out bytes.Buffer
+			em := &streamEmitter{mode: tc.mode, w: &out, errW: &bytes.Buffer{}}
+			requireEmittedGeneralError(t, runStream(t, em, client))
+			if tc.mode == modeAgent {
+				var end streamEndEvent
+				require.NoError(t, json.Unmarshal(out.Bytes(), &end))
+				require.NotNil(t, end.Error)
+				require.Equal(t, "unknown", end.Error.Reason)
+				require.Contains(t, end.Error.Summary, bufio.ErrTooLong.Error())
+			} else {
+				var event assistant.StreamEvent
+				require.NoError(t, json.Unmarshal(out.Bytes(), &event))
+				require.Equal(t, "error", event.Type)
+				require.Contains(t, event.Error, bufio.ErrTooLong.Error())
+			}
 		})
 	}
 }

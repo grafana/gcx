@@ -2,6 +2,7 @@ package assistant
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -398,10 +399,9 @@ func (e *streamEmitter) finishCanceled(result assistant.StreamResult) error {
 
 func (e *streamEmitter) finishUnknown(result assistant.StreamResult) error {
 	err := errors.New("request ended in unknown state")
-	summary := "stream ended unexpectedly"
+	summary := cmp.Or(result.ErrorMessage, "stream ended unexpectedly")
 	code := gcxerrors.ExitGeneralError
 	if errors.Is(result.Cause, context.Canceled) {
-		summary = result.ErrorMessage
 		err = errors.New(summary)
 		if e.mode == modeAgent {
 			code = gcxerrors.ExitCancelled

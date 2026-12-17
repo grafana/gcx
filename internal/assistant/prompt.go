@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/grafana/gcx/internal/retry"
 )
 
 const chatExecutionExtension = "https://grafana.com/extensions/chat-execution/v1"
@@ -159,6 +160,7 @@ func (c *Client) createConversation(ctx context.Context) (*promptConversation, e
 var errPromptTransport = errors.New("send prompt request")
 
 func (c *Client) promptRequest(ctx context.Context, url string, body map[string]any) (*http.Response, error) {
+	reqCtx := ctx
 	method := http.MethodGet
 	var payload io.Reader
 	if body != nil {
@@ -166,10 +168,12 @@ func (c *Client) promptRequest(ctx context.Context, url string, body map[string]
 		if err != nil {
 			return nil, fmt.Errorf("encode request: %w", err)
 		}
+		// A failed response does not mean the server missed the write.
+		reqCtx = retry.WithoutRetries(ctx)
 		method = http.MethodPost
 		payload = bytes.NewReader(data)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, url, payload)
+	req, err := http.NewRequestWithContext(reqCtx, method, url, payload)
 	if err != nil {
 		return nil, err
 	}

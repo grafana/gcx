@@ -33,7 +33,7 @@ func TestServerToolConfirmation(t *testing.T) {
 			id, msg := uuid.NewString(), uuid.NewString()
 			path := "/api/cli/v1/chats/" + id + "/execution"
 			var requestID string
-			var decisions int
+			var lookups, decisions int
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if discoverPrompt(w, r, id) {
 					return
@@ -51,6 +51,11 @@ func TestServerToolConfirmation(t *testing.T) {
 					fmt.Fprintln(w, `data: {"sequence":1,"chunks":[{"type":"start","messageId":"`+msg+`"},{"type":"tool-input-available","toolCallId":"run","toolName":"query","input":{"expr":"up"}}]}`)
 					fmt.Fprintln(w, "data: [DONE]")
 				case "GET " + tools:
+					lookups++
+					if lookups == 1 {
+						http.Error(w, "unavailable", http.StatusServiceUnavailable)
+						return
+					}
 					assert.Equal(t, msg, r.URL.Query().Get("messageId"))
 					assert.Equal(t, "run", r.URL.Query().Get("toolCallId"))
 					fmt.Fprint(w, `{"data":{"status":"available","backendAvailable":true}}`)
@@ -60,7 +65,7 @@ func TestServerToolConfirmation(t *testing.T) {
 					assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
 					assert.Equal(t, map[string]any{"messageId": msg, "toolCallId": "run", "approved": tc.allow, "backendExecution": true}, body)
 					if tc.fail {
-						http.Error(w, "conflict", http.StatusConflict)
+						http.Error(w, "rate limited", http.StatusTooManyRequests)
 						return
 					}
 					fmt.Fprintf(w, `{"data":{"approved":%t}}`, tc.allow)
@@ -74,13 +79,14 @@ func TestServerToolConfirmation(t *testing.T) {
 				}
 			}))
 			defer server.Close()
-			client := assistant.New(assistant.ClientOptions{APIEndpoint: server.URL, HTTPClient: server.Client()})
+			client := retryingPromptClient(server)
 			result, err := client.Prompt(t.Context(), "query", assistant.StreamOptions{ContextID: id}, approvalFunc(func(req assistant.ApprovalRequest) bool {
 				assert.Equal(t, "query", req.ToolName)
 				assert.JSONEq(t, `{"expr":"up"}`, string(req.ToolInput))
 				return tc.allow
 			}), nil)
 			require.NoError(t, err)
+			require.Equal(t, 2, lookups)
 			require.Equal(t, 1, decisions)
 			require.Equal(t, tc.fail, result.Failed, result.ErrorMessage)
 			require.Equal(t, !tc.fail, result.Completed)
@@ -301,7 +307,7 @@ func TestPromptServerErrorPreservesCause(t *testing.T) {
 				http.Error(w, "unavailable", http.StatusServiceUnavailable)
 			}))
 			defer server.Close()
-			c := assistant.New(assistant.ClientOptions{APIEndpoint: server.URL, HTTPClient: server.Client()})
+			c := retryingPromptClient(server)
 			result, err := c.Prompt(t.Context(), "hello", assistant.StreamOptions{ContextID: id}, nil, nil)
 			require.NoError(t, err)
 			require.Contains(t, result.ErrorMessage, "HTTP 503")
@@ -329,7 +335,7 @@ func TestPromptAmbiguousSubmission(t *testing.T) {
 		http.NotFound(w, r)
 	}))
 	defer server.Close()
-	c := assistant.New(assistant.ClientOptions{APIEndpoint: server.URL, HTTPClient: server.Client()})
+	c := retryingPromptClient(server)
 	result, err := c.Prompt(t.Context(), "hello", assistant.StreamOptions{ContextID: id}, nil, nil)
 	require.NoError(t, err)
 	require.Equal(t, 1, posts)
