@@ -59,8 +59,8 @@ type RecommendationAction struct {
 // round-trips unchanged without requiring CLI releases.
 //
 // Updates always replace the entire document — the API does not support
-// partial patches today. Callers should `show` the current config, mutate
-// the returned map, then `set` it back; any field omitted from the set
+// partial patches today. Callers should `get` the current config, mutate
+// the returned map, then `update` it back; any field omitted from the update
 // payload is dropped, not preserved.
 type Config map[string]any
 

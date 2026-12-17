@@ -151,7 +151,7 @@ feature_flags:
 }
 
 // ---------------------------------------------------------------------------
-// Integration-style: config show + set via test server
+// Integration-style: config get + update via test server
 // ---------------------------------------------------------------------------
 
 func TestConfig_Integration(t *testing.T) {

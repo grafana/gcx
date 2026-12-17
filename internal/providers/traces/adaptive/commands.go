@@ -667,30 +667,30 @@ func (h *tracesHelper) configCommand() *cobra.Command {
 		Short: "Manage the Adaptive Traces tenant configuration.",
 	}
 	cmd.AddCommand(
-		h.configShowCommand(),
-		h.configSetCommand(),
+		h.configGetCommand(),
+		h.configUpdateCommand(),
 	)
 	return cmd
 }
 
 // ---------------------------------------------------------------------------
-// config show
+// config get
 // ---------------------------------------------------------------------------
 
-type configShowOpts struct {
+type configGetOpts struct {
 	IO cmdio.Options
 }
 
-func (o *configShowOpts) setup(flags *pflag.FlagSet) {
+func (o *configGetOpts) setup(flags *pflag.FlagSet) {
 	o.IO.DefaultFormat("yaml")
 	o.IO.BindFlags(flags)
 }
 
-func (h *tracesHelper) configShowCommand() *cobra.Command {
-	opts := &configShowOpts{}
+func (h *tracesHelper) configGetCommand() *cobra.Command {
+	opts := &configGetOpts{}
 	cmd := &cobra.Command{
-		Use:   "show",
-		Short: "Show the Adaptive Traces tenant configuration.",
+		Use:   "get",
+		Short: "Get the Adaptive Traces tenant configuration.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := opts.IO.Validate(); err != nil {
@@ -717,40 +717,40 @@ func (h *tracesHelper) configShowCommand() *cobra.Command {
 }
 
 // ---------------------------------------------------------------------------
-// config set
+// config update
 // ---------------------------------------------------------------------------
 
-type configSetOpts struct {
+type configUpdateOpts struct {
 	IO    cmdio.Options
 	File  string
 	Force bool
 }
 
-func (o *configSetOpts) setup(flags *pflag.FlagSet) {
+func (o *configUpdateOpts) setup(flags *pflag.FlagSet) {
 	o.IO.DefaultFormat("yaml")
 	o.IO.BindFlags(flags)
 	flags.StringVarP(&o.File, "filename", "f", "", "File containing the full configuration payload (use - for stdin)")
 	flags.BoolVar(&o.Force, "force", false, "Skip confirmation prompt")
 }
 
-func (o *configSetOpts) Validate() error {
+func (o *configUpdateOpts) Validate() error {
 	if o.File == "" {
 		return errors.New("--filename/-f is required")
 	}
 	return nil
 }
 
-func (h *tracesHelper) configSetCommand() *cobra.Command {
-	opts := &configSetOpts{}
+func (h *tracesHelper) configUpdateCommand() *cobra.Command {
+	opts := &configUpdateOpts{}
 	cmd := &cobra.Command{
-		Use:   "set",
+		Use:   "update",
 		Short: "Replace the Adaptive Traces tenant configuration.",
 		Long: "Replace the Adaptive Traces tenant configuration with the contents of the " +
 			"supplied file. The API does not support partial patches — the entire payload is " +
 			"required and the existing document is overwritten.\n\n" +
 			"To avoid clobbering fields you did not intend to change, run `gcx traces adaptive " +
-			"config show` first, edit the returned document, and pass the full result back to " +
-			"`set`. Any field omitted from the payload is dropped, not preserved.",
+			"config get` first, edit the returned document, and pass the full result back to " +
+			"`update`. Any field omitted from the payload is dropped, not preserved.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := opts.Validate(); err != nil {
