@@ -335,6 +335,27 @@ func ResolveClientOptions(ctx context.Context, configOpts *providers.ConfigLoade
 			HTTPClient: httpClient,
 		}, nil
 
+	case "exec":
+		// Exec path: plugin proxy through Grafana. The HTTP client's transport
+		// mints and attaches the bearer token, so no static token is passed.
+		if err := curCtx.Validate(ctx); err != nil {
+			return assistant.ClientOptions{}, err
+		}
+		restCfg, err := curCtx.ToRESTConfig(ctx)
+		if err != nil {
+			return assistant.ClientOptions{}, err
+		}
+		httpClient, err := newAssistantStreamingHTTPClientForRESTConfig(&restCfg.Config, streamTimeoutSeconds)
+		if err != nil {
+			return assistant.ClientOptions{}, fmt.Errorf("create assistant HTTP client: %w", err)
+		}
+		return assistant.ClientOptions{
+			GrafanaURL: grafana.Server,
+			Token:      "",
+			AgentID:    agentID,
+			HTTPClient: httpClient,
+		}, nil
+
 	case "basic", "mtls":
 		return assistant.ClientOptions{}, fmt.Errorf(
 			"gcx assistant requires OAuth or token bearer authentication; selected auth-method %q is not supported",

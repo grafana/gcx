@@ -167,7 +167,13 @@ func discoverStackIDWhoami(ctx context.Context, cfg GrafanaConfig, mode grafanaA
 		base = strings.TrimSuffix(cfg.ProxyEndpoint, "/") + "/api/cli/v1/proxy"
 	}
 
-	client, err := newDiscoveryHTTPClient(ctx, cfg)
+	var client *http.Client
+	var err error
+	if mode == grafanaAuthExec {
+		client, err = newExecDiscoveryHTTPClient(ctx, cfg)
+	} else {
+		client, err = newDiscoveryHTTPClient(ctx, cfg)
+	}
 	if err != nil {
 		return 0, err
 	}
@@ -186,6 +192,8 @@ func discoverStackIDWhoami(ctx context.Context, cfg GrafanaConfig, mode grafanaA
 		req.Header.Set("Authorization", "Bearer "+cfg.APIToken)
 	case grafanaAuthBasic:
 		req.SetBasicAuth(cfg.User, cfg.Password)
+	case grafanaAuthExec:
+		// The exec transport attaches the minted bearer token.
 	case grafanaAuthMTLS, grafanaAuthUnknown:
 		// Client certificate (if any) is carried by the TLS config.
 	}
@@ -347,6 +355,18 @@ func isHTTPSUpgrade(from, to *url.URL) bool {
 	return strings.EqualFold(from.Scheme, "http") && strings.EqualFold(to.Scheme, "https") &&
 		strings.EqualFold(from.Hostname(), to.Hostname()) &&
 		(from.Port() == "" || from.Port() == "80") && (to.Port() == "" || to.Port() == "443")
+}
+
+// newExecDiscoveryHTTPClient is the 5s no-retry discovery client for exec
+// auth. It builds the exec transport directly instead of going through
+// NewNamespacedRESTConfig, which would recurse into stack discovery.
+func newExecDiscoveryHTTPClient(ctx context.Context, cfg GrafanaConfig) (*http.Client, error) {
+	rt, err := NewGrafanaExecTransport(ctx, cfg.Server, cfg.TLS, cfg.Exec)
+	if err != nil {
+		return nil, err
+	}
+	// rt already passes through httputils.WireTransport inside NewGrafanaExecTransport.
+	return &http.Client{Timeout: 5 * time.Second, Transport: &httputils.LoggingRoundTripper{Base: rt}}, nil //nolint:forbidigo // wired by NewGrafanaExecTransport
 }
 
 func newDiscoveryHTTPClient(ctx context.Context, cfg GrafanaConfig) (*http.Client, error) {

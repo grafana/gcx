@@ -107,6 +107,8 @@ func detachStackRuntimeView(ctx *Context) {
 		}
 		detached := *ctx.StackEntry
 		detached.credentialRejections = maps.Clone(ctx.StackEntry.credentialRejections)
+		detached.loadedExecDestination = ctx.StackEntry.loadedExecDestination
+		detached.execRejection = ctx.StackEntry.execRejection
 		detached.Grafana = grafana
 		detached.Providers = providers
 		if ctx.StackEntry.Resources != nil {
@@ -127,6 +129,7 @@ func cloneRuntimeGrafana(source *GrafanaConfig) *GrafanaConfig {
 	}
 	detached := *source
 	detached.TLS = source.TLS.clone()
+	detached.Exec = source.Exec.clone()
 	return &detached
 }
 

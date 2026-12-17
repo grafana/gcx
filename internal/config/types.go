@@ -333,6 +333,16 @@ type StackConfig struct {
 	// of silently degrading to anonymous or empty Basic authentication.
 	credentialRejections map[credentials.Field]CredentialRejectedError `json:"-" yaml:"-"`
 
+	// loadedExecDestination is the server/proxy/TLS destination that was in
+	// effect when Grafana.Exec was loaded. Exec commands mint bearer tokens,
+	// so they are bound to that destination like static tokens, but they are
+	// deliberately not part of the keychain field inventory.
+	loadedExecDestination string `json:"-" yaml:"-"`
+
+	// execRejection is runtime-only evidence that Grafana.Exec was withheld
+	// because its destination changed after load.
+	execRejection string `json:"-" yaml:"-"`
+
 	// Slug is the Grafana Cloud stack slug (e.g. "mystack").
 	// Optional: if not set, the slug may be derived from Grafana.Server.
 	Slug string `json:"slug,omitempty" yaml:"slug,omitempty"`
