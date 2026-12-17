@@ -6,11 +6,14 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"slices"
 	"testing"
 
 	dsprometheus "github.com/grafana/gcx/internal/datasources/prometheus"
 	"github.com/grafana/gcx/internal/gcxerrors"
 	"github.com/grafana/gcx/internal/providers"
+	promlabels "github.com/prometheus/prometheus/model/labels"
+	promparser "github.com/prometheus/prometheus/promql/parser"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -189,6 +192,24 @@ func TestLabelsCmd_MatchSelectors(t *testing.T) {
 			path:      labelValuesPath,
 			wantMatch: []string{`{__name__=~"http_.*"}`},
 		},
+		{
+			name:      "metric-regex that matches the empty string gets a non-empty name matcher",
+			args:      []string{"--metric-regex", ".*"},
+			path:      labelsPath,
+			wantMatch: []string{`{__name__=~".*",__name__!=""}`},
+		},
+		{
+			name:      "label values path gets the non-empty name matcher too",
+			args:      []string{"--label", "job", "--metric-regex", "kube.*|"},
+			path:      labelValuesPath,
+			wantMatch: []string{`{__name__=~"kube.*|",__name__!=""}`},
+		},
+		{
+			name:      "a non-empty matcher in the selector needs no added matcher",
+			args:      []string{"--metric-regex", ".*", "--match", `{job="api"}`, "--match", `{job=~".*"}`},
+			path:      labelsPath,
+			wantMatch: []string{`{job="api",__name__=~".*"}`, `{job=~".*",__name__=~".*",__name__!=""}`},
+		},
 	}
 
 	for _, tc := range tests {
@@ -200,6 +221,14 @@ func TestLabelsCmd_MatchSelectors(t *testing.T) {
 			require.True(t, ok, "expected a request to %s, got %v", tc.path, captured)
 			assert.Equal(t, tc.wantMatch, query["match[]"])
 			assert.Len(t, captured, 1, "expected no other API requests")
+			// The Prometheus API rejects a match[] selector whose matchers
+			// all match the empty string.
+			parser := promparser.NewParser(promparser.Options{})
+			for _, sel := range query["match[]"] {
+				matchers, err := parser.ParseMetricSelector(sel)
+				require.NoError(t, err)
+				assert.True(t, slices.ContainsFunc(matchers, func(m *promlabels.Matcher) bool { return !m.Matches("") }), sel)
+			}
 		})
 	}
 }

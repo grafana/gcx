@@ -52,7 +52,11 @@ func (opts *labelsOpts) selectors() ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return foldNameMatcherSelector(flagName, nameMatcher, opts.Match)
+	selectors, err := foldNameMatcherSelector(flagName, nameMatcher, opts.Match)
+	if err != nil || nameMatcher == nil || !nameMatcher.Matches("") {
+		return selectors, err
+	}
+	return withNonEmptyNameMatcher(selectors)
 }
 
 func (opts *labelsOpts) Validate() error {

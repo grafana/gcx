@@ -3,6 +3,7 @@ package prometheus
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/prometheus/common/model"
@@ -134,6 +135,32 @@ func foldNameMatcherSelector(flagName string, nameMatcher *promlabels.Matcher, m
 		folded = append(folded, "{"+strings.Join(parts, ",")+"}")
 	}
 	return folded, nil
+}
+
+// withNonEmptyNameMatcher adds __name__!="" to each selector whose matchers
+// all match the empty string, such as {__name__=~".*"}. The Prometheus API
+// rejects such a match[] selector. Every series has a non-empty metric name,
+// so the added matcher does not change the result.
+func withNonEmptyNameMatcher(selectors []string) ([]string, error) {
+	parser := promparser.NewParser(promparser.Options{})
+	nonEmpty := promlabels.MustNewMatcher(promlabels.MatchNotEqual, model.MetricNameLabel, "")
+	out := make([]string, 0, len(selectors))
+	for _, sel := range selectors {
+		matchers, err := parser.ParseMetricSelector(sel)
+		if err != nil {
+			return nil, fmt.Errorf("invalid selector %q: %w", sel, err)
+		}
+		if slices.ContainsFunc(matchers, func(m *promlabels.Matcher) bool { return !m.Matches("") }) {
+			out = append(out, sel)
+			continue
+		}
+		parts := make([]string, 0, len(matchers)+1)
+		for _, m := range matchers {
+			parts = append(parts, m.String())
+		}
+		out = append(out, "{"+strings.Join(append(parts, nonEmpty.String()), ",")+"}")
+	}
+	return out, nil
 }
 
 // rejectExplicitlyEmptyFlags returns an error if any named flag was passed
