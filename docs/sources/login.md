@@ -188,6 +188,7 @@ These rules decide which credential `gcx` sends:
 - An explicit non-mTLS method doesn't present a stale client certificate.
 - `GRAFANA_PASSWORD` can rotate a Basic context's password but doesn't switch
   another explicit method to Basic.
+- `auth-method: exec` runs an external credential helper. It is never inferred and `gcx login` doesn't configure it: set it directly in the config file. Refer to [Exec credential helper](../authentication/#exec-credential-helper-auth-method-exec).
 - Legacy contexts without `auth-method` retain the inference order of OAuth,
   service account token, Basic, then mTLS or anonymous. A partial or rejected
   higher-priority credential fails before any request instead of falling
@@ -626,7 +627,7 @@ The classification drives which auth methods appear in the prompt.
 ### Two authentication tiers
 
 Grafana OAuth, service account tokens, Basic authentication,
-and mTLS authenticate to an individual Grafana instance: dashboards, folders,
+mTLS, and exec credential helpers authenticate to an individual Grafana instance: dashboards, folders,
 data sources, alerts, and the Kubernetes-compatible `/apis` endpoints. A CAP or direct
 Cloud OAuth credential authenticates separately to GCOM and supported Cloud
 product APIs. A Cloud context therefore commonly binds one Grafana credential

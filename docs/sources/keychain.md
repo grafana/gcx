@@ -27,6 +27,10 @@ The reference is bound to these values:
 A copied configuration file cannot use the stored credential. Authenticate the
 copied file separately.
 
+## Exec helper environment values
+
+The bearer token that an `auth-method: exec` helper returns is kept in memory and never stored. Values in `grafana.exec.env` are not migrated to or managed by the credential store. They stay in plaintext in the configuration file and are redacted only in `gcx config view`. Inherit secrets from the host environment, or fetch them inside the helper.
+
 ## Plaintext fallback
 
 gcx keeps a new credential in a mode-`0600` configuration file only when the
