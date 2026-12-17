@@ -18,6 +18,10 @@
   `--limit` to use the server default. (#2114)
 - The search commands fail when the server reports that it ignored EXPR, so
   gcx does not show unfiltered results as a match. (#2114)
+- The search commands now exit 2, the usage error code, instead of 1 for
+  invalid input, such as an empty EXPR, LABEL or `--search-deprecated`,
+  `--limit 0`, or an expression longer than servers accept. gcx rejects
+  these before it resolves the datasource. (#2114)
 - `--algorithm` and `--threshold` replace `--fuzz-alg` and
   `--fuzz-threshold`, which are deprecated. `--algorithm` also accepts
   `substring` and `substring_left`. Older server releases reject these two

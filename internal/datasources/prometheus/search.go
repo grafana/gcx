@@ -13,6 +13,7 @@ import (
 	"github.com/grafana/gcx/internal/agent"
 	dsquery "github.com/grafana/gcx/internal/datasources/query"
 	"github.com/grafana/gcx/internal/format"
+	"github.com/grafana/gcx/internal/gcxerrors"
 	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/grafana/gcx/internal/providers"
 	"github.com/grafana/gcx/internal/query/prometheus"
@@ -228,7 +229,7 @@ func (opts *searchOpts) toOptions(expr string, sortByExplicit bool) (prometheus.
 		return prometheus.SearchOptions{}, errors.New("--sort-dir is incompatible with --sort-by=score; sort direction only applies to --sort-by=alpha")
 	}
 
-	return prometheus.SearchOptions{
+	searchOptions := prometheus.SearchOptions{
 		Search:          opts.Terms,
 		Expression:      expr,
 		Match:           match,
@@ -242,7 +243,13 @@ func (opts *searchOpts) toOptions(expr string, sortByExplicit bool) (prometheus.
 		Limit:           opts.Limit,
 		IncludeScore:    opts.IncludeScore,
 		IncludeMetadata: opts.IncludeMetadata,
-	}, nil
+	}
+	// The client makes the same check, but only after the datasource is
+	// resolved, which can discover and save a datasource.
+	if err := searchOptions.Validate(); err != nil {
+		return prometheus.SearchOptions{}, err
+	}
+	return searchOptions, nil
 }
 
 func checkTerms(terms []string) error {
@@ -399,16 +406,16 @@ See also the sibling label-name search and label-value search commands.`,
   gcx datasources prometheus search-metric-names http -d UID -o json`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := opts.Validate(); err != nil {
-				return err
+				return gcxerrors.NewCommandUsageError(cmd, "", err)
 			}
 
 			expr, err := searchExpressionArg(args, 0)
 			if err != nil {
-				return err
+				return gcxerrors.NewCommandUsageError(cmd, "", err)
 			}
 			searchOptions, err := opts.toOptions(expr, cmd.Flags().Changed("sort-by"))
 			if err != nil {
-				return err
+				return gcxerrors.NewCommandUsageError(cmd, "", err)
 			}
 
 			call := func(ctx context.Context, client *prometheus.Client, datasourceUID string) (*prometheus.SearchResponse[prometheus.MetricNameResult], error) {
@@ -490,20 +497,20 @@ func SearchLabelNamesCmd(loader *providers.ConfigLoader) *cobra.Command {
   gcx datasources prometheus search-label-names job -d UID -o json`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := opts.Validate(); err != nil {
-				return err
+				return gcxerrors.NewCommandUsageError(cmd, "", err)
 			}
 
 			if err := rejectExplicitlyEmptyFlags(cmd, "metric", "metric-regex"); err != nil {
-				return err
+				return gcxerrors.NewCommandUsageError(cmd, "", err)
 			}
 
 			expr, err := searchExpressionArg(args, 0)
 			if err != nil {
-				return err
+				return gcxerrors.NewCommandUsageError(cmd, "", err)
 			}
 			searchOptions, err := opts.toOptions(expr, cmd.Flags().Changed("sort-by"))
 			if err != nil {
-				return err
+				return gcxerrors.NewCommandUsageError(cmd, "", err)
 			}
 
 			call := func(ctx context.Context, client *prometheus.Client, datasourceUID string) (*prometheus.SearchResponse[prometheus.LabelNameResult], error) {
@@ -602,25 +609,25 @@ func SearchLabelValuesCmd(loader *providers.ConfigLoader) *cobra.Command {
   gcx datasources prometheus search-label-values job ingest -d UID -o json`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := opts.Validate(); err != nil {
-				return err
+				return gcxerrors.NewCommandUsageError(cmd, "", err)
 			}
 
 			label := args[0]
 			if strings.TrimSpace(label) == "" {
-				return errors.New("invalid LABEL: value is empty or blank (unset shell variable?)")
+				return gcxerrors.NewCommandUsageError(cmd, "", errors.New("invalid LABEL: value is empty or blank (unset shell variable?)"))
 			}
 
 			if err := rejectExplicitlyEmptyFlags(cmd, "metric", "metric-regex"); err != nil {
-				return err
+				return gcxerrors.NewCommandUsageError(cmd, "", err)
 			}
 
 			expr, err := searchExpressionArg(args, 1)
 			if err != nil {
-				return err
+				return gcxerrors.NewCommandUsageError(cmd, "", err)
 			}
 			searchOptions, err := opts.toOptions(expr, cmd.Flags().Changed("sort-by"))
 			if err != nil {
-				return err
+				return gcxerrors.NewCommandUsageError(cmd, "", err)
 			}
 
 			call := func(ctx context.Context, client *prometheus.Client, datasourceUID string) (*prometheus.SearchResponse[prometheus.LabelValueResult], error) {

@@ -565,6 +565,19 @@ func TestClient_Search_RawExpressionByteCap(t *testing.T) {
 	assert.Equal(t, 1, requests, "an expression over the cap sends no request")
 }
 
+func TestSearchOptions_Validate(t *testing.T) {
+	require.NoError(t, prometheus.SearchOptions{Expression: strings.Repeat("a", 4096)}.Validate())
+	require.NoError(t, prometheus.SearchOptions{Search: []string{"up"}}.Validate())
+
+	err := prometheus.SearchOptions{Expression: strings.Repeat("a", 4097)}.Validate()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "search expression too long: it takes 4097 bytes")
+
+	err = prometheus.SearchOptions{Search: []string{strings.Repeat("a", 2100), strings.Repeat("b", 2100)}}.Validate()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "search terms too long")
+}
+
 // TestClient_Search_DatasourcePathRefusedGetsHint proves the 403 that the
 // Grafana Prometheus datasource sends for a resource path it does not allow
 // says that the request did not reach the server.
