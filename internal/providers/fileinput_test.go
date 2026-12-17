@@ -154,3 +154,25 @@ contactPoints:
 		})
 	}
 }
+
+func TestReadFileOrStdinStrict(t *testing.T) {
+	t.Parallel()
+
+	for name, input := range map[string]string{
+		"top-level key": "name: my schedule\ntime_zon: UTC\n",
+		"envelope spec": "kind: Schedule\nspec:\n  name: my schedule\n  time_zon: UTC\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var loose Schedule
+			if err := providers.ReadFileOrStdin("-", strings.NewReader(input), &loose); err != nil {
+				t.Fatalf("ReadFileOrStdin: %v", err)
+			}
+			var strict Schedule
+			err := providers.ReadFileOrStdinStrict("-", strings.NewReader(input), &strict)
+			if err == nil || !strings.Contains(err.Error(), `unknown field "time_zon"`) {
+				t.Fatalf("ReadFileOrStdinStrict error = %v, want unknown field time_zon", err)
+			}
+		})
+	}
+}

@@ -15,6 +15,7 @@ func TestDefaultGCOMScopes(t *testing.T) {
 	want := []string{
 		"profile",
 		"stacks:read", "stacks:write", "stacks:delete",
+		"accesspolicies:read", "accesspolicies:write", "accesspolicies:delete",
 		"metrics:write",
 		"logs:write",
 		"traces:write",

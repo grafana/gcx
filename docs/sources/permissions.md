@@ -380,7 +380,7 @@ Grafana Cloud sign-in is separate from your Grafana sign-in. It gives `gcx` a Gr
 You can sign in to Grafana Cloud in two ways:
 
 - **Grafana Cloud access policy token:** Recommended for automation. The scopes you give the access policy decide which commands work.
-- **Grafana Cloud OAuth:** The experimental browser flow, with `gcx cloud login` or the Grafana Cloud step of `gcx login`. By default, it requests `profile`, `stacks:read`, `stacks:write`, `stacks:delete`, `metrics:write`, `logs:write`, and `traces:write`. Not every Grafana Cloud product command accepts it yet. However, `gcx cloud orgs list` requires it: listing your organizations needs the `profile` scope, and access policy tokens can't enumerate user organization memberships.
+- **Grafana Cloud OAuth:** The experimental browser flow, with `gcx cloud login` or the Grafana Cloud step of `gcx login`. By default, it requests `profile`, `stacks:read`, `stacks:write`, `stacks:delete`, `accesspolicies:read`, `accesspolicies:write`, `accesspolicies:delete`, `metrics:write`, `logs:write`, and `traces:write`. Not every Grafana Cloud product command accepts it yet. However, `gcx cloud orgs list` requires it: listing your organizations needs the `profile` scope, and access policy tokens can't enumerate user organization memberships.
 
 If you use a Grafana Cloud access policy token, scope the access policy to the commands you use. Every policy needs `stacks:read`, which `gcx` checks when you sign in and when it validates the token. Add the scopes for the products you use:
 
@@ -389,6 +389,9 @@ If you use a Grafana Cloud access policy token, scope the access policy to the c
 | Stack discovery, which resolves the stack slug for all Grafana Cloud commands, plus `gcx k6` reads | `stacks:read` (required) |
 | Create or update stacks | `stacks:write` |
 | Delete stacks (`gcx cloud stacks delete`) | `stacks:delete` |
+| List or get access policies (`gcx cloud access-policies list`, `get`) | `accesspolicies:read` |
+| Create or update access policies | `accesspolicies:write` |
+| Delete access policies (`gcx cloud access-policies delete`) | `accesspolicies:delete` |
 | Read Adaptive Metrics rules or analyzed metrics (`metrics list`, `metrics get`), diff recommendations, or preview an apply | `adaptive-metrics-rules:read` |
 | Create or update an Adaptive Metrics rule with `rules create` or `rules update` | `adaptive-metrics-rules:read` and `adaptive-metrics-rules:write` |
 | Delete an Adaptive Metrics rule with `rules delete` | `adaptive-metrics-rules:read` and `adaptive-metrics-rules:write` |
