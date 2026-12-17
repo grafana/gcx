@@ -13,6 +13,7 @@ import (
 
 	"github.com/grafana/gcx/internal/agent"
 	dsprometheus "github.com/grafana/gcx/internal/datasources/prometheus"
+	"github.com/grafana/gcx/internal/gcxerrors"
 	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/grafana/gcx/internal/providers"
 	"github.com/grafana/gcx/internal/query/prometheus"
@@ -102,19 +103,22 @@ func TestSearchCmds_CursorModeRejectsSearchInputs(t *testing.T) {
 		name    string
 		args    []string
 		wantErr string
+		// usage is true for the errors of the command's own validation. The
+		// root command converts the argument and flag group errors.
+		usage bool
 	}{
-		{"EXPR with --next", []string{"search-metric-names", "up", "--next"}, "EXPR cannot be used with --cursor or --next"},
-		{"EXPR with --cursor", []string{"search-label-names", "job", "--cursor", "c1"}, "EXPR cannot be used with --cursor or --next"},
-		{"no LABEL", []string{"search-label-values", "--next"}, "requires at least 1 arg"},
-		{"LABEL and EXPR", []string{"search-label-values", "job", "pro", "--next"}, "EXPR cannot be used with --cursor or --next"},
-		{"--search-deprecated", []string{"search-metric-names", "--next", "--search-deprecated", "up"}, "--search-deprecated cannot be used with --cursor or --next"},
-		{"--limit", []string{"search-metric-names", "--next", "--limit", "5"}, "--limit cannot be used with --cursor or --next"},
-		{"--match", []string{"search-label-names", "--cursor", "c1", "--match", `{job="api"}`}, "--match cannot be used"},
-		{"--since", []string{"search-label-values", "job", "--next", "--since", "7d"}, "--since cannot be used"},
-		{"deprecated alias", []string{"search-metric-names", "--next", "--fuzz-alg", "subsequence"}, "--fuzz-alg cannot be used"},
-		{"explicit default", []string{"search-metric-names", "--next", "--sort-by", "score"}, "--sort-by cannot be used"},
-		{"empty cursor", []string{"search-metric-names", "--cursor", ""}, "invalid --cursor: value is empty"},
-		{"both", []string{"search-metric-names", "--cursor", "c1", "--next"}, "[cursor next]"},
+		{"EXPR with --next", []string{"search-metric-names", "up", "--next"}, "EXPR cannot be used with --cursor or --next", false},
+		{"EXPR with --cursor", []string{"search-label-names", "job", "--cursor", "c1"}, "EXPR cannot be used with --cursor or --next", false},
+		{"no LABEL", []string{"search-label-values", "--next"}, "requires at least 1 arg", false},
+		{"LABEL and EXPR", []string{"search-label-values", "job", "pro", "--next"}, "EXPR cannot be used with --cursor or --next", false},
+		{"--search-deprecated", []string{"search-metric-names", "--next", "--search-deprecated", "up"}, "--search-deprecated cannot be used with --cursor or --next", true},
+		{"--limit", []string{"search-metric-names", "--next", "--limit", "5"}, "--limit cannot be used with --cursor or --next", true},
+		{"--match", []string{"search-label-names", "--cursor", "c1", "--match", `{job="api"}`}, "--match cannot be used", true},
+		{"--since", []string{"search-label-values", "job", "--next", "--since", "7d"}, "--since cannot be used", true},
+		{"deprecated alias", []string{"search-metric-names", "--next", "--fuzz-alg", "subsequence"}, "--fuzz-alg cannot be used", true},
+		{"explicit default", []string{"search-metric-names", "--next", "--sort-by", "score"}, "--sort-by cannot be used", true},
+		{"empty cursor", []string{"search-metric-names", "--cursor", ""}, "invalid --cursor: value is empty", true},
+		{"both", []string{"search-metric-names", "--cursor", "c1", "--next"}, "[cursor next]", false},
 	}
 
 	for _, tc := range tests {
@@ -123,6 +127,10 @@ func TestSearchCmds_CursorModeRejectsSearchInputs(t *testing.T) {
 			_, _, err := p.run(append(tc.args, "-d", "prom-uid")...)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tc.wantErr)
+			if tc.usage {
+				var usage *gcxerrors.UsageError
+				require.ErrorAs(t, err, &usage)
+			}
 			assert.Empty(t, p.queries, "no request is sent")
 		})
 	}
