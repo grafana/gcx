@@ -90,6 +90,12 @@ type fakeAssistant struct {
 	htmlSaves [][]string
 	// htmlDisabled answers the HTML routes as a stack with HTML Pages off.
 	htmlDisabled bool
+	// editOf and editBase are the publication the draft edits and the
+	// revision it started from; history is that publication's versions.
+	editOf, editBase string
+	history          []pages.Version
+	// extraPages are more pages of the conversation, after the draft.
+	extraPages []any
 }
 
 const (
@@ -132,7 +138,7 @@ func (f *fakeAssistant) respond(w http.ResponseWriter, data any) {
 }
 
 func (f *fakeAssistant) page(candidate string, buildError string) map[string]any {
-	return map[string]any{"id": pageID, "chatId": chatID, "title": "Checkout health", "releaseId": f.release, "candidateId": candidate, "error": buildError, "projectPath": project, "runtime": f.runtime}
+	return map[string]any{"id": pageID, "chatId": chatID, "title": "Checkout health", "releaseId": f.release, "candidateId": candidate, "error": buildError, "projectPath": project, "runtime": f.runtime, "editOfId": f.editOf, "editBaseRevisionId": f.editBase}
 }
 
 // build is what the sandbox reports after a change to the project.
@@ -198,7 +204,7 @@ func (f *fakeAssistant) serve(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodGet && path == draft+"/releases/"+f.release:
 		f.respond(w, map[string]any{"bundle": map[string]any{"version": 1, "javascript": "document.body.append('built')", "css": "body{color:red}", "bindings": map[string]any{}}})
 	case r.Method == http.MethodGet && path == "/chats/"+chatID+"/pages":
-		f.respond(w, map[string]any{"pages": []any{f.page(f.candidate, "")}})
+		f.respond(w, map[string]any{"pages": append([]any{f.page(f.candidate, "")}, f.extraPages...)})
 	case r.Method == http.MethodPost && path == draft+"/screenshot":
 		f.respond(w, map[string]any{"releaseId": f.release, "image": "data:image/png;base64," + base64.StdEncoding.EncodeToString([]byte("\x89PNG"))})
 	case path == draft+"/speaker-notes" && r.Method == http.MethodGet:
@@ -215,6 +221,8 @@ func (f *fakeAssistant) serve(w http.ResponseWriter, r *http.Request) {
 		f.respond(w, map[string]any{"notes": f.notes})
 	case r.Method == http.MethodGet && path == "/page-catalog/pub-1":
 		f.respond(w, map[string]any{"page": f.catalog})
+	case r.Method == http.MethodGet && path == "/page-catalog/pub-1/history":
+		f.respond(w, map[string]any{"versions": f.history})
 	case r.Method == http.MethodGet && path == "/page-catalog/pub-1/source":
 		f.download(w, r)
 	case r.Method == http.MethodGet && path == "/page-catalog/pub-1/content" && r.URL.Query().Get("speakerNotes") == "true":
@@ -721,6 +729,37 @@ func TestPullOnlyReadsThePublishedPage(t *testing.T) {
 	assert.NotContains(t, f.requests, "POST /chats", "a push with nothing to build makes no draft")
 	assert.True(t, result.NoDraft)
 	assert.Equal(t, "https://example.grafana.net/a/grafana-assistant-app/pages/pub-1", result.URL, "with no draft, the URL is the published page, not a draft link")
+}
+
+// A draft started in Grafana pulls by its link, so push and publish continue
+// it: publish merges the versions published since it started.
+func TestPullOfAConversationDraftContinuesIt(t *testing.T) {
+	f, client := newFake(t)
+	f.release, f.editOf, f.editBase = "release-1", "pub-1", "revision-2"
+	f.files = map[string][]byte{"/workspace/pages/" + project + "/src/App.tsx": []byte("export const App = () => 'mine';\n")}
+	f.catalog.RevisionID = "revision-3"
+	f.history = []pages.Version{{Version: 3, RevisionID: "revision-3"}, {Version: 2, RevisionID: "revision-2"}}
+	dir := filepath.Join(t.TempDir(), "draft")
+
+	local, err := client.Pull(context.Background(), dir, "https://example.grafana.net/a/grafana-assistant-app/workspace/"+chatID)
+	require.NoError(t, err)
+	assert.Equal(t, chatID, local.ChatID)
+	assert.Equal(t, pageID, local.PageID)
+	assert.Equal(t, &pages.Publication{ID: "pub-1", Version: 2}, local.Publication, "the version the draft started from, so publish merges version 3 first")
+	assert.Equal(t, []string{"GET /chats/" + chatID + "/pages", "GET /page-catalog/pub-1", "GET /page-catalog/pub-1/history", "GET /chats/" + chatID + "/pages/" + pageID + "/releases/release-1/source"}, f.requests, "pull only reads")
+	got, err := os.ReadFile(filepath.Join(dir, "src/App.tsx"))
+	require.NoError(t, err)
+	assert.Equal(t, "export const App = () => 'mine';\n", string(got))
+	link := mustLink(t, dir)
+	assert.True(t, link.HasDraft())
+	assert.Equal(t, project, link.Project)
+
+	f.extraPages = []any{map[string]any{"id": "other-page", "chatId": chatID, "title": "Notes"}}
+	_, err = client.Pull(context.Background(), filepath.Join(t.TempDir(), "two"), "https://example.grafana.net/a/grafana-assistant-app/workspace/"+chatID)
+	require.ErrorContains(t, err, "has 2 pages: "+pageID+" (Checkout health), other-page (Notes); name one with ?page=ID")
+	local, err = client.Pull(context.Background(), filepath.Join(t.TempDir(), "named"), "https://example.grafana.net/a/grafana-assistant-app/pages/new/"+chatID+"?page="+pageID)
+	require.NoError(t, err, "the builder link push prints names the page")
+	assert.Equal(t, pageID, local.PageID)
 }
 
 func TestPushRefusesAnImportFormatManifestBeforeMakingADraft(t *testing.T) {

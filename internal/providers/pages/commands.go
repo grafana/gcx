@@ -672,7 +672,7 @@ func newPullCommand(loader *providers.ConfigLoader) *cobra.Command {
 	opts := &pullOpts{}
 	cmd := &cobra.Command{
 		Use:   "pull [PAGE]",
-		Short: "Pull a Grafana Page's source into a local directory.",
+		Short: "Pull a Grafana Page's source, or a draft's, into a local directory.",
 		Long: `With PAGE (an ID or link), write a published page's whole project into a
 new directory: page.json, pages.bindings.json, src/ with its styles, the SDK
 under packages/ and the page's assets. Saved agent guidance stays on the
@@ -682,12 +682,18 @@ text as a reader sees it and lists what it left out. The first push from the
 directory builds a draft from the page, and publishing that draft makes your
 changes the page's next version.
 
+With the link of a draft started in Grafana (its conversation's
+.../workspace/ID, or the draft's .../pages/new/ID?page=PAGE_ID), write that
+draft into a new directory instead, so push and publish continue it. A
+conversation with several pages needs ?page= in its link.
+
 Without PAGE, download the directory's page into it again, for changes made
 in Grafana, such as by Grafana Assistant: its draft's current version, or the
 published version while it has no draft. It downloads from the page's own
 stack only, not from copies a push made on other stacks.`,
 		Args: cobra.MaximumNArgs(1),
 		Example: `  gcx pages drafts pull checkout-health-0a1b2c3d4e5f --dir ./checkout-health
+  gcx pages drafts pull https://example.grafana.net/a/grafana-assistant-app/workspace/0a1b2c3d-0000-4000-8000-000000000000 --dir ./checkout-health-draft
   gcx pages drafts pull --dir ./checkout-health`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := opts.Validate(len(args) == 1); err != nil {

@@ -173,6 +173,8 @@ type Page struct {
 	Error       string `json:"error,omitempty"`
 	ProjectPath string `json:"projectPath,omitempty"`
 	EditOfID    string `json:"editOfId,omitempty"`
+	// EditBaseRevisionID is the published revision the draft started from.
+	EditBaseRevisionID string `json:"editBaseRevisionId,omitempty"`
 	// Runtime is RuntimeHTML for an HTML Page, saved without a build.
 	Runtime string `json:"runtime,omitempty"`
 }
