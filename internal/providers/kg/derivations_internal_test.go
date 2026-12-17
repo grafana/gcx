@@ -361,6 +361,32 @@ func TestDerivationsListGetDelete(t *testing.T) {
 	assert.Equal(t, []string{"delete checkout-component-service"}, f.writes)
 }
 
+func TestDerivationsListShowsMatchIfBothMissing(t *testing.T) {
+	f := newFakeKGAtlas()
+	f.put(derivationsResource, testDerivation(func(s map[string]any) {
+		specItem(s, "match", 1)["matchIfBothMissing"] = false
+		specAppend(s, "match", map[string]any{"fromProperty": "cluster", "toProperty": "cluster", "matchIfBothMissing": true})
+	}))
+
+	out, _, err := runDerivations(t, newTestDerivationsCommand(f), "", "list")
+	require.NoError(t, err)
+	// A pair without the field keeps the from=to form.
+	assert.Contains(t, out, "serviceName=name,env=env(bothMissing:false),cluster=cluster(bothMissing:true)")
+}
+
+func TestDerivationsPushRefusesNoStrictPair(t *testing.T) {
+	f := newFakeKGAtlas()
+	obj := testDerivation(func(s map[string]any) { specItem(s, "match", 0)["matchIfBothMissing"] = true })
+	path := writeDerivationFile(t, obj)
+
+	_, _, err := runDerivations(t, newTestDerivationsCommand(f), "", "push", "-f", path)
+	var detailed *gcxerrors.DetailedError
+	require.ErrorAs(t, err, &detailed)
+	assert.Contains(t, detailed.Summary, `derivation "checkout-component-service" failed 1 check(s); nothing was pushed`)
+	assert.Contains(t, detailed.Details, `spec.match[0].matchIfBothMissing "serviceName=name": is true on a pair that is not a scope-key pair, and no pair is strict`)
+	assert.Empty(t, f.writes)
+}
+
 func mustYAML(t *testing.T, obj *unstructured.Unstructured) string {
 	t.Helper()
 	data, err := yaml.Marshal(obj.Object)
