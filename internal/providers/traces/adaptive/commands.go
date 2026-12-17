@@ -1,6 +1,7 @@
 package traces
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -794,15 +795,17 @@ func (h *tracesHelper) configUpdateCommand() *cobra.Command {
 	return cmd
 }
 
-// maxConfigFileSize is the maximum size of a config file (512 KB). The config
+// maxConfigFileSize is the maximum size of a config file (512 KiB). The config
 // document holds a sampling percentage, feature flags, and a list of
 // user-defined condition rules — generous headroom for ~1.5k–2k condition
 // entries while still rejecting accidentally-piped large payloads early.
 const maxConfigFileSize = 512 << 10
 
 func readConfigFromFile(filePath string, stdin io.Reader) (Config, error) {
+	source := filePath
 	var reader io.Reader
 	if filePath == "-" {
+		source = "stdin"
 		reader = stdin
 	} else {
 		f, err := os.Open(filePath)
@@ -813,27 +816,36 @@ func readConfigFromFile(filePath string, stdin io.Reader) (Config, error) {
 		reader = f
 	}
 
-	return ReadConfigFromReader(reader)
+	cfg, err := ReadConfigFromReader(reader)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", source, err)
+	}
+	return cfg, nil
 }
 
 // ReadConfigFromReader decodes a Config from an io.Reader (YAML or JSON). Exported for testing.
 func ReadConfigFromReader(reader io.Reader) (Config, error) {
-	data, err := io.ReadAll(io.LimitReader(reader, maxConfigFileSize))
+	// Read one byte past the cap so an oversized payload fails instead of being
+	// truncated: a cut-off document can still parse as valid YAML, and sending
+	// it would drop every field past the cut.
+	data, err := io.ReadAll(io.LimitReader(reader, maxConfigFileSize+1))
 	if err != nil {
 		return nil, fmt.Errorf("reading input: %w", err)
 	}
+	if len(data) > maxConfigFileSize {
+		return nil, fmt.Errorf("config payload exceeds the %d KiB limit", maxConfigFileSize>>10)
+	}
 
-	if len(strings.TrimSpace(string(data))) == 0 {
+	if len(bytes.TrimSpace(data)) == 0 {
 		return nil, errors.New("config payload is empty")
 	}
 
+	// The strict YAML codec rejects every document that is not a mapping,
+	// including a bare null, so a successful decode always yields a non-nil map.
 	var cfg Config
 	yamlCodec := format.NewYAMLCodec()
-	if err := yamlCodec.Decode(strings.NewReader(string(data)), &cfg); err != nil {
+	if err := yamlCodec.Decode(bytes.NewReader(data), &cfg); err != nil {
 		return nil, fmt.Errorf("decoding input: %w", err)
-	}
-	if cfg == nil {
-		cfg = Config{}
 	}
 	return cfg, nil
 }
