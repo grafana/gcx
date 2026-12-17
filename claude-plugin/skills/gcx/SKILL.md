@@ -59,7 +59,7 @@ right group:
 | IRM (OnCall + Incidents) | `irm` | `gcx irm oncall schedules list`, `gcx irm incidents list` |
 | k6 load tests, projects, runs | `k6` | `gcx k6 load-tests list` |
 | PromQL / Adaptive Metrics | `metrics` | `gcx metrics query -d <uid> 'up'` |
-| Metric names, labels, metadata | `metrics` | `gcx metrics list-names -d <uid> --contains <term> -o json` |
+| Metric names, labels, metadata | `metrics` | `gcx metrics search metric-names -d <uid> '<term> AND <term>' --algorithm=substring_left -o json`, experimental; on servers without the search endpoint, `gcx metrics list-names -d <uid> --contains <term> -o json`. See the `debug-with-grafana` skill's query patterns |
 | LogQL / Adaptive Logs | `logs` | `gcx logs query -d <uid> '{app="foo"}'` |
 | Profiling (Pyroscope) | `profiles` | `gcx profiles query` |
 | Tracing (Tempo) | `traces` | `gcx traces query -d <uid> '{ status = error }'` for trace IDs; `gcx traces exceptions` for grouped exception messages (see Tempo LLM-friendly output below) |

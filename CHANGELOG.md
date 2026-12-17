@@ -30,6 +30,8 @@
   recent search in the same context, datasource and command. gcx saves the
   cursor in `$XDG_STATE_HOME/gcx/search-cursors.json`. A cursor request fails
   when the server reports that it ignored the cursor. (#2115)
+- **Skills:** the `gcx` and `debug-with-grafana` skills use the search
+  commands to find metric names, labels and metadata. (#2117)
 - `--algorithm` and `--threshold` replace `--fuzz-alg` and
   `--fuzz-threshold`, which are deprecated. `--algorithm` also accepts
   `substring` and `substring_left`. Older server releases reject these two
