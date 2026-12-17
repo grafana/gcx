@@ -11,6 +11,20 @@ import (
 // hosted behind a reverse proxy), so malformed ones must fail closed and
 // their values must be redacted in `config view` unless --raw.
 
+// Host lists are scheme-qualified so the transport can refuse an https-to-http
+// downgrade on a redirect: same host and port over a different scheme must not
+// receive the gateway credential.
+func TestHeaderHostsAreSchemeQualified(t *testing.T) {
+	if got := config.HeaderHosts(config.GrafanaConfig{Server: "https://g.example"}); len(got) != 1 || got[0] != "https://g.example" {
+		t.Fatalf("expected [https://g.example], got %v", got)
+	}
+	// An http server gets its own scheme-qualified authority, distinct from an
+	// https one on the same host.
+	if got := config.HeaderHosts(config.GrafanaConfig{Server: "http://g.example:3000"}); len(got) != 1 || got[0] != "http://g.example:3000" {
+		t.Fatalf("expected [http://g.example:3000], got %v", got)
+	}
+}
+
 func TestGrafanaConfig_Validate_RejectsInvalidHeaders(t *testing.T) {
 	cases := []struct {
 		name    string

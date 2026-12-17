@@ -233,11 +233,15 @@ func doRequest(ctx context.Context, cfg config.NamespacedRESTConfig, method, pat
 	// 'Content-Type: ...') collapse into one map entry: the last flag wins
 	// deterministically instead of iterating the map in random order.
 	if len(headers) > 0 {
-		var hosts []string
-		if parsed, err := url.Parse(cfg.Host); err == nil && parsed.Host != "" {
-			hosts = []string{strings.ToLower(parsed.Host)}
+		// Same scheme-qualified authority rule as the configured gateway
+		// headers (HeaderHosts): the -H credential stays on the request's own
+		// scheme://host and never follows an https-to-http downgrade or a
+		// cross-host redirect.
+		httpClient.Transport = &httputils.HeadersTransport{
+			Base:    httpClient.Transport,
+			Headers: scoped,
+			Hosts:   config.HeaderHosts(config.GrafanaConfig{Server: cfg.Host}),
 		}
-		httpClient.Transport = &httputils.HeadersTransport{Base: httpClient.Transport, Headers: scoped, Hosts: hosts}
 	}
 
 	return httpClient.Do(req)
