@@ -43,9 +43,7 @@ var selfHostedAreas = map[string]bool{
 // every area. This list only shrinks: classify the area, then remove it.
 //
 //nolint:gochecknoglobals // constant-like lookup table for test validation
-var areasWithoutAvailability = map[string]bool{
-	"gcx dbo11y": true,
-}
+var areasWithoutAvailability = map[string]bool{}
 
 // areasWithoutSkillDecision shipped before every area declared its related
 // skills. This list only shrinks: add the area to agent.commandSkills, with an
