@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"regexp"
 	"strings"
@@ -261,6 +262,9 @@ func (c *Client) Pull(ctx context.Context, dir, ref string) (*LocalPage, error) 
 			return nil, err
 		}
 	}
+	if chat, page, ok := draftRef(ref); ok {
+		return c.pullDraft(ctx, dir, chat, page)
+	}
 	published, err := c.published(ctx, ref)
 	if err != nil {
 		return nil, err
@@ -273,6 +277,145 @@ func (c *Client) Pull(ctx context.Context, dir, ref string) (*LocalPage, error) 
 	}
 	return c.writePublished(dir, published)
 }
+
+// draftRef returns the conversation, and the page when it names one, in a
+// link to a conversation's draft: the Pages builder's .../pages/new/CHAT?page=PAGE,
+// as push prints it, or a conversation's .../workspace/CHAT or
+// .../conversations/CHAT. Its bool is false for anything else.
+func draftRef(ref string) (string, string, bool) {
+	u, err := url.Parse(ref)
+	if err != nil || u.Host == "" {
+		return "", "", false
+	}
+	_, after, found := strings.Cut(u.Path, "/a/grafana-assistant-app/")
+	if !found {
+		return "", "", false
+	}
+	parts := strings.Split(strings.Trim(after, "/"), "/")
+	switch {
+	case len(parts) == 3 && parts[0] == "pages" && parts[1] == "new" && parts[2] != "":
+		return parts[2], u.Query().Get("page"), true
+	case len(parts) == 2 && (parts[0] == "workspace" || parts[0] == "conversations") && parts[1] != "":
+		return parts[1], u.Query().Get("page"), true
+	}
+	return "", "", false
+}
+
+// pullDraft writes the draft pageID of conversation chatID, or its only page,
+// into dir, which must be missing or empty; an empty dir is a folder named
+// after the page. Push and publish then continue that draft, as from a
+// directory pull made.
+func (c *Client) pullDraft(ctx context.Context, dir, chatID, pageID string) (*LocalPage, error) {
+	drafts, err := c.Pages(ctx, chatID)
+	if err != nil {
+		return nil, err
+	}
+	page, err := pickDraft(drafts, chatID, pageID)
+	if err != nil {
+		return nil, err
+	}
+	if dir == "" {
+		dir = Slug(page.Title)
+		if err := checkEmpty(dir); err != nil {
+			return nil, err
+		}
+	}
+	page.ChatID = chatID
+	publication, err := c.draftPublication(ctx, page)
+	if errors.Is(err, errNeverPublished) {
+		return c.mirror(ctx, dir, page, nil)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return c.mirror(ctx, dir, page, publication)
+}
+
+// pickDraft is the page pageID of a conversation's pages, or with no pageID
+// its only one.
+func pickDraft(drafts []Page, chatID, pageID string) (Page, error) {
+	if pageID == "" && len(drafts) == 1 {
+		return drafts[0], nil
+	}
+	names := make([]string, 0, len(drafts))
+	for _, page := range drafts {
+		if page.ID == pageID {
+			return page, nil
+		}
+		names = append(names, page.ID+" ("+page.Title+")")
+	}
+	switch {
+	case len(drafts) == 0:
+		return Page{}, fmt.Errorf("conversation %s has no pages", chatID)
+	case pageID != "":
+		return Page{}, fmt.Errorf("conversation %s has no page %s; its pages are %s", chatID, pageID, strings.Join(names, ", "))
+	}
+	return Page{}, fmt.Errorf("conversation %s has %d pages: %s; name one with ?page=ID in the link", chatID, len(drafts), strings.Join(names, ", "))
+}
+
+// errNeverPublished is a draft whose page was never published, so publishing
+// it makes a new page.
+var errNeverPublished = errors.New("the page was never published")
+
+// draftPublication is the publication page's draft saves to, with the
+// version it started from, or errNeverPublished. A version the
+// history doesn't show is 0, so publishing merges the newest one first, which
+// changes nothing when the draft already has it.
+func (c *Client) draftPublication(ctx context.Context, page Page) (*Publication, error) {
+	current, err := c.publicationOf(ctx, page)
+	if err != nil {
+		return nil, err
+	}
+	publication := &Publication{ID: current.ID}
+	if page.EditBaseRevisionID == current.RevisionID {
+		publication.Version = current.Version
+		return publication, nil
+	}
+	before := 0
+	for range maxHistoryBatches {
+		batch, err := c.History(ctx, current.ID, before)
+		if err != nil {
+			return nil, err
+		}
+		for _, version := range batch.Versions {
+			if page.EditBaseRevisionID != "" && version.RevisionID == page.EditBaseRevisionID {
+				publication.Version = version.Version
+				return publication, nil
+			}
+		}
+		if batch.NextBefore == 0 {
+			break
+		}
+		before = batch.NextBefore
+	}
+	return publication, nil
+}
+
+// publicationOf is the publication page saves to: the one it edits, or the
+// caller's publication of the page itself, found as the publish dialog finds
+// it. That publication's ID is the page's own only for pages published since
+// publications shared their draft's row.
+func (c *Client) publicationOf(ctx context.Context, page Page) (*Entry, error) {
+	if page.EditOfID != "" {
+		return c.Get(ctx, page.EditOfID)
+	}
+	batch, err := c.List(ctx, ListOptions{SourcePageID: page.ID, Limit: 1})
+	if err != nil {
+		return nil, err
+	}
+	if len(batch.Pages) == 0 {
+		return nil, errNeverPublished
+	}
+	// Linking another page's publication would publish this draft over it.
+	if entry := batch.Pages[0]; entry.SourcePageID != page.ID {
+		return nil, fmt.Errorf("the catalog answered the lookup of page %s's publication with %s (%s), which was published from another page; this stack's Grafana Assistant may be too old to find it, so pull the published page by its link instead", page.ID, entry.ID, entry.Title)
+	}
+	return &batch.Pages[0], nil
+}
+
+// maxHistoryBatches bounds how far back draftPublication looks for the
+// version a draft started from.
+const maxHistoryBatches = 5
 
 // published downloads a published page's whole project. When the Assistant
 // won't, because it predates the download or the caller can't create pages,

@@ -174,6 +174,14 @@ gcx pages drafts pull --dir ./checkout-health-copy
 
 This fails while the directory has changes you haven't pushed. Push them first, or add `--force` to discard them.
 
+To keep working locally on a draft you started in Grafana, pull it by its link: its conversation's link, such as `https://<stack>/a/grafana-assistant-app/workspace/<ID>`, or the draft's own link, which ends in `pages/new/<ID>?page=<PAGE_ID>`:
+
+```shell
+gcx pages drafts pull "<DRAFT_LINK>" --dir ./checkout-health-draft
+```
+
+Push and publish then continue that draft. If someone published the page since the draft started, publishing merges their version into it first. When a conversation has more than one page, add `?page=<PAGE_ID>` to its link.
+
 `gcx resources pull` also downloads published pages as `Page` objects, but those hold only a page's catalog details: its title, description, category, and tags. To copy or change a page, use `gcx pages drafts pull` and `gcx pages drafts push`, not `gcx resources push`.
 
 ## Publish the page

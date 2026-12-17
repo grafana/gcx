@@ -120,7 +120,9 @@ the page with `gcx pages catalog list --section mine`), styles, SDK and images
 included. The first `push` from that directory builds a draft from the page,
 and publishing the draft makes your changes the page's next version.
 `gcx pages drafts pull --dir <dir>` refreshes a directory whose draft changed in
-Grafana. A pulled page leaves out its saved `AGENTS.md`, skills and SDK
+Grafana. To continue a draft started in Grafana, pull its link instead of a
+page: its conversation's `.../workspace/<ID>` or the draft's
+`.../pages/new/<ID>?page=<PAGE_ID>`. Never write `.gcx-page.json` by hand. A pulled page leaves out its saved `AGENTS.md`, skills and SDK
 Markdown docs, listed under `omitted`. Without permission to create pages, or
 with a service account, `pull` writes only the text a reader sees and lists
 the rest under `omitted`. Don't copy a page with
