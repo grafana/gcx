@@ -190,10 +190,10 @@ To learn more about roles and permissions for Fleet Management, refer to [Role-b
 
 | Access or commands | Required role or permission |
 | --- | --- |
-| List or inspect apps and source maps (`gcx frontend apps list`, `gcx frontend apps get`, `gcx frontend apps list-sourcemaps`) | `plugins:grafana-kowalski-app:frontend-observability-viewer` (or Viewer basic role) |
-| Create or update apps (`gcx frontend apps create`, `gcx frontend apps update`) | `grafana-kowalski-app.apps:write` (`plugins:grafana-kowalski-app:frontend-observability-editor` or Editor basic role) |
+| List or inspect apps, source maps, and critical user journeys (`gcx frontend apps list`, `gcx frontend apps get`, `gcx frontend apps list-sourcemaps`, `gcx frontend apps list-journeys`, `gcx frontend apps get-journey`) | `plugins:grafana-kowalski-app:frontend-observability-viewer` (or Viewer basic role) |
+| Create or update apps and critical user journeys (`gcx frontend apps create`, `gcx frontend apps update`, `gcx frontend apps create-journey`, `gcx frontend apps update-journey`) | `grafana-kowalski-app.apps:write` (`plugins:grafana-kowalski-app:frontend-observability-editor` or Editor basic role) |
 | Delete apps or source map bundles (`gcx frontend apps delete`, `gcx frontend apps delete-sourcemap`) | `grafana-kowalski-app.apps:delete` (`plugins:grafana-kowalski-app:frontend-observability-admin` or Admin basic role) |
-| Read user sessions (`gcx frontend sessions get`) | `plugins:grafana-kowalski-app:frontend-observability-viewer` (or Viewer basic role), plus `datasources:read` and `datasources:query` on the Loki or Pinot data source |
+| Read user sessions or query critical user journeys (`gcx frontend sessions get`, `gcx frontend apps query-journey`) | `plugins:grafana-kowalski-app:frontend-observability-viewer` (or Viewer basic role), plus `datasources:read` and `datasources:query` on the Loki or Pinot data source |
 | List recordings or export a session replay (`gcx frontend sessions list-recordings`, `gcx frontend sessions get-replay`) | `grafana-sessionreplay-app.recordings:read` (Recordings Viewer role) |
 | Upload source maps (`gcx frontend apps apply-sourcemap`) | Grafana Cloud credential (plus Grafana sign-in if resolving app names by display name) |
 

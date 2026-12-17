@@ -60,6 +60,11 @@ func (p *FaroProvider) Commands() []*cobra.Command {
 		newListSourcemapsCommand(loader),
 		newApplySourcemapCommand(loader),
 		newDeleteSourcemapCommand(loader),
+		newListJourneysCommand(loader),
+		newGetJourneyCommand(loader),
+		newCreateJourneyCommand(loader),
+		newUpdateJourneyCommand(loader),
+		newQueryJourneyCommand(loader),
 	)
 
 	faroCmd.AddCommand(appsCmd)
