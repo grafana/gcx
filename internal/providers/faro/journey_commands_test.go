@@ -348,8 +348,14 @@ func TestGetJourney_DefaultsToYAMLAndSortsSteps(t *testing.T) {
 
 	// Not found returns ErrJourneyNotFound (not route unavailable).
 	_, _, err = runJourneyCmd(t, newGetJourneyCommand(loader), "", []string{"999", "--app", "shop-42"})
-	require.Error(t, err)
-	assert.ErrorIs(t, err, ErrJourneyNotFound)
+	require.ErrorIs(t, err, ErrJourneyNotFound)
+
+	// Route-absent 404 body is positively classified as ErrJourneyRouteUnavailable,
+	// whereas generic service 404 bodies are not.
+	assert.True(t, isJourneyRouteUnavailableBody([]byte("404 page not found\n")))
+	assert.True(t, isJourneyRouteUnavailableBody([]byte(`{"message":"plugin not found"}`)))
+	assert.False(t, isJourneyRouteUnavailableBody([]byte(`{"error":"app not found"}`)))
+	assert.False(t, isJourneyRouteUnavailableBody([]byte(`{"error":"not found"}`)))
 }
 
 func TestCreateJourney_DryRunRealWriteAndRejections(t *testing.T) {

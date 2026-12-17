@@ -44,9 +44,16 @@ func parseJourneyAPIErrorMessage(body []byte) string {
 	return strings.TrimSpace(string(body))
 }
 
-func isJourneyNotFoundBody(body []byte) bool {
+// isJourneyRouteUnavailableBody positively identifies a missing proxy or
+// backend route (e.g. Go's "404 page not found" or Grafana plugin-proxy route
+// errors) so other 404s such as "app not found" are not misclassified as an
+// unavailable journeys endpoint.
+func isJourneyRouteUnavailableBody(body []byte) bool {
 	msg := strings.ToLower(parseJourneyAPIErrorMessage(body))
-	return strings.Contains(msg, "journey not found")
+	return strings.Contains(msg, "page not found") ||
+		strings.Contains(msg, "plugin not found") ||
+		strings.Contains(msg, "plugin route not found") ||
+		strings.Contains(msg, "route not found")
 }
 
 func journeyHTTPError(statusCode int, body []byte, prefix string, cause error) error {
@@ -74,7 +81,7 @@ func (c *Client) ListJourneys(ctx context.Context, appID string) ([]JourneyDefin
 	if err != nil {
 		return nil, fmt.Errorf("faro: list journeys for app %s: %w", appID, err)
 	}
-	if statusCode == http.StatusNotFound {
+	if statusCode == http.StatusNotFound && isJourneyRouteUnavailableBody(body) {
 		return nil, journeyHTTPError(
 			statusCode,
 			body,
@@ -114,19 +121,19 @@ func (c *Client) GetJourney(ctx context.Context, appID, journeyID string) (*Jour
 		return nil, fmt.Errorf("faro: get journey %s for app %s: %w", journeyID, appID, err)
 	}
 	if statusCode == http.StatusNotFound {
-		if isJourneyNotFoundBody(body) {
+		if isJourneyRouteUnavailableBody(body) {
 			return nil, journeyHTTPError(
 				statusCode,
 				body,
-				fmt.Sprintf("faro: journey %s not found for app %s", journeyID, appID),
-				ErrJourneyNotFound,
+				"faro: journeys endpoint is not available for app "+appID,
+				ErrJourneyRouteUnavailable,
 			)
 		}
 		return nil, journeyHTTPError(
 			statusCode,
 			body,
-			"faro: journeys endpoint is not available for app "+appID,
-			ErrJourneyRouteUnavailable,
+			fmt.Sprintf("faro: journey %s not found for app %s", journeyID, appID),
+			ErrJourneyNotFound,
 		)
 	}
 	if statusCode >= 400 {
@@ -171,7 +178,7 @@ func (c *Client) CreateJourney(ctx context.Context, appID string, def JourneyDef
 			ErrJourneyConflict,
 		)
 	}
-	if statusCode == http.StatusNotFound {
+	if statusCode == http.StatusNotFound && isJourneyRouteUnavailableBody(body) {
 		return nil, journeyHTTPError(
 			statusCode,
 			body,
@@ -218,19 +225,19 @@ func (c *Client) UpdateJourney(ctx context.Context, appID, journeyID string, def
 		)
 	}
 	if statusCode == http.StatusNotFound {
-		if isJourneyNotFoundBody(body) {
+		if isJourneyRouteUnavailableBody(body) {
 			return nil, journeyHTTPError(
 				statusCode,
 				body,
-				fmt.Sprintf("faro: journey %s not found for app %s (update never creates a missing journey)", journeyID, appID),
-				ErrJourneyNotFound,
+				"faro: journeys endpoint is not available for app "+appID,
+				ErrJourneyRouteUnavailable,
 			)
 		}
 		return nil, journeyHTTPError(
 			statusCode,
 			body,
-			"faro: journeys endpoint is not available for app "+appID,
-			ErrJourneyRouteUnavailable,
+			fmt.Sprintf("faro: journey %s not found for app %s (update never creates a missing journey)", journeyID, appID),
+			ErrJourneyNotFound,
 		)
 	}
 	if statusCode == http.StatusConflict {
