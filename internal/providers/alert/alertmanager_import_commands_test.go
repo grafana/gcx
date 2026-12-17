@@ -227,14 +227,15 @@ func TestAlertmanagerImportUpsert_RejectsOversizedInputBeforeAPICall(t *testing.
 	input := "[" + strings.Repeat(" ", 10<<20)
 	for _, source := range []string{"stdin", "file"} {
 		t.Run(source, func(t *testing.T) {
-			file, stdin := "-", input
+			file, stdin, inputName := "-", input, "stdin"
 			if source == "file" {
 				file, stdin = writeFile(t, t.TempDir(), "oversized.yaml", input), ""
+				inputName = file
 			}
 			stdout, _, err := runCmdSplit(t, alert.NewAlertmanagerImportsCommandsForTest(rejectAPICalls(t)),
 				[]string{"alertmanager-imports", "upsert", "-f", file}, stdin)
 
-			require.ErrorContains(t, err, "input exceeds the 10 MiB limit")
+			require.ErrorContains(t, err, inputName+": input exceeds the 10 MiB limit")
 			assert.Equal(t, gcxerrors.ExitGeneralError, exitCodeOf(err))
 			assert.Empty(t, stdout)
 		})

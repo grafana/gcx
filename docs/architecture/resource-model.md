@@ -52,6 +52,8 @@ Dot-qualified input first tries `resource.version.group`. If that is not served,
 
 Discovery excludes ignored groups and subresources. It keeps cluster-scoped kinds (see [Cluster-scoped kinds](#cluster-scoped-kinds)). Partially exposed groups retain their group/preferred version but expose only allowlisted names. Preserve these filters so new server kinds cannot bypass an explicit exposure policy.
 
+A provider can opt in to one hidden resource in an isolated registry. This does not change discovery for `gcx resources`.
+
 `Registration.GroupAliases` accepts historical groups for an exact kind/version. GVK normalization is shared by matching and routing. Resource name aliases are separate. Old group inputs can warn on stderr; canonical descriptors govern output.
 
 ### Cluster-scoped kinds

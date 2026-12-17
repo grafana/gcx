@@ -1,0 +1,2 @@
+NAMESPACE   GROUP  INTERVAL  ALERTS  RECORDS
+production  api    1m        1       1

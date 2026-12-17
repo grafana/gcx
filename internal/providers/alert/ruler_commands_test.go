@@ -164,6 +164,27 @@ func TestRulerGroupsUpsert_PostsGroups(t *testing.T) {
 	assert.Contains(t, out, `Upserted group "g2"`)
 }
 
+func TestRulerGroupsUpsert_AcceptsBareGroupWithRulerFields(t *testing.T) {
+	var got recordedRequest
+	loader := newRulerTestEnv(t, "prometheus", recordRequests(t, &got, http.StatusAccepted, ""))
+	file := filepath.Join(t.TempDir(), "rules.yaml")
+	require.NoError(t, os.WriteFile(file, []byte(validRuleGroup+`source_tenants: [tenant-a]
+evaluation_delay: 1m
+align_evaluation_time_on_interval: true
+`), 0o600))
+
+	_, err := runRuler(t, loader, "groups", "upsert", "ns", "-f", file, "--datasource", "my-ds")
+	require.NoError(t, err)
+	assert.Equal(t, http.MethodPost, got.method)
+	assert.Equal(t, "/api/ruler/my-ds/api/v1/rules/ns", got.path)
+	assert.Contains(t, string(got.body), `"query_offset":"30s"`)
+	assert.Contains(t, string(got.body), `"limit":4`)
+	assert.Contains(t, string(got.body), `"labels":{"team":"platform"}`)
+	assert.NotContains(t, string(got.body), "source_tenants")
+	assert.NotContains(t, string(got.body), "evaluation_delay")
+	assert.NotContains(t, string(got.body), "align_evaluation_time_on_interval")
+}
+
 func TestRulerGroupsDelete_DeclinesWithoutForce(t *testing.T) {
 	// Force non-agent behavior: agent mode short-circuits the prompt with an
 	// error, and tests may run inside an agent session where env detection

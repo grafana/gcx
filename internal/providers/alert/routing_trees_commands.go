@@ -39,10 +39,14 @@ const apiVersionFlagUsage = "API version to use (e.g. " + routingTreesGroup + "/
 
 // routingTreesCommands returns the routing-trees command group.
 func routingTreesCommands(loader GrafanaConfigLoader) *cobra.Command {
-	return newRoutingTreesCommand(native.Bind(loader, native.Config{
+	return newRoutingTreesCommand(routingTreesBinding(loader))
+}
+
+func routingTreesBinding(loader GrafanaConfigLoader) native.Binding {
+	return native.Bind(loader, native.Config{
 		Group:    routingTreesGroup,
 		Resource: "routingtrees",
-	}))
+	})
 }
 
 func newRoutingTreesCommand(binding native.Binding) *cobra.Command {

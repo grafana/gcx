@@ -25,7 +25,11 @@ import (
 const timeIntervalKind = "TimeInterval"
 
 func timeIntervalsCommands(loader GrafanaConfigLoader) *cobra.Command {
-	return newTimeIntervalsCommand(native.Bind(loader, native.Config{Group: routingTreesGroup, Resource: "timeintervals"}))
+	return newTimeIntervalsCommand(timeIntervalsBinding(loader))
+}
+
+func timeIntervalsBinding(loader GrafanaConfigLoader) native.Binding {
+	return native.Bind(loader, native.Config{Group: routingTreesGroup, Resource: "timeintervals"})
 }
 
 func newTimeIntervalsCommand(binding native.Binding) *cobra.Command {

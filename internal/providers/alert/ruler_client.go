@@ -61,15 +61,19 @@ func rulerSubtypeForDatasourceType(dsType string) (string, error) {
 }
 
 func (c *RulerClient) path(segments ...string) string {
+	path := appendEscapedPath(c.basePath, segments...)
+	if c.subtype != "" {
+		path += "?subtype=" + url.QueryEscape(c.subtype)
+	}
+	return path
+}
+
+func appendEscapedPath(basePath string, segments ...string) string {
 	var p strings.Builder
-	p.WriteString(c.basePath)
+	p.WriteString(basePath)
 	for _, s := range segments {
 		p.WriteString("/")
 		p.WriteString(url.PathEscape(s))
-	}
-	if c.subtype != "" {
-		p.WriteString("?subtype=")
-		p.WriteString(url.QueryEscape(c.subtype))
 	}
 	return p.String()
 }

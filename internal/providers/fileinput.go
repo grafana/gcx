@@ -23,25 +23,9 @@ import (
 // and silently produces an empty object, so unwrap the envelope first. See
 // issue #1185.
 func ReadFileOrStdin(file string, stdin io.Reader, out any) error {
-	if file == "" {
-		return errors.New("--filename is required (use - to read from stdin)")
-	}
-
-	var reader io.Reader
-	if file == "-" {
-		reader = stdin
-	} else {
-		f, err := os.Open(file)
-		if err != nil {
-			return fmt.Errorf("failed to open file %s: %w", file, err)
-		}
-		defer f.Close()
-		reader = f
-	}
-
-	data, err := io.ReadAll(reader)
+	data, err := ReadFileOrStdinBytes(file, stdin)
 	if err != nil {
-		return fmt.Errorf("failed to read input: %w", err)
+		return err
 	}
 	if len(strings.TrimSpace(string(data))) == 0 {
 		return errors.New("input is empty")
@@ -59,6 +43,55 @@ func ReadFileOrStdin(file string, stdin io.Reader, out any) error {
 		return fmt.Errorf("failed to parse input: %w", err)
 	}
 	return nil
+}
+
+// ReadFileOrStdinBytes reads the original bytes without interpreting the document.
+func ReadFileOrStdinBytes(file string, stdin io.Reader) ([]byte, error) {
+	return readFileOrStdinBytes(file, stdin, 0)
+}
+
+// InputTooLargeError reports input that exceeds the byte limit.
+type InputTooLargeError struct {
+	limit int64
+}
+
+func (e *InputTooLargeError) Error() string {
+	return fmt.Sprintf("input exceeds the %d-byte limit", e.limit)
+}
+
+// ReadFileOrStdinBytesLimit reads the original bytes and rejects input larger than limit bytes.
+func ReadFileOrStdinBytesLimit(file string, stdin io.Reader, limit int64) ([]byte, error) {
+	return readFileOrStdinBytes(file, stdin, limit)
+}
+
+func readFileOrStdinBytes(file string, stdin io.Reader, limit int64) ([]byte, error) {
+	if file == "" {
+		return nil, errors.New("--filename is required (use - to read from stdin)")
+	}
+
+	var reader io.Reader
+	if file == "-" {
+		reader = stdin
+	} else {
+		f, err := os.Open(file)
+		if err != nil {
+			return nil, fmt.Errorf("failed to open file %s: %w", file, err)
+		}
+		defer f.Close()
+		reader = f
+	}
+
+	if limit > 0 {
+		reader = io.LimitReader(reader, limit+1)
+	}
+	data, err := io.ReadAll(reader)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read input: %w", err)
+	}
+	if limit > 0 && int64(len(data)) > limit {
+		return nil, new(InputTooLargeError{limit: limit})
+	}
+	return data, nil
 }
 
 // targetKind names the resource kind that the target type accepts. Each
