@@ -65,6 +65,9 @@ func ParseEnvIntoContext(ctx *Context) error {
 		// pointed at the effective runtime view.
 		ctx.StackEntry.Grafana = ctx.Grafana
 		ctx.StackEntry.Providers = ctx.Providers
+		// Withhold the exec helper before any Load validator override can run
+		// whoami discovery against an overridden server or TLS destination.
+		enforceExecDestinationBinding(ctx.StackEntry)
 	}
 	if slug, ok := os.LookupEnv("GRAFANA_CLOUD_STACK"); ok {
 		ctx.envStackSlug = slug

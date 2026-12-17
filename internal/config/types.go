@@ -897,6 +897,11 @@ func (grafana GrafanaConfig) validateNamespace(ctx context.Context, contextName 
 
 	// No StackID configured: discover it (cached, reused by resolveNamespace).
 	if _, err := discoverStackIDCached(ctx, grafana, mode); err != nil {
+		// An exec helper that could not run (missing binary, non-zero exit,
+		// no stdin) is the actionable problem, not a missing org-id.
+		if mode == grafanaAuthExec && (errors.Is(err, errExecAuth) || errors.Is(err, errDiscoveryUnreachable)) {
+			return fmt.Errorf("stacks.%s.grafana exec authentication: %w", contextName, err)
+		}
 		return ValidationError{
 			Path:    fmt.Sprintf("$.stacks.'%s'.grafana", contextName),
 			Message: fmt.Sprintf("missing stacks.%[1]s.grafana.org-id or stacks.%[1]s.grafana.stack-id", contextName),

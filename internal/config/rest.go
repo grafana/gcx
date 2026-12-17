@@ -528,24 +528,22 @@ func NewNamespacedRESTConfig(ctx context.Context, cfg Context) (NamespacedRESTCo
 		// the origin guard below strips the minted Authorization header from
 		// requests that leave the configured Grafana origin.
 		rcfg.ExecProvider = execProviderConfig(cfg.Grafana.Exec)
-		origin, err := url.Parse(rcfg.Host)
-		if err != nil {
-			return NamespacedRESTConfig{}, err
-		}
-		rcfg.WrapTransport = func(rt http.RoundTripper) http.RoundTripper {
-			return &sameOriginExecTransport{base: rt, origin: origin}
-		}
 	}
 
 	// Wrap transport with debug logging so `-vvv` shows every HTTP request.
 	// When --insecure-log-http-payload is set, also add full request/response body dumps.
 	// Outermost layer: retry for rate limiting (429) and transient errors.
-	prevWrap := rcfg.WrapTransport
 	payloadLogging := httputils.PayloadLogging(ctx)
 	grafanaEndpoint, err := url.Parse(rcfg.Host)
 	if err != nil {
 		return NamespacedRESTConfig{}, err
 	}
+	if authSelection.mode == grafanaAuthExec {
+		rcfg.WrapTransport = func(rt http.RoundTripper) http.RoundTripper {
+			return &sameOriginExecTransport{base: rt, origin: grafanaEndpoint}
+		}
+	}
+	prevWrap := rcfg.WrapTransport
 	rcfg.WrapTransport = func(rt http.RoundTripper) http.RoundTripper {
 		rt = httputils.WireTransport(rt)
 		// Innermost layer: dump the bytes that reach the wire, after every
@@ -614,7 +612,7 @@ type sameOriginExecTransport struct {
 }
 
 func (t *sameOriginExecTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	if strings.EqualFold(req.URL.Scheme, t.origin.Scheme) && strings.EqualFold(req.URL.Host, t.origin.Host) {
+	if auth.SameOrigin(req.URL, t.origin) {
 		return t.base.RoundTrip(req)
 	}
 	if req.Header.Get("Authorization") == "" {
@@ -625,12 +623,27 @@ func (t *sameOriginExecTransport) RoundTrip(req *http.Request) (*http.Response, 
 	return t.base.RoundTrip(stripped)
 }
 
-// NewGrafanaExecTransport returns an HTTP transport that authenticates every
-// request to server with the exec credential command, for clients that build
-// their own http.Client instead of using NewNamespacedRESTConfig. Client
-// certificates are dropped because client-go skips exec auth when they are
-// present, and the token is never sent to another origin.
-func NewGrafanaExecTransport(ctx context.Context, server string, selectedTLS *TLS, execCfg *ExecConfig) (http.RoundTripper, error) {
+// NewExecHTTPClient returns an HTTP client that authenticates every request to
+// the context's Grafana server with its exec credential command, for callers
+// that build their own request instead of using NewNamespacedRESTConfig. Like
+// the REST config, it retries 429 and 5xx responses.
+func (c *Context) NewExecHTTPClient(ctx context.Context) (*http.Client, error) {
+	if c == nil || c.Grafana == nil {
+		return nil, errors.New("grafana not configured")
+	}
+	selectedTLS, err := c.EffectiveGrafanaTLS()
+	if err != nil {
+		return nil, fmt.Errorf("grafana TLS configuration: %w", err)
+	}
+	return newExecHTTPClient(ctx, c.Grafana.Server, selectedTLS, c.Grafana.Exec, true)
+}
+
+// newExecHTTPClient builds an *http.Client through rest.HTTPClientFor that
+// authenticates every request to server with the exec credential command.
+// Client certificates are dropped because client-go skips exec auth when they
+// are present, and the token is never sent to another origin. Callers set
+// Timeout and CheckRedirect.
+func newExecHTTPClient(ctx context.Context, server string, selectedTLS *TLS, execCfg *ExecConfig, withRetry bool) (*http.Client, error) {
 	if execCfg == nil {
 		return nil, errors.New("exec credential configuration is required")
 	}
@@ -657,9 +670,14 @@ func NewGrafanaExecTransport(ctx context.Context, server string, selectedTLS *TL
 		if payloadLogging {
 			rt = &httputils.RequestResponseLoggingRoundTripper{DecoratedTransport: rt}
 		}
-		return &sameOriginExecTransport{base: rt, origin: origin}
+		rt = &sameOriginExecTransport{base: rt, origin: origin}
+		rt = &httputils.LoggingRoundTripper{Base: rt}
+		if withRetry {
+			rt = &retry.Transport{Base: rt}
+		}
+		return rt
 	}
-	return rest.TransportFor(&rcfg)
+	return rest.HTTPClientFor(&rcfg)
 }
 
 // The REST transport is also reused for direct Cloud and product APIs, whose

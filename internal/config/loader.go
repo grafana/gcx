@@ -625,10 +625,7 @@ func load(ctx context.Context, source Source, opts loadOptions, overrides ...Ove
 	if err := config.materializeCloudCredentialDestinations(); err != nil {
 		return config, err
 	}
-	if err := validateLocalExternalTLSCredentials(&config); err != nil {
-		return config, err
-	}
-	if err := validateLocalExecCredentials(&config); err != nil {
+	if err := validateLocalStackCredentials(&config); err != nil {
 		return config, err
 	}
 	inventoryBoundSentinels(&config)

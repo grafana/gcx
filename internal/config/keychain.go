@@ -1062,10 +1062,7 @@ func resolveSentinelsForContext(ctx *Context, store credentials.Store) (keychain
 // destination. Values explicitly supplied by the override (different from the
 // resolved plaintext, or marked by ParseEnvIntoContext) are safe to retain.
 func enforceRuntimeCredentialBindings(cfg *Config) error {
-	if err := validateLocalExternalTLSCredentials(cfg); err != nil {
-		return err
-	}
-	if err := validateLocalExecCredentials(cfg); err != nil {
+	if err := validateLocalStackCredentials(cfg); err != nil {
 		return err
 	}
 	contexts := make([]*Context, 0, len(cfg.Contexts))
@@ -1154,59 +1151,17 @@ func (stack *StackConfig) execCredentialRejection() error {
 	}
 }
 
-// validateLocalExecCredentials rejects exec credential commands in an
-// auto-discovered repository-local config: running them would execute
-// arbitrary repository-controlled commands.
-func validateLocalExecCredentials(cfg *Config) error {
+// validateLocalStackCredentials rejects, in an auto-discovered repository-local
+// config, external TLS client credential files and exec credential commands:
+// either would read files or run arbitrary repository-controlled commands.
+func validateLocalStackCredentials(cfg *Config) error {
 	seen := map[*StackConfig]bool{}
 	validate := func(name string, stack *StackConfig) error {
 		if stack == nil || seen[stack] {
 			return nil
 		}
 		seen[stack] = true
-		if stack.sourceLayer != "local" || stack.Grafana == nil {
-			return nil
-		}
-		if stack.Grafana.Exec != nil || strings.EqualFold(strings.TrimSpace(stack.Grafana.AuthMethod), "exec") {
-			return fmt.Errorf("repository-local stack %q cannot configure exec credential commands; use --config %s to authorize this file explicitly", name, quoteConfigPath(cfg.Source))
-		}
-		return nil
-	}
-	for name, stack := range cfg.Stacks {
-		if err := validate(name, stack); err != nil {
-			return err
-		}
-	}
-	for name, ctx := range cfg.Contexts {
-		if ctx == nil {
-			continue
-		}
-		stackName := ctx.Stack
-		if stackName == "" {
-			stackName = name
-		}
-		if err := validate(stackName, ctx.StackEntry); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func validateLocalExternalTLSCredentials(cfg *Config) error {
-	seen := map[*StackConfig]bool{}
-	validate := func(name string, stack *StackConfig) error {
-		if stack == nil || seen[stack] {
-			return nil
-		}
-		seen[stack] = true
-		if stack.sourceLayer != "local" || stack.Grafana == nil || stack.Grafana.TLS == nil {
-			return nil
-		}
-		tlsConfig := stack.Grafana.TLS
-		if tlsConfig.CertFile != "" || tlsConfig.KeyFile != "" {
-			return fmt.Errorf("repository-local stack %q cannot select external TLS client credential files; use --config %s to authorize this file explicitly", name, quoteConfigPath(cfg.Source))
-		}
-		return nil
+		return localStackCredentialError(name, stack, cfg.Source)
 	}
 	for name, stack := range cfg.Stacks {
 		if err := validate(name, stack); err != nil {
@@ -1227,6 +1182,19 @@ func validateLocalExternalTLSCredentials(cfg *Config) error {
 		if err := validate(stackName, ctx.StackEntry); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+func localStackCredentialError(name string, stack *StackConfig, source string) error {
+	if stack.sourceLayer != "local" || stack.Grafana == nil {
+		return nil
+	}
+	if tlsConfig := stack.Grafana.TLS; tlsConfig != nil && (tlsConfig.CertFile != "" || tlsConfig.KeyFile != "") {
+		return fmt.Errorf("repository-local stack %q cannot select external TLS client credential files; use --config %s to authorize this file explicitly", name, quoteConfigPath(source))
+	}
+	if stack.Grafana.Exec != nil || strings.EqualFold(strings.TrimSpace(stack.Grafana.AuthMethod), "exec") {
+		return fmt.Errorf("repository-local stack %q cannot configure exec credential commands; use --config %s to authorize this file explicitly", name, quoteConfigPath(source))
 	}
 	return nil
 }

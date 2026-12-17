@@ -102,15 +102,13 @@ func getJSON(ctx context.Context, cfgCtx *config.Context, path string, out any) 
 		// The exec transport sets the User-Agent, attaches the minted bearer
 		// token and never sends it outside the configured origin; refusing
 		// cross-origin redirects keeps the probe on that origin.
-		rt, err := config.NewGrafanaExecTransport(ctx, cfgCtx.Grafana.Server, selectedTLS, cfgCtx.Grafana.Exec)
+		execClient, err := cfgCtx.NewExecHTTPClient(ctx)
 		if err != nil {
 			return fmt.Errorf("grafana exec authentication: %w", err)
 		}
-		client = &http.Client{
-			Timeout:       client.Timeout,
-			Transport:     &httputils.LoggingRoundTripper{Base: rt}, //nolint:forbidigo // wired through httputils.WireTransport by NewGrafanaExecTransport
-			CheckRedirect: sameOriginRedirect,
-		}
+		execClient.Timeout = client.Timeout
+		execClient.CheckRedirect = sameOriginRedirect
+		client = execClient
 	}
 	resp, err := client.Do(req)
 	if err != nil {

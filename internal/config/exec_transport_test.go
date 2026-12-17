@@ -2,6 +2,7 @@ package config_test
 
 import (
 	"context"
+	"encoding/pem"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -80,11 +81,13 @@ type execClientFactory func(t *testing.T, server string, exec *config.ExecConfig
 
 func execClientFactories() map[string]execClientFactory {
 	return map[string]execClientFactory{
-		"NewGrafanaExecTransport": func(t *testing.T, server string, exec *config.ExecConfig) *http.Client {
+		"NewExecHTTPClient": func(t *testing.T, server string, exec *config.ExecConfig) *http.Client {
 			t.Helper()
-			rt, err := config.NewGrafanaExecTransport(t.Context(), server, nil, exec)
+			setAgentMode(t, false)
+			cfgCtx := &config.Context{Name: "prod", Grafana: &config.GrafanaConfig{Server: server, AuthMethod: "exec", Exec: exec}}
+			client, err := cfgCtx.NewExecHTTPClient(t.Context())
 			require.NoError(t, err)
-			return &http.Client{Transport: rt}
+			return client
 		},
 		"NewNamespacedRESTConfig": func(t *testing.T, server string, exec *config.ExecConfig) *http.Client {
 			t.Helper()
@@ -214,22 +217,112 @@ func TestNamespaceDiscovery_ExecRefusesCrossOriginRedirect(t *testing.T) {
 		whoamiNamespace("stacks-1")(w, r)
 	}))
 	t.Cleanup(other.Close)
-	srv, _ := newDiscoveryServer(t, func(w http.ResponseWriter, r *http.Request) {
+	srv, rec := newDiscoveryServer(t, func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, other.URL+whoamiTestPath, http.StatusFound)
 	}, nil)
 	execCfg, _ := helperExecConfig(t, "leak", false)
 
-	_, _ = config.NewNamespacedRESTConfig(t.Context(), config.Context{
+	restCfg, err := config.NewNamespacedRESTConfig(t.Context(), config.Context{
 		Name:    "test",
 		Grafana: &config.GrafanaConfig{Server: srv.URL, AuthMethod: "exec", Exec: execCfg},
 	})
+	require.NoError(t, err)
+	require.Equal(t, 1, rec.snapshot().whoamiHits)
+	require.Equal(t, "Bearer leak-1", rec.snapshot().authHeader, "the origin must receive the minted token before redirecting")
+	require.NotEqual(t, "stacks-1", restCfg.Namespace, "the cross-origin redirect must not be followed")
 
 	mu.Lock()
 	defer mu.Unlock()
 	require.Empty(t, otherAuth)
 }
 
-func TestNewGrafanaExecTransport_RequiresExec(t *testing.T) {
-	_, err := config.NewGrafanaExecTransport(context.Background(), "https://grafana.example.invalid", nil, nil)
+func TestNewExecHTTPClient_RequiresExec(t *testing.T) {
+	cfgCtx := &config.Context{Name: "x", Grafana: &config.GrafanaConfig{Server: "https://grafana.example.invalid", AuthMethod: "exec"}}
+	_, err := cfgCtx.NewExecHTTPClient(context.Background())
 	require.Error(t, err)
+}
+
+func TestNewExecHTTPClient_InvalidServerURL(t *testing.T) {
+	execCfg, _ := helperExecConfig(t, "bad-url", false)
+	cfgCtx := &config.Context{Name: "x", Grafana: &config.GrafanaConfig{Server: "https://bad host\x7f", AuthMethod: "exec", Exec: execCfg}}
+	_, err := cfgCtx.NewExecHTTPClient(context.Background())
+	require.Error(t, err)
+
+	setAgentMode(t, false)
+	_, err = config.NewNamespacedRESTConfig(t.Context(), config.Context{
+		Name:    "x",
+		Grafana: &config.GrafanaConfig{Server: "https://bad host\x7f", StackID: 1, AuthMethod: "exec", Exec: execCfg},
+	})
+	require.Error(t, err)
+}
+
+func TestExecClients_CustomCAWithStaleClientCertificate(t *testing.T) {
+	setAgentMode(t, false)
+	var got atomic.Value
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got.Store(r.Header.Get("Authorization"))
+	}))
+	t.Cleanup(srv.Close)
+	caPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw})
+	caFile := filepath.Join(t.TempDir(), "ca.pem")
+	require.NoError(t, os.WriteFile(caFile, caPEM, 0o600))
+
+	for name, tlsCfg := range map[string]*config.TLS{
+		"CAData": {CAData: caPEM, CertData: []byte("stale"), KeyData: []byte("stale")},
+		"CAFile": {CAFile: caFile, CertData: []byte("stale"), KeyData: []byte("stale")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for clientName, build := range map[string]func(*config.ExecConfig) (*http.Client, error){
+				"NewExecHTTPClient": func(execCfg *config.ExecConfig) (*http.Client, error) {
+					cfgCtx := &config.Context{Name: "tls", Grafana: &config.GrafanaConfig{Server: srv.URL, AuthMethod: "exec", Exec: execCfg, TLS: tlsCfg}}
+					return cfgCtx.NewExecHTTPClient(t.Context())
+				},
+				"NewNamespacedRESTConfig": func(execCfg *config.ExecConfig) (*http.Client, error) {
+					cfg, err := config.NewNamespacedRESTConfig(t.Context(), config.Context{
+						Name:    "tls",
+						Grafana: &config.GrafanaConfig{Server: srv.URL, StackID: 1, AuthMethod: "exec", Exec: execCfg, TLS: tlsCfg},
+					})
+					if err != nil {
+						return nil, err
+					}
+					return rest.HTTPClientFor(&cfg.Config)
+				},
+			} {
+				t.Run(clientName, func(t *testing.T) {
+					execCfg, _ := helperExecConfig(t, "tls", false)
+					client, err := build(execCfg)
+					require.NoError(t, err)
+					resp, err := doGet(t, client, srv.URL+"/api/health")
+					require.NoError(t, err, "the custom CA must verify the server and stale client certs must be ignored")
+					_ = resp.Body.Close()
+					require.Equal(t, "Bearer tls-1", got.Load())
+				})
+			}
+		})
+	}
+
+	t.Run("untrusted server fails verification", func(t *testing.T) {
+		execCfg, _ := helperExecConfig(t, "untrusted", false)
+		cfgCtx := &config.Context{Name: "tls", Grafana: &config.GrafanaConfig{Server: srv.URL, AuthMethod: "exec", Exec: execCfg}}
+		client, err := cfgCtx.NewExecHTTPClient(t.Context())
+		require.NoError(t, err)
+		resp, err := doGet(t, client, srv.URL)
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+		require.Error(t, err)
+	})
+
+	t.Run("invalid CAFile", func(t *testing.T) {
+		execCfg, _ := helperExecConfig(t, "badca", false)
+		tlsCfg := &config.TLS{CAFile: filepath.Join(t.TempDir(), "missing.pem")}
+		cfgCtx := &config.Context{Name: "tls", Grafana: &config.GrafanaConfig{Server: srv.URL, AuthMethod: "exec", Exec: execCfg, TLS: tlsCfg}}
+		_, err := cfgCtx.NewExecHTTPClient(t.Context())
+		require.Error(t, err)
+		_, err = config.NewNamespacedRESTConfig(t.Context(), config.Context{
+			Name:    "tls",
+			Grafana: &config.GrafanaConfig{Server: srv.URL, StackID: 1, AuthMethod: "exec", Exec: execCfg, TLS: tlsCfg},
+		})
+		require.Error(t, err)
+	})
 }

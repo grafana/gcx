@@ -71,14 +71,20 @@ func TestAuthenticateAndProxyHandlerExecDoesNotLeakAcrossOrigins(t *testing.T) {
 		thirdPartyAuth.Store(r.Header.Get("Authorization"))
 	}))
 	t.Cleanup(thirdParty.Close)
+	var upstreamAuth atomic.Value
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upstreamAuth.Store(r.Header.Get("Authorization"))
 		http.Redirect(w, r, thirdParty.URL+"/landing", http.StatusFound)
 	}))
 	t.Cleanup(upstream.Close)
 
 	handler := servergrafana.AuthenticateAndProxyHandler(&config.Context{Name: "exec", Grafana: execGrafana(t, upstream.URL, "minted-leak")})
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/example", nil)
-	handler.ServeHTTP(httptest.NewRecorder(), req)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, req)
 
+	assert.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	assert.Equal(t, "Bearer minted-leak", upstreamAuth.Load(), "the exec helper must have minted a token for the origin")
+	assert.EqualValues(t, 1, thirdPartyHits.Load(), "the redirect is followed, without credentials")
 	assert.Empty(t, thirdPartyAuth.Load(), "the exec token must not reach another origin")
 }

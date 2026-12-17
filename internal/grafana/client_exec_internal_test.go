@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -91,16 +92,24 @@ func TestExecAuthDoesNotLeakAcrossOrigins(t *testing.T) {
 	}))
 	t.Cleanup(thirdParty.Close)
 
+	var originMu sync.Mutex
+	var originAuth []string
 	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		originMu.Lock()
+		originAuth = append(originAuth, r.Header.Get("Authorization"))
+		originMu.Unlock()
 		http.Redirect(w, r, strings.TrimSuffix(thirdParty.URL, "/")+r.URL.Path, http.StatusFound) //nolint:gosec // test server redirecting to a fixed test URL
 	}))
 	t.Cleanup(origin.Close)
 
 	_, _, err := GetVersion(t.Context(), execContext(t, origin.URL, "leaky-version"))
-	require.Error(t, err)
+	require.ErrorContains(t, err, "refusing redirect")
 	_, err = SignedInUserID(t.Context(), execContext(t, origin.URL, "leaky-user"))
-	require.Error(t, err)
+	require.ErrorContains(t, err, "refusing redirect")
 
+	originMu.Lock()
+	require.Equal(t, []string{"Bearer leaky-version", "Bearer leaky-user"}, originAuth, "the origin must receive the minted token before redirecting")
+	originMu.Unlock()
 	require.Zero(t, thirdPartyHits.Load(), "cross-origin redirects must not be followed")
 	require.Empty(t, thirdPartyAuth.Load())
 }

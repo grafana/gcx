@@ -173,6 +173,7 @@ stacks:
   example:
     grafana:
       server: https://grafana.example.net
+      org-id: 1
       auth-method: exec
       exec:
         command: /usr/local/bin/grafana-access-token
@@ -182,6 +183,8 @@ contexts:
   example:
     stack: example
 ```
+
+Self-hosted instances need `org-id`. For a Grafana Cloud stack, set `stack-id` instead, or omit both so `gcx` discovers the stack ID.
 
 ### Self-hosted OIDC single sign-on example
 
@@ -195,6 +198,7 @@ stacks:
   sso:
     grafana:
       server: https://grafana.example.net
+      org-id: 1
       auth-method: exec
       exec:
         command: kubectl-oidc_login

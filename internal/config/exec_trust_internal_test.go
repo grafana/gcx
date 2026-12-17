@@ -2,10 +2,16 @@ package config
 
 import (
 	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 
+	"github.com/grafana/gcx/internal/agent"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -185,4 +191,210 @@ func TestCloneRuntimeAndLegacyGrafanaDeepCopyExec(t *testing.T) {
 			assert.Equal(t, "v", src.Exec.Env[0].Value)
 		})
 	}
+}
+
+// TestInternalExecHelperProcess is the credential helper the tests below
+// re-execute from the test binary; it records each run in a counter file.
+func TestInternalExecHelperProcess(t *testing.T) {
+	if os.Getenv("GCX_INTERNAL_EXEC_HELPER") != "1" {
+		return
+	}
+	if counter := os.Getenv("GCX_INTERNAL_EXEC_COUNT"); counter != "" {
+		if f, err := os.OpenFile(counter, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
+			_, _ = f.WriteString("x\n")
+			_ = f.Close()
+		}
+	}
+	fmt.Fprint(os.Stdout, `{"apiVersion":"client.authentication.k8s.io/v1","kind":"ExecCredential","status":{"token":"internal-token"}}`)
+	os.Exit(0)
+}
+
+func TestValidateOverrideNeverRunsExecHelperAgainstOverriddenDestination(t *testing.T) {
+	agentModeOff(t)
+	for name, setEnv := range map[string]func(*testing.T, string){
+		"GRAFANA_SERVER": func(t *testing.T, serverURL string) {
+			t.Helper()
+			t.Setenv("GRAFANA_SERVER", serverURL)
+		},
+		"GRAFANA_TLS_CA_FILE": func(t *testing.T, _ string) {
+			t.Helper()
+			ca := filepath.Join(t.TempDir(), "ca.pem")
+			require.NoError(t, os.WriteFile(ca, []byte("test CA"), 0o600))
+			t.Setenv("GRAFANA_TLS_CA_FILE", ca)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			useBoundTestStore(t, newBoundTestStore())
+			t.Cleanup(ResetStackIDCacheForTest)
+			var hits atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
+			t.Cleanup(srv.Close)
+			counter := filepath.Join(t.TempDir(), "count")
+
+			// No org-id or stack-id: Validate must run whoami discovery, which
+			// would mint a token through the helper.
+			yaml := fmt.Sprintf(`version: 1
+stacks:
+  default:
+    grafana:
+      server: %s
+      auth-method: exec
+      exec:
+        command: %s
+        args: ["-test.run=^TestInternalExecHelperProcess$"]
+        interactive-mode: Never
+        env:
+          - name: GCX_INTERNAL_EXEC_HELPER
+            value: "1"
+          - name: GCX_INTERNAL_EXEC_COUNT
+            value: %s
+contexts:
+  default:
+    stack: default
+current-context: default
+`, srv.URL, os.Args[0], counter)
+			path := writeExecConfig(t, "config.yaml", yaml)
+			if name == "GRAFANA_SERVER" {
+				// Same host, different port: still another destination.
+				other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
+				t.Cleanup(other.Close)
+				setEnv(t, other.URL)
+			} else {
+				setEnv(t, "")
+			}
+
+			_, err := Load(context.Background(), ExplicitConfigFile(path), func(cfg *Config) error {
+				ctx := cfg.Contexts["default"]
+				if err := ParseEnvIntoContext(ctx); err != nil {
+					return err
+				}
+				return ctx.Validate(context.Background())
+			})
+			require.ErrorContains(t, err, "destination changed")
+			assert.NoFileExists(t, counter, "the exec helper must never run against an overridden destination")
+			assert.Zero(t, hits.Load(), "no discovery request may be sent")
+		})
+	}
+}
+
+func TestValidateSurfacesExecHelperFailure(t *testing.T) {
+	agentModeOff(t)
+	t.Cleanup(ResetStackIDCacheForTest)
+	srv := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(srv.Close)
+	grafana := GrafanaConfig{
+		Server:     srv.URL,
+		AuthMethod: "exec",
+		Exec: &ExecConfig{
+			Command:         "gcx-no-such-credential-helper-for-validate",
+			InstallHint:     "install-hint: brew install fake-helper",
+			InteractiveMode: "Never",
+		},
+	}
+	err := grafana.Validate(context.Background(), "default")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "install-hint")
+	assert.NotContains(t, err.Error(), "missing stacks.default.grafana.org-id")
+}
+
+func TestSameOriginExecTransportNormalizesOriginsAndStripsDowngrades(t *testing.T) {
+	cases := map[string]struct {
+		origin, target string
+		keeps          bool
+	}{
+		"https default port":         {"https://host", "https://host:443/api", true},
+		"https explicit origin port": {"https://host:443", "https://host/api", true},
+		"http default port":          {"http://host", "http://host:80/api", true},
+		"http explicit origin port":  {"http://host:80", "http://host/api", true},
+		"host case":                  {"https://Host", "https://host/api", true},
+		"scheme downgrade":           {"https://host", "http://host/api", false},
+		"scheme upgrade":             {"http://host", "https://host/api", false},
+		"other port":                 {"https://host", "https://host:8443/api", false},
+		"other host":                 {"https://host", "https://other/api", false},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			origin, err := url.Parse(tc.origin)
+			require.NoError(t, err)
+			var seen http.Header
+			transport := &sameOriginExecTransport{
+				origin: origin,
+				base: roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+					seen = req.Header.Clone()
+					return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+				}),
+			}
+			req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, tc.target, nil)
+			require.NoError(t, err)
+			req.Header.Set("Authorization", "Bearer secret")
+			resp, err := transport.RoundTrip(req)
+			require.NoError(t, err)
+			_ = resp.Body.Close()
+			if tc.keeps {
+				assert.Equal(t, "Bearer secret", seen.Get("Authorization"))
+			} else {
+				assert.Empty(t, seen.Get("Authorization"))
+			}
+			assert.Equal(t, "Bearer secret", req.Header.Get("Authorization"), "the caller's request must not be mutated")
+		})
+	}
+}
+
+type roundTripperFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripperFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+func agentModeOff(t *testing.T) {
+	t.Helper()
+	previous := agent.IsAgentMode()
+	agent.SetFlag(false)
+	t.Cleanup(func() { agent.SetFlag(previous) })
+}
+
+func TestWriteRefusesExecOnlyStackFromAnotherFile(t *testing.T) {
+	store := newBoundTestStore()
+	useBoundTestStore(t, store)
+	pathA := writeExecConfig(t, "a.yaml", execStackYAMLv1)
+	pathB := filepath.Join(t.TempDir(), "b.yaml")
+
+	cfg, err := Load(context.Background(), ExplicitConfigFile(pathA))
+	require.NoError(t, err)
+	require.NotNil(t, cfg.Stacks["default"].Grafana.Exec)
+
+	err = Write(context.Background(), ExplicitConfigFile(pathB), cfg)
+	require.ErrorContains(t, err, "refusing to write credential owner")
+	assert.NoFileExists(t, pathB)
+}
+
+func TestExecStackWriteLoadRoundTripKeepsAllFieldsWithoutKeychain(t *testing.T) {
+	store := newBoundTestStore()
+	useBoundTestStore(t, store)
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	want := &ExecConfig{
+		Command:         "gcx-test-helper",
+		Args:            []string{"token", "--audience=grafana"},
+		Env:             []ExecEnvVar{{Name: "HELPER_PROFILE", Value: "prod"}, {Name: "HELPER_REGION", Value: "eu"}},
+		InstallHint:     "brew install gcx-test-helper",
+		InteractiveMode: "Never",
+	}
+	cfg := Config{
+		Version:        ConfigVersion,
+		CurrentContext: "default",
+		Stacks: map[string]*StackConfig{
+			"default": {Grafana: &GrafanaConfig{Server: "https://grafana.example.invalid", OrgID: 1, AuthMethod: "exec", Exec: want.clone()}},
+		},
+		Contexts: map[string]*Context{"default": {Stack: "default"}},
+	}
+	require.NoError(t, Write(context.Background(), ExplicitConfigFile(path), cfg))
+
+	raw, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), "HELPER_PROFILE")
+	assert.Contains(t, string(raw), "prod", "exec.env is stored in plaintext")
+
+	loaded, err := Load(context.Background(), ExplicitConfigFile(path))
+	require.NoError(t, err)
+	assert.Equal(t, want, loaded.Stacks["default"].Grafana.Exec)
+	assert.Empty(t, store.gets, "exec-only stacks must not probe the OS keychain")
+	assert.Empty(t, store.sets, "exec-only stacks must not write to the OS keychain")
 }
