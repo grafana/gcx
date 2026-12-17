@@ -675,6 +675,9 @@ var commandAnnotations = map[string]annotation{
 	"gcx irm oncall webhooks triggers list":      {Cost: "small", Hint: "Older spelling. Use `webhooks list-triggers`."},
 	"gcx irm oncall webhooks update":             {Cost: "small", Hint: "<id> -f webhook.yaml"},
 
+	// Experimental plugin operations
+	"gcx irm plugin sync": {Cost: "small", Hint: "Run after you create a Grafana team or user, before you create the IRM objects that reference it. A successful request can leave the IRM copy out of date. If the IRM create returns \"Object does not exist\", wait before you retry the create."},
+
 	// -----------------------------------------------------------------------
 	// Profiles provider
 	// -----------------------------------------------------------------------

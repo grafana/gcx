@@ -120,7 +120,9 @@ the page with `gcx pages catalog list --section mine`), styles, SDK and images
 included. The first `push` from that directory builds a draft from the page,
 and publishing the draft makes your changes the page's next version.
 `gcx pages drafts pull --dir <dir>` refreshes a directory whose draft changed in
-Grafana. A pulled page leaves out its saved `AGENTS.md`, skills and SDK
+Grafana. To continue a draft started in Grafana, pull its link instead of a
+page: its conversation's `.../workspace/<ID>` or the draft's
+`.../pages/new/<ID>?page=<PAGE_ID>`. Never write `.gcx-page.json` by hand. A pulled page leaves out its saved `AGENTS.md`, skills and SDK
 Markdown docs, listed under `omitted`. Without permission to create pages, or
 with a service account, `pull` writes only the text a reader sees and lists
 the rest under `omitted`. Don't copy a page with
@@ -242,6 +244,7 @@ bridge's messages and the limits.
 | `pages.design.json` | Optional style pack, such as `{"style":"keynote"}` |
 | `src/App.tsx`, `src/` | The page and its modules |
 | `src/assets/`, `assets/`, `public/` | Imported files: images as data URLs, CSV and Markdown as strings, JSON as data |
+| `src/pages.ready.json` | Streaming Pages only (`"runtime": "streaming"` in `page.json`, starting at `src/App.js`): the modules that are complete. `push` marks each module it sends; don't edit it |
 
 Only `page.json`, `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`,
 `tsconfig.json`, `pages.bindings.json`, `pages.design.json`,
@@ -305,6 +308,7 @@ their controls when `usePageContext().presentationExport` is true.
 | `cannot be pushed: gcx writes UTF-8 text files` | A binary file, invalid UTF-8, or NUL bytes | Use SVG or UTF-8 text without NUL bytes, or drop it |
 | `cannot be pushed: gcx writes images of at most 1400 KiB` | An image too large for one write | Shrink it: smaller dimensions, or JPEG or WebP |
 | `can't take image files yet` | The stack's Assistant predates image writes | Use SVG, or attach the image in the page's Assistant chat in Grafana |
+| `streaming Pages don't bundle image, CSV or JSON imports` | A streaming Page imported an asset | Export the data from a `.js` module, or use a `data:` URL; a pushed image can't be imported there |
 | `has no copy on X yet` | Snapshot or publish on a stack the page wasn't copied to | Push with that `--context` first, which copies the page there |
 | `this directory follows its page on X` | `pull --dir` with a stack that holds a copy | Pull with the page's own stack, then push to the copy |
 

@@ -166,7 +166,7 @@ gcx config view
 
 ## Configuration reference
 
-This schema describes configuration fields and their types in gcx **v1.11.0**.
+This schema describes configuration fields and their types in gcx **v1.12.0**.
 
 ```yaml
 # Config holds the information needed to connect to remote Grafana instances.

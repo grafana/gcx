@@ -83,9 +83,12 @@ type Entry struct {
 	Version       int        `json:"version"`
 	Published     bool       `json:"published"`
 	ChatID        string     `json:"chatId,omitempty"`
-	Views         int        `json:"views"`
-	UpdatedAt     time.Time  `json:"updatedAt"`
-	UpdatedBy     string     `json:"updatedBy,omitempty"`
+	// SourcePageID is the conversation page the caller published this from;
+	// the catalog sends it only to the page's owner.
+	SourcePageID string    `json:"sourcePageId,omitempty"`
+	Views        int       `json:"views"`
+	UpdatedAt    time.Time `json:"updatedAt"`
+	UpdatedBy    string    `json:"updatedBy,omitempty"`
 	// URL is where the page opens in Grafana. gcx fills it in.
 	URL string `json:"url,omitempty"`
 }
@@ -173,6 +176,8 @@ type Page struct {
 	Error       string `json:"error,omitempty"`
 	ProjectPath string `json:"projectPath,omitempty"`
 	EditOfID    string `json:"editOfId,omitempty"`
+	// EditBaseRevisionID is the published revision the draft started from.
+	EditBaseRevisionID string `json:"editBaseRevisionId,omitempty"`
 	// Runtime is RuntimeHTML for an HTML Page, saved without a build.
 	Runtime string `json:"runtime,omitempty"`
 }
@@ -264,6 +269,9 @@ type ListOptions struct {
 	Search  string
 	Limit   int
 	Cursor  string
+	// SourcePageID finds the caller's publication of this conversation page
+	// instead of a section's pages.
+	SourcePageID string
 }
 
 // Categories are the publication categories the catalog accepts.
@@ -313,6 +321,9 @@ func (c *Client) List(ctx context.Context, opts ListOptions) (*ListBatch, error)
 	}
 	if opts.Cursor != "" {
 		q.Set("cursor", opts.Cursor)
+	}
+	if opts.SourcePageID != "" {
+		q.Set("sourcePageId", opts.SourcePageID)
 	}
 	path := catalogPath
 	if len(q) > 0 {

@@ -174,6 +174,14 @@ gcx pages drafts pull --dir ./checkout-health-copy
 
 This fails while the directory has changes you haven't pushed. Push them first, or add `--force` to discard them.
 
+To keep working locally on a draft you started in Grafana, pull it by its link: its conversation's link, such as `https://<stack>/a/grafana-assistant-app/workspace/<ID>`, or the draft's own link, which ends in `pages/new/<ID>?page=<PAGE_ID>`:
+
+```shell
+gcx pages drafts pull "<DRAFT_LINK>" --dir ./checkout-health-draft
+```
+
+Push and publish then continue that draft. If someone published the page since the draft started, publishing merges their version into it first. When a conversation has more than one page, add `?page=<PAGE_ID>` to its link.
+
 `gcx resources pull` also downloads published pages as `Page` objects, but those hold only a page's catalog details: its title, description, category, and tags. To copy or change a page, use `gcx pages drafts pull` and `gcx pages drafts push`, not `gcx resources push`.
 
 ## Publish the page
@@ -264,5 +272,6 @@ The following limits apply:
 
 - `push` uploads UTF-8 text files without NUL bytes, splitting large files automatically, and PNG, JPEG, GIF, WebP and AVIF images. If an upload is interrupted, run `push` again to resend the incomplete file. The draft keeps its previous version until the completed upload builds.
 - Keep each image you add under 1,400 KiB. Use SVG on a stack whose Grafana Assistant can't take image files yet.
+- Some stacks create streaming Pages, whose `page.json` has `"runtime": "streaming"` and which start at `src/App.js`. A streaming Page shows each module once `src/pages.ready.json` marks it complete. `push` marks every module it uploads, so don't edit that file. A streaming Page can't import images, CSV or JSON: export the data from a `.js` module, or use a `data:` URL.
 - Pages build with the packages in the project's `package.json`. gcx can't install others.
 - A page runs in an isolated frame without network access. Its data comes from its queries, which run as each viewer.
