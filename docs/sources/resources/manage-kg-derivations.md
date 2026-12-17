@@ -78,12 +78,14 @@ To set this behavior for each pair, add `matchIfBothMissing`:
 | `false` | Link if the values are equal | No link | No link |
 | Not set | Link if the values are equal | Link only for the legacy null rule | No link |
 
-For example, to link a `Component` that has no cluster to a `Service` that has no cluster, add this pair:
+For example, to link a `Component` that has no cluster to a `Service` in the same environment that has no cluster, add the `cluster` pair:
 
 ```yaml
 match:
   - fromProperty: serviceName
     toProperty: name
+  - fromProperty: env
+    toProperty: env
   - fromProperty: cluster
     toProperty: cluster
     matchIfBothMissing: true

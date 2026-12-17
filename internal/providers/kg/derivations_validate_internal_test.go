@@ -197,7 +197,7 @@ func TestValidateDerivationManifest(t *testing.T) {
 				specItem(s, "match", 0)["matchIfBothMissing"] = true
 			}),
 			want: []string{`error: spec.match[0].matchIfBothMissing "serviceName=name": is true on a pair that is not a scope-key pair, and no pair is strict; ` +
-				`the derivation would join all entities that lack every match property. Add a pair that identifies the entity, such as name`},
+				`the derivation would join all entities that lack every match property. Make a pair that identifies the entity, such as name, strict`},
 		},
 		{
 			name: "matchIfBothMissing false makes a legacy pair strict",
@@ -217,9 +217,16 @@ func TestValidateDerivationManifest(t *testing.T) {
 			// The undeclared cluster property does not get "never linked":
 			// entities that both lack it are linked.
 			want: []string{
-				`warning: spec.match[1].fromProperty "cluster": checkout.Component declares no property cluster (declared: env, name, serviceName); with matchIfBothMissing: true, entities without it link only to entities without cluster`,
-				`warning: spec.match[1].toProperty "cluster": metrics.Service declares no property cluster (declared: env, name, namespace, site); with matchIfBothMissing: true, entities without it link only to entities without cluster`,
+				`warning: spec.match[1].fromProperty "cluster": checkout.Component declares no property cluster (declared: env, name, serviceName); entities without it link only to entities without cluster`,
+				`warning: spec.match[1].toProperty "cluster": metrics.Service declares no property cluster (declared: env, name, namespace, site); entities without it link only to entities without cluster`,
 			},
+		},
+		{
+			name: "undeclared legacy scope property links entities that both lack it",
+			obj: testDerivation(func(s map[string]any) {
+				specAppend(s, "match", map[string]any{"fromProperty": "site", "toProperty": "site"})
+			}),
+			want: []string{`warning: spec.match[2].fromProperty "site": checkout.Component declares no property site (declared: env, name, serviceName); entities without it link only to entities without site`},
 		},
 		{
 			name: "undeclared property with matchIfBothMissing false is never linked",

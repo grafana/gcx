@@ -453,7 +453,7 @@ func (c *derivationChecker) checkStrictPair() {
 	pair := c.spec.Match[first]
 	c.errorf(fmt.Sprintf("spec.match[%d].matchIfBothMissing", first), pair.FromProperty+"="+pair.ToProperty,
 		"is true on a pair that is not a scope-key pair, and no pair is strict; the derivation would join all entities that lack every match property. "+
-			"Add a pair that identifies the entity, such as name, without matchIfBothMissing or with matchIfBothMissing: false")
+			"Make a pair that identifies the entity, such as name, strict: add it without matchIfBothMissing, or set matchIfBothMissing: false on it")
 }
 
 // checkAgainstSchemas runs the cross-resource checks: imports loaded and
@@ -479,11 +479,12 @@ func (c *derivationChecker) checkAgainstSchemas(schemas *derivationSchemas) {
 }
 
 // missingEffect says what occurs to an entity that lacks a property of pair.
-// With matchIfBothMissing: true, such an entity still links to an entity
-// that also lacks the property on the other side.
+// If the pair matches two missing values (matchIfBothMissing: true, or the
+// legacy null rule), such an entity still links to an entity that also lacks
+// the property on the other side.
 func missingEffect(pair derivationMatchPair, other string) string {
-	if pair.setsMatchIfBothMissing() {
-		return "with matchIfBothMissing: true, entities without it link only to entities without " + other
+	if pair.matchesBothMissing() {
+		return "entities without it link only to entities without " + other
 	}
 	return "entities without it are never linked"
 }
