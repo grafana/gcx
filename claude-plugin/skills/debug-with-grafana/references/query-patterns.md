@@ -11,11 +11,22 @@ the metric and selector are known, run the evidence query directly. Otherwise
 choose only the discovery read that resolves the missing name, type, or label;
 the commands below are alternatives, not a mandatory sequence.
 
-Scope server-side before filtering names; `--contains` and `--limit` alone do
-not bound backend discovery work.
+When you know part of a name, a label value or a help text, use the
+`gcx metrics search` commands. The server filters, ranks and pages the
+results. The search commands are experimental: see "Search expressions" below
+for how to write the expression and what to do when the server has no search
+endpoint.
 
 ```bash
-gcx metrics list-names -d "$PROM_UID" --match '{job="api"}' --contains request --limit 20 -o agents
+gcx metrics search metric-names -d "$PROM_UID" 'http AND request AND NOT _bucket' --algorithm=substring_left --match '{job="api"}' --limit 20 -o agents
+gcx metrics search metadata -d "$PROM_UID" 'request AND latency' --limit 20 -o agents
+gcx metrics search label-values status -d "$PROM_UID" '5' --algorithm=substring_left --metric http_requests_total -o agents
+```
+
+Use the list commands when you need every result, or one exact name, and
+no search criteria:
+
+```bash
 gcx metrics metadata -d "$PROM_UID" --metric http_requests_total -o agents
 gcx metrics labels -d "$PROM_UID" --metric http_requests_total --match '{job="api"}' -o agents
 gcx metrics labels -d "$PROM_UID" --metric http_requests_total --match '{job="api"}' --label status -o agents
@@ -24,11 +35,195 @@ gcx metrics series -d "$PROM_UID" 'http_requests_total{job="api"}' \
   --from "$FROM" --to "$TO" -o agents
 ```
 
+The list commands return all results in one response. On a large tenant the
+request can fail with a size limit error, from gcx or from the server.
+`gcx metrics list-names` prints at most `--limit` names and then adds
+`list_meta`. The search commands return pages. To get every result, run the
+continue command of each page until a page has no `list_meta`.
+
+`gcx metrics list-names --contains` gets every metric name from the server
+before it filters on the client, and `--limit` trims only the output. Use it
+only on servers without the search endpoint, and scope it with `--match`:
+
+```bash
+gcx metrics list-names -d "$PROM_UID" --match '{job="api"}' --contains request --limit 20 -o agents
+```
+
 Repeated `--match` selectors combine as a **union**, not intersection; put
-conditions in one selector for AND. Metadata/label discovery is not proof of
+conditions in one selector for AND.
+
+When a matcher filters the names or values that you search, write it as EXPR
+instead. The server then ranks the results and returns them in pages. Keep
+`--match` only for the other labels, such as `job` or `namespace`:
+
+| Matcher | Search expression |
+|---|---|
+| `--match '{__name__=~".*http.*request.*"}'` | `gcx metrics search metric-names 'http AND request' --algorithm=substring_left` |
+| `--match '{__name__=~".*(http\|grpc).*"}'` | `gcx metrics search metric-names 'http OR grpc' --algorithm=substring_left` |
+| `--match '{__name__=~".*http.*", __name__!~".*_bucket"}'` | `gcx metrics search metric-names 'http AND NOT _bucket' --algorithm=substring_left` |
+| `gcx metrics labels --label pod --match '{pod=~"ingester.*"}'` | `gcx metrics search label-values pod ingester --algorithm=substring_left` |
+| `--match '{job="api", pod=~".*ingester.*"}'` with `--label pod` | `gcx metrics search label-values pod ingester --match '{job="api"}' --algorithm=substring_left` |
+
+An EXPR term matches anywhere in the value, and a regex can anchor at the
+start or the end. So check the output when the position matters. The search
+ignores case by default, and a regex does not: add `--case-sensitive` to
+match the regex exactly. Metadata/label discovery is not proof of
 data in the incident window. Series discovery can be large; specify a metric,
 relevant scope, and time bounds. Do not remove tenant/environment constraints
 to work around an empty result without explaining the changed scope.
+
+- `gcx metrics series` without `--since`, `--from` or `--to` has no time
+  bound. The server can fail when the response is too large.
+- `gcx metrics labels` and `gcx metrics list-names` have no time flags. The
+  server can then read the whole retention, which is the Mimir default.
+- Do not scope with a selector that matches every metric name, such as
+  `{__name__!=""}` or `{__name__=~".+"}`. The server then reads every series.
+- The metric-name, label-name and label-value searches cover the last hour by
+  default. To search a longer window, add `--since`, or `--from` and `--to`.
+  See "Time window". `gcx metrics search metadata` has no time flags.
+
+## Search expressions
+
+The search commands take one EXPR: terms combined with `AND`, `OR`, `NOT`
+and parentheses. Quote the whole EXPR in the shell. An EXPR takes at most 32
+terms.
+
+### Plan the commands
+
+Each command costs one agent turn, and each turn sends the whole conversation
+again. Response size costs less. So plan the commands before the first one:
+
+1. Run one Bash call with every lookup you can plan. Put several lookups in
+   one EXPR as `OR` groups, for example
+   `(ingester AND samples) OR (compactor AND block)`, and match each result
+   to its lookup by name. Put the description lookups in one
+   `gcx metrics search metadata` command. Add `--include-metadata` to the
+   metric-name search when the question names a type or a unit, or when the
+   names alone cannot tell the candidates apart.
+2. Run one more Bash call that fixes every weak lookup at once. Split a
+   search whose page is truncated. Loosen a search that found 0 or 1
+   results: drop an `AND` term or add a synonym with `OR`. Get the type and
+   help of lookups with 2 or 3 candidates: search their names with
+   `--include-metadata`.
+3. Answer. When no lookup is certain, report the best candidate.
+
+Send `--algorithm=substring_left` with each search, except
+`gcx metrics search metadata`, which has no `--algorithm` flag. It keeps
+every value that contains each term and ranks a match near the start of the
+value first. The gcx default, `jarowinkler`, also keeps fuzzy matches, which
+suits people more than agents. Do not run several algorithms to compare them.
+Older servers reject `substring_left`: then send the command again without
+`--algorithm`.
+
+Stop at the first page unless the question needs every result or an exact
+count.
+
+### Choose the command
+
+| Question | Command |
+|---|---|
+| Does the exact name `X` exist? | `gcx metrics metadata --metric X` or `gcx metrics labels --metric X` |
+| Part of the name is known | `gcx metrics search metric-names 'w1 AND w2' --algorithm=substring_left` |
+| The name can contain a typo | `AND` the parts that are spelled correctly. If that finds 0 results, search the full term with `--algorithm=jarowinkler --threshold=30 --include-score`. The default threshold, 70, can find nothing for a typo in a long name |
+| The metric is described in words that are not in its name | `gcx metrics search metadata 'w1 AND w2'` |
+| A plain-language question | `AND` the component and `OR` the synonyms: `query_frontend AND (inflight OR in_progress OR queue)` |
+| A rate or a ratio | Also find the total, for example `cache AND (hit OR requests)`, and report both |
+| An exact count or a complete list | Use only the terms that the question gives, without `NOT _bucket` or `NOT :`. Run each continue command until a page has no `list_meta`, then add up the results |
+| How many metric names exist? | On Mimir, `gcx metrics cardinality label-values --label __name__ --selector '{job="api"}' --limit 1 -o json`. Read `label_values_count`, which `--limit` does not change. Self-hosted Mimir needs `-querier.cardinality-analysis-enabled` |
+| Does anything like `X` exist? | Add `--limit 5` |
+| A metric in one namespace, job or pod | `gcx metrics labels --metric M --match '{namespace="N"}'`. An empty result means not found there, even when `M` exists elsewhere |
+| The label names on a metric | `gcx metrics labels --metric M` |
+| The values of a label that contain a text | `gcx metrics search label-values L 'text' --algorithm=substring_left` |
+| Every value of a label on one metric | `gcx metrics search label-values L --metric M` searches the last hour. `gcx metrics labels --metric M --label L` has no time flags. The server can then read the whole retention, so its list can include values that no longer exist |
+| The type and help of 2 or 3 candidates | `gcx metrics search metric-names 'name1 OR name2' --include-metadata` |
+
+When the question names a type, such as counter or histogram, or asks for
+the type, add `--include-metadata` in the first Bash call. Report the type
+exactly as returned: `unknown` is a valid type.
+
+### Write the expression
+
+- Use short stems that appear in metric names, in the singular: `block` also
+  matches `blocks_cleaned`.
+- When the middle of a name is unknown, `AND` the parts you know:
+  `keda AND scaled AND errors` finds `keda_scaled_object_errors_total`.
+- `tenant`, `user`, `namespace` and `pod` are label names, so metric names do
+  not contain them. Scope with `--match` instead.
+- Every `OR` branch needs a positive term. The server rejects `NOT active`
+  alone.
+- Add `AND NOT :` to remove recording rules.
+- For a count, rate or gauge question, add `AND NOT _bucket`. Never add
+  `NOT _count` or `NOT _sum`: they also remove metrics such as
+  `memberlist_client_cluster_members_count`. For latency, duration or
+  percentile questions, keep the histogram series. Do not add `NOT _bucket`
+  when the wanted names contain `_bucket` for another reason, such as
+  `cortex_bucket_store_*`.
+- To keep to one product, `AND` its prefix and `NOT` the prefixes of other
+  products: `cortex AND NOT loki AND NOT tempo`.
+
+### Label values
+
+- The search matches the values, never the label name. On a label whose
+  values are `ACTIVE` and `JOINING`, the EXPR `state` finds nothing.
+- gcx searches without case by default, which suits label values: they are
+  often upper case or mixed case.
+- Run one search per label. Put several lookups on the same label in one
+  EXPR as `OR` groups.
+- Use `--match` only to scope other labels. Put the text for the searched
+  label in EXPR, not in a `--match` matcher on that label.
+- For a label with many values, such as `pod` or `container_id`, always send
+  EXPR. Do not use `gcx metrics labels --label LABEL`, which returns every
+  value.
+- To check one exact value, search for it with the same scope as the
+  question. 0 results means not found. Do not look for it in a printed list,
+  which can be cut short.
+
+### Search by description
+
+`gcx metrics search metadata` matches each term in the name and the help text
+together, as a plain substring. Quote a phrase inside EXPR to match its words
+in order: `'"maximum time limit" OR "configured maximum gap"'`. The results
+are not ordered by relevance. Mimir searches only the metadata that its
+ingesters hold, and Prometheus has no metadata search. When a search finds
+nothing after one loosening, run `gcx metrics metadata -o json` once and
+search the help text in the output.
+
+### Time window
+
+- Without `--since`, `--from` or `--to`, the metric-name, label-name and
+  label-value searches cover the last hour. That window costs least and shows
+  what exists now. `gcx metrics search metadata` has no time flags.
+- Use a bounded `--since`, such as `--since 24h` or `--since 7d`, only when
+  the question names a past period, or to confirm that something does not
+  exist. Error counters often have no series in the last hour.
+- Do not search the whole retention. The server then reads long-term storage,
+  and the results include entities that no longer exist.
+
+### Regex matchers
+
+- Search names with EXPR. Do not write a regex on `__name__` in `--match`
+  for this.
+- When a scope still needs a regex, such as `pod=~"ingester-.*"`, write
+  contains-only alternations: `.*(?:raft).*|.*(?:metastore).*`. Do not use
+  `(?i)`: write the term in its stored case.
+- `AND` does not keep the order of terms. When the order matters, search with
+  `AND` and check the order in the output.
+
+### Pages
+
+When a page ends with a continue command, run that command as given. Do not
+use `--next`. It takes no EXPR and no search flags, and each search saves over
+the cursor that it reads. A cursor resumes after the last result: it is not a
+snapshot.
+After a server upgrade, a cursor can fail. Then run the search again from the
+start.
+
+### When the server has no search endpoint
+
+The search command fails. Then use the list commands above. When the error
+says that the server ignored EXPR, pass each term with `--search-deprecated`
+instead. Repeated terms combine as `OR`, and the server does not apply `AND`
+or `NOT`.
 
 ## Reuse dashboard and alert evidence
 
