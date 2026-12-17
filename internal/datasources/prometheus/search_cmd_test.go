@@ -232,6 +232,10 @@ func TestSearchCmds_LocalValidationIsAUsageError(t *testing.T) {
 		{"search-label-values", " ", "api", "-d", "prom-uid"},
 		{"search-label-values", "job", "-d", "prom-uid", "--search-deprecated", " "},
 		{"search-label-values", "job", longExpr},
+		{"search-metadata", "up", "-d", "prom-uid", "--limit", "0"},
+		{"search-metadata", " ", "-d", "prom-uid"},
+		{"search-metadata", longExpr},
+		{"search-metadata", "-d", "prom-uid", "--next", "--limit", "5"},
 	} {
 		p := newPagedSearch(t, []string{`{"results":[]}`, `{"status":"success"}`})
 		_, _, err := p.run(args...)
