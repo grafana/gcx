@@ -22,12 +22,16 @@ import (
 // available on both Prometheus and Mimir. All fields are optional except
 // where the field doc says otherwise.
 //
-// Limit is always sent, even when zero: Mimir treats an explicit 0 as
-// "unlimited" (distinct from its own default of 100), so a Go zero value
-// must not be indistinguishable from that request. Prometheus rejects 0.
+// Search, Algorithm and Threshold are each sent under two parameter names:
+// the names before the Prometheus and Mimir search parameter rename
+// (search[], fuzz_alg, fuzz_threshold) and the names after it (search,
+// algorithm, threshold). No server reports which names it reads, and a
+// server ignores the names it does not know, so one request works on
+// releases from before and after the rename.
 type SearchOptions struct {
-	// Search holds fuzzy search terms (both servers currently accept at most
-	// 32); repeated terms combine as OR.
+	// Search holds fuzzy search terms (both servers accept at most 32);
+	// repeated terms combine as OR. They are sent as search[] values and as
+	// one search expression that joins the quoted terms with OR.
 	Search []string
 	// Match holds PromQL series selectors restricting candidates.
 	Match []string
@@ -36,23 +40,32 @@ type SearchOptions struct {
 	// CaseSensitive controls Search matching. Always sent, since its zero
 	// value differs from the server default (true).
 	CaseSensitive bool
-	// FuzzAlg is "subsequence" (server default) or "jarowinkler".
-	FuzzAlg string
-	// FuzzThreshold is the minimum match score, 0-100 (server default: 0).
+	// Algorithm is "subsequence" (server default), "jarowinkler",
+	// "substring" or "substring_left". Servers from before the rename that
+	// do not know substring or substring_left reject them.
+	Algorithm string
+	// Threshold is the minimum match score, 0-100 (server default: 0).
 	// With "jarowinkler", it applies only to fuzzy matches: substring matches
 	// are always kept, and 0 disables fuzzy matching.
-	FuzzThreshold int
+	Threshold int
 	// SortBy is "alpha" (server default) or "score".
 	SortBy string
 	// SortDir is "asc" (server default) or "dsc"; only valid with SortBy "alpha".
 	SortDir string
-	// Limit caps the number of results; 0 means unlimited on Mimir and is
-	// rejected by Prometheus. Always sent.
+	// Limit caps the number of results. 0 omits the parameter, so the
+	// server default applies: Prometheus and newer Mimir releases reject an
+	// explicit 0.
 	Limit int
 	// IncludeScore adds a relevance score to each result.
 	IncludeScore bool
 	// IncludeMetadata attaches metric type/help/unit; metric_names only.
 	IncludeMetadata bool
+	// Expression is a search expression, sent unquoted as search: terms
+	// combined with AND, OR, NOT and parentheses. When set, Search is
+	// ignored. search[] cannot carry an operator, so the expression goes
+	// under the new name only, and gcx fails the request when the server
+	// reports search as an unknown parameter (see searchIgnoredError).
+	Expression string
 }
 
 // MetricNameResult is one result from SearchMetricNames.
@@ -109,25 +122,62 @@ func (c *Client) SearchLabelValues(ctx context.Context, datasourceUID, label str
 	return search[LabelValueResult](ctx, c, c.buildSearchLabelValuesPath(datasourceUID), extra, opts, "search label values")
 }
 
-// search performs a GET against a search endpoint and streams the NDJSON
-// response. extra carries endpoint-specific query parameters (e.g. "label"
-// for search/label_values) alongside the parameters common to all three
-// endpoints. It is a function rather than a method because methods cannot
-// take type parameters.
+// search performs a request against one of the three endpoints that share
+// SearchOptions. extra carries endpoint-specific query parameters (e.g.
+// "label" for search/label_values). It is a function rather than a method
+// because methods cannot take type parameters.
 func search[T any](ctx context.Context, c *Client, apiPath string, extra url.Values, opts SearchOptions, operation string) (*SearchResponse[T], error) {
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, c.restConfig.Host+apiPath, nil)
+	expression, err := checkedSearchExpression(opts.Search, opts.Expression)
 	if err != nil {
-		return nil, fmt.Errorf("failed to create request: %w", err)
+		return nil, err
 	}
-
-	q := httpReq.URL.Query()
+	q := url.Values{}
 	for k, vs := range extra {
 		for _, v := range vs {
 			q.Add(k, v)
 		}
 	}
-	addSearchParams(q, opts)
-	httpReq.URL.RawQuery = q.Encode()
+	addSearchParams(q, opts, expression)
+	return doSearch[T](ctx, c, searchRequest{
+		path:      apiPath,
+		query:     q,
+		operation: operation,
+		algorithm: opts.Algorithm,
+	})
+}
+
+type searchRequest struct {
+	path      string
+	query     url.Values
+	operation string
+	// algorithm selects the substring hint in searchError.
+	algorithm string
+}
+
+// sentRenamed lists the parameters sent under both names, which are dropped
+// from unknown parameter warnings. A request that sends one name only leaves
+// it out, so a server that does not know that name still reports it.
+func (r searchRequest) sentRenamed() []string {
+	return sentRenamedParams(r.query)
+}
+
+// searchOneName reports whether search was sent without search[]. A server
+// that does not know search would then search without any term, so a report
+// that it ignored search fails the request.
+func (r searchRequest) searchOneName() bool {
+	_, expression := r.query["search"]
+	_, terms := r.query["search[]"]
+	return expression && !terms
+}
+
+// doSearch performs a GET against a search endpoint and streams the NDJSON
+// response.
+func doSearch[T any](ctx context.Context, c *Client, r searchRequest) (*SearchResponse[T], error) {
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, c.restConfig.Host+r.path, nil)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create request: %w", err)
+	}
+	httpReq.URL.RawQuery = r.query.Encode()
 
 	resp, err := c.httpClient.Do(httpReq)
 	if err != nil {
@@ -141,25 +191,240 @@ func search[T any](ctx context.Context, c *Client, apiPath string, extra url.Val
 			// The status code is still known even though the body isn't; keep
 			// it — and the auth/availability handling it drives — instead of
 			// discarding it in a generic wrapped error.
-			return nil, queryerror.New("prometheus", operation, resp.StatusCode, readErr.Error(), "").WithAvailability(false, true)
+			return nil, queryerror.New("prometheus", r.operation, resp.StatusCode, readErr.Error(), "").WithAvailability(false, true)
 		}
-		return nil, searchError(operation, resp.StatusCode, body, opts.Limit)
+		return nil, searchError(r, resp.StatusCode, body)
 	}
 
-	results, hasMore, warnings, incomplete, err := decodeSearchStream[T](ctx, resp.Body, httputils.DefaultResponseLimit, operation)
+	out, err := decodeSearchStream[T](ctx, resp.Body, httputils.DefaultResponseLimit, r.operation)
 	if err != nil {
 		return nil, err
 	}
-	return &SearchResponse[T]{Results: results, HasMore: hasMore, Warnings: warnings, Incomplete: incomplete}, nil
+	if r.searchOneName() {
+		if slices.ContainsFunc(out.Warnings, warnsUnknownParam("search")) {
+			return nil, searchIgnoredError(r.operation)
+		}
+		// Mimir sends its warnings on the trailer only, so a cut stream can
+		// hide the report that the server ignored search.
+		if out.Incomplete {
+			out.Warnings = append(out.Warnings, "gcx could not check that the server applied the search expression, because the stream ended before its trailer; a server release that does not know the search parameter returns unfiltered results")
+		}
+	}
+	out.Warnings = dropRenamedParamsFromWarnings(out.Warnings, r.sentRenamed())
+	return out, nil
 }
 
-// addSearchParams appends the parameters common to all three search
-// endpoints. Optional parameters are omitted when unset so the server's own
-// default applies; Limit and CaseSensitive are always sent (see
-// SearchOptions).
-func addSearchParams(q url.Values, opts SearchOptions) {
-	for _, s := range opts.Search {
-		q.Add("search[]", s)
+// ErrSearchIgnored is wrapped by the error for a server that reported
+// search as an unknown parameter. Its results are not filtered by the
+// search, so they are not returned.
+var ErrSearchIgnored = errors.New("this server release does not know the search parameter, so it ignored the search expression")
+
+func searchIgnoredError(operation string) error {
+	return fmt.Errorf("%s: %w", operation, ErrSearchIgnored)
+}
+
+// warnsUnknownParam returns a func that reports whether a warning is an
+// unknown parameters warning that names name.
+func warnsUnknownParam(name string) func(string) bool {
+	return func(w string) bool {
+		list, ok := strings.CutPrefix(w, unknownParamsPrefix)
+		if !ok {
+			return false
+		}
+		names, ok := parseQuotedNames(list)
+		return ok && slices.Contains(names, name)
+	}
+}
+
+// checkedSearchExpression returns the search expression to send: expression
+// when it is set, else searchExpression(terms). It returns an error when the
+// servers would reject the expression as too long.
+func checkedSearchExpression(terms []string, expression string) (string, error) {
+	if expression != "" {
+		if len(expression) > maxSearchExpressionBytes {
+			return "", fmt.Errorf("search expression too long: it takes %d bytes, and servers accept at most %d", len(expression), maxSearchExpressionBytes)
+		}
+		return expression, nil
+	}
+	expression = searchExpression(terms)
+	if len(expression) > maxSearchExpressionBytes {
+		return "", fmt.Errorf("search terms too long: joined as one search expression they take %d bytes, and servers accept at most %d", len(expression), maxSearchExpressionBytes)
+	}
+	return expression, nil
+}
+
+// renamedSearchParams pairs the parameter names from before and after the
+// search parameter rename. A server reports the name it does not know as an
+// unknown parameter.
+var renamedSearchParams = [][2]string{{"search[]", "search"}, {"fuzz_alg", "algorithm"}, {"fuzz_threshold", "threshold"}} //nolint:gochecknoglobals // constant-like lookup table
+
+// unknownParamsPrefix starts the warning Mimir sends for unknown parameters:
+// `ignored unknown parameters: "a", "b"`, names sorted and Go-quoted. On a
+// 400, Mimir appends the same text to the error message after "; ".
+const unknownParamsPrefix = "ignored unknown parameters: "
+
+// sentRenamedParams returns both names of each renamedSearchParams pair that
+// q holds under both names. A name sent alone is not returned, so a server
+// that does not know it still reports it.
+func sentRenamedParams(q url.Values) []string {
+	var sent []string
+	for _, pair := range renamedSearchParams {
+		_, oldSent := q[pair[0]]
+		_, newSent := q[pair[1]]
+		if oldSent && newSent {
+			sent = append(sent, pair[0], pair[1])
+		}
+	}
+	return sent
+}
+
+// dropRenamedParamsFromWarnings removes the names in sent from each unknown
+// parameters warning, and drops a warning that names nothing else. The
+// server ignored those names because gcx also sent each value under the
+// other name, so they say nothing to the user. A warning that names both
+// names of a pair keeps them: the server then read neither. Other names,
+// such as datasource custom query parameters, stay.
+func dropRenamedParamsFromWarnings(warnings, sent []string) []string {
+	if len(sent) == 0 {
+		return warnings
+	}
+	var kept []string
+	for _, w := range warnings {
+		list, ok := strings.CutPrefix(w, unknownParamsPrefix)
+		if !ok {
+			kept = append(kept, w)
+			continue
+		}
+		rest, ok := dropNames(list, sent)
+		switch {
+		case !ok:
+			kept = append(kept, w)
+		case rest != "":
+			kept = append(kept, unknownParamsPrefix+rest)
+		}
+	}
+	return kept
+}
+
+// dropRenamedParamsFromErrorMessage applies dropRenamedParamsFromWarnings to
+// the unknown parameters suffix of a 400 error message.
+func dropRenamedParamsFromErrorMessage(message string, sent []string) string {
+	const sep = "; " + unknownParamsPrefix
+	head, list, found := strings.CutLast(message, sep)
+	if !found || len(sent) == 0 {
+		return message
+	}
+	rest, ok := dropNames(list, sent)
+	switch {
+	case !ok:
+		return message
+	case rest == "":
+		return head
+	default:
+		return head + sep + rest
+	}
+}
+
+// dropNames parses list, a `"a", "b"` sequence of Go-quoted names, and
+// returns it without the names in sent, except the pairs that list names
+// under both names. ok is false when list does not parse, for example when a
+// message was truncated.
+func dropNames(list string, sent []string) (string, bool) {
+	names, ok := parseQuotedNames(list)
+	if !ok {
+		return "", false
+	}
+	var drop []string
+	for _, pair := range renamedSearchParams {
+		if !slices.Contains(sent, pair[0]) || !slices.Contains(sent, pair[1]) {
+			continue
+		}
+		if !slices.Contains(names, pair[0]) || !slices.Contains(names, pair[1]) {
+			drop = append(drop, pair[0], pair[1])
+		}
+	}
+	var kept []byte
+	for _, name := range names {
+		if slices.Contains(drop, name) {
+			continue
+		}
+		if len(kept) > 0 {
+			kept = append(kept, ", "...)
+		}
+		kept = strconv.AppendQuote(kept, name)
+	}
+	return string(kept), true
+}
+
+// parseQuotedNames parses list, a `"a", "b"` sequence of Go-quoted names.
+// ok is false when list is empty or does not parse.
+func parseQuotedNames(list string) ([]string, bool) {
+	if list == "" {
+		return nil, false
+	}
+	var names []string
+	for list != "" {
+		quoted, err := strconv.QuotedPrefix(list)
+		if err != nil {
+			return nil, false
+		}
+		name, err := strconv.Unquote(quoted)
+		if err != nil {
+			return nil, false
+		}
+		names = append(names, name)
+		list = list[len(quoted):]
+		if list != "" {
+			var ok bool
+			if list, ok = strings.CutPrefix(list, ", "); !ok || list == "" {
+				return nil, false
+			}
+		}
+	}
+	return names, true
+}
+
+// maxSearchExpressionBytes is the longest search expression the servers
+// parse (maxExpressionBytes in Prometheus util/searchexpr).
+const maxSearchExpressionBytes = 4096
+
+// searchExpression joins terms into one search expression that matches the
+// same values as the terms sent as search[]: each term quoted, joined with
+// OR. Inside quotes, \" and \\ are the only escapes the parser accepts.
+// Returns "" for no terms.
+func searchExpression(terms []string) string {
+	if len(terms) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	for i, term := range terms {
+		if i > 0 {
+			b.WriteString(" OR ")
+		}
+		b.WriteByte('"')
+		for j := range len(term) {
+			if term[j] == '"' || term[j] == '\\' {
+				b.WriteByte('\\')
+			}
+			b.WriteByte(term[j])
+		}
+		b.WriteByte('"')
+	}
+	return b.String()
+}
+
+// addSearchParams appends the parameters of the three search endpoints that
+// share SearchOptions. Optional parameters are omitted when unset so the server's own
+// default applies; CaseSensitive is always sent (see SearchOptions).
+// expression is the checkedSearchExpression result.
+func addSearchParams(q url.Values, opts SearchOptions, expression string) {
+	if opts.Expression == "" {
+		for _, s := range opts.Search {
+			q.Add("search[]", s)
+		}
+	}
+	if expression != "" {
+		q.Set("search", expression)
 	}
 	for _, m := range opts.Match {
 		q.Add("match[]", m)
@@ -171,11 +436,14 @@ func addSearchParams(q url.Values, opts SearchOptions) {
 		q.Set("end", strconv.FormatInt(opts.End.Unix(), 10))
 	}
 	q.Set("case_sensitive", strconv.FormatBool(opts.CaseSensitive))
-	if opts.FuzzAlg != "" {
-		q.Set("fuzz_alg", opts.FuzzAlg)
+	if opts.Algorithm != "" {
+		q.Set("fuzz_alg", opts.Algorithm)
+		q.Set("algorithm", opts.Algorithm)
 	}
-	if opts.FuzzThreshold != 0 {
-		q.Set("fuzz_threshold", strconv.Itoa(opts.FuzzThreshold))
+	if opts.Threshold != 0 {
+		threshold := strconv.Itoa(opts.Threshold)
+		q.Set("fuzz_threshold", threshold)
+		q.Set("threshold", threshold)
 	}
 	if opts.SortBy != "" {
 		q.Set("sort_by", opts.SortBy)
@@ -183,7 +451,9 @@ func addSearchParams(q url.Values, opts SearchOptions) {
 	if opts.SortDir != "" {
 		q.Set("sort_dir", opts.SortDir)
 	}
-	q.Set("limit", strconv.Itoa(opts.Limit))
+	if opts.Limit > 0 {
+		q.Set("limit", strconv.Itoa(opts.Limit))
+	}
 	if opts.IncludeScore {
 		q.Set("include_score", "true")
 	}
@@ -216,15 +486,15 @@ type searchStreamFrame[T any] struct {
 // connection, which Grafana's datasource proxy forwards as a clean end of
 // stream — is not an error: the API's client contract requires tolerating an
 // abrupt EOF without a trailer, so the results read so far are returned,
-// flagged as truncated (hasMore forced true, incomplete true) with a warning
-// explaining why, rather than discarded. incomplete distinguishes this case
+// flagged as truncated (HasMore forced true, Incomplete true) with a warning
+// explaining why, rather than discarded. Incomplete distinguishes this case
 // from a real trailer reporting has_more=true: callers must never treat an
 // incomplete stream as continuable by raising --limit, no matter what
 // --limit was already used, whereas a real has_more=true page may be. ctx
 // cancellation is checked first and reported as such, rather than folding
 // into the same "no trailer" handling: it is the caller aborting, not the
 // server or proxy ending the stream.
-func decodeSearchStream[T any](ctx context.Context, body io.Reader, limit int64, operation string) ([]T, bool, []string, bool, error) {
+func decodeSearchStream[T any](ctx context.Context, body io.Reader, limit int64, operation string) (*SearchResponse[T], error) {
 	// Read one byte past the cap so hitting it is distinguishable from a
 	// stream that ends exactly at the cap.
 	counter := &countingReader{r: io.LimitReader(body, limit+1)}
@@ -237,16 +507,21 @@ func decodeSearchStream[T any](ctx context.Context, body io.Reader, limit int64,
 		var frame searchStreamFrame[T]
 		if err := dec.Decode(&frame); err != nil {
 			if ctxErr := ctx.Err(); ctxErr != nil {
-				return nil, false, nil, false, fmt.Errorf("search cancelled: %w", ctxErr)
+				return nil, fmt.Errorf("search cancelled: %w", ctxErr)
 			}
-			if !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
-				return nil, false, nil, false, fmt.Errorf("failed to parse response: %w", err)
+			var syntaxErr *json.SyntaxError
+			var typeErr *json.UnmarshalTypeError
+			switch {
+			case errors.As(err, &syntaxErr), errors.As(err, &typeErr):
+				return nil, fmt.Errorf("failed to parse response: %w", err)
+			case !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF):
+				return nil, fmt.Errorf("read search stream after %d results: %w", len(results), err)
 			}
 			warning := "search stream ended after " + strconv.Itoa(len(results)) + " results without a completion trailer (connection interrupted?); results may be incomplete"
 			if counter.n > limit {
 				warning = fmt.Sprintf("search response exceeded the %d MiB limit after %d results; results may be incomplete — request a smaller limit or narrow the match selectors", limit>>20, len(results))
 			}
-			return results, true, appendNewWarnings(warnings, []string{warning}), true, nil
+			return &SearchResponse[T]{Results: results, HasMore: true, Warnings: appendNewWarnings(warnings, []string{warning}), Incomplete: true}, nil
 		}
 
 		warnings = appendNewWarnings(warnings, frame.Warnings)
@@ -262,9 +537,9 @@ func decodeSearchStream[T any](ctx context.Context, body io.Reader, limit int64,
 				}
 				apiErr := queryerror.New("prometheus", operation, searchTrailerStatusCode(frame.ErrorType), message, "").WithAvailability(false, true)
 				apiErr.TransportStatus = http.StatusOK
-				return nil, false, nil, false, apiErr
+				return nil, apiErr
 			}
-			return results, frame.HasMore, warnings, false, nil
+			return &SearchResponse[T]{Results: results, HasMore: frame.HasMore, Warnings: warnings}, nil
 		}
 
 		results = append(results, frame.Results...)
@@ -318,37 +593,76 @@ func appendNewWarnings(dst, src []string) []string {
 }
 
 // searchErrorBody is the Prometheus-style JSON error both servers send for
-// a non-200 search response.
+// a non-200 search response. Message is set instead when the Grafana
+// Prometheus datasource refuses the request itself.
 type searchErrorBody struct {
 	ErrorType string `json:"errorType"`
 	Error     string `json:"error"`
+	Message   string `json:"message"`
+}
+
+// datasourcePathRefused is the message of the 403 that the Grafana Prometheus
+// datasource sends for a resource path that it does not allow.
+const datasourcePathRefused = "the requested resource path is not supported by this datasource"
+
+// messageNamesUnknownParam reports whether a 400 error message ends with an
+// unknown parameters list that names name.
+func messageNamesUnknownParam(message, name string) bool {
+	_, list, found := strings.CutLast(message, "; "+unknownParamsPrefix)
+	if !found {
+		return false
+	}
+	names, ok := parseQuotedNames(list)
+	return ok && slices.Contains(names, name)
+}
+
+// messageRequiresSearch reports whether a 400 error message says that
+// sort_by=score needs a search. Server releases that do not know search send
+// it, and some of them do not report unknown parameters.
+func messageRequiresSearch(message string) bool {
+	return strings.Contains(message, "sort_by=score requires search")
 }
 
 // searchError builds an error for a non-200 search response. It keeps the
-// upstream error as the wrapped cause and adds a hint for two failures whose
+// upstream error as the wrapped cause and adds a hint for failures whose
 // raw messages don't say what to do:
 //
+//   - The Grafana Prometheus datasource does not allow the search path, so
+//     the request did not reach the server.
 //   - The search API is disabled (the default on both servers): Mimir
 //     answers 404 feature_not_enabled, Prometheus unavailable "search API
 //     disabled". Prometheus's status is not checked: it is 500 by default
 //     and operators can override it.
-//   - Prometheus rejected limit 0, which only Mimir accepts as unlimited.
+//   - A server release without the substring algorithms rejected one: the
+//     message names the value as fuzz_alg "<value>" on both servers.
+//   - A server that does not know search rejected a request that sent it
+//     without search[], for example a search expression. The server reports
+//     search as an unknown parameter, or says that sort_by=score requires a
+//     search.
 //
 // The error is flagged experimental so a bare 404 from a server that lacks
 // the endpoint gets the CLI's generic route-absent handling rather than a
 // claim that the feature is disabled.
-func searchError(operation string, statusCode int, body []byte, limit int) error {
-	apiErr := queryerror.FromBody("prometheus", operation, statusCode, body).WithAvailability(false, true)
+func searchError(r searchRequest, statusCode int, body []byte) error {
+	apiErr := queryerror.FromBody("prometheus", r.operation, statusCode, body).WithAvailability(false, true)
+	apiErr.Message = dropRenamedParamsFromErrorMessage(apiErr.Message, r.sentRenamed())
+	algorithm := r.algorithm
 
 	var parsed searchErrorBody
 	_ = json.Unmarshal(body, &parsed)
 
 	switch {
+	case r.searchOneName() && statusCode == http.StatusBadRequest &&
+		(messageNamesUnknownParam(parsed.Error, "search") || messageRequiresSearch(parsed.Error)):
+		return fmt.Errorf("%w: %w", searchIgnoredError(r.operation), apiErr)
+	case statusCode == http.StatusForbidden && parsed.Message == datasourcePathRefused:
+		return fmt.Errorf("the Prometheus datasource of this Grafana does not allow this search API path, so the request did not reach Prometheus or Mimir: %w", apiErr)
 	case statusCode == http.StatusNotFound && parsed.ErrorType == "feature_not_enabled",
 		parsed.ErrorType == "unavailable" && strings.Contains(parsed.Error, "search API disabled"):
 		return fmt.Errorf("the experimental search API is not enabled on this server; enable it with --enable-feature=search-api on Prometheus or -querier.experimental-search-api-enabled on Mimir: %w", apiErr)
-	case statusCode == http.StatusBadRequest && limit == 0 && strings.Contains(parsed.Error, "invalid limit"):
-		return fmt.Errorf("limit 0 (unlimited) is only supported by Mimir; Prometheus requires a positive limit, capped by its --web.search.max-limit: %w", apiErr)
+	case statusCode == http.StatusBadRequest && (algorithm == "substring" || algorithm == "substring_left") &&
+		strings.Contains(parsed.Error, "fuzz_alg "+strconv.Quote(algorithm)):
+		return fmt.Errorf("this server release does not support the %s algorithm; use jarowinkler or subsequence: %w", algorithm, apiErr)
 	default:
 		return apiErr
 	}

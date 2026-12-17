@@ -1,3 +1,29 @@
+## Unreleased
+
+### New commands and improvements
+
+- The experimental search commands, `gcx metrics search` and
+  `gcx datasources prometheus search-*`, now take one search expression,
+  EXPR, instead of a list of terms. EXPR combines terms with `AND`, `OR`,
+  `NOT` and parentheses, for example `'http OR grpc'`. Quote the whole
+  expression: more than one EXPR argument is an error. On older server
+  releases that ignore EXPR, give each term with `--search-deprecated`.
+  Repeated terms combine as OR. (#2114)
+- `gcx metrics search label-names` and
+  `gcx datasources prometheus search-label-names` now need EXPR or
+  `--search-deprecated`. To list the label names of a metric or a selector,
+  use `gcx metrics labels --metric` or `--match`. (#2114)
+- The search commands no longer send a limit of 50 by default. Without
+  `--limit`, the server default applies. `--limit 0` is now an error: omit
+  `--limit` to use the server default. (#2114)
+- The search commands fail when the server reports that it ignored EXPR, so
+  gcx does not show unfiltered results as a match. (#2114)
+- `--algorithm` and `--threshold` replace `--fuzz-alg` and
+  `--fuzz-threshold`, which are deprecated. `--algorithm` also accepts
+  `substring` and `substring_left`. Older server releases reject these two
+  algorithms. (#2114)
+
+
 ## v1.11.0 (2026-12-14)
 
 ### Breaking changes

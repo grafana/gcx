@@ -55,8 +55,27 @@ func (opts *labelsOpts) Validate() error {
 	return opts.IO.Validate()
 }
 
+const labelsDescription = "List all labels or get values for a specific label from a Prometheus datasource."
+
+// LabelsLong returns the Long help of the labels command.
+// labelNamesSearchCmd and labelValuesSearchCmd are the search commands on the
+// same command path.
+func LabelsLong(labelNamesSearchCmd, labelValuesSearchCmd string) string {
+	return labelsDescription + `
+
+When you know part of a label name or label value, use
+'` + labelNamesSearchCmd + `' or '` + labelValuesSearchCmd + `' instead.
+Those commands accept search expressions: terms combined with AND, OR, NOT and
+parentheses. The server returns only the matching results in pages, ordered by
+relevance with the closest match first.
+Those commands are experimental and only available on servers which have
+enabled the search endpoint.`
+}
+
 func LabelsCmd(loader *providers.ConfigLoader) *cobra.Command {
-	return LabelsCmdWithDefault(loader, "")
+	cmd := LabelsCmdWithDefault(loader, "")
+	cmd.Long = LabelsLong("gcx datasources prometheus search-label-names", "gcx datasources prometheus search-label-values")
+	return cmd
 }
 
 // LabelsCmdWithDefault returns the labels command with a fallback datasource
@@ -68,7 +87,7 @@ func LabelsCmdWithDefault(loader *providers.ConfigLoader, defaultDS string) *cob
 		Use:   "labels",
 		Short: "List labels or label values",
 		Args:  cobra.NoArgs,
-		Long:  "List all labels or get values for a specific label from a Prometheus datasource.",
+		Long:  labelsDescription,
 		Example: `
 	# List all labels (use datasource UID, not name)
 	gcx datasources prometheus labels -d UID

@@ -42,7 +42,7 @@ func (opts *listOpts) setup(flags *pflag.FlagSet) {
 	flags.StringArrayVar(&opts.Match, "match", nil, "Series selector(s) to scope results; repeatable (repeated selectors combine as a union, per the Prometheus match[] API)")
 	flags.StringVar(&opts.Prefix, "prefix", "", "Only include names starting with this string (case-sensitive)")
 	flags.StringVar(&opts.Suffix, "suffix", "", "Only include names ending with this string (case-sensitive)")
-	flags.StringVar(&opts.Contains, "contains", "", "Only include names containing this string (case-sensitive)")
+	flags.StringVar(&opts.Contains, "contains", "", "Only include names containing this string (case-sensitive). Use only on servers without the search endpoint")
 	// Cheaply complete source (the fetch always returns the full name set),
 	// so the limit is purely a display trim; the default cap keeps the
 	// command's advertised small token cost honest.
@@ -90,13 +90,22 @@ func listCmd(loader *providers.ConfigLoader) *cobra.Command {
 		Long: "List metric names from a Prometheus datasource via the label values endpoint for `__name__`.\n" +
 			"Scope the server-side lookup with --match selectors; filter names client-side\n" +
 			"with --prefix, --suffix, and --contains, which combine with AND.\n" +
-			"Output is capped at 100 names by default; pass --limit 0 for the full list.",
+			"Output is capped at 100 names by default; pass --limit 0 for the full list.\n\n" +
+			"When you know part of a metric name and the server has the search endpoint,\n" +
+			"use 'gcx metrics search metric-names'. Do not use --contains for this. The\n" +
+			"search command accepts search expressions: terms combined with AND, OR, NOT\n" +
+			"and parentheses. The server returns only the matching results in pages,\n" +
+			"ordered by relevance with the closest match first. The search command is\n" +
+			"experimental.\n\n" +
+			"--contains filters on the client. gcx gets every metric name from the server\n" +
+			"before it applies the filter, and --limit trims only the output. Use\n" +
+			"--contains only on servers without the search endpoint.",
 		Args: cobra.NoArgs,
 		Example: `
   # List metric names (first 100 by default; use datasource UID, not name)
   gcx metrics list-names -d UID
 
-  # Find cart-related metrics
+  # Filter names on the client, on servers without the search endpoint
   gcx metrics list-names -d UID --contains cart
 
   # Counters only
