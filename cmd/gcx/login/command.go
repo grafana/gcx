@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"sort"
 	"strings"
@@ -58,6 +59,12 @@ type loginOpts struct {
 	OAuthCallbackPort   int
 	OAuthManual         bool
 	OrgID               int
+	Headers             []string
+
+	// parsedHeaders holds the --header flags parsed and validated by Validate,
+	// so runLogin reuses the same map instead of re-parsing (or sending a
+	// malformed header) on the way in.
+	parsedHeaders map[string]string
 
 	// signup marks the `gcx signup` command, which shares this pipeline. It
 	// is set by SignupCommand, never by a flag.
@@ -115,6 +122,7 @@ func (opts *loginOpts) setup(flags *pflag.FlagSet) {
 	flags.IntVar(&opts.OAuthCallbackPort, "oauth-callback-port", 0, oauthCallbackPortUsage)
 	flags.BoolVar(&opts.OAuthManual, "oauth-manual", false, oauthManualUsage+". Implies --oauth")
 	flags.IntVar(&opts.OrgID, "org-id", 0, "Grafana organization ID (defaults to 1 for on-prem)")
+	flags.StringArrayVar(&opts.Headers, "header", nil, "Additional HTTP header to send to the Grafana server on every request (repeatable, Name=Value). Useful when Grafana sits behind a gateway. Not sent to the browser OAuth page; if your gateway protects the login page, use --token instead")
 }
 
 // Usage text for the browser OAuth flags that `gcx login` and `gcx signup`
@@ -198,6 +206,15 @@ func (opts *loginOpts) Validate(args []string) error {
 	if opts.OAuthManual {
 		opts.OAuth = true
 	}
+
+	// Header flags are validated before any config is loaded or any request is
+	// made: a malformed --header is a usage error (exit 2), and a raw flag
+	// value or invalid header name must never reach an error message.
+	parsedHeaders, err := ParseHeaderFlags(opts.Headers)
+	if err != nil {
+		return err
+	}
+	opts.parsedHeaders = parsedHeaders
 	return nil
 }
 
@@ -238,7 +255,8 @@ Auth sources (for non-interactive use):
   gcx login prod --server https://prod.grafana.net --oauth
   gcx login local --server https://grafana.example.com --basic-auth --user admin
   gcx login --yes prod --token glsa_xxx
-  gcx login --yes --server https://localhost:3000 --token glsa_xxx`,
+  gcx login --yes --server https://localhost:3000 --token glsa_xxx
+  gcx login --yes --server https://grafana.example.com --token glsa_xxx --header 'X-Auth-Token=abc123'`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			opts.UserSet = cmd.Flags().Changed("user")
 			opts.Token = strings.TrimSpace(opts.Token)
@@ -280,7 +298,7 @@ func runLogin(cmd *cobra.Command, flags *loginOpts, args []string) error {
 	}
 	if targetIsDeterministic && preflightTarget.Type == "local" &&
 		(flags.OAuth || flags.BasicAuth || credentialProvided(flags.Token, "GRAFANA_TOKEN") ||
-			credentialProvided(flags.CloudToken, "GRAFANA_CLOUD_TOKEN")) {
+			credentialProvided(flags.CloudToken, "GRAFANA_CLOUD_TOKEN") || len(flags.Headers) > 0) {
 		return autoLocalFreshCredentialError(preflightTarget)
 	}
 	if flags.signup {
@@ -342,7 +360,7 @@ func runLogin(cmd *cobra.Command, flags *loginOpts, args []string) error {
 		target := mutationTarget
 		autoLocalTarget = &target
 		if flags.OAuth || flags.BasicAuth || credentialProvided(flags.Token, "GRAFANA_TOKEN") ||
-			credentialProvided(flags.CloudToken, "GRAFANA_CLOUD_TOKEN") {
+			credentialProvided(flags.CloudToken, "GRAFANA_CLOUD_TOKEN") || len(flags.Headers) > 0 {
 			return autoLocalFreshCredentialError(target)
 		}
 	}
@@ -494,6 +512,27 @@ func runLogin(cmd *cobra.Command, flags *loginOpts, args []string) error {
 		)
 	runtimeDestinationFromEnvironment := runtimeTLSFromEnvironment || runtimeProxyFromEnvironment
 
+	// Resolve the headers this login sends on every request: explicit --header
+	// flags win; otherwise re-authenticating a context reuses the headers
+	// already saved with it (mirroring how storedTLS is carried above). Saved
+	// headers are a credential for one gateway, so they are never carried to a
+	// different server — the same rule the stored-token destination guard
+	// enforces. Flags were parsed and validated in Validate before config
+	// loading, so no malformed header reaches this point.
+	loginHeaders := flags.parsedHeaders
+	if len(loginHeaders) == 0 {
+		if storedHeaders := storedGrafanaHeaders(persistedSourceCtx); len(storedHeaders) > 0 {
+			if grafanaHeadersServerMatches(flags.Server, persistedSourceCtx) {
+				loginHeaders = storedHeaders
+			} else {
+				logging.FromContext(cmd.Context()).Warn("not reusing stored headers for a different server",
+					"previous_server", persistedSourceCtx.Grafana.Server,
+					"new_server", flags.Server,
+				)
+			}
+		}
+	}
+
 	cloudAPIURL, cloudOAuthURL, err := cloudLoginEndpoints(flags, persistedSourceCtx, cmd.Flags().Changed("cloud-api-url"))
 	if err != nil {
 		return err
@@ -534,6 +573,7 @@ func runLogin(cmd *cobra.Command, flags *loginOpts, args []string) error {
 			PreserveStoredProxyEndpoint: grafanaProxyEnvironmentOverridePresent(),
 			RuntimeProxyEndpoint:        runtimeProxyEndpoint,
 			StoredProxyEndpoint:         storedProxyEndpoint,
+			Headers:                     loginHeaders,
 		},
 		Hooks: login.Hooks{
 			ConfigSource:               mutationSource,
@@ -655,6 +695,18 @@ func autoLocalFreshCredentialError(target config.ConfigSource) error {
 func enforceAutoLocalCredentialPolicy(opts *login.Options, sourceCtx *config.Context, target config.ConfigSource) error {
 	if opts.UseOAuth || opts.UseBasicAuth || opts.UseCloudInstanceSelector || opts.CloudSignup {
 		return autoLocalFreshCredentialError(target)
+	}
+	// Gateway headers are credentials too, and they are sent to the
+	// repo-controlled server during target detection before any authentication
+	// runs. Only headers already bound to the unchanged config may be reused.
+	if len(opts.Headers) > 0 {
+		var stored map[string]string
+		if sourceCtx != nil && sourceCtx.Grafana != nil {
+			stored = sourceCtx.Grafana.Headers
+		}
+		if !maps.Equal(opts.Headers, stored) {
+			return autoLocalFreshCredentialError(target)
+		}
 	}
 	if opts.GrafanaToken != "" {
 		if sourceCtx == nil || sourceCtx.Grafana == nil || sourceCtx.Grafana.APIToken == "" ||
@@ -1117,6 +1169,64 @@ func storedGrafanaProxyEndpoint(sourceCtx *config.Context) string {
 		return ""
 	}
 	return sourceCtx.Grafana.ProxyEndpoint
+}
+
+// ParseHeaderFlags parses the repeatable --header Name=Value flags into a map
+// and validates them with the same rules config headers follow, so login never
+// sends a malformed, injection-capable, or authentication-shadowing header on
+// the wire. Error messages never echo the raw flag value or an offending
+// header name: headers are gateway credentials and must not surface in logs.
+func ParseHeaderFlags(raw []string) (map[string]string, error) {
+	if len(raw) == 0 {
+		return nil, nil //nolint:nilnil // no --header flags means no custom headers, not an error.
+	}
+	headers := make(map[string]string, len(raw))
+	for _, spec := range raw {
+		name, value, ok := strings.Cut(spec, "=")
+		if !ok {
+			return nil, invalidHeaderFlagError("header must be in Name=Value format")
+		}
+		headers[name] = value
+	}
+	if err := config.ValidateHeaders(headers, ""); err != nil {
+		return nil, invalidHeaderFlagError(err.Error())
+	}
+	return headers, nil
+}
+
+func invalidHeaderFlagError(message string) error {
+	exitCode := gcxerrors.ExitUsageError
+	return gcxerrors.DetailedError{
+		Summary: "invalid --header flag",
+		Details: message,
+		// A bad --header flag is a usage error: exit 2 per docs/design/errors.md.
+		ExitCode: &exitCode,
+		Suggestions: []string{
+			"Headers use the Name=Value format, e.g. --header 'X-Auth-Token=abc123'",
+			"Repeat the flag to send more than one header",
+			"The Authorization header is reserved for Grafana authentication",
+		},
+	}
+}
+
+// storedGrafanaHeaders returns the headers saved on the persisted login-target
+// context, or nil when none are set.
+func storedGrafanaHeaders(sourceCtx *config.Context) map[string]string {
+	if sourceCtx == nil || sourceCtx.Grafana == nil {
+		return nil
+	}
+	return sourceCtx.Grafana.Headers
+}
+
+// grafanaHeadersServerMatches reports whether the requested server is the one
+// the persisted context is bound to, so its stored headers (a gateway
+// credential) may be reused. An unknown requested server refuses reuse rather
+// than guessing; saved headers never follow the user to a different server.
+func grafanaHeadersServerMatches(requested string, persisted *config.Context) bool {
+	if persisted == nil || persisted.Grafana == nil || persisted.Grafana.Server == "" || requested == "" {
+		return false
+	}
+	return login.NormalizeServerURL(requested) == login.NormalizeServerURL(persisted.Grafana.Server)
 }
 
 func preflightServerOverride(opts *login.Options, sourceCtx *config.Context, interactive bool) error {

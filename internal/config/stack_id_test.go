@@ -95,6 +95,38 @@ func TestDiscoverStackID_TLSSkipVerify(t *testing.T) {
 	assert.Equal(t, int64(678), stackID)
 }
 
+// Configured gateway headers must not follow a cross-host redirect during
+// stack-ID discovery: Go's default redirect policy keeps custom headers on a
+// host change, so they must be attached host-scoped instead of on the request.
+func TestDiscoverStackID_HeadersNotForwardedAcrossHosts(t *testing.T) {
+	var otherGot string
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		otherGot = r.Header.Get("X-Auth-Token")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"settings": map[string]any{"namespace": "stacks-12345"},
+		})
+	}))
+	defer other.Close()
+
+	var serverGot string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		serverGot = r.Header.Get("X-Auth-Token")
+		http.Redirect(w, r, other.URL+"/redirect-target", http.StatusFound)
+	}))
+	defer server.Close()
+
+	cfg := config.GrafanaConfig{
+		Server:  server.URL,
+		Headers: map[string]string{"X-Auth-Token": "secret"},
+	}
+
+	stackID, err := config.DiscoverStackID(t.Context(), cfg)
+	require.NoError(t, err)
+	assert.Equal(t, int64(12345), stackID)
+	assert.Equal(t, "secret", serverGot, "server must receive the configured header")
+	assert.Empty(t, otherGot, "redirect target must not receive the configured header")
+}
+
 const whoamiTestPath = "/apis/iam.grafana.app/v0alpha1/whoami"
 
 // discoveryServer records discovery hits and answers whoami/bootdata with the
@@ -354,6 +386,58 @@ func TestNamespaceDiscovery_UnreachableOAuthProxyFallsBackToBootdata(t *testing.
 	require.NoError(t, err)
 	assert.Equal(t, "stacks-4545", restCfg.Namespace)
 	assert.Equal(t, 1, rec.snapshot().bootdataHits)
+}
+
+// Gateway headers are a credential for the Grafana server's authority. In
+// OAuth mode the whoami discovery probe is routed through the proxy endpoint,
+// but a proxy on a different authority is a separate backend and must never
+// receive them; the /bootdata fallback on the server's own authority still
+// does.
+func TestNamespaceDiscovery_OAuthProxyDifferentAuthorityDoesNotReceiveHeaders(t *testing.T) {
+	const tenant = "acme"
+	var mu sync.Mutex
+	var proxyHeader, bootdataHeader string
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/bootdata") {
+			mu.Lock()
+			bootdataHeader = r.Header.Get("X-Tenant")
+			mu.Unlock()
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"settings": map[string]any{"namespace": "stacks-12345"},
+		})
+	}))
+	t.Cleanup(server.Close)
+
+	// The OAuth proxy answers whoami without a stack namespace so discovery
+	// falls back to /bootdata on the server itself.
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		proxyHeader = r.Header.Get("X-Tenant")
+		mu.Unlock()
+		_, _ = w.Write([]byte(`{"namespace":""}`))
+	}))
+	t.Cleanup(proxy.Close)
+
+	ctx := config.Context{
+		Name: "test",
+		Grafana: &config.GrafanaConfig{
+			Server:        server.URL,
+			ProxyEndpoint: proxy.URL,
+			OAuthToken:    "gat_current",
+			Headers:       map[string]string{"X-Tenant": tenant},
+		},
+	}
+
+	restCfg, err := config.NewNamespacedRESTConfig(t.Context(), ctx)
+	require.NoError(t, err)
+	assert.Equal(t, "stacks-12345", restCfg.Namespace)
+
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Equal(t, tenant, bootdataHeader, "the /bootdata probe on the server's own authority carries the header")
+	assert.Empty(t, proxyHeader, "a different-authority OAuth proxy must never receive the gateway header")
 }
 
 func TestNamespaceDiscovery_NotCloudStackCache(t *testing.T) {

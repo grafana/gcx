@@ -12,6 +12,8 @@ import (
 	"testing"
 
 	"github.com/grafana/gcx/internal/config"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestGetVersionUsesOnlySelectedGrafanaAuth(t *testing.T) {
@@ -157,6 +159,78 @@ func TestGetVersionUsesOnlySelectedGrafanaAuth(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A cross-host redirect must not forward the configured gateway headers or the
+// org-picking header: Go's default redirect policy strips only
+// Authorization/Cookie-style headers when the host changes, so custom headers
+// set on the request object would follow a 302 to any host.
+func TestGetVersionScopesHeadersToServerHostAcrossRedirect(t *testing.T) {
+	var otherGotToken, otherGotOrg string
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		otherGotToken = r.Header.Get("X-Auth-Token")
+		otherGotOrg = r.Header.Get(orgIDHeader)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"version":"12.1.0"}`))
+	}))
+	defer other.Close()
+
+	var serverGotToken, serverGotOrg string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		serverGotToken = r.Header.Get("X-Auth-Token")
+		serverGotOrg = r.Header.Get(orgIDHeader)
+		http.Redirect(w, r, other.URL+"/redirect-target", http.StatusFound)
+	}))
+	defer server.Close()
+
+	cfgCtx := &config.Context{Name: "test", Grafana: &config.GrafanaConfig{
+		Server:     server.URL,
+		AuthMethod: "token",
+		APIToken:   "selected",
+		OrgID:      3,
+		Headers:    map[string]string{"X-Auth-Token": "secret"},
+	}}
+
+	_, _, err := GetVersion(t.Context(), cfgCtx)
+	require.NoError(t, err)
+	assert.Equal(t, "secret", serverGotToken, "server must receive the configured header")
+	assert.Equal(t, "3", serverGotOrg, "server must receive the org header")
+	assert.Empty(t, otherGotToken, "redirect target must not receive the custom header")
+	assert.Empty(t, otherGotOrg, "redirect target must not receive the org header")
+}
+
+// The configured headers and the typed OrgID field share one canonical header
+// name. A configured lowercase x-grafana-org-id must not race with the typed
+// field in random map order: canonicalization merges both keys into one map
+// entry, and the typed OrgID field wins deterministically. The default
+// User-Agent is applied by httputils.UserAgentTransport inside the base chain,
+// so a configured user-agent header cannot override it either.
+func TestGetVersionOrgIDWinsOverConfiguredHeaderKeyCollision(t *testing.T) {
+	var gotOrg, gotAgent string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotOrg = r.Header.Get(orgIDHeader)
+		gotAgent = r.Header.Get("User-Agent")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"version":"12.0.0"}`))
+	}))
+	defer server.Close()
+
+	cfgCtx := &config.Context{Name: "test", Grafana: &config.GrafanaConfig{
+		Server:     server.URL,
+		AuthMethod: "token",
+		APIToken:   "selected",
+		OrgID:      3,
+		Headers: map[string]string{
+			"x-grafana-org-id": "9",
+			"user-agent":       "evil-client",
+		},
+	}}
+
+	_, _, err := GetVersion(t.Context(), cfgCtx)
+	require.NoError(t, err)
+	assert.Equal(t, "3", gotOrg, "the typed OrgID field must win over a configured lowercase org header")
+	assert.NotEqual(t, "evil-client", gotAgent, "a configured user-agent header must not override the default User-Agent")
+	assert.NotEmpty(t, gotAgent)
 }
 
 func TestSignedInUserID(t *testing.T) {

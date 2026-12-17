@@ -130,6 +130,7 @@ the old server or endpoint; normalization-equivalent no-ops preserve them.
 | `stacks.<name>.grafana.password` | `password` | Password for basic auth (redacted in `config view`) |
 | `stacks.<name>.grafana.org-id` | `org-id` | Organization ID for on-prem Grafana (maps to namespace `org-N`) |
 | `stacks.<name>.grafana.stack-id` | `stack-id` | Stack ID for Grafana Cloud (maps to namespace `stacks-N`; can be omitted if auto-discovery succeeds) |
+| `stacks.<name>.grafana.headers` | `headers` | HTTP headers sent with every request to the Grafana server (e.g. a gateway token); keyed by header name, values are redacted in `config view` |
 | `stacks.<name>.slug` | `slug` | grafana.com stack slug (derived from server URL if unset) |
 
 ### TLS
