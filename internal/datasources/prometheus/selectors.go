@@ -3,7 +3,6 @@ package prometheus
 import (
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/prometheus/common/model"
@@ -69,7 +68,16 @@ func foldNameMatcherSelector(flagName string, nameMatcher *promlabels.Matcher, m
 		return match, nil
 	}
 
+	// The Prometheus API rejects a match[] selector whose matchers all match
+	// the empty string, such as {__name__=~".*"}. Every series has a
+	// non-empty metric name, so __name__!="" makes such a selector valid and
+	// does not change the result.
+	nonEmptyName := promlabels.MustNewMatcher(promlabels.MatchNotEqual, model.MetricNameLabel, "")
+
 	if len(match) == 0 {
+		if nameMatcher.Matches("") {
+			return []string{"{" + nameMatcher.String() + "," + nonEmptyName.String() + "}"}, nil
+		}
 		return []string{"{" + nameMatcher.String() + "}"}, nil
 	}
 
@@ -83,7 +91,11 @@ func foldNameMatcherSelector(flagName string, nameMatcher *promlabels.Matcher, m
 		// A selector may already constrain __name__ (a bare metric name or an
 		// explicit matcher).
 		redundant := false
+		matchesEmpty := nameMatcher.Matches("")
 		for _, m := range matchers {
+			if !m.Matches("") {
+				matchesEmpty = false
+			}
 			if m.Name != model.MetricNameLabel {
 				continue
 			}
@@ -126,43 +138,20 @@ func foldNameMatcherSelector(flagName string, nameMatcher *promlabels.Matcher, m
 		// Brace-joining is safe despite Pattern 14's no-string-formatting rule:
 		// every part is a canonical Matcher.String() rendering, and
 		// promql-builder cannot express a matcher-only selector.
-		parts := make([]string, 0, len(matchers)+1)
+		parts := make([]string, 0, len(matchers)+2)
 		for _, m := range matchers {
 			parts = append(parts, m.String())
 		}
 		if !redundant {
 			parts = append(parts, nameMatcher.String())
 		}
+		if matchesEmpty {
+			parts = append(parts, nonEmptyName.String())
+		}
 
 		folded = append(folded, "{"+strings.Join(parts, ",")+"}")
 	}
 	return folded, nil
-}
-
-// withNonEmptyNameMatcher adds __name__!="" to each selector whose matchers
-// all match the empty string, such as {__name__=~".*"}. The Prometheus API
-// rejects such a match[] selector. Every series has a non-empty metric name,
-// so the added matcher does not change the result.
-func withNonEmptyNameMatcher(selectors []string) ([]string, error) {
-	parser := promparser.NewParser(promparser.Options{})
-	nonEmpty := promlabels.MustNewMatcher(promlabels.MatchNotEqual, model.MetricNameLabel, "")
-	out := make([]string, 0, len(selectors))
-	for _, sel := range selectors {
-		matchers, err := parser.ParseMetricSelector(sel)
-		if err != nil {
-			return nil, fmt.Errorf("invalid selector %q: %w", sel, err)
-		}
-		if slices.ContainsFunc(matchers, func(m *promlabels.Matcher) bool { return !m.Matches("") }) {
-			out = append(out, sel)
-			continue
-		}
-		parts := make([]string, 0, len(matchers)+1)
-		for _, m := range matchers {
-			parts = append(parts, m.String())
-		}
-		out = append(out, "{"+strings.Join(append(parts, nonEmpty.String()), ",")+"}")
-	}
-	return out, nil
 }
 
 // rejectExplicitlyEmptyFlags returns an error if any named flag was passed

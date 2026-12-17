@@ -52,11 +52,7 @@ func (opts *labelsOpts) selectors() ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	selectors, err := foldNameMatcherSelector(flagName, nameMatcher, opts.Match)
-	if err != nil || nameMatcher == nil || !nameMatcher.Matches("") {
-		return selectors, err
-	}
-	return withNonEmptyNameMatcher(selectors)
+	return foldNameMatcherSelector(flagName, nameMatcher, opts.Match)
 }
 
 // validationError returns err as a usage error, exit 2, when --metric-regex

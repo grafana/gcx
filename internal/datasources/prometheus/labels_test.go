@@ -238,6 +238,21 @@ func TestLabelsCmd_MatchSelectors(t *testing.T) {
 	}
 }
 
+func TestLabelsCmd_MetricRegexEscapingRoundTrip(t *testing.T) {
+	pattern := `http\.requests"total`
+	captured, err := runLabelsCmd(t, "--metric-regex", pattern)
+	require.NoError(t, err)
+
+	match := captured[labelsPath]["match[]"]
+	require.Equal(t, []string{`{__name__=~"http\\.requests\"total"}`}, match)
+
+	matchers, err := promparser.NewParser(promparser.Options{}).ParseMetricSelector(match[0])
+	require.NoError(t, err)
+	require.Len(t, matchers, 1)
+	assert.Equal(t, promlabels.MatchRegexp, matchers[0].Type)
+	assert.Equal(t, pattern, matchers[0].Value)
+}
+
 // TestLabelsCmd_TableOutputThroughCodec proves the registered shared codec
 // renders the table path, guarding against a formatter bypass regressing
 // (round 3 review on #1050: RunE previously short-circuited around it).
