@@ -786,6 +786,19 @@ func TestPullOfAConversationDraftFindsItsOwnPublication(t *testing.T) {
 	assert.Equal(t, &pages.Publication{ID: "pub-1", Version: 3}, local.Publication, "found by the page, not assumed to share its ID")
 	assert.Contains(t, f.requests, "GET /page-catalog")
 
+	// With no base, the draft's own build names the version it started from:
+	// one it published before someone else published another,
+	f.editBase = ""
+	f.history = []pages.Version{{Version: 3, RevisionID: "revision-3"}, {Version: 2, RevisionID: "release-1"}}
+	local, err = client.Pull(context.Background(), filepath.Join(t.TempDir(), "own-build"), link)
+	require.NoError(t, err)
+	assert.Equal(t, &pages.Publication{ID: "pub-1", Version: 2}, local.Publication, "the version the draft's own build was published as")
+	// or the newest one, when its build is what's published.
+	f.catalog.RevisionID = "release-1"
+	local, err = client.Pull(context.Background(), filepath.Join(t.TempDir(), "current"), link)
+	require.NoError(t, err)
+	assert.Equal(t, &pages.Publication{ID: "pub-1", Version: 3}, local.Publication)
+
 	other := f.catalog
 	other.SourcePageID = ""
 	f.ownPublication = &other
