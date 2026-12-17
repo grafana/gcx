@@ -587,6 +587,9 @@ Token and OAuth credentials are destination-bound:
 - If an OAuth issuer selects a proxy different from `GRAFANA_PROXY_ENDPOINT`,
   persisting the override can't repair the conflict, so `gcx` tells you to unset
   that environment variable and retry.
+- An OAuth proxy endpoint must be an HTTPS URL on a Grafana Cloud domain or a
+  local address, whether it comes from login, `GRAFANA_PROXY_ENDPOINT` or the
+  config file. Otherwise the context fails before any request is sent.
 
 ### Switch the current context
 
