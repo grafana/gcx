@@ -693,6 +693,15 @@ func TestClient_Search_RawExpressionByteCap(t *testing.T) {
 	assert.Equal(t, 1, requests, "an expression over the cap sends no request")
 }
 
+func TestSearchMetadataOptions_Validate(t *testing.T) {
+	require.NoError(t, prometheus.SearchMetadataOptions{Expression: strings.Repeat("a", 4096)}.Validate())
+	require.NoError(t, prometheus.SearchMetadataOptions{}.Validate())
+
+	err := prometheus.SearchMetadataOptions{Expression: strings.Repeat("a", 4097)}.Validate()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "search expression too long: it takes 4097 bytes")
+}
+
 func TestSearchOptions_Validate(t *testing.T) {
 	require.NoError(t, prometheus.SearchOptions{Expression: strings.Repeat("a", 4096)}.Validate())
 	require.NoError(t, prometheus.SearchOptions{Search: []string{"up"}}.Validate())
