@@ -112,10 +112,12 @@ func foldNameMatcherSelector(flagName string, nameMatcher *promlabels.Matcher, m
 				}
 				continue
 			}
-			// Both are regexes: whether their languages intersect is
-			// undecidable in general, so only an exact duplicate is treated
-			// as redundant. Anything else is folded in as an additional
-			// __name__ matcher — valid PromQL, ANDed with the existing one.
+			// m is a regex or a negative matcher. gcx does not test whether
+			// both matchers can match one name: for two regexes that test
+			// needs an intersection of their automata, which gcx does not
+			// build. So only an exact duplicate is treated as redundant.
+			// Anything else is folded in as an additional __name__ matcher —
+			// valid PromQL, ANDed with the existing one.
 			if m.Type == nameMatcher.Type && m.Value == nameMatcher.Value {
 				redundant = true
 			}
