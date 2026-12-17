@@ -68,7 +68,19 @@ func journeyHTTPError(statusCode int, body []byte, prefix string, cause error) e
 		ServerMessage: serverMsg,
 		Cause:         cause,
 	}
-	return fmt.Errorf("%s: %w", prefix, httpErr)
+	wrapped := fmt.Errorf("%s: %w", prefix, httpErr)
+	if errors.Is(cause, ErrJourneyRouteUnavailable) {
+		return &gcxerrors.DetailedError{
+			Parent:  wrapped,
+			Summary: gcxerrors.SummaryEndpointNotAvailable,
+			Details: wrapped.Error(),
+			Suggestions: []string{
+				"Confirm the selected Grafana Cloud instance with gcx config current-context",
+				"Verify that Frontend Observability critical user journeys are enabled for this stack",
+			},
+		}
+	}
+	return wrapped
 }
 
 // ListJourneys retrieves all non-deleted critical user journeys for an app.
