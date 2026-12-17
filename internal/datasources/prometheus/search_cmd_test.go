@@ -84,6 +84,7 @@ func (p *pagedSearch) runTo(stdout io.Writer, args ...string) (string, error) {
 		dsprometheus.SearchMetricNamesCmd(loader),
 		dsprometheus.SearchLabelNamesCmd(loader),
 		dsprometheus.SearchLabelValuesCmd(loader),
+		dsprometheus.SearchMetadataCmd(loader),
 	)
 	var stderr bytes.Buffer
 	root.SetOut(stdout)
@@ -177,7 +178,7 @@ func TestSearchCmds_UnavailableSearchAPIIsNotAnAuthFailure(t *testing.T) {
 }
 
 // TestSearchCmds_ExpressionIsSentUnquoted proves EXPR goes out unquoted as
-// search, with no search[], on all three commands, and that it counts as a
+// search, with no search[], on all four commands, and that it counts as a
 // search term: score sorting stays on, and label-names sends no scope.
 func TestSearchCmds_ExpressionIsSentUnquoted(t *testing.T) {
 	const expr = `query-scheduler AND NOT ("frontend" OR bucket)`
@@ -188,6 +189,7 @@ func TestSearchCmds_ExpressionIsSentUnquoted(t *testing.T) {
 		{[]string{"search-metric-names", expr}, "metric_names"},
 		{[]string{"search-label-names", expr}, "label_names"},
 		{[]string{"search-label-values", "job", expr}, "label_values"},
+		{[]string{"search-metadata", expr}, "metadata"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.wantPath, func(t *testing.T) {
@@ -199,7 +201,9 @@ func TestSearchCmds_ExpressionIsSentUnquoted(t *testing.T) {
 			assert.Equal(t, []string{expr}, q["search"])
 			_, sent := q["search[]"]
 			assert.False(t, sent)
-			assert.Equal(t, "score", q.Get("sort_by"), "an expression is a search term, so score sorting stays on")
+			if tc.wantPath != "metadata" {
+				assert.Equal(t, "score", q.Get("sort_by"), "an expression is a search term, so score sorting stays on")
+			}
 		})
 	}
 }
@@ -245,8 +249,8 @@ func TestSearchCmds_SearchDeprecatedWorksWhenTheServerIgnoresSearch(t *testing.T
 // TestSearchCmds_ExpressionFailsWhenTheServerIgnoresIt proves an expression
 // search fails on a server that reports search as an unknown parameter,
 // instead of printing results that the expression did not filter. The
-// server reports it in a warning, or in a 400. The error suggests the
-// command with --search-deprecated.
+// server reports it in a warning, or in a 400. On the commands that have
+// --search-deprecated, the error suggests the command with it.
 func TestSearchCmds_ExpressionFailsWhenTheServerIgnoresIt(t *testing.T) {
 	pages := map[string][]string{
 		"warning": {`{"results":[{"name":"up"}]}`, `{"status":"success","warnings":["ignored unknown parameters: \"algorithm\", \"search\", \"threshold\""]}`},
@@ -259,6 +263,7 @@ func TestSearchCmds_ExpressionFailsWhenTheServerIgnoresIt(t *testing.T) {
 		{[]string{"search-metric-names", "up AND NOT go"}, "test search-metric-names --search-deprecated TERM [flags]"},
 		{[]string{"search-label-names", "job AND NOT instance"}, "test search-label-names --search-deprecated TERM [flags]"},
 		{[]string{"search-label-values", "job", "api AND NOT test"}, "test search-label-values LABEL --search-deprecated TERM [flags]"},
+		{[]string{"search-metadata", "up AND NOT go"}, ""},
 	}
 	for _, tc := range tests {
 		for name, page := range pages {
@@ -267,6 +272,10 @@ func TestSearchCmds_ExpressionFailsWhenTheServerIgnoresIt(t *testing.T) {
 				stdout, _, err := p.run(append(tc.args, "-d", "prom-uid", "-o", "json")...)
 				require.ErrorIs(t, err, prometheus.ErrSearchIgnored)
 				assert.Empty(t, stdout)
+				if tc.suggestion == "" {
+					assert.NotContains(t, err.Error(), "--search-deprecated")
+					return
+				}
 				requireExitCode(t, gcxerrors.ExitGeneralError, err)
 				de := fail.ErrorToDetailedError(err)
 				assert.Equal(t, gcxerrors.SummaryInvalidQuery, de.Summary)

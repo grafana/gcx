@@ -36,13 +36,25 @@ func (opts *metadataOpts) Validate() error {
 	return opts.IO.Validate()
 }
 
+// MetadataLong returns the Long help of the metadata command. searchCmd is the
+// metadata search command on the same command path.
+func MetadataLong(searchCmd string) string {
+	return `Get metadata (type, help text) for metrics from a Prometheus datasource.
+
+--metric matches one exact metric name. When you know part of a metric name or
+its help text, use '` + searchCmd + `' instead. That command accepts
+search expressions: terms combined with AND, OR, NOT and parentheses. The
+server returns only the matching results in pages. That command is experimental
+and only available on servers which have enabled the search endpoint.`
+}
+
 func MetadataCmd(loader *providers.ConfigLoader) *cobra.Command {
 	opts := &metadataOpts{}
 
 	cmd := &cobra.Command{
 		Use:   "metadata",
 		Short: "Get metric metadata",
-		Long:  "Get metadata (type, help text) for metrics from a Prometheus datasource.",
+		Long:  MetadataLong("gcx datasources prometheus search-metadata"),
 		Example: `
 	# Get all metric metadata (use datasource UID, not name)
 	gcx datasources prometheus metadata -d UID

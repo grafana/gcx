@@ -71,7 +71,7 @@ func (p *Provider) descriptor() signals.Descriptor {
   gcx metrics labels -d UID -o json`,
 			},
 			{
-				Build:     dsprometheus.MetadataCmd,
+				Build:     metadataCmd,
 				TokenCost: "small",
 				LLMHint:   "gcx metrics metadata -d abc123 -o json",
 				Example: `
@@ -149,6 +149,12 @@ func queryCmd(loader *providers.ConfigLoader) *cobra.Command { return dspromethe
 func labelsCmd(loader *providers.ConfigLoader) *cobra.Command {
 	c := dsprometheus.LabelsCmd(loader)
 	c.Long = dsprometheus.LabelsLong("gcx metrics search label-names", "gcx metrics search label-values")
+	return c
+}
+
+func metadataCmd(loader *providers.ConfigLoader) *cobra.Command {
+	c := dsprometheus.MetadataCmd(loader)
+	c.Long = dsprometheus.MetadataLong("gcx metrics search metadata")
 	return c
 }
 
