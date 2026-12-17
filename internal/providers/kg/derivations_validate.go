@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	utiljson "k8s.io/apimachinery/pkg/util/json"
 )
 
 // Client-side checks for KgRelationDerivation manifests.
@@ -595,7 +596,9 @@ func decodeDerivationSpec(obj *unstructured.Unstructured) (derivationSpec, error
 		return derivationSpec{}, err
 	}
 	var spec derivationSpec
-	if err := json.Unmarshal(data, &spec); err != nil {
+	// Case-sensitive, as the API server reads it: a key such as
+	// matchifbothmissing must not count as matchIfBothMissing.
+	if err := utiljson.Unmarshal(data, &spec); err != nil {
 		return derivationSpec{}, fmt.Errorf("does not match the KgRelationDerivation spec: %w", err)
 	}
 	return spec, nil

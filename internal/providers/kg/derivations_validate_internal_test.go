@@ -200,6 +200,14 @@ func TestValidateDerivationManifest(t *testing.T) {
 				`the derivation would join all entities that lack every match property. Make a pair that identifies the entity, such as name, strict`},
 		},
 		{
+			name: "matchIfBothMissing with the wrong case does not count",
+			obj: testDerivation(func(s map[string]any) {
+				specItem(s, "match", 0)["matchIfBothMissing"] = true
+				specItem(s, "match", 1)["matchifbothmissing"] = false
+			}),
+			want: []string{`error: spec.match[0].matchIfBothMissing "serviceName=name": is true on a pair that is not a scope-key pair, and no pair is strict`},
+		},
+		{
 			name: "matchIfBothMissing false makes a legacy pair strict",
 			obj: testDerivation(func(s map[string]any) {
 				specItem(s, "match", 0)["matchIfBothMissing"] = true
