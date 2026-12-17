@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/grafana/gcx/internal/gcxerrors"
 	traces "github.com/grafana/gcx/internal/providers/traces/adaptive"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -421,6 +422,9 @@ func TestClient_GetConfig(t *testing.T) {
 		handler http.HandlerFunc
 		want    traces.Config
 		wantErr string
+		// wantStatus and wantServerMessage describe the typed HTTP error.
+		wantStatus        int
+		wantServerMessage string
 	}{
 		{
 			name: "success",
@@ -451,7 +455,19 @@ func TestClient_GetConfig(t *testing.T) {
 				w.WriteHeader(http.StatusInternalServerError)
 				writeJSON(w, map[string]string{"error": "boom"})
 			},
-			wantErr: "adaptive-traces: get config: unexpected status 500",
+			wantErr:           "adaptive-traces: get config: request failed with status 500: boom",
+			wantStatus:        http.StatusInternalServerError,
+			wantServerMessage: "boom",
+		},
+		{
+			name: "missing tenant",
+			handler: func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusNotFound)
+				writeJSON(w, map[string]string{"code": "tenant_not_found", "error": "Tenant not found"})
+			},
+			wantErr:           "adaptive-traces: get config: the Adaptive Traces API has no tenant for this stack: request failed with status 404: Tenant not found",
+			wantStatus:        http.StatusNotFound,
+			wantServerMessage: "Tenant not found",
 		},
 	}
 
@@ -463,7 +479,11 @@ func TestClient_GetConfig(t *testing.T) {
 			client := newTestClient(srv)
 			got, err := client.GetConfig(context.Background())
 			if tc.wantErr != "" {
-				require.ErrorContains(t, err, tc.wantErr)
+				require.EqualError(t, err, tc.wantErr)
+				var statusErr *gcxerrors.HTTPStatusError
+				require.ErrorAs(t, err, &statusErr)
+				assert.Equal(t, tc.wantStatus, statusErr.Status)
+				assert.Equal(t, tc.wantServerMessage, statusErr.ServerMessage)
 				return
 			}
 			require.NoError(t, err)
@@ -499,6 +519,17 @@ func TestClient_UpdateConfig(t *testing.T) {
 			},
 		},
 		{
+			name:  "conditions are sent without HTML escaping",
+			input: traces.Config{"span_pruning_conditions": []any{`attributes["http.status_code"] >= 500 and name != "<root>"`}},
+			handler: func(w http.ResponseWriter, r *http.Request) {
+				body, err := io.ReadAll(r.Body)
+				assert.NoError(t, err)
+				assert.Contains(t, string(body), `>= 500 and name != \"<root>\"`)
+				assert.NotContains(t, string(body), `\u003c`)
+				w.WriteHeader(http.StatusOK)
+			},
+		},
+		{
 			name:  "204 no content",
 			input: traces.Config{"default_sampling_percentage": 7.5},
 			handler: func(w http.ResponseWriter, r *http.Request) {
@@ -514,7 +545,7 @@ func TestClient_UpdateConfig(t *testing.T) {
 				w.WriteHeader(http.StatusBadRequest)
 				writeJSON(w, map[string]string{"error": "invalid"})
 			},
-			wantErr: "adaptive-traces: update config: unexpected status 400",
+			wantErr: "adaptive-traces: update config: request failed with status 400: invalid",
 		},
 	}
 

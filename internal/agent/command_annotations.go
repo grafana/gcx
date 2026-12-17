@@ -850,7 +850,7 @@ var commandAnnotations = map[string]annotation{
 
 	// Traces adaptive
 	"gcx traces adaptive config get":              {Cost: "small"},
-	"gcx traces adaptive config update":           {Cost: "small", Hint: "Run `gcx traces adaptive config get -o yaml > config.yaml`, edit the file, then pass the complete document back with `-f config.yaml`. The API replaces the whole document; fields missing from the file are dropped."},
+	"gcx traces adaptive config update":           {Cost: "small", Hint: "Run `gcx traces adaptive config get -o yaml > config.yaml`, edit the file, then pass the complete document back with `-f config.yaml`. The update replaces the whole configuration; fields missing from the file are reset to their defaults."},
 	"gcx traces adaptive policies create":         {Cost: "small"},
 	"gcx traces adaptive policies delete":         {Cost: "small"},
 	"gcx traces adaptive policies get":            {Cost: "small"},

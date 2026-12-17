@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	auth "github.com/grafana/gcx/internal/auth/adaptive"
+	"github.com/grafana/gcx/internal/docs"
 	"github.com/grafana/gcx/internal/format"
 	"github.com/grafana/gcx/internal/gcxerrors"
 	cmdio "github.com/grafana/gcx/internal/output"
@@ -722,7 +723,7 @@ func (h *tracesHelper) configGetCommand() *cobra.Command {
 
 			cfg, err := client.GetConfig(ctx)
 			if err != nil {
-				return err
+				return explainConfigError("get config", err)
 			}
 
 			return opts.IO.Encode(cmd.OutOrStdout(), cfg)
@@ -761,10 +762,11 @@ func (h *tracesHelper) configUpdateCommand() *cobra.Command {
 		Use:   "update",
 		Short: "Replace the Adaptive Traces tenant configuration from a file.",
 		Long: "Replace the Adaptive Traces tenant configuration with the document in --filename. " +
-			"The API has no partial updates: it replaces the whole document, and any field missing " +
-			"from the file is dropped. Run `gcx traces adaptive config get -o yaml` first, edit the " +
-			"result, and pass the complete document back. The command does not prompt and has no " +
-			"--dry-run preview.",
+			"Every writable field missing from the file is reset to its default, so run `gcx traces " +
+			"adaptive config get -o yaml` first, edit the result, and pass the complete document back. " +
+			"The API ignores fields it does not know, so a misspelled field resets the real one, and it " +
+			"ignores read-only fields such as anomaly_rate_limit_bytes_per_sec and head_sampling. The " +
+			"command does not prompt and has no --dry-run preview.",
 		Example: `  # Replace the configuration with an edited copy of the current one
   gcx traces adaptive config get -o yaml > config.yaml
   gcx traces adaptive config update -f config.yaml
@@ -793,7 +795,7 @@ func (h *tracesHelper) configUpdateCommand() *cobra.Command {
 			}
 
 			if err := client.UpdateConfig(ctx, cfg); err != nil {
-				return err
+				return explainConfigError("update config", err)
 			}
 
 			result := cmdio.NewSingleMutation("updated", cmdio.MutationTarget{Kind: "config"})
@@ -802,6 +804,25 @@ func (h *tracesHelper) configUpdateCommand() *cobra.Command {
 	}
 	opts.setup(cmd.Flags())
 	return cmd
+}
+
+// explainConfigError adds recovery steps to the API's 404 for a stack that has
+// no Adaptive Traces tenant. Other errors pass through unchanged.
+func explainConfigError(operation string, err error) error {
+	if !errors.Is(err, errTenantNotFound) {
+		return err
+	}
+	return &gcxerrors.DetailedError{
+		Summary: gcxerrors.SummaryResourceNotFound,
+		Details: operation + ": the Adaptive Traces API has no tenant for this stack, which usually " +
+			"means Adaptive Traces is not set up for it (HTTP 404)",
+		Suggestions: []string{
+			"Check that the current context targets the intended stack: gcx config view",
+			"Set up Adaptive Traces for the stack in Grafana Cloud, then retry",
+		},
+		DocsLink: docs.AdaptiveTraces,
+		Parent:   err,
+	}
 }
 
 // configUpdateTextCodec renders the human summary of a config update on stdout.

@@ -21,6 +21,7 @@ import (
 	"testing"
 
 	"github.com/grafana/gcx/internal/agent"
+	"github.com/grafana/gcx/internal/docs"
 	"github.com/grafana/gcx/internal/gcxerrors"
 	"github.com/grafana/gcx/internal/providers"
 	traces "github.com/grafana/gcx/internal/providers/traces/adaptive"
@@ -311,13 +312,16 @@ func TestTracesPoliciesDelete_OutputContract(t *testing.T) {
 
 // fakeConfigAPI serves the Adaptive Traces config endpoint from an in-memory
 // document. It counts every request that reaches it, on any path, and records
-// PUT bodies. A non-zero putStatus makes PUT fail with that status.
+// PUT bodies. When failStatus is set, requests with failMethod get that status
+// and failBody instead.
 type fakeConfigAPI struct {
-	mu        sync.Mutex
-	stored    map[string]any
-	requests  int
-	puts      []map[string]any
-	putStatus int
+	mu         sync.Mutex
+	stored     map[string]any
+	requests   int
+	puts       []map[string]any
+	failMethod string
+	failStatus int
+	failBody   string
 }
 
 func newFakeConfigAPI(stored map[string]any) *fakeConfigAPI {
@@ -332,6 +336,11 @@ func (f *fakeConfigAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if f.failStatus != 0 && r.Method == f.failMethod {
+		w.WriteHeader(f.failStatus)
+		fmt.Fprint(w, f.failBody)
+		return
+	}
 	switch r.Method {
 	case http.MethodGet:
 		body, err := json.Marshal(f.stored)
@@ -342,11 +351,6 @@ func (f *fakeConfigAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write(body)
 	case http.MethodPut:
-		if f.putStatus != 0 {
-			w.WriteHeader(f.putStatus)
-			fmt.Fprint(w, `{"error":"invalid config"}`)
-			return
-		}
 		var next map[string]any
 		if err := json.NewDecoder(r.Body).Decode(&next); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
@@ -468,11 +472,60 @@ feature_flags:
 	t.Run("failed PUT returns the API error and prints no summary", func(t *testing.T) {
 		for _, agentMode := range []bool{false, true} {
 			api := newFakeConfigAPI(current())
-			api.putStatus = http.StatusBadRequest
+			api.failMethod, api.failStatus, api.failBody = http.MethodPut, http.StatusBadRequest, `{"error":"invalid config"}`
 			res := runAdaptiveCmdWithStdin(t, newContractLoader(t, api.ServeHTTP), agentMode, replacement,
 				"config", "update", "-f", "-")
-			require.ErrorContains(t, res.err, "unexpected status 400", "agent mode %v", agentMode)
+			require.ErrorContains(t, res.err, "request failed with status 400: invalid config", "agent mode %v", agentMode)
 			assert.Empty(t, res.stdout, "agent mode %v: the reporter owns the error document", agentMode)
+		}
+	})
+
+	t.Run("missing tenant gets recovery steps", func(t *testing.T) {
+		// The body the API sends for a stack with no Adaptive Traces tenant.
+		const tenantNotFound = `{"code":"tenant_not_found","error":"Tenant not found"}`
+		for _, tc := range []struct {
+			method    string
+			operation string
+			args      []string
+		}{
+			{http.MethodGet, "get config", []string{"config", "get"}},
+			{http.MethodPut, "update config", []string{"config", "update", "-f", "-"}},
+		} {
+			for _, agentMode := range []bool{false, true} {
+				api := newFakeConfigAPI(current())
+				api.failMethod, api.failStatus, api.failBody = tc.method, http.StatusNotFound, tenantNotFound
+				res := runAdaptiveCmdWithStdin(t, newContractLoader(t, api.ServeHTTP), agentMode, replacement, tc.args...)
+
+				var detailed *gcxerrors.DetailedError
+				require.ErrorAs(t, res.err, &detailed, "%s, agent mode %v", tc.method, agentMode)
+				assert.Equal(t, gcxerrors.SummaryResourceNotFound, detailed.Summary)
+				assert.Contains(t, detailed.Details, tc.operation+": the Adaptive Traces API has no tenant for this stack")
+				assert.Contains(t, detailed.Suggestions, "Check that the current context targets the intended stack: gcx config view")
+				assert.Equal(t, docs.AdaptiveTraces, detailed.DocsLink)
+				assert.Empty(t, res.stdout)
+
+				// The usage-event reporter reads the status through Parent.
+				var statusErr *gcxerrors.HTTPStatusError
+				require.ErrorAs(t, res.err, &statusErr)
+				assert.Equal(t, http.StatusNotFound, statusErr.Status)
+			}
+		}
+	})
+
+	t.Run("other 404s keep the generic HTTP error", func(t *testing.T) {
+		for _, body := range []string{
+			"404 page not found",           // a route the server does not serve
+			`{"error":"Tenant not found"}`, // the same text without the error code
+		} {
+			api := newFakeConfigAPI(current())
+			api.failMethod, api.failStatus, api.failBody = http.MethodGet, http.StatusNotFound, body
+			res := runAdaptiveCmd(t, newContractLoader(t, api.ServeHTTP), false, "config", "get")
+
+			var detailed *gcxerrors.DetailedError
+			require.NotErrorAs(t, res.err, &detailed, "body %q", body)
+			var statusErr *gcxerrors.HTTPStatusError
+			require.ErrorAs(t, res.err, &statusErr, "body %q", body)
+			assert.Equal(t, http.StatusNotFound, statusErr.Status)
 		}
 	})
 
