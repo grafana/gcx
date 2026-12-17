@@ -420,7 +420,7 @@ func TestClient_GetConfig(t *testing.T) {
 		name    string
 		handler http.HandlerFunc
 		want    traces.Config
-		wantErr bool
+		wantErr string
 	}{
 		{
 			name: "success",
@@ -451,7 +451,7 @@ func TestClient_GetConfig(t *testing.T) {
 				w.WriteHeader(http.StatusInternalServerError)
 				writeJSON(w, map[string]string{"error": "boom"})
 			},
-			wantErr: true,
+			wantErr: "adaptive-traces: get config: unexpected status 500",
 		},
 	}
 
@@ -462,8 +462,8 @@ func TestClient_GetConfig(t *testing.T) {
 
 			client := newTestClient(srv)
 			got, err := client.GetConfig(context.Background())
-			if tc.wantErr {
-				require.Error(t, err)
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
 				return
 			}
 			require.NoError(t, err)
@@ -501,7 +501,9 @@ func TestClient_UpdateConfig(t *testing.T) {
 		{
 			name:  "204 no content",
 			input: traces.Config{"default_sampling_percentage": 7.5},
-			handler: func(w http.ResponseWriter, _ *http.Request) {
+			handler: func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, http.MethodPut, r.Method)
+				assert.Equal(t, "/adaptive-traces/api/v1/config", r.URL.Path)
 				w.WriteHeader(http.StatusNoContent)
 			},
 		},
@@ -512,7 +514,7 @@ func TestClient_UpdateConfig(t *testing.T) {
 				w.WriteHeader(http.StatusBadRequest)
 				writeJSON(w, map[string]string{"error": "invalid"})
 			},
-			wantErr: "unexpected status 400",
+			wantErr: "adaptive-traces: update config: unexpected status 400",
 		},
 	}
 

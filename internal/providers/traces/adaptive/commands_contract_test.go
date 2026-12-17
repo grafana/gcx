@@ -310,12 +310,14 @@ func TestTracesPoliciesDelete_OutputContract(t *testing.T) {
 }
 
 // fakeConfigAPI serves the Adaptive Traces config endpoint from an in-memory
-// document and records every request to it.
+// document. It counts every request that reaches it, on any path, and records
+// PUT bodies. A non-zero putStatus makes PUT fail with that status.
 type fakeConfigAPI struct {
-	mu       sync.Mutex
-	stored   map[string]any
-	requests int
-	puts     []map[string]any
+	mu        sync.Mutex
+	stored    map[string]any
+	requests  int
+	puts      []map[string]any
+	putStatus int
 }
 
 func newFakeConfigAPI(stored map[string]any) *fakeConfigAPI {
@@ -323,13 +325,13 @@ func newFakeConfigAPI(stored map[string]any) *fakeConfigAPI {
 }
 
 func (f *fakeConfigAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.requests++
 	if r.URL.Path != "/adaptive-traces/api/v1/config" {
 		http.NotFound(w, r)
 		return
 	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.requests++
 	switch r.Method {
 	case http.MethodGet:
 		body, err := json.Marshal(f.stored)
@@ -340,6 +342,11 @@ func (f *fakeConfigAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write(body)
 	case http.MethodPut:
+		if f.putStatus != 0 {
+			w.WriteHeader(f.putStatus)
+			fmt.Fprint(w, `{"error":"invalid config"}`)
+			return
+		}
 		var next map[string]any
 		if err := json.NewDecoder(r.Body).Decode(&next); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
@@ -361,12 +368,17 @@ func (f *fakeConfigAPI) snapshot() (int, []map[string]any) {
 
 func TestTracesConfig_OutputContract(t *testing.T) {
 	// The stored document carries a nested field gcx has no type for, so the
-	// round trip proves the opaque Config passes it through unchanged.
+	// round trip proves the opaque Config passes it through unchanged. The
+	// tiny rate is written as 1e-07 in YAML, which go-yaml would read back as
+	// a string without exponent promotion.
 	current := func() map[string]any {
 		return map[string]any{
 			"default_sampling_percentage": 10.0,
 			"feature_flags":               map[string]any{"recommendations_enabled": true},
-			"conditions":                  []any{map[string]any{"name": "errors", "sampling_percentage": 100.0}},
+			"conditions": []any{
+				map[string]any{"name": "errors", "sampling_percentage": 100.0},
+				map[string]any{"name": "noise", "sampling_percentage": 1e-07},
+			},
 		}
 	}
 	const replacement = `default_sampling_percentage: 25
@@ -451,6 +463,29 @@ feature_flags:
 		_, puts := api.snapshot()
 		require.Len(t, puts, 1)
 		assert.Equal(t, current(), puts[0])
+	})
+
+	t.Run("failed PUT returns the API error and prints no summary", func(t *testing.T) {
+		for _, agentMode := range []bool{false, true} {
+			api := newFakeConfigAPI(current())
+			api.putStatus = http.StatusBadRequest
+			res := runAdaptiveCmdWithStdin(t, newContractLoader(t, api.ServeHTTP), agentMode, replacement,
+				"config", "update", "-f", "-")
+			require.ErrorContains(t, res.err, "unexpected status 400", "agent mode %v", agentMode)
+			assert.Empty(t, res.stdout, "agent mode %v: the reporter owns the error document", agentMode)
+		}
+	})
+
+	t.Run("missing file fails before any request", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "missing.yaml")
+
+		api := newFakeConfigAPI(current())
+		res := runAdaptiveCmd(t, newContractLoader(t, api.ServeHTTP), false, "config", "update", "-f", path)
+		require.ErrorContains(t, res.err, "opening file "+path)
+		require.ErrorIs(t, res.err, os.ErrNotExist)
+		assert.Empty(t, res.stdout)
+		requests, _ := api.snapshot()
+		assert.Zero(t, requests)
 	})
 
 	t.Run("missing --filename is a usage error before any request", func(t *testing.T) {

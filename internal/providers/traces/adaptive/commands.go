@@ -696,7 +696,7 @@ func (h *tracesHelper) configGetCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "get",
 		Short: "Get the Adaptive Traces tenant configuration.",
-		Long: "Get the Adaptive Traces tenant configuration document. The output defaults to YAML " +
+		Long: "Get the Adaptive Traces tenant configuration document. Human output defaults to YAML " +
 			"so you can edit it and pass it back to `gcx traces adaptive config update`. Fields " +
 			"pass through as the API returns them, including fields this gcx version does not know.",
 		Example: `  # Show the tenant configuration
@@ -828,6 +828,11 @@ func (c *configUpdateTextCodec) Decode(_ io.Reader, _ any) error {
 // entries while still rejecting accidentally-piped large payloads early.
 const maxConfigFileSize = 512 << 10
 
+// errEmptyConfigPayload names the recovery for an update with no document:
+// start from the current configuration instead of sending nothing.
+var errEmptyConfigPayload = errors.New("config payload is empty; save the current document with " +
+	"`gcx traces adaptive config get -o yaml > config.yaml`, edit it, and pass it with -f")
+
 func readConfigFromFile(filePath string, stdin io.Reader) (Config, error) {
 	source := filePath
 	var reader io.Reader
@@ -864,14 +869,23 @@ func ReadConfigFromReader(reader io.Reader) (Config, error) {
 	}
 
 	if len(bytes.TrimSpace(data)) == 0 {
-		return nil, errors.New("config payload is empty")
+		return nil, errEmptyConfigPayload
 	}
 
+	// `config get` writes YAML through encoding/json, which prints small and
+	// large floats with an exponent (1e-07). Promote those back to numbers so a
+	// get-edit-update round trip does not turn them into strings, as the
+	// resource manifest reader does for unstructured documents.
+	//
 	// The strict YAML codec rejects every document that is not a mapping,
 	// including a bare null, so a successful decode always yields a non-nil map.
 	var cfg Config
-	yamlCodec := format.NewYAMLCodec()
+	yamlCodec := &format.YAMLCodec{PromoteExponentFloats: true}
 	if err := yamlCodec.Decode(bytes.NewReader(data), &cfg); err != nil {
+		// A document holding only comments or `---` has no body to decode.
+		if errors.Is(err, io.EOF) {
+			return nil, errEmptyConfigPayload
+		}
 		return nil, fmt.Errorf("decoding input: %w", err)
 	}
 	return cfg, nil

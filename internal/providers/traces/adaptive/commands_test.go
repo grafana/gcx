@@ -134,6 +134,13 @@ feature_flags:
 			},
 		},
 		{
+			// What `config get` prints for 0.0000001: go-yaml alone reads it as a string.
+			name:  "exponent floats stay numbers",
+			input: "rate: 1e-07\nlarge: 1e+21\nquoted: \"1e-07\"\n",
+			want:  traces.Config{"rate": 1e-07, "large": 1e+21, "quoted": "1e-07"},
+		},
+		{
+			// An explicit empty document is the caller's choice: it clears the config.
 			name:  "empty object is accepted",
 			input: "{}",
 			want:  traces.Config{},
@@ -159,7 +166,13 @@ feature_flags:
 			wantErr: "config payload is empty",
 		},
 		{
-			// A null that decoded to an empty map would wipe the whole config.
+			name:    "comment-only input is rejected as empty",
+			input:   "# nothing here\n---\n",
+			wantErr: "config payload is empty",
+		},
+		{
+			// Unlike an explicit {}, a null is not a mapping and must never be
+			// sent as an empty document.
 			name:    "null document is rejected",
 			input:   "null",
 			wantErr: "null was used where mapping is expected",
