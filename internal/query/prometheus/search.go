@@ -131,6 +131,56 @@ func (c *Client) SearchLabelValues(ctx context.Context, datasourceUID, label str
 	return search[LabelValueResult](ctx, c, c.buildSearchLabelValuesPath(datasourceUID), extra, opts, "search label values")
 }
 
+// SearchMetadataOptions holds the parameters of /api/v1/search/metadata.
+// That endpoint is Mimir-only, exists only on releases from after the search
+// parameter rename, and has its own parameters: they are sent under the new
+// names only.
+type SearchMetadataOptions struct {
+	// CaseSensitive controls Expression matching. Always sent, since its zero
+	// value differs from the server default (true).
+	CaseSensitive bool
+	// SortDir is "asc" (server default) or "dsc". Results sort by name.
+	SortDir string
+	// Limit caps the number of results. 0 omits the parameter, so the
+	// server default applies.
+	Limit int
+	// Cursor is a SearchResponse.NextCursor from an earlier page. When set,
+	// the request carries only the cursor, and every other field is ignored.
+	Cursor string
+	// Expression is the search expression, sent unquoted as search. Each
+	// term matches as a substring of the metric family name or of its help
+	// text.
+	Expression string
+}
+
+// SearchMetadata searches metric family names and help text via the
+// experimental search API. Each result has the Name, Type, Help and Unit of
+// a metric family; Score is always 0.
+func (c *Client) SearchMetadata(ctx context.Context, datasourceUID string, opts SearchMetadataOptions) (*SearchResponse[MetricNameResult], error) {
+	q := url.Values{}
+	if opts.Cursor != "" {
+		q.Set("cursor", opts.Cursor)
+	} else {
+		expression, err := checkedSearchExpression(nil, opts.Expression)
+		if err != nil {
+			return nil, err
+		}
+		q.Set("search", expression)
+		q.Set("case_sensitive", strconv.FormatBool(opts.CaseSensitive))
+		if opts.SortDir != "" {
+			q.Set("sort_dir", opts.SortDir)
+		}
+		if opts.Limit > 0 {
+			q.Set("limit", strconv.Itoa(opts.Limit))
+		}
+	}
+	return doSearch[MetricNameResult](ctx, c, searchRequest{
+		path:      c.buildSearchMetadataPath(datasourceUID),
+		query:     q,
+		operation: "search metadata",
+	})
+}
+
 // search performs a request against one of the three endpoints that share
 // SearchOptions. extra carries endpoint-specific query parameters (e.g.
 // "label" for search/label_values); a cursor request sends neither extra nor
@@ -724,4 +774,8 @@ func (c *Client) buildSearchLabelNamesPath(datasourceUID string) string {
 
 func (c *Client) buildSearchLabelValuesPath(datasourceUID string) string {
 	return fmt.Sprintf("/api/datasources/uid/%s/resources/api/v1/search/label_values", url.PathEscape(datasourceUID))
+}
+
+func (c *Client) buildSearchMetadataPath(datasourceUID string) string {
+	return fmt.Sprintf("/api/datasources/uid/%s/resources/api/v1/search/metadata", url.PathEscape(datasourceUID))
 }

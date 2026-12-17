@@ -24,7 +24,7 @@ func TestSearchCommands_Structure(t *testing.T) {
 	for _, sub := range cmd.Commands() {
 		names = append(names, sub.Name())
 	}
-	assert.ElementsMatch(t, []string{"metric-names", "label-names", "label-values"}, names)
+	assert.ElementsMatch(t, []string{"metric-names", "label-names", "label-values", "metadata"}, names)
 }
 
 // TestSearchCommands_ExampleOverridesReferenceMetricsPath proves the reused
@@ -38,7 +38,7 @@ func TestSearchCommands_ExampleOverridesReferenceMetricsPath(t *testing.T) {
 		byName[sub.Name()] = sub
 	}
 
-	for _, name := range []string{"metric-names", "label-names", "label-values"} {
+	for _, name := range []string{"metric-names", "label-names", "label-values", "metadata"} {
 		cmd, ok := byName[name]
 		require.True(t, ok, "missing subcommand %q", name)
 		assert.Contains(t, cmd.Example, "gcx metrics search "+name, "Example for %q should reference the metrics search path", name)
@@ -48,10 +48,16 @@ func TestSearchCommands_ExampleOverridesReferenceMetricsPath(t *testing.T) {
 }
 
 // TestSearchCommands_LLMHintsRecommendSubstringLeft proves the hints give
-// agents --algorithm=substring_left.
+// agents --algorithm=substring_left, except metadata, which has no
+// --algorithm flag.
 func TestSearchCommands_LLMHintsRecommendSubstringLeft(t *testing.T) {
 	for _, sub := range metrics.SearchCommands(nil).Commands() {
-		assert.Contains(t, sub.Annotations[agent.AnnotationLLMHint], "--algorithm=substring_left", "hint for %q", sub.Name())
+		hint := sub.Annotations[agent.AnnotationLLMHint]
+		if sub.Flags().Lookup("algorithm") == nil {
+			assert.NotContains(t, hint, "--algorithm", "%q has no --algorithm flag", sub.Name())
+			continue
+		}
+		assert.Contains(t, hint, "--algorithm=substring_left", "hint for %q", sub.Name())
 	}
 }
 
@@ -155,10 +161,12 @@ func TestListAndSearchCmds_PointToEachOther(t *testing.T) {
 		want []string
 	}{
 		{path: []string{"labels"}, want: []string{"'gcx metrics search label-names'", "'gcx metrics search label-values'"}},
+		{path: []string{"metadata"}, want: []string{"'gcx metrics search metadata'"}},
 		{path: []string{"list-names"}, want: []string{"'gcx metrics search metric-names'"}},
 		{path: []string{"search", "metric-names"}, want: []string{"'gcx metrics list-names'"}},
 		{path: []string{"search", "label-names"}, want: []string{"'gcx metrics labels'"}},
 		{path: []string{"search", "label-values"}, want: []string{"'gcx metrics labels --label LABEL'"}},
+		{path: []string{"search", "metadata"}, want: []string{"'gcx metrics metadata'"}},
 	}
 
 	for _, tc := range tests {
