@@ -952,13 +952,23 @@ func parseDuration(s string) (time.Duration, error) {
 		// Atoi, not Sscanf, so trailing text such as "7dd" is an error
 		// instead of being dropped.
 		if n, err := strconv.Atoi(days); err == nil {
-			if n < 0 || n > int(math.MaxInt64/int64(24*time.Hour)) {
+			if n <= 0 || n > int(math.MaxInt64/int64(24*time.Hour)) {
 				return 0, fmt.Errorf("invalid duration %q: day count out of range", s)
 			}
 			return time.Duration(n) * 24 * time.Hour, nil
 		}
 	}
-	return time.ParseDuration(s)
+	d, err := time.ParseDuration(s)
+	if err != nil {
+		return 0, err
+	}
+	// A zero or negative age would build an empty or inverted started-at
+	// window (from after to), so bulk verbs and list filters would match
+	// nothing instead of reporting the bad flag.
+	if d <= 0 {
+		return 0, fmt.Errorf("invalid duration %q: must be greater than zero", s)
+	}
+	return d, nil
 }
 
 // formatRelativeAge renders a timestamp as a compact "Nh ago" / "Nd ago" string
