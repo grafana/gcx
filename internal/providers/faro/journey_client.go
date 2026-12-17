@@ -51,16 +51,17 @@ func isJourneyNotFoundBody(body []byte) bool {
 
 func journeyHTTPError(statusCode int, body []byte, prefix string, cause error) error {
 	serverMsg := parseJourneyAPIErrorMessage(body)
-	msg := fmt.Sprintf("%s: status %d", prefix, statusCode)
+	innerMsg := fmt.Sprintf("status %d", statusCode)
 	if serverMsg != "" {
-		msg += ", " + serverMsg
+		innerMsg += ", " + serverMsg
 	}
-	return &gcxerrors.HTTPStatusError{
+	httpErr := &gcxerrors.HTTPStatusError{
 		Status:        statusCode,
-		Message:       msg,
+		Message:       innerMsg,
 		ServerMessage: serverMsg,
 		Cause:         cause,
 	}
+	return fmt.Errorf("%s: %w", prefix, httpErr)
 }
 
 // ListJourneys retrieves all non-deleted critical user journeys for an app.

@@ -28,6 +28,7 @@ import (
 	cmdoutput "github.com/grafana/gcx/internal/output"
 	"github.com/grafana/gcx/internal/providers"
 	"github.com/grafana/gcx/internal/providers/agento11y/agento11yhttp"
+	"github.com/grafana/gcx/internal/providers/faro"
 	"github.com/grafana/gcx/internal/providers/instrumentation"
 	"github.com/grafana/gcx/internal/providers/instrumentation/rmw"
 	"github.com/grafana/gcx/internal/queryerror"
@@ -81,6 +82,7 @@ func ErrorToDetailedError(err error) *gcxerrors.DetailedError {
 		convertAuthErrors,                           // Auth-related (expired tokens)
 		convertPluginRouteDenied,                    // Plugin proxy refused a route: name the missing action
 		convertAgento11yPluginUnavailable,           // Explicit missing Agent Observability plugin
+		convertFaroJourneyRouteUnavailable,          // Explicit missing Faro CUJ journeys proxy route
 		convertUnavailableEndpoint,                  // Experimental/Cloud-only endpoint route absent
 		convertQueryErrors,                          // Datasource query errors
 		convertDatasourceErrors,                     // Grafana datasource REST API errors
@@ -437,6 +439,21 @@ func convertAgento11yPluginUnavailable(err error) (*gcxerrors.DetailedError, boo
 		Suggestions: []string{
 			"Confirm the selected instance with gcx config current-context",
 			"Check that Agent Observability is installed and enabled: gcx api /api/plugins/grafana-agento11y-app/settings",
+		},
+	}, true
+}
+
+func convertFaroJourneyRouteUnavailable(err error) (*gcxerrors.DetailedError, bool) {
+	if !errors.Is(err, faro.ErrJourneyRouteUnavailable) {
+		return nil, false
+	}
+	return &gcxerrors.DetailedError{
+		Parent:  err,
+		Summary: gcxerrors.SummaryEndpointNotAvailable,
+		Details: err.Error(),
+		Suggestions: []string{
+			"Confirm the selected Grafana Cloud instance with gcx config current-context",
+			"Verify that Frontend Observability critical user journeys are enabled for this stack",
 		},
 	}, true
 }
