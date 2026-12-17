@@ -161,7 +161,7 @@ If `gcx` can't read the schemas, the push stops and suggests `--skip-validation`
 
 - Whether entities with the matched values exist, or how many links a derivation creates. The Knowledge Graph doesn't report the result of a derivation.
 - Whether the Knowledge Graph in your stack's region applies stack derivations, and whether it applies imports with `tenant/` or an `alias`. These are server settings that `gcx` can't read.
-- Whether the Knowledge Graph in your stack's region applies `matchIfBothMissing` on match pairs. If it doesn't, a pair with the field uses strict matching, so two entities that both lack the property don't link.
+- Whether the Knowledge Graph in your stack's region applies `matchIfBothMissing` on match pairs. If it stores the field but doesn't apply it yet, a pair with the field uses strict matching, so two entities that both lack the property don't link. If an older server removed the field, the pair uses the default behavior instead: an `env`, `site`, or `namespace` pair then links two entities that both lack the property, also if you set `false`.
 - Whether the Knowledge Graph applies a derivation that the schema API accepted. The API can accept a derivation that the Knowledge Graph then skips.
 - Whether the Knowledge Graph has already loaded a schema version that the stack has just published. Allow a few minutes after you publish a schema.
 - Whether a rule from Grafana or another of your derivations already links the same entity types with the same relationship type. The Knowledge Graph then keeps only the first one.
