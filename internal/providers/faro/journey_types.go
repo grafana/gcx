@@ -15,6 +15,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/goccy/go-yaml"
 	"github.com/grafana/gcx/internal/format"
 	"github.com/grafana/gcx/internal/gcxerrors"
 )
@@ -496,6 +497,24 @@ func readJourneyFromFile(file string, stdin io.Reader) (*JourneyDefinition, erro
 		}
 	}
 
+	// format.NewYAMLCodec decodes only the first document; inspect the raw stream
+	// directly so multi-document YAML or concatenated objects are rejected.
+	streamDec := yaml.NewDecoder(bytes.NewReader(rawBytes))
+	var firstDoc any
+	if err := streamDec.Decode(&firstDoc); err != nil {
+		exitCode := gcxerrors.ExitUsageError
+		return nil, &gcxerrors.DetailedError{
+			Summary:  "Invalid journey definition file",
+			Details:  "The file must be a single valid YAML or JSON object.",
+			Parent:   err,
+			ExitCode: &exitCode,
+		}
+	}
+	var secondDoc any
+	if err := streamDec.Decode(&secondDoc); !errors.Is(err, io.EOF) {
+		return nil, usageErrorf("journey definition must contain exactly one object")
+	}
+
 	obj, ok := raw.(map[string]any)
 	if !ok {
 		return nil, usageErrorf("journey definition must be a single YAML or JSON object")
@@ -521,10 +540,6 @@ func readJourneyFromFile(file string, stdin io.Reader) (*JourneyDefinition, erro
 			},
 			ExitCode: &exitCode,
 		}
-	}
-	var trailing any
-	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
-		return nil, usageErrorf("journey definition must contain exactly one object")
 	}
 
 	if def.ID != "" {

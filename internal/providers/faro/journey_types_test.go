@@ -125,6 +125,26 @@ steps:
 `,
 			wantErr: "Invalid journey definition",
 		},
+		{
+			name: "multi-document YAML rejected",
+			input: `---
+name: First
+steps:
+  - {type: navigation, value: /a}
+  - {type: navigation, value: /b}
+---
+name: Second
+steps:
+  - {type: navigation, value: /c}
+  - {type: navigation, value: /d}
+`,
+			wantErr: "exactly one object",
+		},
+		{
+			name:    "concatenated JSON objects rejected",
+			input:   `{"name":"First","steps":[{"type":"navigation","value":"/a"},{"type":"navigation","value":"/b"}]}{"name":"Second","steps":[{"type":"navigation","value":"/c"},{"type":"navigation","value":"/d"}]}`,
+			wantErr: "Invalid journey definition file",
+		},
 	}
 
 	for _, tc := range tests {
