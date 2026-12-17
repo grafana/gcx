@@ -227,6 +227,61 @@ func TestSearchCmds_InterruptedCursorPageGivesARetry(t *testing.T) {
 	assert.Contains(t, stderr, "the page was cut short. Request it again with: "+page.Retry)
 }
 
+func TestSearchMetadataCmd(t *testing.T) {
+	p := newPagedSearch(t,
+		[]string{`{"results":[{"name":"http_request_duration_seconds","type":"histogram","help":"Request latency.","unit":"seconds"}]}`, `{"status":"success","has_more":true,"next_cursor":"m1"}`},
+		[]string{`{"results":[{"name":"rpc_latency_seconds","type":"summary"}]}`, `{"status":"success","has_more":false}`},
+	)
+
+	stdout, stderr, err := p.run("search-metadata", "latency OR duration", "-d", "prom-uid", "--limit", "1", "--sort-dir", "dsc")
+	require.NoError(t, err)
+	assert.Equal(t, "/api/datasources/uid/prom-uid/resources/api/v1/search/metadata", p.paths[0])
+	assert.Equal(t, url.Values{
+		"search":         []string{"latency OR duration"},
+		"case_sensitive": []string{"false"},
+		"sort_dir":       []string{"dsc"},
+		"limit":          []string{"1"},
+	}, p.lastQuery())
+	for _, want := range []string{"NAME", "TYPE", "HELP", "UNIT", "http_request_duration_seconds", "histogram", "Request latency.", "seconds"} {
+		assert.Contains(t, stdout, want)
+	}
+	assert.NotContains(t, stdout, "SCORE")
+	assert.Contains(t, stderr, "test search-metadata -d prom-uid --context=default --cursor m1")
+
+	stdout, _, err = p.run("search-metadata", "-d", "prom-uid", "--cursor", "m1", "-o", "json")
+	require.NoError(t, err)
+	assert.Equal(t, url.Values{"cursor": []string{"m1"}}, p.lastQuery())
+	assert.Contains(t, stdout, `"name": "rpc_latency_seconds"`)
+	assert.NotContains(t, stdout, "list_meta")
+}
+
+func TestSearchMetadataCmd_RejectsBeforeAnyRequest(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    []string
+		wantErr string
+	}{
+		{"no EXPR", []string{"search-metadata"}, "requires EXPR"},
+		{"blank EXPR", []string{"search-metadata", " "}, `invalid EXPR " "`},
+		{"two EXPR", []string{"search-metadata", "latency", "duration"}, "accepts at most one EXPR, received 2"},
+		{"no --search-deprecated flag", []string{"search-metadata", "--search-deprecated", "x"}, "unknown flag: --search-deprecated"},
+		{"bad --sort-dir", []string{"search-metadata", "x", "--sort-dir", "up"}, "invalid --sort-dir"},
+		{"--limit 0", []string{"search-metadata", "x", "--limit", "0"}, "invalid --limit 0"},
+		{"no time range flag", []string{"search-metadata", "x", "--since", "7d"}, "unknown flag: --since"},
+		{"no algorithm flag", []string{"search-metadata", "x", "--algorithm", "substring"}, "unknown flag: --algorithm"},
+		{"--limit with --cursor", []string{"search-metadata", "--cursor", "m1", "--limit", "5"}, "--limit cannot be used with --cursor"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newPagedSearch(t, []string{`{"results":[]}`, `{"status":"success"}`})
+			_, _, err := p.run(append(tc.args, "-d", "prom-uid")...)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.wantErr)
+			assert.Empty(t, p.queries)
+		})
+	}
+}
+
 // TestSearchCmds_SizeLimitedCursorPageSaysToUseASmallerLimit proves a cursor
 // page that reached the response size limit does not suggest the same
 // cursor: the cursor keeps its limit, so the page reaches the size limit
@@ -447,6 +502,7 @@ func TestSearchCmds_CursorFlagIsInTheHelp(t *testing.T) {
 		dsprometheus.SearchMetricNamesCmd,
 		dsprometheus.SearchLabelNamesCmd,
 		dsprometheus.SearchLabelValuesCmd,
+		dsprometheus.SearchMetadataCmd,
 	} {
 		cmd := newCmd(&providers.ConfigLoader{})
 		assert.Contains(t, cmd.UsageString(), "--cursor", cmd.Name())
@@ -463,11 +519,11 @@ func TestSearchCmds_ExpressionThenCursor(t *testing.T) {
 		[]string{`{"results":[{"name":"b"}]}`, `{"status":"success","has_more":false}`},
 	)
 
-	stdout, _, err := p.run("search-metric-names", "a AND NOT b", "-d", "prom-uid", "-o", "json")
+	stdout, _, err := p.run("search-metadata", "a AND NOT b", "-d", "prom-uid", "-o", "json")
 	require.NoError(t, err)
-	assert.Contains(t, stdout, `"continue": "test search-metric-names -d prom-uid --context=default --output=json --cursor e1"`)
+	assert.Contains(t, stdout, `"continue": "test search-metadata -d prom-uid --context=default --output=json --cursor e1"`)
 
-	_, _, err = p.run("search-metric-names", "-d", "prom-uid", "--cursor", parseSearchPage(t, stdout).NextCursor)
+	_, _, err = p.run("search-metadata", "-d", "prom-uid", "--cursor", parseSearchPage(t, stdout).NextCursor)
 	require.NoError(t, err)
 	assert.Equal(t, url.Values{"cursor": []string{"e1"}}, p.lastQuery())
 }

@@ -16,5 +16,6 @@ func init() { //nolint:gochecknoinits // Self-registration pattern (like databas
 		prometheus.SearchMetricNamesCmd,
 		prometheus.SearchLabelNamesCmd,
 		prometheus.SearchLabelValuesCmd,
+		prometheus.SearchMetadataCmd,
 	))
 }
