@@ -630,6 +630,10 @@ func NewListActivityCommand(loader GrafanaConfigLoader) *cobra.Command {
 				return err
 			}
 
+			if opts.Limit < 1 {
+				return fail.NewCommandUsageError(cmd, fmt.Sprintf("invalid --limit value %d: must be at least 1", opts.Limit), nil)
+			}
+
 			ctx := cmd.Context()
 			incidentID := args[0]
 
@@ -855,6 +859,10 @@ func NewListContextsCommand(loader GrafanaConfigLoader) *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := opts.IO.Validate(); err != nil {
 				return err
+			}
+
+			if opts.Limit < 0 {
+				return fail.NewCommandUsageError(cmd, fmt.Sprintf("invalid --limit value %d: must be 0 (server default) or greater", opts.Limit), nil)
 			}
 
 			ctx := cmd.Context()
