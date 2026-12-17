@@ -338,7 +338,7 @@ LIMIT 1`,
 	), nil
 }
 
-func buildJourneyErrorCountSQL(appID string, steps []JourneyStep, windowSeconds int) (string, error) {
+func buildJourneyErrorsSQL(appID string, steps []JourneyStep, windowSeconds int) (string, error) {
 	sqlAppID, windowMs, conds, err := prepareJourneyQueryParts(appID, steps, windowSeconds)
 	if err != nil {
 		return "", err
@@ -378,60 +378,10 @@ sess_errors AS (
     AND %s
   GROUP BY sessionId, exceptionHash
 )
-SELECT COUNT(*) AS error_count
+SELECT
+  COUNT(*) AS error_count,
+  COUNT(DISTINCT session_id) AS error_sessions
 FROM sess_errors
-WHERE session_id IN (SELECT session_id FROM funnel)
-LIMIT 1`,
-		journeyPinotQueryPrefix,
-		windowMs, stepCount, condList,
-		journeyPinotEventsTable, sqlAppID, stepFilter, pinotStringPresentExpr("sessionId"),
-		journeyPinotExceptionsTable, sqlAppID,
-		pinotStringPresentExpr("exceptionHash"), pinotStringPresentExpr("exceptionType"), pinotStringPresentExpr("sessionId"),
-	), nil
-}
-
-func buildJourneyErrorRateSQL(appID string, steps []JourneyStep, windowSeconds int) (string, error) {
-	sqlAppID, windowMs, conds, err := prepareJourneyQueryParts(appID, steps, windowSeconds)
-	if err != nil {
-		return "", err
-	}
-	stepCount := len(steps)
-	condList := strings.Join(conds, ",\n        ")
-	stepFilter := strings.Join(conds, " OR ")
-
-	return fmt.Sprintf(`%s
-WITH funnel AS (
-  SELECT session_id
-  FROM (
-    SELECT
-      sessionId AS session_id,
-      FUNNEL_MAX_STEP(
-        "timestamp",
-        '%d',
-        %d,
-        %s
-      ) AS level
-    FROM %s
-    WHERE appId = %s
-      AND $__timeFilter("timestamp")
-      AND (%s)
-      AND %s
-    GROUP BY sessionId
-  ) AS levels
-  WHERE level >= 1
-),
-error_sessions AS (
-  SELECT sessionId AS session_id
-  FROM %s
-  WHERE appId = %s
-    AND $__timeFilter("timestamp")
-    AND %s AND exceptionHash <> '0'
-    AND %s
-    AND %s
-  GROUP BY sessionId
-)
-SELECT COUNT(*) AS error_sessions
-FROM error_sessions
 WHERE session_id IN (SELECT session_id FROM funnel)
 LIMIT 1`,
 		journeyPinotQueryPrefix,
@@ -772,35 +722,36 @@ func parseSummaryP75Row(p75 *querysql.QueryResponse, completed int64) (*float64,
 	return &rounded, nil
 }
 
-func parseSingleIntColumnRow(resp *querysql.QueryResponse, colName, label string) (int64, error) {
+func parseSummaryErrorsRow(resp *querysql.QueryResponse) (int64, int64, error) {
 	if len(resp.Columns) == 0 && len(resp.Rows) == 0 {
-		return 0, nil
+		return 0, 0, nil
 	}
-	cols, err := columnIndexMap(resp, colName)
+	cols, err := columnIndexMap(resp, "error_count", "error_sessions")
 	if err != nil {
-		return 0, fmt.Errorf("faro: %s %w", label, err)
+		return 0, 0, fmt.Errorf("faro: summary errors %w", err)
 	}
 	if len(resp.Rows) == 0 {
-		return 0, nil
+		return 0, 0, nil
 	}
-	v, err := toInt64(resp.Rows[0][cols[colName]])
+	errorCount, err := toInt64(resp.Rows[0][cols["error_count"]])
 	if err != nil {
-		return 0, fmt.Errorf("faro: %s %s: %w", label, colName, err)
+		return 0, 0, fmt.Errorf("faro: summary error_count: %w", err)
 	}
-	return v, nil
+	errorSessions, err := toInt64(resp.Rows[0][cols["error_sessions"]])
+	if err != nil {
+		return 0, 0, fmt.Errorf("faro: summary error_sessions: %w", err)
+	}
+	return errorCount, errorSessions, nil
 }
 
-func parseJourneySummaryResponses(kpis, p75, errCount, errRate *querysql.QueryResponse) (*JourneySummaryView, error) {
+func parseJourneySummaryResponses(kpis, p75, errResp *querysql.QueryResponse) (*JourneySummaryView, error) {
 	if err := checkJourneyQueryResponse(kpis, "summary KPIs"); err != nil {
 		return nil, err
 	}
 	if err := checkJourneyQueryResponse(p75, "summary duration p75"); err != nil {
 		return nil, err
 	}
-	if err := checkJourneyQueryResponse(errCount, "summary error count"); err != nil {
-		return nil, err
-	}
-	if err := checkJourneyQueryResponse(errRate, "summary error rate"); err != nil {
+	if err := checkJourneyQueryResponse(errResp, "summary errors"); err != nil {
 		return nil, err
 	}
 
@@ -812,11 +763,7 @@ func parseJourneySummaryResponses(kpis, p75, errCount, errRate *querysql.QueryRe
 	if err != nil {
 		return nil, err
 	}
-	errorCount, err := parseSingleIntColumnRow(errCount, "error_count", "summary error count")
-	if err != nil {
-		return nil, err
-	}
-	errorSessions, err := parseSingleIntColumnRow(errRate, "error_sessions", "summary error rate")
+	errorCount, errorSessions, err := parseSummaryErrorsRow(errResp)
 	if err != nil {
 		return nil, err
 	}
@@ -938,20 +885,16 @@ func executeJourneyQueryView(
 		if err != nil {
 			return nil, nil, nil, nil, err
 		}
-		errCountSQL, err := buildJourneyErrorCountSQL(appID, def.Steps, windowSeconds)
-		if err != nil {
-			return nil, nil, nil, nil, err
-		}
-		errRateSQL, err := buildJourneyErrorRateSQL(appID, def.Steps, windowSeconds)
+		errorsSQL, err := buildJourneyErrorsSQL(appID, def.Steps, windowSeconds)
 		if err != nil {
 			return nil, nil, nil, nil, err
 		}
 
 		// Summary is one atomic result: if any component query fails, cancel peers and fail the command.
 		g, gctx := errgroup.WithContext(ctx)
-		g.SetLimit(4)
+		g.SetLimit(3)
 
-		var kpiResp, p75Resp, errCountResp, errRateResp *querysql.QueryResponse
+		var kpiResp, p75Resp, errorsResp *querysql.QueryResponse
 		g.Go(func() error {
 			var qErr error
 			kpiResp, qErr = runner.Query(gctx, datasourceUID, pinot.QueryRequest{
@@ -968,15 +911,8 @@ func executeJourneyQueryView(
 		})
 		g.Go(func() error {
 			var qErr error
-			errCountResp, qErr = runner.Query(gctx, datasourceUID, pinot.QueryRequest{
-				RawSQL: errCountSQL, TableName: journeyPinotEventsTable, Start: start, End: end,
-			})
-			return qErr
-		})
-		g.Go(func() error {
-			var qErr error
-			errRateResp, qErr = runner.Query(gctx, datasourceUID, pinot.QueryRequest{
-				RawSQL: errRateSQL, TableName: journeyPinotEventsTable, Start: start, End: end,
+			errorsResp, qErr = runner.Query(gctx, datasourceUID, pinot.QueryRequest{
+				RawSQL: errorsSQL, TableName: journeyPinotEventsTable, Start: start, End: end,
 			})
 			return qErr
 		})
@@ -984,15 +920,14 @@ func executeJourneyQueryView(
 			return nil, nil, nil, nil, err
 		}
 
-		summary, err := parseJourneySummaryResponses(kpiResp, p75Resp, errCountResp, errRateResp)
+		summary, err := parseJourneySummaryResponses(kpiResp, p75Resp, errorsResp)
 		if err != nil {
 			return nil, nil, nil, nil, err
 		}
 		executed := []executedJourneyQuery{
 			{RefID: "A", TableName: journeyPinotEventsTable, SQL: kpiSQL},
 			{RefID: "B", TableName: journeyPinotEventsTable, SQL: p75SQL},
-			{RefID: "C", TableName: journeyPinotEventsTable, SQL: errCountSQL},
-			{RefID: "D", TableName: journeyPinotEventsTable, SQL: errRateSQL},
+			{RefID: "C", TableName: journeyPinotEventsTable, SQL: errorsSQL},
 		}
 		return nil, summary, nil, executed, nil
 

@@ -110,15 +110,12 @@ func TestBuildJourneySummaryAndTrendSQL_Invariants(t *testing.T) {
 	assert.Contains(t, p75SQL, "PERCENTILE(CAST(goal_ts - entry_ts AS DOUBLE) / 1000.0, 75) AS p75_seconds")
 	assert.Contains(t, p75SQL, "goal_ts - entry_ts <= 900000")
 
-	errCountSQL, err := buildJourneyErrorCountSQL("42", steps, 900)
+	errorsSQL, err := buildJourneyErrorsSQL("42", steps, 900)
 	require.NoError(t, err)
-	assert.Contains(t, errCountSQL, "FROM faro_pinot_exceptions_v1")
-	assert.Contains(t, errCountSQL, "GROUP BY sessionId, exceptionHash")
-
-	errRateSQL, err := buildJourneyErrorRateSQL("42", steps, 900)
-	require.NoError(t, err)
-	assert.Contains(t, errRateSQL, "FROM faro_pinot_exceptions_v1")
-	assert.Contains(t, errRateSQL, "SELECT COUNT(*) AS error_sessions")
+	assert.Contains(t, errorsSQL, "FROM faro_pinot_exceptions_v1")
+	assert.Contains(t, errorsSQL, "GROUP BY sessionId, exceptionHash")
+	assert.Contains(t, errorsSQL, "COUNT(*) AS error_count")
+	assert.Contains(t, errorsSQL, "COUNT(DISTINCT session_id) AS error_sessions")
 
 	trendSQL, err := buildJourneyTrendSQL("42", steps, 900, 3600000)
 	require.NoError(t, err)
@@ -229,15 +226,11 @@ func TestParseJourneySummaryResponses_ErrorMathAndNulls(t *testing.T) {
 			Columns: []querysql.Column{{Name: "p75_seconds"}},
 			Rows:    [][]any{{float64(12.3456)}},
 		}
-		errCount := &querysql.QueryResponse{
-			Columns: []querysql.Column{{Name: "error_count"}},
-			Rows:    [][]any{{float64(2)}},
+		errResp := &querysql.QueryResponse{
+			Columns: []querysql.Column{{Name: "error_count"}, {Name: "error_sessions"}},
+			Rows:    [][]any{{float64(2), float64(1)}},
 		}
-		errRate := &querysql.QueryResponse{
-			Columns: []querysql.Column{{Name: "error_sessions"}},
-			Rows:    [][]any{{float64(1)}},
-		}
-		got, err := parseJourneySummaryResponses(kpis, p75, errCount, errRate)
+		got, err := parseJourneySummaryResponses(kpis, p75, errResp)
 		require.NoError(t, err)
 		assert.Equal(t, int64(4), got.Entrants)
 		assert.Equal(t, int64(1), got.Completed)
@@ -258,15 +251,11 @@ func TestParseJourneySummaryResponses_ErrorMathAndNulls(t *testing.T) {
 			Columns: []querysql.Column{{Name: "p75_seconds"}},
 			Rows:    [][]any{{math.NaN()}},
 		}
-		errCount := &querysql.QueryResponse{
-			Columns: []querysql.Column{{Name: "error_count"}},
-			Rows:    [][]any{{int64(0)}},
+		errResp := &querysql.QueryResponse{
+			Columns: []querysql.Column{{Name: "error_count"}, {Name: "error_sessions"}},
+			Rows:    [][]any{{int64(0), int64(0)}},
 		}
-		errRate := &querysql.QueryResponse{
-			Columns: []querysql.Column{{Name: "error_sessions"}},
-			Rows:    [][]any{{int64(0)}},
-		}
-		got, err := parseJourneySummaryResponses(kpis, p75, errCount, errRate)
+		got, err := parseJourneySummaryResponses(kpis, p75, errResp)
 		require.NoError(t, err)
 		assert.Nil(t, got.CompletionRate)
 		assert.Nil(t, got.P75DurationSeconds)
@@ -310,7 +299,6 @@ func TestBuildJourneyExploreURL_IncludesAllSummaryQueries(t *testing.T) {
 		{RefID: "A", TableName: journeyPinotEventsTable, SQL: "SELECT 1"},
 		{RefID: "B", TableName: journeyPinotEventsTable, SQL: "SELECT 2"},
 		{RefID: "C", TableName: journeyPinotEventsTable, SQL: "SELECT 3"},
-		{RefID: "D", TableName: journeyPinotEventsTable, SQL: "SELECT 4"},
 	}
 
 	raw := buildJourneyExploreURL("https://example.grafana.net", 1, "pinot-uid", "startree-pinot-datasource", start, end, executed)
@@ -321,5 +309,4 @@ func TestBuildJourneyExploreURL_IncludesAllSummaryQueries(t *testing.T) {
 	assert.Contains(t, panes, `"refId":"A"`)
 	assert.Contains(t, panes, `"refId":"B"`)
 	assert.Contains(t, panes, `"refId":"C"`)
-	assert.Contains(t, panes, `"refId":"D"`)
 }
