@@ -269,13 +269,13 @@ func buildJourneyOverviewKPIsSQL(appID string, steps []JourneyStep, windowSecond
 	condList := strings.Join(conds, ",\n      ")
 	stepFilter := strings.Join(conds, " OR ")
 	levelExpr := fmt.Sprintf("FUNNEL_MAX_STEP(\n      \"timestamp\",\n      '%d',\n      %d,\n      %s\n    )", windowMs, stepCount, condList)
-	completedExpr := fmt.Sprintf("SUM(CASE WHEN level >= %d THEN 1 ELSE 0 END)", stepCount)
+	completedExpr := fmt.Sprintf("COALESCE(SUM(CASE WHEN level >= %d THEN 1 ELSE 0 END), 0)", stepCount)
 
 	return fmt.Sprintf(`%s
 SELECT
   COUNT(*) AS entrants,
   %s AS completed,
-  SUM(CASE WHEN level < %d THEN 1 ELSE 0 END) AS dropped_off,
+  COALESCE(SUM(CASE WHEN level < %d THEN 1 ELSE 0 END), 0) AS dropped_off,
   FLOOR(%s * 10000.0 / GREATEST(COUNT(*), 1) + 0.5) / 100 AS completion_rate
 FROM (
   SELECT
@@ -739,6 +739,9 @@ func parseSummaryKPIsRow(kpis *querysql.QueryResponse) (int64, int64, error) {
 	entrants, err := toInt64(kpis.Rows[0][cols["entrants"]])
 	if err != nil {
 		return 0, 0, fmt.Errorf("faro: summary entrants: %w", err)
+	}
+	if entrants == 0 && kpis.Rows[0][cols["completed"]] == nil {
+		return 0, 0, nil
 	}
 	completed, err := toInt64(kpis.Rows[0][cols["completed"]])
 	if err != nil {

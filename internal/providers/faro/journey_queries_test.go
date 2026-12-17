@@ -249,10 +249,10 @@ func TestParseJourneySummaryResponses_ErrorMathAndNulls(t *testing.T) {
 		assert.InDelta(t, 25.0, *got.ErrorRate, 0.001)
 	})
 
-	t.Run("zero entrants and NaN p75 yield nulls", func(t *testing.T) {
+	t.Run("zero entrants with NULL SUM and NaN p75 yield zero counts and nulls", func(t *testing.T) {
 		kpis := &querysql.QueryResponse{
 			Columns: []querysql.Column{{Name: "entrants"}, {Name: "completed"}, {Name: "dropped_off"}, {Name: "completion_rate"}},
-			Rows:    [][]any{{int64(0), int64(0), int64(0), float64(0)}},
+			Rows:    [][]any{{int64(0), nil, nil, nil}},
 		}
 		p75 := &querysql.QueryResponse{
 			Columns: []querysql.Column{{Name: "p75_seconds"}},
