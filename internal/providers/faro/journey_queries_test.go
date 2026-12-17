@@ -208,6 +208,15 @@ func TestParseJourneyFunnelResponse_RFCWorkedExampleAndEmpty(t *testing.T) {
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "incomplete/warning notice")
 	})
+
+	t.Run("rejects 64-bit out-of-range level safely", func(t *testing.T) {
+		_, err := parseJourneyFunnelResponse(&querysql.QueryResponse{
+			Columns: []querysql.Column{{Name: "level"}, {Name: "users"}},
+			Rows:    [][]any{{int64(1) << 32, int64(5)}},
+		}, steps)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "out-of-range level")
+	})
 }
 
 func TestParseJourneySummaryResponses_ErrorMathAndNulls(t *testing.T) {

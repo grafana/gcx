@@ -423,3 +423,63 @@ func TestFaroApp_DatasourceStaysHiddenFromManifestAndWrites(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, back.Datasource)
 }
+
+func TestParseJourneyStepFlags(t *testing.T) {
+	t.Run("parses all five step types including aliases and escaped commas", func(t *testing.T) {
+		steps, err := parseJourneyStepFlags([]string{
+			"type=navigation,value=/cart",
+			"type=navigation_transition,from=/cart,to=/checkout",
+			`type=user_action,value=buy\,now`,
+			"type=http_request,value=/api/payments,method=POST,result=success",
+			"type=custom_event,value=order_confirmed",
+		})
+		require.NoError(t, err)
+		require.Len(t, steps, 5)
+		assert.Equal(t, JourneyStep{Type: JourneyStepNavigation, Value: "/cart"}, steps[0])
+		assert.Equal(t, JourneyStep{Type: JourneyStepNavigationTransition, FromPageID: "/cart", ToPageID: "/checkout"}, steps[1])
+		assert.Equal(t, JourneyStep{Type: JourneyStepUserAction, Value: "buy,now"}, steps[2])
+		assert.Equal(t, JourneyStep{Type: JourneyStepHTTPRequest, Value: "/api/payments", Method: "POST", ResultFilter: JourneyHTTPResultSuccess}, steps[3])
+		assert.Equal(t, JourneyStep{Type: JourneyStepCustomEvent, Value: "order_confirmed"}, steps[4])
+	})
+
+	t.Run("rejects malformed flags", func(t *testing.T) {
+		cases := []struct {
+			name    string
+			args    []string
+			wantErr string
+		}{
+			{name: "too few steps", args: []string{"type=navigation,value=/a"}, wantErr: "between 2 and 10"},
+			{name: "missing type", args: []string{"value=/a", "type=custom_event,value=b"}, wantErr: "type=<step-type> is required"},
+			{name: "unknown key", args: []string{"type=navigation,value=/a,foo=bar", "type=custom_event,value=b"}, wantErr: `unknown --step key "foo"`},
+			{name: "duplicate canonical key", args: []string{"type=http_request,value=/api/x,result=all,resultFilter=success", "type=custom_event,value=b"}, wantErr: `duplicate key "resultFilter"`},
+			{name: "missing equals", args: []string{"type=navigation,/a", "type=custom_event,value=b"}, wantErr: "expected key=value"},
+			{name: "invalid http method", args: []string{"type=http_request,value=/api/x,method=post", "type=custom_event,value=b"}, wantErr: "uppercase HTTP method"},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				_, err := parseJourneyStepFlags(tc.args)
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), tc.wantErr)
+			})
+		}
+	})
+}
+
+func TestParseJourneyWindowFlag(t *testing.T) {
+	secs, err := parseJourneyWindowFlag("30m")
+	require.NoError(t, err)
+	assert.Equal(t, 1800, secs)
+
+	secs, err = parseJourneyWindowFlag("900")
+	require.NoError(t, err)
+	assert.Equal(t, 900, secs)
+
+	secs, err = parseJourneyWindowFlag("2h")
+	require.NoError(t, err)
+	assert.Equal(t, 7200, secs)
+
+	for _, bad := range []string{"", "0", "-5m", "1.5s", "abc"} {
+		_, err := parseJourneyWindowFlag(bad)
+		require.Error(t, err, "expected %q to fail", bad)
+	}
+}

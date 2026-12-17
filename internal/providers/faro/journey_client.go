@@ -158,7 +158,7 @@ func (c *Client) CreateJourney(ctx context.Context, appID string, def JourneyDef
 	body, statusCode, err := c.doRequest(retry.WithoutRetries(ctx), http.MethodPost, path, payload)
 	if err != nil {
 		return nil, fmt.Errorf(
-			"faro: create journey %q for app %s failed with unknown outcome (automatic retries disabled): %w; run \"gcx frontend apps list-journeys %s --search %q\" to check whether it was created before retrying",
+			"faro: create journey %q for app %s failed with unknown outcome (automatic retries disabled): %w; run \"gcx frontend journeys list --app %s --search %q\" to check whether it was created before retrying",
 			def.Name, appID, err, appID, def.Name,
 		)
 	}
@@ -186,7 +186,7 @@ func (c *Client) CreateJourney(ctx context.Context, appID string, def JourneyDef
 	var createdWire journeyAPI
 	if err := json.Unmarshal(body, &createdWire); err != nil {
 		return nil, fmt.Errorf(
-			"faro: journey %q may have been created for app %s, but decoding the response failed: %w; run \"gcx frontend apps list-journeys %s --search %q\" to inspect it",
+			"faro: journey %q may have been created for app %s, but decoding the response failed: %w; run \"gcx frontend journeys list --app %s --search %q\" to inspect it",
 			def.Name, appID, err, appID, def.Name,
 		)
 	}
@@ -212,8 +212,8 @@ func (c *Client) UpdateJourney(ctx context.Context, appID, journeyID string, def
 	body, statusCode, err := c.doRequest(retry.WithoutRetries(ctx), http.MethodPut, path, payload)
 	if err != nil {
 		return nil, fmt.Errorf(
-			"faro: update journey %s for app %s failed with unknown outcome (automatic retries disabled): %w; run \"gcx frontend apps get-journey %s %s\" to inspect the current definition before retrying",
-			journeyID, appID, err, appID, journeyID,
+			"faro: update journey %s for app %s failed with unknown outcome (automatic retries disabled): %w; run \"gcx frontend journeys get %s --app %s\" to inspect the current definition before retrying",
+			journeyID, appID, err, journeyID, appID,
 		)
 	}
 	if statusCode == http.StatusNotFound {
@@ -248,8 +248,8 @@ func (c *Client) UpdateJourney(ctx context.Context, appID, journeyID string, def
 	var updatedWire journeyAPI
 	if err := json.Unmarshal(body, &updatedWire); err != nil {
 		return nil, fmt.Errorf(
-			"faro: journey %s for app %s may have been updated, but decoding the response failed: %w; run \"gcx frontend apps get-journey %s %s\" to verify",
-			journeyID, appID, err, appID, journeyID,
+			"faro: journey %s for app %s may have been updated, but decoding the response failed: %w; run \"gcx frontend journeys get %s --app %s\" to verify",
+			journeyID, appID, err, journeyID, appID,
 		)
 	}
 

@@ -36,8 +36,8 @@ var unlinkedTimeRangedCommands = map[string]string{
 //
 //nolint:gochecknoglobals // constant-like lookup table for test validation
 var datasourceQueriesElsewhere = map[string]bool{
-	"gcx frontend apps query-journey": true,
-	"gcx kg kpi query":                true,
+	"gcx frontend journeys query": true,
+	"gcx kg kpi query":            true,
 }
 
 // TestConsistency_QueryCommandsHaveExploreLinks fails when a time-ranged

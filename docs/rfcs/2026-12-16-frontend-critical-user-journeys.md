@@ -4,9 +4,9 @@
 
 ## Summary
 
-Add five experimental commands under `gcx frontend apps` to list, inspect, create, update and query critical user journeys (CUJs) on a configured Grafana Cloud stack. Developers can query a saved journey and a local edit over the same time range **before** changing the definition their team uses.
+Add an experimental `gcx frontend journeys` group (`list`, `get`, `create`, `update`, `query`, scoped by `--app`) for critical user journeys (CUJs) on a configured Grafana Cloud stack. Developers can query a saved journey, a local YAML/JSON edit, or inline `--step` flags over the same time range **before** changing the definition their team uses.
 
-**Decision requested from gcx maintainers:** approve an [app-scoped naming exception](#command-placement) for creation and operations that take both an app and a journey ID. No change to the general naming rules is proposed.
+**Decision requested from gcx maintainers:** confirm placing `--app`-scoped journey commands in a sibling `gcx frontend journeys` noun group (matching `gcx frontend sessions get --app <app>`) rather than compound verbs under `gcx frontend apps`. No change to the general naming rules is proposed.
 
 ## Motivation
 
@@ -29,26 +29,45 @@ The examples use the selected context. Pass `--context` to select another stack.
 ```sh
 # Find the app and export the current journey.
 gcx frontend apps list
-gcx frontend apps list-journeys shop-42 --search checkout
-gcx frontend apps get-journey shop-42 17 -o yaml > checkout.yaml
+gcx frontend journeys list --app shop-42 --search checkout
+gcx frontend journeys get 17 --app shop-42 -o yaml > checkout.yaml
 
 # Use one end time for both 24-hour queries.
 end=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-gcx frontend apps query-journey shop-42 17 --since 1d --to "$end"
+gcx frontend journeys query 17 --app shop-42 --since 1d --to "$end"
 
 # Insert the payment step shown below into checkout.yaml. Keep its window.
-gcx frontend apps query-journey shop-42 -f checkout.yaml --since 1d --to "$end"
+gcx frontend journeys query --app shop-42 -f checkout.yaml --since 1d --to "$end"
 
 # Check the replacement, then confirm the shared change at the prompt.
-gcx frontend apps update-journey shop-42 17 -f checkout.yaml --dry-run
-gcx frontend apps update-journey shop-42 17 -f checkout.yaml
+gcx frontend journeys update 17 --app shop-42 -f checkout.yaml --dry-run
+gcx frontend journeys update 17 --app shop-42 -f checkout.yaml
 ```
 
-`query-journey -f` reads real telemetry but never saves the file as a journey. `update-journey --dry-run` checks the proposed write against the current definition but never queries telemetry. Neither checks that the server will accept a write.
+`journeys query -f` (and inline `--step`) reads real telemetry but never saves the journey. `journeys update --dry-run` checks the proposed write against the current definition but never queries telemetry. Neither checks that the server will accept a write.
 
-### Create a journey from scratch
+### Create or query a journey from scratch
 
-Save this as `new-journey.yaml`. File order determines the start, intermediate steps and goal. This example counts a checkout only if a successful payment request occurs between the cart visit and order confirmation.
+For quick ad-hoc queries or simple journeys, pass repeatable `--step` flags directly (no temp file required):
+
+```sh
+# Inspect conversion inline before creating the shared definition.
+gcx frontend journeys query --app shop-42 --since 7d --view summary --window 30m \
+  --step type=navigation,value=/cart \
+  --step type=http_request,value=/api/payments,method=POST,result=success \
+  --step type=custom_event,value=order_confirmed
+
+# Create the same journey inline.
+gcx frontend journeys create --app shop-42 \
+  --name "Checkout with payment" \
+  --description "From cart to confirmed order via a successful payment" \
+  --window 30m \
+  --step type=navigation,value=/cart \
+  --step type=http_request,value=/api/payments,method=POST,result=success \
+  --step type=custom_event,value=order_confirmed -o json
+```
+
+For round-tripping exports or complex definitions, save the same definition as `new-journey.yaml` and pass `-f`:
 
 ```yaml
 name: Checkout with payment
@@ -66,12 +85,11 @@ steps:
 ```
 
 ```sh
-# Inspect conversion before creating the shared definition.
-gcx frontend apps query-journey shop-42 -f new-journey.yaml --since 7d --view summary
-gcx frontend apps create-journey shop-42 -f new-journey.yaml -o json
+gcx frontend journeys query --app shop-42 -f new-journey.yaml --since 7d --view summary
+gcx frontend journeys create --app shop-42 -f new-journey.yaml -o json
 
 # If creation returned target.id "18", inspect its trend.
-gcx frontend apps query-journey shop-42 18 --since 7d --view trend -o json
+gcx frontend journeys query 18 --app shop-42 --since 7d --view trend -o json
 ```
 
 ### Read the funnel
@@ -101,28 +119,28 @@ Conversion is **1 of 4, or 25%**. Three starts are incomplete, but the recent ca
 
 ### Command placement
 
-- **Necessity:** extend the [Faro provider](../../internal/providers/faro/provider.go). Use `get-journey` for the saved rules, `query-journey` for aggregate results and `frontend sessions get` for one session's events.
-- **Path:** every journey belongs to one app. Like `list-sourcemaps`, `list-journeys <app>` belongs under `frontend apps`. A journey ID alone is not a supported address.
+- **Necessity:** extend the [Faro provider](../../internal/providers/faro/provider.go). Use `frontend journeys get` for the saved rules, `frontend journeys query` for aggregate results and `frontend sessions get` for one session's events.
+- **Path:** mount a sibling `gcx frontend journeys` noun group (alias `journey`) alongside `frontend apps` and `frontend sessions`, requiring `--app <slug-id|name>` on every subcommand. This matches `gcx frontend sessions get <session-id> --app <app-id>`, keeps standard single-word CRUD verbs (`list`, `get`, `create`, `update`, `query`), and avoids two-positional-ID ambiguity (`<app> <journey-id>`).
 - **Backend and wiring:** use the [Faro client](../../internal/providers/faro/client.go) for definitions (`journey_client.go`) and the [Pinot client](../../internal/query/pinot/client.go) for analytics (`journey_queries.go`). These are provider operations, not a second datasource kind or a new `gcx resources` adapter.
-- **Readiness: read and analytics verified; live writes pending disposable-app test.** Definition reads (`GET /app/{id}/journeys` and `/{journeyID}`), app backend gating (`pinot` vs `loki`), and all three Pinot views (`funnel`, `summary`, `trend`) across all five step predicates have been verified against live Grafana Cloud stacks. Live `create-journey` and `update-journey` writes remain unverified against a disposable app with write approval (covered by fake-server contract tests and `--dry-run`). [Remaining gates](#unresolved-questions) cover maintainer naming approval and live write verification.
+- **Readiness: read and analytics verified; live writes pending disposable-app test.** Definition reads (`GET /app/{id}/journeys` and `/{journeyID}`), app backend gating (`pinot` vs `loki`), and all three Pinot views (`funnel`, `summary`, `trend`) across all five step predicates have been verified against live Grafana Cloud stacks. Live `create` and `update` writes remain unverified against a disposable app with write approval (covered by fake-server contract tests and `--dry-run`). [Remaining gates](#unresolved-questions) cover maintainer placement approval and live write verification.
 
-The [naming guide](../design/command-naming.md#distinguish-identity-from-filters-and-relationship-operands) leaves two cases open. This RFC requests a waiver for `create-journey <app>` and the `<app> <journey-id>` form of `get-journey`, `update-journey` and `query-journey`. The app comes first because it scopes both saved and draft operations. If maintainers decline, revise those forms before implementation.
+The [naming guide](../design/command-naming.md#distinguish-identity-from-filters-and-relationship-operands) normally scopes parent-required children under the parent resource (`list-journeys <app>`), while leaving parent-required `create` and two-ID operations open. This RFC requests maintainer confirmation for the `--app`-scoped sibling group `gcx frontend journeys` (matching `gcx frontend sessions`).
 
 ### Inputs and identity
 
-Use the [app resolver](../../internal/providers/faro/app_resolve.go) for a slug-ID, numeric ID or display name. Reject ambiguity. Address saved journeys by positive decimal ID, not editable name. The table omits `gcx frontend apps`.
+Use the [app resolver](../../internal/providers/faro/app_resolve.go) for `--app` (slug-ID, numeric ID or display name). Reject ambiguity. Address saved journeys by positive decimal ID, not editable name. The table omits `gcx frontend journeys`.
 
 | Operation | Input and effect |
 | --- | --- |
-| `list-journeys <app>` | Optional `--search` matches a case-insensitive substring in the name or description. Filter before `--limit` (default 50, `0` for all). |
-| `get-journey <app> <journey-id>` | Read one complete, editable definition. Default to YAML. |
-| `create-journey <app> -f FILE` | Create only. A name conflict must not turn into an update. Supports `--dry-run`. |
-| `update-journey <app> <journey-id> -f FILE` | Replace an existing definition after confirmation. Supports `--dry-run` and long-only `--force`. Never create a missing target. |
-| `query-journey <app> [<journey-id>]` | Require exactly one source: positional ID or `-f FILE`. Require a time range. Accept `--view funnel` (default), `summary` or `trend`, and `-d/--datasource` for a Pinot UID. |
+| `list --app <app>` | Optional `--search` matches a case-insensitive substring in the name or description. Filter before `--limit` (default 50, `0` for all). |
+| `get <journey-id> --app <app>` | Read one complete, editable definition. Default to YAML. |
+| `create --app <app>` | Create from `-f FILE` or inline `--name`/`--description`/`--window`/repeatable `--step` flags (mutually exclusive). A name conflict must not turn into an update. Supports `--dry-run`. |
+| `update <journey-id> --app <app>` | Replace an existing definition from `-f FILE` or inline flags (`--name`, `--description`, `--window`, `--step`) after confirmation. Supports `--dry-run` and long-only `--force`. Never create a missing target. |
+| `query [<journey-id>] --app <app>` | Require exactly one source: positional `<journey-id>`, `-f FILE`, or repeatable `--step` (with optional `--window` and `--name`). Require a time range. Accept `--view funnel` (default), `summary` or `trend`, and `-d/--datasource` for a Pinot UID. |
 
-### Definition files
+### Definition files and inline `--step` flags
 
-`-f/--filename` reads one YAML or JSON object. Use `-` for stdin. The proposed gcx format requires a nonblank `name` and 2–10 ordered `steps`. An optional `description` can contain up to 1,024 characters. Reject unknown fields, empty required values and criteria that do not belong to the step type.
+`create`, `update`, and `query` accept either `-f/--filename` (one YAML or JSON object; `-` for stdin) or repeatable `--step` flags (`type=<type>,value=<val>,...`, with `from`/`to` for `navigation_transition` and `method`/`result` for `http_request`), never both on the same invocation. `--window` accepts durations (`5m`, `30m`, `1h`) or positive integer seconds (`1800`). Static validation of files and flags runs before any network calls. The proposed format requires a nonblank `name` (defaulting to `"Ad-hoc journey"` for `--step` queries) and 2–10 ordered `steps`. An optional `description` can contain up to 1,024 characters. Reject unknown fields/keys, empty required values and criteria that do not belong to the step type.
 
 | Step `type` | Match |
 | --- | --- |
@@ -156,7 +174,7 @@ Creation is an explicit non-overwriting write and does not prompt. Disable [auto
 
 Resolve `--since` with optional `--to`, or `--from` and `--to`, using the [shared time flags](../../internal/datasources/query/opts.go). Require a positive range within retention. Resolve the clock and definition once per invocation. The range selects observable events; the completion window limits how far apart matching steps can be. Do not extend the scan beyond the selected end to finish recent starts.
 
-Verify the app is eligible for columnar queries. Use [datasource resolution](../../internal/datasources/query/resolve.go) in order: explicit UID, context `datasources.pinot`, then shared discovery. Discovery may save an inferred default. Validate the type and reject ambiguity or a known mismatch with the app's datasource. A Pinot instance alone does not prove eligibility. Never switch the app's backend or fall back to Loki.
+Verify the app is eligible for columnar queries. Use [datasource resolution](../../internal/datasources/query/resolve.go) in order: explicit UID, context `datasources.pinot`, then shared single-match discovery (no Pinot canonical suffix is registered today, so discovery does not currently write a default to config). Validate the type and reject ambiguity or a known mismatch with the app's datasource. A Pinot instance alone does not prove eligibility. Never switch the app's backend or fall back to Loki.
 
 Compile both sources to the same fixed set of predicates. Validate numeric IDs and escape literals from saved definitions and files. Scope every scan to the app and absolute range. Exclude missing session IDs and prefilter the funnel scan to events matching at least one step. Pass `faro_pinot_events_v2` (and `faro_pinot_exceptions_v1` for summary errors) through the shared Grafana query transport. Interpolate the computed trend bucket width as a validated integer millisecond literal because the StarTree Pinot backend does not expand `$__interval_ms` server-side.
 
@@ -190,18 +208,18 @@ Query semantics can drift as the preview evolves. Summary calculations may requi
 
 ## Rationale and alternatives
 
-A standalone `frontend journeys` group suggests an app-independent list or address. A generic manifest adapter would additionally need portable identity and reconciliation semantics. Neither fits a definition that requires its parent on every operation.
+Compound verbs under `gcx frontend apps` (`list-journeys <app>`, `get-journey <app> <id>`, `create-journey <app>`) keep journeys visually under their parent, but introduce two-positional-ID ambiguity and require a waiver for both parent-scoped `create` and `<app> <journey-id>`. Placing journeys in a sibling `gcx frontend journeys` group scoped by `--app` matches `gcx frontend sessions get <session-id> --app <app-id>` and keeps standard single-word CRUD verbs. A generic `gcx resources` manifest adapter was not chosen because journeys lack app-independent identity and portable reconciliation semantics.
 
-A saved-only query forces users to write a shared definition to test it. A separate preview command would need the same query controls. Accepting `-f` keeps one interface for both sources. Prefer a supported product aggregate API over generated SQL if it supplies the same results, bounds and access checks.
+A saved-only query forces users to write a shared definition to test it. A file-only authoring flow adds temp-file friction for quick 2-step funnels. Supporting `<journey-id>`, `-f FILE`, and repeatable `--step` flags on one `query` command keeps saved, file, and inline queries on identical flags and output shapes. Prefer a supported product aggregate API over generated SQL if it supplies the same results, bounds and access checks.
 
 ## Prior art
 
-The [Faro provider design](2026-04-03-faro-provider-design.md) separates app resources from app-scoped operations. [Session retrieval](../../internal/providers/faro/session_commands.go) combines app resolution with datasource queries. CUJs reuse those boundaries, but return bounded aggregates rather than a session artifact.
+The [Faro provider design](2026-04-03-faro-provider-design.md) separates app resources from sibling operational groups. [Session retrieval](../../internal/providers/faro/session_commands.go) combines `--app` resolution with datasource queries (`gcx frontend sessions get <session-id> --app <app-id>`). CUJs reuse those boundaries, but return bounded aggregates rather than a session artifact.
 
 ## Unresolved questions
 
-1. **Naming:** will gcx maintainers grant the narrow waiver above for `create-journey <app>` and `<app> <journey-id>`? Record the decision in the approving PR and flip this RFC to `accepted` when the PR lands.
-2. **Live definition writes:** on a disposable app with write approval, verify live Editor `create-journey` → `get-journey` → `update-journey` → `get-journey` for all five step types, name conflicts (`409`), stale `updatedAt` rejection and returned IDs. (Live reads and `--dry-run` are verified; write paths are verified against fake servers matching the backend handlers.)
+1. **Placement:** will gcx maintainers confirm the `--app`-scoped sibling group `gcx frontend journeys` (`list`, `get`, `create`, `update`, `query`), matching `gcx frontend sessions`? Record the decision in the approving PR and flip this RFC to `accepted` when the PR lands.
+2. **Live definition writes:** on a disposable app with write approval, verify live Editor `create` → `get` → `update` → `get` for all five step types, name conflicts (`409`), stale `updatedAt` rejection and returned IDs. (Live reads and `--dry-run` are verified; write paths are verified against fake servers matching the backend handlers.)
 3. **Overflow enforcement on managed Pinot clusters:** confirm with Frontend Observability whether managed Pinot brokers will honor `errorOnNumGroupsLimit = true` or expose a response notice when multistage group limits are exceeded.
 
 ## Future possibilities

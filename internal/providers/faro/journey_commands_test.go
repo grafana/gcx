@@ -82,6 +82,7 @@ type journeyTestServer struct {
 	journeys    map[string]map[string]any
 	lastPost    map[string]any
 	lastPut     map[string]any
+	reqCount    int
 	postCount   int
 	putCount    int
 	postStatus  int
@@ -138,14 +139,21 @@ func newJourneyTestServer(t *testing.T) *journeyTestServer {
 	mux.HandleFunc(basePath, func(w http.ResponseWriter, _ *http.Request) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
+		s.reqCount++
 		writeJSON(w, http.StatusOK, s.apps)
 	})
 	mux.HandleFunc("/api/datasources", func(w http.ResponseWriter, _ *http.Request) {
+		s.mu.Lock()
+		s.reqCount++
+		s.mu.Unlock()
 		writeJSON(w, http.StatusOK, []map[string]any{
 			{"uid": "pinot-1", "type": "startree-pinot-datasource", "name": "Pinot"},
 		})
 	})
 	mux.HandleFunc("/api/datasources/uid/pinot-1", func(w http.ResponseWriter, _ *http.Request) {
+		s.mu.Lock()
+		s.reqCount++
+		s.mu.Unlock()
 		writeJSON(w, http.StatusOK, map[string]any{
 			"uid": "pinot-1", "type": "startree-pinot-datasource", "name": "Pinot",
 		})
@@ -153,6 +161,7 @@ func newJourneyTestServer(t *testing.T) *journeyTestServer {
 	mux.HandleFunc(basePath+"/", func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
+		s.reqCount++
 		if s.routeAbsent {
 			http.Error(w, "404 page not found", http.StatusNotFound)
 			return
@@ -248,7 +257,7 @@ func TestListJourneys_SearchLimitAndEmptyEnvelope(t *testing.T) {
 	loader := &fakeJourneyConfigLoader{grafanaURL: srv.URL}
 
 	t.Run("search filters before limit and attaches list_meta only when truncated", func(t *testing.T) {
-		stdout, stderr, err := runJourneyCmd(t, newListJourneysCommand(loader), "", []string{"shop-42", "--limit", "1", "-o", "json"})
+		stdout, stderr, err := runJourneyCmd(t, newListJourneysCommand(loader), "", []string{"--app", "shop-42", "--limit", "1", "-o", "json"})
 		require.NoError(t, err)
 		doc := decodeSingleJSONValue(t, stdout)
 		assert.Equal(t, journeyListResultType, doc["type"])
@@ -263,7 +272,7 @@ func TestListJourneys_SearchLimitAndEmptyEnvelope(t *testing.T) {
 	})
 
 	t.Run("search match not truncated omits list_meta", func(t *testing.T) {
-		stdout, stderr, err := runJourneyCmd(t, newListJourneysCommand(loader), "", []string{"shop-42", "--search", "SIGN-UP", "-o", "json"})
+		stdout, stderr, err := runJourneyCmd(t, newListJourneysCommand(loader), "", []string{"--app", "shop-42", "--search", "SIGN-UP", "-o", "json"})
 		require.NoError(t, err)
 		doc := decodeSingleJSONValue(t, stdout)
 		items, ok := doc["items"].([]any)
@@ -277,7 +286,7 @@ func TestListJourneys_SearchLimitAndEmptyEnvelope(t *testing.T) {
 	})
 
 	t.Run("no matches returns items: []", func(t *testing.T) {
-		stdout, _, err := runJourneyCmd(t, newListJourneysCommand(loader), "", []string{"shop-42", "--search", "does-not-exist", "-o", "json"})
+		stdout, _, err := runJourneyCmd(t, newListJourneysCommand(loader), "", []string{"--app", "shop-42", "--search", "does-not-exist", "-o", "json"})
 		require.NoError(t, err)
 		assert.Contains(t, stdout, `"items": []`)
 	})
@@ -285,7 +294,7 @@ func TestListJourneys_SearchLimitAndEmptyEnvelope(t *testing.T) {
 	t.Run("unavailable route distinguished from empty list", func(t *testing.T) {
 		srv.routeAbsent = true
 		t.Cleanup(func() { srv.routeAbsent = false })
-		_, _, err := runJourneyCmd(t, newListJourneysCommand(loader), "", []string{"shop-42"})
+		_, _, err := runJourneyCmd(t, newListJourneysCommand(loader), "", []string{"--app", "shop-42"})
 		require.Error(t, err)
 		assert.ErrorIs(t, err, ErrJourneyRouteUnavailable)
 	})
@@ -299,7 +308,7 @@ func TestGetJourney_DefaultsToYAMLAndSortsSteps(t *testing.T) {
 	srv := newJourneyTestServer(t)
 	loader := &fakeJourneyConfigLoader{grafanaURL: srv.URL}
 
-	stdout, _, err := runJourneyCmd(t, newGetJourneyCommand(loader), "", []string{"shop-42", "17"})
+	stdout, _, err := runJourneyCmd(t, newGetJourneyCommand(loader), "", []string{"17", "--app", "shop-42"})
 	require.NoError(t, err)
 	assert.Contains(t, stdout, `id: "17"`)
 	assert.Contains(t, stdout, `appId: "42"`)
@@ -310,7 +319,7 @@ func TestGetJourney_DefaultsToYAMLAndSortsSteps(t *testing.T) {
 	assert.NotContains(t, stdout, "isGoal:")
 
 	// Not found returns ErrJourneyNotFound (not route unavailable).
-	_, _, err = runJourneyCmd(t, newGetJourneyCommand(loader), "", []string{"shop-42", "999"})
+	_, _, err = runJourneyCmd(t, newGetJourneyCommand(loader), "", []string{"999", "--app", "shop-42"})
 	require.Error(t, err)
 	assert.ErrorIs(t, err, ErrJourneyNotFound)
 }
@@ -331,7 +340,7 @@ steps:
 `)
 
 	t.Run("dry-run previews resolved definition without writing or inventing id", func(t *testing.T) {
-		stdout, _, err := runJourneyCmd(t, newCreateJourneyCommand(loader), "", []string{"shop-42", "-f", draftPath, "--dry-run", "-o", "json"})
+		stdout, _, err := runJourneyCmd(t, newCreateJourneyCommand(loader), "", []string{"--app", "shop-42", "-f", draftPath, "--dry-run", "-o", "json"})
 		require.NoError(t, err)
 		assert.Equal(t, 0, srv.postCount)
 		doc := decodeSingleJSONValue(t, stdout)
@@ -345,10 +354,56 @@ steps:
 		assert.InDelta(t, float64(1800), proposed["defaultWindowSeconds"], 0.001)
 	})
 
+	t.Run("inline --step flags create without a file", func(t *testing.T) {
+		stdout, _, err := runJourneyCmd(t, newCreateJourneyCommand(loader), "", []string{
+			"--app", "shop-42",
+			"--name", "Inline checkout",
+			"--description", "Created via flags",
+			"--window", "15m",
+			"--step", "type=navigation,value=/cart",
+			"--step", "type=http_request,value=/api/payments,method=POST,result=success",
+			"--step", "type=custom_event,value=order_confirmed",
+			"--dry-run",
+			"-o", "json",
+		})
+		require.NoError(t, err)
+		doc := decodeSingleJSONValue(t, stdout)
+		proposed, ok := doc["proposed"].(map[string]any)
+		require.True(t, ok)
+		assert.Equal(t, "Inline checkout", proposed["name"])
+		assert.Equal(t, "Created via flags", proposed["description"])
+		assert.InDelta(t, float64(900), proposed["defaultWindowSeconds"], 0.001)
+		steps, ok := proposed["steps"].([]any)
+		require.True(t, ok)
+		assert.Len(t, steps, 3)
+	})
+
+	t.Run("rejects combining -f with inline flags before network calls", func(t *testing.T) {
+		beforeReqs := srv.reqCount
+		_, _, err := runJourneyCmd(t, newCreateJourneyCommand(loader), "", []string{
+			"--app", "shop-42", "-f", draftPath, "--name", "Conflict",
+		})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "cannot be combined")
+		assert.Equal(t, beforeReqs, srv.reqCount)
+	})
+
+	t.Run("validates invalid definition statically before network calls", func(t *testing.T) {
+		badFile := writeTestFile(t, "one-step.yaml", `name: Too short
+steps:
+  - {type: navigation, value: /only-one}
+`)
+		beforeReqs := srv.reqCount
+		_, _, err := runJourneyCmd(t, newCreateJourneyCommand(loader), "", []string{"--app", "shop-42", "-f", badFile})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "between 2 and 10 steps")
+		assert.Equal(t, beforeReqs, srv.reqCount, "static validation must fail before hitting Grafana")
+	})
+
 	t.Run("real create returns SingleMutation and sends derived wire positions", func(t *testing.T) {
 		agent.SetFlag(true)
 		t.Cleanup(func() { agent.SetFlag(false) })
-		stdout, _, err := runJourneyCmd(t, newCreateJourneyCommand(loader), "", []string{"shop-42", "-f", draftPath})
+		stdout, _, err := runJourneyCmd(t, newCreateJourneyCommand(loader), "", []string{"--app", "shop-42", "-f", draftPath})
 		require.NoError(t, err)
 		assert.Equal(t, 1, srv.postCount)
 		doc := decodeSingleJSONValue(t, stdout)
@@ -376,7 +431,7 @@ steps:
   - {type: navigation, value: /a}
   - {type: navigation, value: /b}
 `)
-		_, _, err := runJourneyCmd(t, newCreateJourneyCommand(loader), "", []string{"shop-42", "-f", withID})
+		_, _, err := runJourneyCmd(t, newCreateJourneyCommand(loader), "", []string{"--app", "shop-42", "-f", withID})
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "existing id")
 	})
@@ -384,7 +439,7 @@ steps:
 	t.Run("name conflict returns ErrJourneyConflict", func(t *testing.T) {
 		srv.postStatus = http.StatusConflict
 		t.Cleanup(func() { srv.postStatus = 0 })
-		_, _, err := runJourneyCmd(t, newCreateJourneyCommand(loader), "", []string{"shop-42", "-f", draftPath})
+		_, _, err := runJourneyCmd(t, newCreateJourneyCommand(loader), "", []string{"--app", "shop-42", "-f", draftPath})
 		require.Error(t, err)
 		assert.ErrorIs(t, err, ErrJourneyConflict)
 	})
@@ -392,7 +447,7 @@ steps:
 	t.Run("plugin proxy write denial surfaces PluginRouteDeniedError", func(t *testing.T) {
 		srv.denyWrite = true
 		t.Cleanup(func() { srv.denyWrite = false })
-		_, _, err := runJourneyCmd(t, newCreateJourneyCommand(loader), "", []string{"shop-42", "-f", draftPath})
+		_, _, err := runJourneyCmd(t, newCreateJourneyCommand(loader), "", []string{"--app", "shop-42", "-f", draftPath})
 		require.Error(t, err)
 		var denied *providers.PluginRouteDeniedError
 		require.ErrorAs(t, err, &denied)
@@ -423,7 +478,7 @@ steps:
   - type: custom_event
     value: order_confirmed
 `)
-		stdout, _, err := runJourneyCmd(t, newUpdateJourneyCommand(loader), "", []string{"shop-42", "17", "-f", editFile, "--dry-run", "-o", "json"})
+		stdout, _, err := runJourneyCmd(t, newUpdateJourneyCommand(loader), "", []string{"17", "--app", "shop-42", "-f", editFile, "--dry-run", "-o", "json"})
 		require.NoError(t, err)
 		assert.Equal(t, 0, srv.putCount)
 		doc := decodeSingleJSONValue(t, stdout)
@@ -435,6 +490,36 @@ steps:
 		assert.NotNil(t, doc["current"])
 	})
 
+	t.Run("inline flags update only specified fields", func(t *testing.T) {
+		stdout, _, err := runJourneyCmd(t, newUpdateJourneyCommand(loader), "", []string{
+			"17", "--app", "shop-42",
+			"--window", "15m",
+			"--step", "type=navigation,value=/cart",
+			"--step", "type=user_action,value=submit-order",
+			"--dry-run",
+			"-o", "json",
+		})
+		require.NoError(t, err)
+		doc := decodeSingleJSONValue(t, stdout)
+		proposed, ok := doc["proposed"].(map[string]any)
+		require.True(t, ok)
+		assert.Equal(t, "Checkout", proposed["name"])
+		assert.Equal(t, "From cart to confirmed order", proposed["description"])
+		assert.InDelta(t, float64(900), proposed["defaultWindowSeconds"], 0.001)
+	})
+
+	t.Run("validates bad update file statically before network calls", func(t *testing.T) {
+		badFile := writeTestFile(t, "bad-update.yaml", `name: Bad
+steps:
+  - {type: navigation, value: /only-one}
+`)
+		beforeReqs := srv.reqCount
+		_, _, err := runJourneyCmd(t, newUpdateJourneyCommand(loader), "", []string{"17", "--app", "shop-42", "-f", badFile, "--force"})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "between 2 and 10 steps")
+		assert.Equal(t, beforeReqs, srv.reqCount)
+	})
+
 	t.Run("explicit empty description clears description", func(t *testing.T) {
 		clearFile := writeTestFile(t, "clear.yaml", `name: Checkout
 description: ""
@@ -442,7 +527,7 @@ steps:
   - {type: navigation, value: /cart}
   - {type: custom_event, value: order_confirmed}
 `)
-		stdout, _, err := runJourneyCmd(t, newUpdateJourneyCommand(loader), "", []string{"shop-42", "17", "-f", clearFile, "--force", "-o", "json"})
+		stdout, _, err := runJourneyCmd(t, newUpdateJourneyCommand(loader), "", []string{"17", "--app", "shop-42", "-f", clearFile, "--force", "-o", "json"})
 		require.NoError(t, err)
 		doc := decodeSingleJSONValue(t, stdout)
 		assert.Equal(t, "updated", doc["action"])
@@ -457,7 +542,7 @@ steps:
   - {type: navigation, value: /cart}
   - {type: custom_event, value: order_confirmed}
 `)
-		_, _, err := runJourneyCmd(t, newUpdateJourneyCommand(loader), "", []string{"shop-42", "17", "-f", staleFile, "--force"})
+		_, _, err := runJourneyCmd(t, newUpdateJourneyCommand(loader), "", []string{"17", "--app", "shop-42", "-f", staleFile, "--force"})
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "changed since export")
 	})
@@ -469,7 +554,7 @@ steps:
   - {type: navigation, value: /cart}
   - {type: custom_event, value: order_confirmed}
 `)
-		_, _, err := runJourneyCmd(t, newUpdateJourneyCommand(loader), "n\n", []string{"shop-42", "17", "-f", f})
+		_, _, err := runJourneyCmd(t, newUpdateJourneyCommand(loader), "n\n", []string{"17", "--app", "shop-42", "-f", f})
 		require.Error(t, err)
 		assert.Equal(t, beforePuts, srv.putCount)
 		var detailed *gcxerrors.DetailedError
@@ -487,7 +572,7 @@ steps:
   - {type: navigation, value: /cart}
   - {type: custom_event, value: order_confirmed}
 `)
-		_, _, err := runJourneyCmd(t, newUpdateJourneyCommand(loader), "", []string{"shop-42", "17", "-f", f})
+		_, _, err := runJourneyCmd(t, newUpdateJourneyCommand(loader), "", []string{"17", "--app", "shop-42", "-f", f})
 		require.Error(t, err)
 		require.ErrorIs(t, err, providers.ErrAgentModeRequiresForce)
 		assert.Equal(t, beforePuts, srv.putCount)
@@ -501,7 +586,7 @@ steps:
   - {type: navigation, value: /cart}
   - {type: custom_event, value: order_confirmed}
 `
-		_, _, err := runJourneyCmd(t, newUpdateJourneyCommand(loader), stdinYAML, []string{"shop-42", "17", "-f", "-"})
+		_, _, err := runJourneyCmd(t, newUpdateJourneyCommand(loader), stdinYAML, []string{"17", "--app", "shop-42", "-f", "-"})
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "pass --force")
 		assert.Equal(t, beforePuts, srv.putCount)
@@ -534,7 +619,7 @@ func TestQueryJourney_SavedDraftViewsEligibilityAndExploreLinks(t *testing.T) {
 		newJourneyPinotRunner = func(internalconfig.NamespacedRESTConfig) (pinotQuerier, error) { return runner, nil }
 		t.Cleanup(func() { newJourneyPinotRunner = origRunner })
 
-		stdout, stderr, err := runJourneyCmd(t, newQueryJourneyCommand(loader), "", []string{"shop-42", "17", "--since", "24h", "--share-link", "-o", "json"})
+		stdout, stderr, err := runJourneyCmd(t, newQueryJourneyCommand(loader), "", []string{"17", "--app", "shop-42", "--since", "24h", "--share-link", "-o", "json"})
 		require.NoError(t, err)
 		doc := decodeSingleJSONValue(t, stdout)
 		assert.Equal(t, journeyQueryResultType, doc["type"])
@@ -547,16 +632,48 @@ func TestQueryJourney_SavedDraftViewsEligibilityAndExploreLinks(t *testing.T) {
 		assert.Contains(t, stderr, "Explore link: "+srv.URL+"/explore?")
 	})
 
-	t.Run("draft query with saved id but omitted window is rejected", func(t *testing.T) {
+	t.Run("inline --step query works without creating a file", func(t *testing.T) {
+		runner := &fakePinotRunner{
+			handler: func(_ pinot.QueryRequest) (*querysql.QueryResponse, error) {
+				return &querysql.QueryResponse{
+					Columns: []querysql.Column{{Name: "level"}, {Name: "users"}},
+					Rows:    [][]any{{int64(1), int64(5)}, {int64(2), int64(5)}},
+				}, nil
+			},
+		}
+		origRunner := newJourneyPinotRunner
+		newJourneyPinotRunner = func(internalconfig.NamespacedRESTConfig) (pinotQuerier, error) { return runner, nil }
+		t.Cleanup(func() { newJourneyPinotRunner = origRunner })
+
+		stdout, _, err := runJourneyCmd(t, newQueryJourneyCommand(loader), "", []string{
+			"--app", "shop-42",
+			"--since", "24h",
+			"--window", "15m",
+			"--name", "Quick checkout check",
+			"--step", "type=navigation,value=/cart",
+			"--step", "type=custom_event,value=order_confirmed",
+			"-o", "json",
+		})
+		require.NoError(t, err)
+		doc := decodeSingleJSONValue(t, stdout)
+		assert.Equal(t, "draft", doc["source"])
+		assert.Equal(t, "Quick checkout check", doc["journey_name"])
+		assert.InDelta(t, float64(900), doc["default_window_seconds"], 0.001)
+		assert.NotContains(t, doc, "journey_id")
+	})
+
+	t.Run("draft query with saved id but omitted window is rejected before network calls", func(t *testing.T) {
 		badDraft := writeTestFile(t, "bad-draft.yaml", `id: "17"
 name: Checkout edit
 steps:
   - {type: navigation, value: /cart}
   - {type: custom_event, value: order_confirmed}
 `)
-		_, _, err := runJourneyCmd(t, newQueryJourneyCommand(loader), "", []string{"shop-42", "-f", badDraft, "--since", "1d"})
+		beforeReqs := srv.reqCount
+		_, _, err := runJourneyCmd(t, newQueryJourneyCommand(loader), "", []string{"--app", "shop-42", "-f", badDraft, "--since", "1d"})
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "omits defaultWindowSeconds")
+		assert.Equal(t, beforeReqs, srv.reqCount, "malformed draft must fail before resolving app or datasource")
 	})
 
 	t.Run("standalone draft defaults to 1800s and never calls write endpoints", func(t *testing.T) {
@@ -575,7 +692,7 @@ steps:
   - {type: custom_event, value: b}
 `)
 		beforePosts, beforePuts := srv.postCount, srv.putCount
-		stdout, _, err := runJourneyCmd(t, newQueryJourneyCommand(loader), "", []string{"shop-42", "-f", draft, "--since", "1d", "-o", "json"})
+		stdout, _, err := runJourneyCmd(t, newQueryJourneyCommand(loader), "", []string{"--app", "shop-42", "-f", draft, "--since", "1d", "-o", "json"})
 		require.NoError(t, err)
 		assert.Equal(t, beforePosts, srv.postCount)
 		assert.Equal(t, beforePuts, srv.putCount)
@@ -585,7 +702,7 @@ steps:
 		assert.InDelta(t, float64(1800), doc["default_window_seconds"], 0.001)
 	})
 
-	t.Run("summary runs all 4 queries atomically and fails if one fails", func(t *testing.T) {
+	t.Run("summary runs all queries atomically and fails if one fails", func(t *testing.T) {
 		runner := &fakePinotRunner{
 			handler: func(req pinot.QueryRequest) (*querysql.QueryResponse, error) {
 				if strings.Contains(req.RawSQL, "p75_seconds") {
@@ -598,31 +715,31 @@ steps:
 		newJourneyPinotRunner = func(internalconfig.NamespacedRESTConfig) (pinotQuerier, error) { return runner, nil }
 		t.Cleanup(func() { newJourneyPinotRunner = origRunner })
 
-		_, _, err := runJourneyCmd(t, newQueryJourneyCommand(loader), "", []string{"shop-42", "17", "--since", "24h", "--view", "summary"})
+		_, _, err := runJourneyCmd(t, newQueryJourneyCommand(loader), "", []string{"17", "--app", "shop-42", "--since", "24h", "--view", "summary"})
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "pinot timeout")
 	})
 
 	t.Run("rejects Loki-backed app without falling back", func(t *testing.T) {
-		_, _, err := runJourneyCmd(t, newQueryJourneyCommand(loader), "", []string{"legacy-web-99", "17", "--since", "1d"})
+		_, _, err := runJourneyCmd(t, newQueryJourneyCommand(loader), "", []string{"17", "--app", "legacy-web-99", "--since", "1d"})
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), `uses the "loki" telemetry backend`)
 	})
 
 	t.Run("rejects range exceeding 30-day retention", func(t *testing.T) {
-		_, _, err := runJourneyCmd(t, newQueryJourneyCommand(loader), "", []string{"shop-42", "17", "--since", "31d"})
+		_, _, err := runJourneyCmd(t, newQueryJourneyCommand(loader), "", []string{"17", "--app", "shop-42", "--since", "31d"})
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "30-day")
 	})
 
-	t.Run("rejects both journey-id and -f", func(t *testing.T) {
+	t.Run("rejects multiple sources", func(t *testing.T) {
 		draft := writeTestFile(t, "both.yaml", `name: Draft
 steps:
   - {type: navigation, value: /a}
   - {type: navigation, value: /b}
 `)
-		_, _, err := runJourneyCmd(t, newQueryJourneyCommand(loader), "", []string{"shop-42", "17", "-f", draft, "--since", "1d"})
+		_, _, err := runJourneyCmd(t, newQueryJourneyCommand(loader), "", []string{"17", "--app", "shop-42", "-f", draft, "--since", "1d"})
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "choose exactly one source")
+		assert.Contains(t, err.Error(), "specify exactly one journey source")
 	})
 }

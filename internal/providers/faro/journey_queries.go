@@ -666,10 +666,10 @@ func parseJourneyFunnelCounts(resp *querysql.QueryResponse, stepCount int) ([]in
 		if err != nil {
 			return nil, fmt.Errorf("faro: funnel users: %w", err)
 		}
-		if lvl < 0 || int(lvl) > stepCount {
+		if lvl < 0 || lvl > int64(stepCount) {
 			return nil, fmt.Errorf("faro: funnel returned out-of-range level %d for %d-step journey", lvl, stepCount)
 		}
-		countsByLevel[lvl] += users
+		countsByLevel[int(lvl)] += users
 	}
 	return countsByLevel, nil
 }

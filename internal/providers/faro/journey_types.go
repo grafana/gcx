@@ -516,7 +516,7 @@ func readJourneyFromFile(file string, stdin io.Reader) (*JourneyDefinition, erro
 			Details: "The journey object could not be parsed. Unknown fields (including wire-only position/isGoal) are rejected.",
 			Parent:  err,
 			Suggestions: []string{
-				"Export an existing journey to see the supported fields: gcx frontend apps get-journey <app> <journey-id> -o yaml",
+				"Export an existing journey to see the supported fields: gcx frontend journeys get <journey-id> --app <app> -o yaml",
 				"Steps are ordered by array position; omit position and isGoal",
 			},
 			ExitCode: &exitCode,
@@ -543,4 +543,190 @@ func readJourneyFromFile(file string, stdin io.Reader) (*JourneyDefinition, erro
 	}
 
 	return &def, nil
+}
+
+// validateJourneyUpdateFileInput runs static checks on a replacement file before
+// any network calls (name, description length, positive window if set, and 2..10 valid steps).
+func validateJourneyUpdateFileInput(def JourneyDefinition) error {
+	name := strings.TrimSpace(def.Name)
+	if name == "" {
+		return usageErrorf("journey name is required")
+	}
+	if utf8.RuneCountInString(name) > journeyMaxNameLength {
+		return usageErrorf("journey name exceeds %d characters", journeyMaxNameLength)
+	}
+	if def.Description != nil && utf8.RuneCountInString(*def.Description) > journeyMaxDescriptionLength {
+		return usageErrorf("journey description exceeds %d characters", journeyMaxDescriptionLength)
+	}
+	if def.DefaultWindowSeconds != nil && *def.DefaultWindowSeconds <= 0 {
+		return usageErrorf("defaultWindowSeconds must be a positive integer, got %d", *def.DefaultWindowSeconds)
+	}
+	if len(def.Steps) < journeyMinSteps || len(def.Steps) > journeyMaxSteps {
+		return usageErrorf("journey must have between %d and %d steps, got %d", journeyMinSteps, journeyMaxSteps, len(def.Steps))
+	}
+	for i, step := range def.Steps {
+		if err := validateJourneyStep(step, i+1); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// parseJourneyWindowFlag parses --window as either positive integer seconds
+// (e.g. "1800") or a Go duration string with whole seconds (e.g. "30m", "1h").
+func parseJourneyWindowFlag(raw string) (int, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return 0, usageErrorf("--window cannot be empty; use a duration like 30m, 1h, or seconds like 1800")
+	}
+	allDigits := true
+	for i := range len(trimmed) {
+		if trimmed[i] < '0' || trimmed[i] > '9' {
+			allDigits = false
+			break
+		}
+	}
+	if allDigits {
+		secs, err := strconv.Atoi(trimmed)
+		if err != nil || secs <= 0 {
+			return 0, usageErrorf("--window must be a positive duration or integer seconds, got %q", raw)
+		}
+		return secs, nil
+	}
+
+	d, err := time.ParseDuration(trimmed)
+	if err != nil {
+		return 0, usageErrorf("invalid --window %q; use a duration like 5m, 30m, 1h, or positive seconds like 1800", raw)
+	}
+	if d <= 0 || d%time.Second != 0 {
+		return 0, usageErrorf("--window must be a positive whole number of seconds, got %q", raw)
+	}
+	return int(d / time.Second), nil
+}
+
+// splitEscapedStepParts splits a --step string on unescaped commas while
+// allowing \, and \\ escapes so step values containing commas remain expressible.
+func splitEscapedStepParts(raw string) ([]string, error) {
+	var parts []string
+	var cur strings.Builder
+	escaped := false
+	for i := range len(raw) {
+		ch := raw[i]
+		if escaped {
+			if ch != ',' && ch != '\\' {
+				cur.WriteByte('\\')
+			}
+			cur.WriteByte(ch)
+			escaped = false
+			continue
+		}
+		if ch == '\\' {
+			escaped = true
+			continue
+		}
+		if ch == ',' {
+			parts = append(parts, cur.String())
+			cur.Reset()
+			continue
+		}
+		cur.WriteByte(ch)
+	}
+	if escaped {
+		return nil, errors.New("trailing backslash escape")
+	}
+	parts = append(parts, cur.String())
+	return parts, nil
+}
+
+// parseJourneyStepFlag parses one repeatable --step flag formatted as
+// comma-separated key=value pairs (e.g. "type=http_request,value=/api/pay,method=POST,result=success").
+func parseJourneyStepFlag(index int, raw string) (JourneyStep, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return JourneyStep{}, usageErrorf("step %d: --step value cannot be empty", index)
+	}
+	parts, err := splitEscapedStepParts(trimmed)
+	if err != nil {
+		return JourneyStep{}, usageErrorf("step %d: invalid --step %q: %v", index, raw, err)
+	}
+
+	var step JourneyStep
+	seen := make(map[string]bool, len(parts))
+	for _, part := range parts {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			return JourneyStep{}, usageErrorf("step %d: empty key=value entry in --step %q", index, raw)
+		}
+		k, v, ok := strings.Cut(part, "=")
+		if !ok {
+			return JourneyStep{}, usageErrorf("step %d: expected key=value pair in --step, got %q", index, part)
+		}
+		key := strings.TrimSpace(k)
+		val := strings.TrimSpace(v)
+		canonicalKey, err := normalizeStepFlagKey(key)
+		if err != nil {
+			return JourneyStep{}, usageErrorf("step %d: %v", index, err)
+		}
+		if seen[canonicalKey] {
+			return JourneyStep{}, usageErrorf("step %d: duplicate key %q in --step", index, canonicalKey)
+		}
+		seen[canonicalKey] = true
+
+		switch canonicalKey {
+		case "type":
+			step.Type = JourneyStepType(val)
+		case "value":
+			step.Value = val
+		case "fromPageId":
+			step.FromPageID = val
+		case "toPageId":
+			step.ToPageID = val
+		case "method":
+			step.Method = val
+		case "resultFilter":
+			step.ResultFilter = JourneyHTTPResultFilter(val)
+		}
+	}
+
+	if step.Type == "" {
+		return JourneyStep{}, usageErrorf("step %d: type=<step-type> is required in --step", index)
+	}
+	if err := validateJourneyStep(step, index); err != nil {
+		return JourneyStep{}, err
+	}
+	return step, nil
+}
+
+func normalizeStepFlagKey(key string) (string, error) {
+	switch key {
+	case "type":
+		return "type", nil
+	case "value":
+		return "value", nil
+	case "from", "fromPageId":
+		return "fromPageId", nil
+	case "to", "toPageId":
+		return "toPageId", nil
+	case "method":
+		return "method", nil
+	case "result", "resultFilter":
+		return "resultFilter", nil
+	default:
+		return "", fmt.Errorf("unknown --step key %q (supported: type, value, from/fromPageId, to/toPageId, method, result/resultFilter)", key)
+	}
+}
+
+func parseJourneyStepFlags(rawSteps []string) ([]JourneyStep, error) {
+	if len(rawSteps) < journeyMinSteps || len(rawSteps) > journeyMaxSteps {
+		return nil, usageErrorf("journey must have between %d and %d --step flags, got %d", journeyMinSteps, journeyMaxSteps, len(rawSteps))
+	}
+	steps := make([]JourneyStep, len(rawSteps))
+	for i, raw := range rawSteps {
+		step, err := parseJourneyStepFlag(i+1, raw)
+		if err != nil {
+			return nil, err
+		}
+		steps[i] = step
+	}
+	return steps, nil
 }

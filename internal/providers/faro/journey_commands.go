@@ -101,13 +101,21 @@ func (c *journeyListEnvelopeTableCodec) Encode(w io.Writer, v any) error {
 	return c.inner.Encode(w, res.Items)
 }
 
+const (
+	journeyAppFlagHelp  = "Frontend Observability app slug-id, numeric ID, or display name (required)"
+	journeyStepFlagHelp = "Ordered step definition as key=value pairs (repeatable, 2-10 steps), e.g. type=navigation,value=/cart or type=http_request,value=/api/pay,method=POST,result=success"
+	journeyDefaultName  = "Ad-hoc journey"
+)
+
 type listJourneysOpts struct {
 	IO     cmdio.Options
+	App    string
 	Search string
 	Limit  int
 }
 
 func (o *listJourneysOpts) setup(flags *pflag.FlagSet) {
+	flags.StringVar(&o.App, "app", "", journeyAppFlagHelp)
 	flags.StringVar(&o.Search, "search", "", "Filter journeys by case-insensitive substring match in name or description")
 	tbl := JourneyListTable()
 	o.IO.RegisterCustomCodec(cmdio.FormatTable, &journeyListEnvelopeTableCodec{name: cmdio.FormatTable, inner: tbl.Codec(cmdio.FormatTable)})
@@ -118,13 +126,17 @@ func (o *listJourneysOpts) setup(flags *pflag.FlagSet) {
 }
 
 func (o *listJourneysOpts) Validate() error {
+	o.App = strings.TrimSpace(o.App)
+	if o.App == "" {
+		return usageErrorf("--app is required")
+	}
 	return o.IO.Validate()
 }
 
 func newListJourneysCommand(loader RESTConfigLoader) *cobra.Command {
 	opts := &listJourneysOpts{}
 	cmd := &cobra.Command{
-		Use:   "list-journeys <slug-id|name>",
+		Use:   "list",
 		Short: "List critical user journeys for a Frontend Observability app.",
 		Long: `List saved critical user journeys for one Frontend Observability app.
 
@@ -135,15 +147,15 @@ queries.
 --search filters case-insensitively on journey name or description before
 --limit is applied.`,
 		Example: `  # List journeys for an app.
-  gcx frontend apps list-journeys shop-42
+  gcx frontend journeys list --app shop-42
 
   # Filter journeys by name or description.
-  gcx frontend apps list-journeys shop-42 --search checkout
+  gcx frontend journeys list --app shop-42 --search checkout
 
   # Output as JSON.
-  gcx frontend apps list-journeys shop-42 -o json`,
-		Args: cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
+  gcx frontend journeys list --app shop-42 -o json`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := opts.Validate(); err != nil {
 				return err
 			}
@@ -154,7 +166,7 @@ queries.
 				return err
 			}
 
-			target, err := resolveApp(ctx, newAppCRUD(client, cfg.Namespace), args[0])
+			target, err := resolveApp(ctx, newAppCRUD(client, cfg.Namespace), opts.App)
 			if err != nil {
 				return err
 			}
@@ -209,45 +221,51 @@ queries.
 }
 
 // ---------------------------------------------------------------------------
-// get-journey command
+// journeys get command
 // ---------------------------------------------------------------------------
 
 type getJourneyOpts struct {
-	IO cmdio.Options
+	IO  cmdio.Options
+	App string
 }
 
 func (o *getJourneyOpts) setup(flags *pflag.FlagSet) {
+	flags.StringVar(&o.App, "app", "", journeyAppFlagHelp)
 	o.IO.DefaultFormat("yaml")
 	o.IO.BindFlags(flags)
 }
 
 func (o *getJourneyOpts) Validate() error {
+	o.App = strings.TrimSpace(o.App)
+	if o.App == "" {
+		return usageErrorf("--app is required")
+	}
 	return o.IO.Validate()
 }
 
 func newGetJourneyCommand(loader RESTConfigLoader) *cobra.Command {
 	opts := &getJourneyOpts{}
 	cmd := &cobra.Command{
-		Use:   "get-journey <slug-id|name> <journey-id>",
+		Use:   "get <journey-id>",
 		Short: "Get a critical user journey definition for a Frontend Observability app.",
 		Long: `Get one complete, editable critical user journey definition.
 
 Defaults to YAML so the output can be redirected to a file, edited, and passed
-back to "gcx frontend apps update-journey" or "gcx frontend apps query-journey -f".
+back to "gcx frontend journeys update" or "gcx frontend journeys query -f".
 Steps are returned in canonical order; file order determines start, intermediate
 steps, and goal.`,
 		Example: `  # Export a journey to YAML.
-  gcx frontend apps get-journey shop-42 17 -o yaml > checkout.yaml
+  gcx frontend journeys get 17 --app shop-42 -o yaml > checkout.yaml
 
   # Inspect as JSON.
-  gcx frontend apps get-journey shop-42 17 -o json`,
-		Args: cobra.ExactArgs(2),
+  gcx frontend journeys get 17 --app shop-42 -o json`,
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := opts.Validate(); err != nil {
 				return err
 			}
 
-			journeyID, err := parsePositiveDecimalID(args[1], "journey-id")
+			journeyID, err := parsePositiveDecimalID(args[0], "journey-id")
 			if err != nil {
 				return err
 			}
@@ -258,7 +276,7 @@ steps, and goal.`,
 				return err
 			}
 
-			target, err := resolveApp(ctx, newAppCRUD(client, cfg.Namespace), args[0])
+			target, err := resolveApp(ctx, newAppCRUD(client, cfg.Namespace), opts.App)
 			if err != nil {
 				return err
 			}
@@ -404,63 +422,145 @@ func derefString(s *string) string {
 }
 
 // ---------------------------------------------------------------------------
-// create-journey command
+// journeys create command
 // ---------------------------------------------------------------------------
 
 type createJourneyOpts struct {
-	IO     cmdio.Options
-	File   string
-	DryRun bool
+	IO          cmdio.Options
+	App         string
+	File        string
+	Name        string
+	Description string
+	Window      string
+	Steps       []string
+	DryRun      bool
 }
 
 func (o *createJourneyOpts) setup(flags *pflag.FlagSet) {
+	flags.StringVar(&o.App, "app", "", journeyAppFlagHelp)
 	flags.StringVarP(&o.File, "filename", "f", "", "YAML or JSON file containing the journey definition (use - for stdin)")
+	flags.StringVar(&o.Name, "name", "", "Journey name (inline mode; mutually exclusive with -f/--filename)")
+	flags.StringVar(&o.Description, "description", "", "Optional journey description (inline mode; mutually exclusive with -f/--filename)")
+	flags.StringVar(&o.Window, "window", "", "Completion window duration or seconds, e.g. 30m, 1h, or 1800 (inline mode; defaults to 30m)")
+	flags.StringArrayVar(&o.Steps, "step", nil, journeyStepFlagHelp)
 	flags.BoolVar(&o.DryRun, "dry-run", false, "Validate and show the resolved journey definition without creating it")
 	o.IO.RegisterCustomCodec("text", &journeyMutationTextCodec{actionLabel: "Created"})
 	o.IO.DefaultFormat("text")
 	o.IO.BindFlags(flags)
 }
 
-func (o *createJourneyOpts) Validate() error {
-	if strings.TrimSpace(o.File) == "" {
-		return usageErrorf("--filename/-f is required")
+func changedJourneyInlineFlags(flags *pflag.FlagSet, names ...string) []string {
+	var changed []string
+	for _, name := range names {
+		if flags.Changed(name) {
+			changed = append(changed, "--"+name)
+		}
+	}
+	return changed
+}
+
+func (o *createJourneyOpts) Validate(flags *pflag.FlagSet) error {
+	o.App = strings.TrimSpace(o.App)
+	o.File = strings.TrimSpace(o.File)
+	if o.App == "" {
+		return usageErrorf("--app is required")
+	}
+	inlineChanged := changedJourneyInlineFlags(flags, "name", "description", "window", "step")
+	if o.File != "" && len(inlineChanged) > 0 {
+		return usageErrorf("-f/--filename cannot be combined with %s", strings.Join(inlineChanged, ", "))
+	}
+	if o.File == "" && len(inlineChanged) == 0 {
+		return usageErrorf("provide either -f/--filename or inline flags (--name and at least 2 --step flags)")
 	}
 	return o.IO.Validate()
+}
+
+func buildCreateJourneyInput(cmd *cobra.Command, opts *createJourneyOpts) (JourneyDefinition, string, error) {
+	if opts.File != "" {
+		input, err := readJourneyFromFile(opts.File, cmd.InOrStdin())
+		if err != nil {
+			return JourneyDefinition{}, "", err
+		}
+		if input.ID != "" {
+			return JourneyDefinition{}, "", usageErrorf("create rejects files with an existing id (%s); remove id to create a new journey or use update", input.ID)
+		}
+		proposed := input.cloneEditable()
+		if proposed.DefaultWindowSeconds == nil {
+			win := journeyDefaultWindowSeconds
+			proposed.DefaultWindowSeconds = &win
+		}
+		if err := validateJourneyDefinition(proposed); err != nil {
+			return JourneyDefinition{}, "", err
+		}
+		return proposed, input.AppID, nil
+	}
+
+	windowSecs := journeyDefaultWindowSeconds
+	if cmd.Flags().Changed("window") {
+		var err error
+		windowSecs, err = parseJourneyWindowFlag(opts.Window)
+		if err != nil {
+			return JourneyDefinition{}, "", err
+		}
+	}
+	steps, err := parseJourneyStepFlags(opts.Steps)
+	if err != nil {
+		return JourneyDefinition{}, "", err
+	}
+	proposed := JourneyDefinition{
+		Name:                 opts.Name,
+		DefaultWindowSeconds: &windowSecs,
+		Steps:                steps,
+	}
+	if cmd.Flags().Changed("description") && opts.Description != "" {
+		d := opts.Description
+		proposed.Description = &d
+	}
+	if err := validateJourneyDefinition(proposed); err != nil {
+		return JourneyDefinition{}, "", err
+	}
+	return proposed, "", nil
 }
 
 func newCreateJourneyCommand(loader RESTConfigLoader) *cobra.Command {
 	opts := &createJourneyOpts{}
 	cmd := &cobra.Command{
-		Use:   "create-journey <slug-id|name>",
+		Use:   "create",
 		Short: "Create a critical user journey for a Frontend Observability app.",
-		Long: `Create a new critical user journey for a Frontend Observability app from a
-YAML or JSON file.
+		Long: `Create a new critical user journey for a Frontend Observability app from
+inline --step flags or a YAML/JSON file (-f/--filename).
 
-Create never updates an existing journey on name conflict. File order
-determines step positions (1..N) and the goal (last step). If
-defaultWindowSeconds is omitted, creation defaults to 1800 seconds (30m).
-Files containing a saved id are rejected.
+Create never updates an existing journey on name conflict. Step order
+determines positions (1..N) and the goal (last step). If the completion window
+is omitted, creation defaults to 1800 seconds (30m). Files containing a saved
+id are rejected.
 
---dry-run resolves the app, validates the definition, and prints the resolved
+--dry-run validates the definition, resolves the app, and prints the resolved
 definition without sending a write request. It cannot verify write permissions
 or name uniqueness.`,
-		Example: `  # Preview creation without writing.
-  gcx frontend apps create-journey shop-42 -f new-journey.yaml --dry-run
+		Example: `  # Create a journey inline with --step flags.
+  gcx frontend journeys create --app shop-42 \
+    --name "Checkout with payment" \
+    --window 30m \
+    --step type=navigation,value=/cart \
+    --step type=http_request,value=/api/payments,method=POST,result=success \
+    --step type=custom_event,value=order_confirmed
+
+  # Preview creation from a file without writing.
+  gcx frontend journeys create --app shop-42 -f new-journey.yaml --dry-run
 
   # Create a journey from a file.
-  gcx frontend apps create-journey shop-42 -f new-journey.yaml -o json`,
-		Args: cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := opts.Validate(); err != nil {
+  gcx frontend journeys create --app shop-42 -f new-journey.yaml -o json`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := opts.Validate(cmd.Flags()); err != nil {
 				return err
 			}
 
-			input, err := readJourneyFromFile(opts.File, cmd.InOrStdin())
+			// Validate definition inputs before making any network calls.
+			proposed, fileAppID, err := buildCreateJourneyInput(cmd, opts)
 			if err != nil {
 				return err
-			}
-			if input.ID != "" {
-				return usageErrorf("create-journey rejects files with an existing id (%s); remove id to create a new journey or use update-journey", input.ID)
 			}
 
 			ctx := cmd.Context()
@@ -469,21 +569,12 @@ or name uniqueness.`,
 				return err
 			}
 
-			target, err := resolveApp(ctx, newAppCRUD(client, cfg.Namespace), args[0])
+			target, err := resolveApp(ctx, newAppCRUD(client, cfg.Namespace), opts.App)
 			if err != nil {
 				return err
 			}
-			if input.AppID != "" && input.AppID != target.Spec.ID {
-				return usageErrorf("journey file appId %q does not match resolved app %q (id=%s)", input.AppID, target.Spec.Name, target.Spec.ID)
-			}
-
-			proposed := input.cloneEditable()
-			if proposed.DefaultWindowSeconds == nil {
-				win := journeyDefaultWindowSeconds
-				proposed.DefaultWindowSeconds = &win
-			}
-			if err := validateJourneyDefinition(proposed); err != nil {
-				return err
+			if fileAppID != "" && fileAppID != target.Spec.ID {
+				return usageErrorf("journey file appId %q does not match resolved app %q (id=%s)", fileAppID, target.Spec.Name, target.Spec.ID)
 			}
 
 			if opts.DryRun {
@@ -519,18 +610,28 @@ or name uniqueness.`,
 }
 
 // ---------------------------------------------------------------------------
-// update-journey command
+// journeys update command
 // ---------------------------------------------------------------------------
 
 type updateJourneyOpts struct {
-	IO     cmdio.Options
-	File   string
-	DryRun bool
-	Force  bool
+	IO          cmdio.Options
+	App         string
+	File        string
+	Name        string
+	Description string
+	Window      string
+	Steps       []string
+	DryRun      bool
+	Force       bool
 }
 
 func (o *updateJourneyOpts) setup(flags *pflag.FlagSet) {
+	flags.StringVar(&o.App, "app", "", journeyAppFlagHelp)
 	flags.StringVarP(&o.File, "filename", "f", "", "YAML or JSON file containing the replacement journey definition (use - for stdin)")
+	flags.StringVar(&o.Name, "name", "", "Replacement journey name (inline mode; preserves current if omitted)")
+	flags.StringVar(&o.Description, "description", "", `Replacement journey description (inline mode; pass "" to clear)`)
+	flags.StringVar(&o.Window, "window", "", "Replacement completion window duration or seconds (inline mode; preserves current if omitted)")
+	flags.StringArrayVar(&o.Steps, "step", nil, journeyStepFlagHelp+" (inline mode; replaces full step list)")
 	flags.BoolVar(&o.DryRun, "dry-run", false, "Show current and proposed definitions without applying the update")
 	flags.BoolVar(&o.Force, "force", false, "Skip confirmation prompt before replacing the shared journey definition")
 	o.IO.RegisterCustomCodec("text", &journeyMutationTextCodec{actionLabel: "Updated"})
@@ -538,57 +639,153 @@ func (o *updateJourneyOpts) setup(flags *pflag.FlagSet) {
 	o.IO.BindFlags(flags)
 }
 
-func (o *updateJourneyOpts) Validate() error {
-	if strings.TrimSpace(o.File) == "" {
-		return usageErrorf("--filename/-f is required")
+func (o *updateJourneyOpts) Validate(flags *pflag.FlagSet) error {
+	o.App = strings.TrimSpace(o.App)
+	o.File = strings.TrimSpace(o.File)
+	if o.App == "" {
+		return usageErrorf("--app is required")
+	}
+	inlineChanged := changedJourneyInlineFlags(flags, "name", "description", "window", "step")
+	if o.File != "" && len(inlineChanged) > 0 {
+		return usageErrorf("-f/--filename cannot be combined with %s", strings.Join(inlineChanged, ", "))
+	}
+	if o.File == "" && len(inlineChanged) == 0 {
+		return usageErrorf("provide either -f/--filename or at least one inline flag (--name, --description, --window, --step)")
 	}
 	return o.IO.Validate()
+}
+
+type preparedJourneyUpdate struct {
+	fileInput       *JourneyDefinition
+	inlineName      *string
+	inlineDesc      *string
+	inlineWindowSec *int
+	inlineSteps     []JourneyStep
+}
+
+func prepareJourneyUpdateInput(cmd *cobra.Command, opts *updateJourneyOpts, journeyID string) (*preparedJourneyUpdate, error) {
+	if opts.File != "" {
+		input, err := readJourneyFromFile(opts.File, cmd.InOrStdin())
+		if err != nil {
+			return nil, err
+		}
+		if input.ID != "" && input.ID != journeyID {
+			return nil, usageErrorf("journey file id %q does not match target journey-id %q", input.ID, journeyID)
+		}
+		if err := validateJourneyUpdateFileInput(*input); err != nil {
+			return nil, err
+		}
+		return &preparedJourneyUpdate{fileInput: input}, nil
+	}
+
+	prep := &preparedJourneyUpdate{}
+	flags := cmd.Flags()
+	if flags.Changed("name") {
+		name := strings.TrimSpace(opts.Name)
+		if name == "" {
+			return nil, usageErrorf("journey name is required")
+		}
+		if len([]rune(name)) > journeyMaxNameLength {
+			return nil, usageErrorf("journey name exceeds %d characters", journeyMaxNameLength)
+		}
+		n := opts.Name
+		prep.inlineName = &n
+	}
+	if flags.Changed("description") {
+		if len([]rune(opts.Description)) > journeyMaxDescriptionLength {
+			return nil, usageErrorf("journey description exceeds %d characters", journeyMaxDescriptionLength)
+		}
+		d := opts.Description
+		prep.inlineDesc = &d
+	}
+	if flags.Changed("window") {
+		secs, err := parseJourneyWindowFlag(opts.Window)
+		if err != nil {
+			return nil, err
+		}
+		prep.inlineWindowSec = &secs
+	}
+	if flags.Changed("step") {
+		steps, err := parseJourneyStepFlags(opts.Steps)
+		if err != nil {
+			return nil, err
+		}
+		prep.inlineSteps = steps
+	}
+	return prep, nil
+}
+
+func applyPreparedJourneyUpdate(current JourneyDefinition, prep *preparedJourneyUpdate) JourneyDefinition {
+	if prep.fileInput != nil {
+		return mergeJourneyUpdate(current, *prep.fileInput)
+	}
+	proposed := current.cloneEditable()
+	if prep.inlineName != nil {
+		proposed.Name = *prep.inlineName
+	}
+	if prep.inlineDesc != nil {
+		if *prep.inlineDesc == "" {
+			proposed.Description = nil
+		} else {
+			d := *prep.inlineDesc
+			proposed.Description = &d
+		}
+	}
+	if prep.inlineWindowSec != nil {
+		w := *prep.inlineWindowSec
+		proposed.DefaultWindowSeconds = &w
+	}
+	if prep.inlineSteps != nil {
+		proposed.Steps = append([]JourneyStep(nil), prep.inlineSteps...)
+	}
+	return proposed
 }
 
 func newUpdateJourneyCommand(loader RESTConfigLoader) *cobra.Command {
 	opts := &updateJourneyOpts{}
 	cmd := &cobra.Command{
-		Use:   "update-journey <slug-id|name> <journey-id>",
+		Use:   "update <journey-id>",
 		Short: "Replace a critical user journey definition for a Frontend Observability app.",
-		Long: `Replace an existing critical user journey definition from a YAML or JSON file.
+		Long: `Replace an existing critical user journey definition from inline flags or a
+YAML/JSON file (-f/--filename).
 
 Updating a journey affects all users of the app and recalculates historical
 results using the new definition. Update never creates a missing journey.
 
-Name and the complete ordered step list are required. Omitted top-level
-description or defaultWindowSeconds values are preserved from the current
-definition; set description to "" to clear it. An exported updatedAt timestamp
-that no longer matches the server revision is rejected so concurrent edits are
-not overwritten silently.
+In file mode, name and the complete ordered step list are required while
+omitted description or defaultWindowSeconds values are preserved (set
+description to "" to clear it). An exported updatedAt timestamp that no longer
+matches the server revision is rejected so concurrent edits are not overwritten
+silently. In inline mode, only the flags you pass are changed.
 
 Use --dry-run to inspect the current and proposed definitions before writing.
 Pass --force to skip interactive confirmation (required in agent mode and when
 reading the definition from stdin with -f -).`,
-		Example: `  # Preview the replacement without writing.
-  gcx frontend apps update-journey shop-42 17 -f checkout.yaml --dry-run
+		Example: `  # Preview a file replacement without writing.
+  gcx frontend journeys update 17 --app shop-42 -f checkout.yaml --dry-run
 
-  # Apply the replacement after confirming at the prompt.
-  gcx frontend apps update-journey shop-42 17 -f checkout.yaml
+  # Update the window and steps inline.
+  gcx frontend journeys update 17 --app shop-42 --window 15m \
+    --step type=navigation,value=/cart \
+    --step type=custom_event,value=order_confirmed --dry-run
 
   # Apply non-interactively.
-  gcx frontend apps update-journey shop-42 17 -f checkout.yaml --force -o json`,
-		Args: cobra.ExactArgs(2),
+  gcx frontend journeys update 17 --app shop-42 -f checkout.yaml --force -o json`,
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := opts.Validate(); err != nil {
+			if err := opts.Validate(cmd.Flags()); err != nil {
 				return err
 			}
 
-			journeyID, err := parsePositiveDecimalID(args[1], "journey-id")
+			journeyID, err := parsePositiveDecimalID(args[0], "journey-id")
 			if err != nil {
 				return err
 			}
 
-			input, err := readJourneyFromFile(opts.File, cmd.InOrStdin())
+			// Validate file or inline flags statically before any network calls.
+			prep, err := prepareJourneyUpdateInput(cmd, opts, journeyID)
 			if err != nil {
 				return err
-			}
-			if input.ID != "" && input.ID != journeyID {
-				return usageErrorf("journey file id %q does not match target journey-id %q", input.ID, journeyID)
 			}
 
 			ctx := cmd.Context()
@@ -597,12 +794,12 @@ reading the definition from stdin with -f -).`,
 				return err
 			}
 
-			target, err := resolveApp(ctx, newAppCRUD(client, cfg.Namespace), args[0])
+			target, err := resolveApp(ctx, newAppCRUD(client, cfg.Namespace), opts.App)
 			if err != nil {
 				return err
 			}
-			if input.AppID != "" && input.AppID != target.Spec.ID {
-				return usageErrorf("journey file appId %q does not match resolved app %q (id=%s)", input.AppID, target.Spec.Name, target.Spec.ID)
+			if prep.fileInput != nil && prep.fileInput.AppID != "" && prep.fileInput.AppID != target.Spec.ID {
+				return usageErrorf("journey file appId %q does not match resolved app %q (id=%s)", prep.fileInput.AppID, target.Spec.Name, target.Spec.ID)
 			}
 
 			current, err := client.GetJourney(ctx, target.Spec.ID, journeyID)
@@ -610,17 +807,17 @@ reading the definition from stdin with -f -).`,
 				return err
 			}
 
-			if input.UpdatedAt != nil && current.UpdatedAt != nil && !input.UpdatedAt.Equal(*current.UpdatedAt) {
+			if prep.fileInput != nil && prep.fileInput.UpdatedAt != nil && current.UpdatedAt != nil && !prep.fileInput.UpdatedAt.Equal(*current.UpdatedAt) {
 				return fmt.Errorf(
-					"faro: journey %s for app %s changed since export (file updatedAt=%s, server updatedAt=%s); re-export with \"gcx frontend apps get-journey %s %s -o yaml\" before updating",
+					"faro: journey %s for app %s changed since export (file updatedAt=%s, server updatedAt=%s); re-export with \"gcx frontend journeys get %s --app %s -o yaml\" before updating",
 					journeyID, target.Spec.ID,
-					input.UpdatedAt.UTC().Format(time.RFC3339),
+					prep.fileInput.UpdatedAt.UTC().Format(time.RFC3339),
 					current.UpdatedAt.UTC().Format(time.RFC3339),
-					args[0], journeyID,
+					journeyID, opts.App,
 				)
 			}
 
-			proposed := mergeJourneyUpdate(*current, *input)
+			proposed := applyPreparedJourneyUpdate(*current, prep)
 			if err := validateJourneyDefinition(proposed); err != nil {
 				return err
 			}
@@ -721,7 +918,7 @@ func confirmJourneyUpdate(cmd *cobra.Command, file string, force bool, appLabel,
 }
 
 // ---------------------------------------------------------------------------
-// query-journey command
+// journeys query command
 // ---------------------------------------------------------------------------
 
 type queryJourneyOpts struct {
@@ -729,7 +926,11 @@ type queryJourneyOpts struct {
 	dsquery.ExploreLinkOpts
 
 	IO         cmdio.Options
+	App        string
 	File       string
+	Steps      []string
+	Window     string
+	Name       string
 	View       string
 	Datasource string
 }
@@ -737,7 +938,11 @@ type queryJourneyOpts struct {
 func (o *queryJourneyOpts) setup(flags *pflag.FlagSet) {
 	o.SetupTimeFlags(flags)
 	o.Setup(flags, "journey query")
+	flags.StringVar(&o.App, "app", "", journeyAppFlagHelp)
 	flags.StringVarP(&o.File, "filename", "f", "", "YAML or JSON file containing a local journey definition to measure without saving (use - for stdin)")
+	flags.StringArrayVar(&o.Steps, "step", nil, journeyStepFlagHelp+" (ad-hoc query without saving)")
+	flags.StringVar(&o.Window, "window", "", "Completion window duration or seconds for --step queries (defaults to 30m)")
+	flags.StringVar(&o.Name, "name", "", "Optional label for --step queries")
 	flags.StringVar(&o.View, "view", journeyViewFunnel, "Result view: funnel, summary, or trend")
 	flags.StringVarP(&o.Datasource, "datasource", "d", "", "StarTree Pinot datasource UID (defaults to context datasources.pinot or auto-discovery)")
 	o.IO.RegisterCustomCodec(cmdio.FormatTable, &journeyQueryTableCodec{})
@@ -745,25 +950,38 @@ func (o *queryJourneyOpts) setup(flags *pflag.FlagSet) {
 	o.IO.BindFlags(flags)
 }
 
-func (o *queryJourneyOpts) Validate(args []string) error {
+func (o *queryJourneyOpts) Validate(flags *pflag.FlagSet, args []string) error {
+	o.App = strings.TrimSpace(o.App)
 	o.File = strings.TrimSpace(o.File)
 	o.View = strings.ToLower(strings.TrimSpace(o.View))
 	o.Datasource = strings.TrimSpace(o.Datasource)
 
-	switch len(args) {
-	case 1:
-		if o.File == "" {
-			return usageErrorf("specify either a positional <journey-id> or -f/--filename")
-		}
-	case 2:
-		if o.File != "" {
-			return usageErrorf("cannot pass both <journey-id> and -f/--filename; choose exactly one source")
-		}
-		if _, err := parsePositiveDecimalID(args[1], "journey-id"); err != nil {
+	if o.App == "" {
+		return usageErrorf("--app is required")
+	}
+
+	sources := 0
+	if len(args) == 1 {
+		sources++
+	}
+	if o.File != "" {
+		sources++
+	}
+	if len(o.Steps) > 0 {
+		sources++
+	}
+	if sources != 1 {
+		return usageErrorf("specify exactly one journey source: <journey-id>, -f/--filename, or repeatable --step flags")
+	}
+	if len(args) == 1 {
+		if _, err := parsePositiveDecimalID(args[0], "journey-id"); err != nil {
 			return err
 		}
-	default:
-		return usageErrorf("expected <slug-id|name> [<journey-id>]")
+	}
+	if len(o.Steps) == 0 {
+		if extra := changedJourneyInlineFlags(flags, "window", "name"); len(extra) > 0 {
+			return usageErrorf("%s can only be used with --step", strings.Join(extra, ", "))
+		}
 	}
 
 	switch o.View {
@@ -806,49 +1024,100 @@ func checkJourneyAppEligibility(app FaroApp) error {
 	return nil
 }
 
+type preparedQuerySource struct {
+	savedJourneyID string
+	draftDef       *JourneyDefinition
+	fileAppID      string
+}
+
+// prepareJourneyQuerySource validates file or --step draft definitions
+// statically before any network calls (app resolution or datasource discovery).
+func prepareJourneyQuerySource(cmd *cobra.Command, opts *queryJourneyOpts, args []string) (*preparedQuerySource, error) {
+	if len(args) == 1 {
+		id, err := parsePositiveDecimalID(args[0], "journey-id")
+		if err != nil {
+			return nil, err
+		}
+		return &preparedQuerySource{savedJourneyID: id}, nil
+	}
+
+	if opts.File != "" {
+		raw, err := readJourneyFromFile(opts.File, cmd.InOrStdin())
+		if err != nil {
+			return nil, err
+		}
+		if raw.ID != "" && raw.DefaultWindowSeconds == nil {
+			return nil, usageErrorf("journey file includes saved id %q but omits defaultWindowSeconds; include the effective window explicitly so a non-default window is not silently replaced with %ds", raw.ID, journeyDefaultWindowSeconds)
+		}
+		def := raw.cloneEditable()
+		if def.DefaultWindowSeconds == nil {
+			win := journeyDefaultWindowSeconds
+			def.DefaultWindowSeconds = &win
+		}
+		if err := validateJourneyDefinition(def); err != nil {
+			return nil, err
+		}
+		return &preparedQuerySource{draftDef: &def, fileAppID: raw.AppID}, nil
+	}
+
+	windowSecs := journeyDefaultWindowSeconds
+	if cmd.Flags().Changed("window") {
+		var err error
+		windowSecs, err = parseJourneyWindowFlag(opts.Window)
+		if err != nil {
+			return nil, err
+		}
+	}
+	steps, err := parseJourneyStepFlags(opts.Steps)
+	if err != nil {
+		return nil, err
+	}
+	name := strings.TrimSpace(opts.Name)
+	if name == "" {
+		name = journeyDefaultName
+	}
+	def := JourneyDefinition{
+		Name:                 name,
+		DefaultWindowSeconds: &windowSecs,
+		Steps:                steps,
+	}
+	if err := validateJourneyDefinition(def); err != nil {
+		return nil, err
+	}
+	return &preparedQuerySource{draftDef: &def}, nil
+}
+
 func resolveJourneyQueryDefinition(
 	ctx context.Context,
 	client *Client,
 	app FaroApp,
-	savedJourneyID string,
-	draftDef *JourneyDefinition,
+	src *preparedQuerySource,
 ) (JourneyDefinition, string, error) {
-	if draftDef == nil {
-		saved, err := client.GetJourney(ctx, app.ID, savedJourneyID)
+	if src.draftDef == nil {
+		saved, err := client.GetJourney(ctx, app.ID, src.savedJourneyID)
 		if err != nil {
 			return JourneyDefinition{}, "", err
 		}
 		return *saved, "saved", nil
 	}
-	if draftDef.AppID != "" && draftDef.AppID != app.ID {
-		return JourneyDefinition{}, "", usageErrorf("journey file appId %q does not match resolved app %q (id=%s)", draftDef.AppID, app.Name, app.ID)
+	if src.fileAppID != "" && src.fileAppID != app.ID {
+		return JourneyDefinition{}, "", usageErrorf("journey file appId %q does not match resolved app %q (id=%s)", src.fileAppID, app.Name, app.ID)
 	}
-	if draftDef.ID != "" && draftDef.DefaultWindowSeconds == nil {
-		return JourneyDefinition{}, "", usageErrorf("journey file includes saved id %q but omits defaultWindowSeconds; include the effective window explicitly so a non-default window is not silently replaced with %ds", draftDef.ID, journeyDefaultWindowSeconds)
-	}
-	def := draftDef.cloneEditable()
-	if def.DefaultWindowSeconds == nil {
-		win := journeyDefaultWindowSeconds
-		def.DefaultWindowSeconds = &win
-	}
-	if err := validateJourneyDefinition(def); err != nil {
-		return JourneyDefinition{}, "", err
-	}
-	return def, "draft", nil
+	return *src.draftDef, "draft", nil
 }
 
 func newQueryJourneyCommand(loader journeyQueryConfigLoader) *cobra.Command {
 	opts := &queryJourneyOpts{}
 	cmd := &cobra.Command{
-		Use:   "query-journey <slug-id|name> [<journey-id>]",
+		Use:   "query [<journey-id>]",
 		Short: "Query critical user journey metrics against Pinot telemetry.",
-		Long: `Measure a saved critical user journey or a local draft file against Frontend
-Observability Pinot telemetry.
+		Long: `Measure a saved critical user journey, a local draft file, or inline --step
+flags against Frontend Observability Pinot telemetry.
 
-Provide either a positional <journey-id> or -f/--filename, never both. A draft
-file query reads real telemetry without saving a journey. Files containing a
-saved id must include defaultWindowSeconds so a non-default window is never
-silently replaced with 30 minutes.
+Provide exactly one source: positional <journey-id>, -f/--filename, or
+repeatable --step flags. File and --step queries read real telemetry without
+saving a journey. Files containing a saved id must include defaultWindowSeconds
+so a non-default window is never silently replaced with 30 minutes.
 
 Views:
   funnel   Step-by-step ordered progression (default)
@@ -857,22 +1126,28 @@ Views:
 
 The completion window limits how far apart matching steps can occur per session;
 the time range (--since or --from/--to) bounds which events are scanned and must
-fall within the 30-day public-preview retention window. Note that datasource
-auto-discovery may persist an inferred Pinot default in your context config.`,
+fall within the 30-day public-preview retention window. -d/--datasource selects
+a StarTree Pinot datasource UID (defaulting to context datasources.pinot or
+single-match auto-discovery).`,
 		Example: `  # Measure a saved journey's step funnel over the last 24 hours.
-  gcx frontend apps query-journey shop-42 17 --since 1d
+  gcx frontend journeys query 17 --app shop-42 --since 1d
+
+  # Measure an ad-hoc 2-step funnel inline without creating a file.
+  gcx frontend journeys query --app shop-42 --since 1d --window 30m \
+    --step type=navigation,value=/cart \
+    --step type=http_request,value=/api/payments,method=POST,result=success
 
   # Measure a local draft file before updating the shared journey.
-  gcx frontend apps query-journey shop-42 -f checkout.yaml --since 1d
+  gcx frontend journeys query --app shop-42 -f checkout.yaml --since 1d
 
   # Fetch whole-journey summary KPIs as JSON.
-  gcx frontend apps query-journey shop-42 17 --since 7d --view summary -o json
+  gcx frontend journeys query 17 --app shop-42 --since 7d --view summary -o json
 
   # Inspect conversion trend and print an Explore link.
-  gcx frontend apps query-journey shop-42 17 --since 7d --view trend --share-link`,
-		Args: cobra.RangeArgs(1, 2),
+  gcx frontend journeys query 17 --app shop-42 --since 7d --view trend --share-link`,
+		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := opts.Validate(args); err != nil {
+			if err := opts.Validate(cmd.Flags(), args); err != nil {
 				return err
 			}
 
@@ -887,18 +1162,10 @@ auto-discovery may persist an inferred Pinot default in your context config.`,
 				return err
 			}
 
-			var draftDef *JourneyDefinition
-			var savedJourneyID string
-			if opts.File != "" {
-				draftDef, err = readJourneyFromFile(opts.File, cmd.InOrStdin())
-				if err != nil {
-					return err
-				}
-			} else {
-				savedJourneyID, err = parsePositiveDecimalID(args[1], "journey-id")
-				if err != nil {
-					return err
-				}
+			// Validate draft files / --step flags statically before any network I/O.
+			src, err := prepareJourneyQuerySource(cmd, opts, args)
+			if err != nil {
+				return err
 			}
 
 			ctx := cmd.Context()
@@ -912,7 +1179,7 @@ auto-discovery may persist an inferred Pinot default in your context config.`,
 				return fmt.Errorf("failed to create faro client: %w", err)
 			}
 
-			target, err := resolveApp(ctx, newAppCRUD(faroClient, cfg.Namespace), args[0])
+			target, err := resolveApp(ctx, newAppCRUD(faroClient, cfg.Namespace), opts.App)
 			if err != nil {
 				return err
 			}
@@ -925,7 +1192,7 @@ auto-discovery may persist an inferred Pinot default in your context config.`,
 				return err
 			}
 
-			def, source, err := resolveJourneyQueryDefinition(ctx, faroClient, target.Spec, savedJourneyID, draftDef)
+			def, source, err := resolveJourneyQueryDefinition(ctx, faroClient, target.Spec, src)
 			if err != nil {
 				return err
 			}

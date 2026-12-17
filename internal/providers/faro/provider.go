@@ -1,6 +1,7 @@
 package faro
 
 import (
+	"github.com/grafana/gcx/internal/agent"
 	"github.com/grafana/gcx/internal/providers"
 	"github.com/grafana/gcx/internal/resources/adapter"
 	"github.com/spf13/cobra"
@@ -60,14 +61,29 @@ func (p *FaroProvider) Commands() []*cobra.Command {
 		newListSourcemapsCommand(loader),
 		newApplySourcemapCommand(loader),
 		newDeleteSourcemapCommand(loader),
+	)
+
+	faroCmd.AddCommand(appsCmd)
+
+	journeysCmd := &cobra.Command{
+		Use:   "journeys",
+		Short: "Manage and query Frontend Observability critical user journeys.",
+		Long: `Manage and query critical user journey (CUJ) definitions for a Frontend
+Observability app.
+
+Every journey belongs to one app; pass --app on every command to select the
+target Frontend Observability app.`,
+		Aliases: []string{"journey"},
+	}
+	journeysCmd.AddCommand(
 		newListJourneysCommand(loader),
 		newGetJourneyCommand(loader),
 		newCreateJourneyCommand(loader),
 		newUpdateJourneyCommand(loader),
 		newQueryJourneyCommand(loader),
 	)
-
-	faroCmd.AddCommand(appsCmd)
+	agent.MarkExperimental(journeysCmd)
+	faroCmd.AddCommand(journeysCmd)
 
 	sessionsCmd := &cobra.Command{
 		Use:     "sessions",
