@@ -83,9 +83,12 @@ type Entry struct {
 	Version       int        `json:"version"`
 	Published     bool       `json:"published"`
 	ChatID        string     `json:"chatId,omitempty"`
-	Views         int        `json:"views"`
-	UpdatedAt     time.Time  `json:"updatedAt"`
-	UpdatedBy     string     `json:"updatedBy,omitempty"`
+	// SourcePageID is the conversation page the caller published this from;
+	// the catalog sends it only to the page's owner.
+	SourcePageID string    `json:"sourcePageId,omitempty"`
+	Views        int       `json:"views"`
+	UpdatedAt    time.Time `json:"updatedAt"`
+	UpdatedBy    string    `json:"updatedBy,omitempty"`
 	// URL is where the page opens in Grafana. gcx fills it in.
 	URL string `json:"url,omitempty"`
 }

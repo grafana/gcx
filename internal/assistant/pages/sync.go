@@ -406,6 +406,10 @@ func (c *Client) publicationOf(ctx context.Context, page Page) (*Entry, error) {
 	if len(batch.Pages) == 0 {
 		return nil, errNeverPublished
 	}
+	// Linking another page's publication would publish this draft over it.
+	if entry := batch.Pages[0]; entry.SourcePageID != page.ID {
+		return nil, fmt.Errorf("the catalog answered the lookup of page %s's publication with %s (%s), which was published from another page; this stack's Grafana Assistant may be too old to find it, so pull the published page by its link instead", page.ID, entry.ID, entry.Title)
+	}
 	return &batch.Pages[0], nil
 }
 

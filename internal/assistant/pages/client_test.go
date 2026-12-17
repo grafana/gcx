@@ -777,7 +777,7 @@ func TestPullOfAConversationDraftContinuesIt(t *testing.T) {
 func TestPullOfAConversationDraftFindsItsOwnPublication(t *testing.T) {
 	f, client := newFake(t)
 	f.release, f.editBase = "release-1", "revision-3"
-	f.catalog.RevisionID = "revision-3"
+	f.catalog.RevisionID, f.catalog.SourcePageID = "revision-3", pageID
 	f.ownPublication = &f.catalog
 	link := "https://example.grafana.net/a/grafana-assistant-app/workspace/" + chatID
 
@@ -785,6 +785,12 @@ func TestPullOfAConversationDraftFindsItsOwnPublication(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, &pages.Publication{ID: "pub-1", Version: 3}, local.Publication, "found by the page, not assumed to share its ID")
 	assert.Contains(t, f.requests, "GET /page-catalog")
+
+	other := f.catalog
+	other.SourcePageID = ""
+	f.ownPublication = &other
+	_, err = client.Pull(context.Background(), filepath.Join(t.TempDir(), "other"), link)
+	require.ErrorContains(t, err, "published from another page", "an Assistant that ignores the filter lists another page, which publish would replace")
 
 	f.ownPublication = nil
 	local, err = client.Pull(context.Background(), filepath.Join(t.TempDir(), "new"), link)
