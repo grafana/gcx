@@ -950,7 +950,7 @@ func (o *queryJourneyOpts) setup(flags *pflag.FlagSet) {
 	o.IO.BindFlags(flags)
 }
 
-func (o *queryJourneyOpts) Validate(flags *pflag.FlagSet, args []string) error {
+func (o *queryJourneyOpts) Validate(flags *pflag.FlagSet, args []string, now time.Time) error {
 	o.App = strings.TrimSpace(o.App)
 	o.File = strings.TrimSpace(o.File)
 	o.View = strings.ToLower(strings.TrimSpace(o.View))
@@ -990,7 +990,7 @@ func (o *queryJourneyOpts) Validate(flags *pflag.FlagSet, args []string) error {
 		return usageErrorf("invalid --view %q; use funnel, summary, or trend", o.View)
 	}
 
-	if err := o.ValidateTimeRange(); err != nil {
+	if err := o.ValidateTimeRangeAt(now); err != nil {
 		return usageErrorf("%v", err)
 	}
 	if !o.IsRange() {
@@ -1147,11 +1147,11 @@ single-match auto-discovery).`,
   gcx frontend journeys query 17 --app shop-42 --since 7d --view trend --share-link`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := opts.Validate(cmd.Flags(), args); err != nil {
+			now := journeyNow()
+			if err := opts.Validate(cmd.Flags(), args, now); err != nil {
 				return err
 			}
 
-			now := journeyNow()
 			start, end, err := opts.ParseTimeRange(now)
 			if err != nil {
 				return usageErrorf("%v", err)

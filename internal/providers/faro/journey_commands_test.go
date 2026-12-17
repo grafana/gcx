@@ -742,4 +742,26 @@ steps:
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "specify exactly one journey source")
 	})
+
+	t.Run("--since resolves against single journeyNow clock regardless of system date", func(t *testing.T) {
+		farPast := time.Date(2025, 1, 15, 12, 0, 0, 0, time.UTC)
+		prevNow := journeyNow
+		journeyNow = func() time.Time { return farPast }
+		t.Cleanup(func() { journeyNow = prevNow })
+
+		runner := &fakePinotRunner{
+			handler: func(_ pinot.QueryRequest) (*querysql.QueryResponse, error) {
+				return &querysql.QueryResponse{}, nil
+			},
+		}
+		origRunner := newJourneyPinotRunner
+		newJourneyPinotRunner = func(internalconfig.NamespacedRESTConfig) (pinotQuerier, error) { return runner, nil }
+		t.Cleanup(func() { newJourneyPinotRunner = origRunner })
+
+		stdout, _, err := runJourneyCmd(t, newQueryJourneyCommand(loader), "", []string{"17", "--app", "shop-42", "--since", "24h", "-o", "json"})
+		require.NoError(t, err)
+		doc := decodeSingleJSONValue(t, stdout)
+		assert.Equal(t, "2025-01-14T12:00:00Z", doc["from"])
+		assert.Equal(t, "2025-01-15T12:00:00Z", doc["to"])
+	})
 }
