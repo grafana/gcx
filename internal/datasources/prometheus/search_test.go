@@ -20,6 +20,9 @@ import (
 
 func writeSearchTestConfig(t *testing.T, serverURL string) string {
 	t.Helper()
+	// Every search test loads a config through here, so this keeps the
+	// --next cursor file out of the real state directory.
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	f, err := os.CreateTemp(t.TempDir(), "gcx-prom-search-config-*.yaml")
 	require.NoError(t, err)
 	_, err = f.WriteString(`

@@ -22,6 +22,11 @@
   invalid input, such as an empty EXPR, LABEL or `--search-deprecated`,
   `--limit 0`, or an expression longer than servers accept. gcx rejects
   these before it resolves the datasource. (#2114)
+- The search commands return results in pages. A page that has more results
+  ends with a continue command. `--next` gets the next page of the most
+  recent search in the same context, datasource and command. gcx saves the
+  cursor in `$XDG_STATE_HOME/gcx/search-cursors.json`. A cursor request fails
+  when the server reports that it ignored the cursor. (#2115)
 - `--algorithm` and `--threshold` replace `--fuzz-alg` and
   `--fuzz-threshold`, which are deprecated. `--algorithm` also accepts
   `substring` and `substring_left`. Older server releases reject these two
