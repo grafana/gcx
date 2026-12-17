@@ -1053,24 +1053,30 @@ func SearchMetadataCmd(loader *providers.ConfigLoader) *cobra.Command {
   gcx datasources prometheus search-metadata query_scheduler -d UID -o json`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := opts.validateShared(); err != nil {
-				return err
+				return gcxerrors.NewCommandUsageError(cmd, "", err)
 			}
 
 			var metadataOptions prometheus.SearchMetadataOptions
 			if opts.cursorMode() {
 				if err := opts.validateCursorMode(cmd); err != nil {
-					return err
+					return gcxerrors.NewCommandUsageError(cmd, "", err)
 				}
 			} else {
 				expr, err := searchExpressionArg(args, 0)
 				if err != nil {
-					return err
+					return gcxerrors.NewCommandUsageError(cmd, "", err)
 				}
 				metadataOptions = prometheus.SearchMetadataOptions{
 					Expression:    expr,
 					CaseSensitive: opts.CaseSensitive,
 					SortDir:       opts.SortDir,
 					Limit:         opts.Limit,
+				}
+				// The client makes the same check, but only after the
+				// datasource is resolved, which can discover and save a
+				// datasource.
+				if err := metadataOptions.Validate(); err != nil {
+					return gcxerrors.NewCommandUsageError(cmd, "", err)
 				}
 			}
 

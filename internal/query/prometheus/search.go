@@ -335,6 +335,13 @@ func (o SearchOptions) Validate() error {
 	return err
 }
 
+// Validate returns the error that SearchMetadata returns, before any
+// request, for options that the servers reject.
+func (o SearchMetadataOptions) Validate() error {
+	_, err := checkedSearchExpression(nil, o.Expression)
+	return err
+}
+
 // checkedSearchExpression returns the search expression to send: expression
 // when it is set, else searchExpression(terms). It returns an error when the
 // servers would reject the expression as too long.
