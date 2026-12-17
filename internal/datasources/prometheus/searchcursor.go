@@ -1,0 +1,210 @@
+package prometheus
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/gofrs/flock"
+	"github.com/grafana/gcx/internal/xdg"
+)
+
+const searchCursorsFileName = "search-cursors.json"
+
+func searchCursorsPath() string {
+	return filepath.Join(xdg.StateHome(), "gcx", searchCursorsFileName)
+}
+
+// searchCursorKey identifies the search that --next continues. It holds no
+// search terms or filters: --next continues the most recent search for the
+// key.
+type searchCursorKey struct {
+	Context    string `json:"context"`
+	Datasource string `json:"datasource"`
+	Endpoint   string `json:"endpoint"`
+	Label      string `json:"label,omitempty"`
+}
+
+type savedSearchCursor struct {
+	searchCursorKey
+
+	Cursor string `json:"cursor"`
+	// The include flags are saved because a cursor request cannot send them:
+	// the server reads them from the cursor, but the table output needs them
+	// to choose its columns.
+	IncludeScore    bool `json:"include_score,omitempty"`
+	IncludeMetadata bool `json:"include_metadata,omitempty"`
+}
+
+type searchCursorFile struct {
+	Cursors []savedSearchCursor `json:"cursors"`
+}
+
+// corruptSearchCursorsError is a state file that does not parse. A write
+// replaces such a file and reports that it did; --next reports the error.
+type corruptSearchCursorsError struct {
+	path string
+	err  error
+}
+
+func (e *corruptSearchCursorsError) Error() string {
+	return fmt.Sprintf("read search cursors from %s: %v; delete the file to reset --next", e.path, e.err)
+}
+
+func (e *corruptSearchCursorsError) Unwrap() error { return e.err }
+
+// readSearchCursors reads the file unlocked: modifySearchCursors replaces it
+// with an atomic rename, so a read sees the complete old or new file.
+func readSearchCursors() (searchCursorFile, error) {
+	var file searchCursorFile
+	path := searchCursorsPath()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return file, nil
+		}
+		return file, fmt.Errorf("read search cursors: %w", err)
+	}
+	if err := json.Unmarshal(data, &file); err != nil {
+		return searchCursorFile{}, &corruptSearchCursorsError{path: path, err: err}
+	}
+	return file, nil
+}
+
+// readSearchCursorsForWrite reads the file and reports whether it must be
+// written even when modify changes nothing: a file that does not parse is
+// replaced, so that it does not make every later search warn.
+func readSearchCursorsForWrite() (searchCursorFile, bool, error) {
+	file, err := readSearchCursors()
+	if _, ok := errors.AsType[*corruptSearchCursorsError](err); ok {
+		return searchCursorFile{}, true, nil
+	}
+	return file, false, err
+}
+
+func (f searchCursorFile) find(key searchCursorKey) (int, bool) {
+	for i, c := range f.Cursors {
+		if c.searchCursorKey == key {
+			return i, true
+		}
+	}
+	return -1, false
+}
+
+func loadSearchCursor(key searchCursorKey) (savedSearchCursor, bool, error) {
+	file, err := readSearchCursors()
+	if err != nil {
+		return savedSearchCursor{}, false, err
+	}
+	i, ok := file.find(key)
+	// An entry with an empty cursor would make --next send a new search
+	// without its terms and filters, so it counts as no saved cursor.
+	if !ok || file.Cursors[i].Cursor == "" {
+		return savedSearchCursor{}, false, nil
+	}
+	return file.Cursors[i], true, nil
+}
+
+// saveSearchCursor saves entry under key. The bool reports that the file did
+// not parse and was replaced, which loses the cursors of other keys.
+func saveSearchCursor(ctx context.Context, key searchCursorKey, entry savedSearchCursor) (bool, error) {
+	entry.searchCursorKey = key
+	return modifySearchCursors(ctx, func(f *searchCursorFile) bool {
+		i, found := f.find(key)
+		switch {
+		case found && f.Cursors[i] == entry:
+			return false
+		case found:
+			f.Cursors[i] = entry
+		default:
+			f.Cursors = append(f.Cursors, entry)
+		}
+		return true
+	})
+}
+
+// deleteSearchCursor deletes the cursor saved under key. A non-empty
+// ifCursor deletes it only when the saved cursor is ifCursor. The bool is as
+// for saveSearchCursor.
+func deleteSearchCursor(ctx context.Context, key searchCursorKey, ifCursor string) (bool, error) {
+	return modifySearchCursors(ctx, func(f *searchCursorFile) bool {
+		i, found := f.find(key)
+		if !found || (ifCursor != "" && f.Cursors[i].Cursor != ifCursor) {
+			return false
+		}
+		f.Cursors = append(f.Cursors[:i], f.Cursors[i+1:]...)
+		return true
+	})
+}
+
+// modifySearchCursors applies modify to the file and writes the result when
+// modify reports a change. It writes nothing otherwise, so a search with no
+// cursor to save does not create the file. The bool reports that the file
+// did not parse and was replaced.
+func modifySearchCursors(ctx context.Context, modify func(*searchCursorFile) bool) (bool, error) {
+	file, rewrite, err := readSearchCursorsForWrite()
+	if err != nil {
+		return false, err
+	}
+	if !modify(&file) && !rewrite {
+		return false, nil
+	}
+
+	path := searchCursorsPath()
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return false, fmt.Errorf("create search cursors dir: %w", err)
+	}
+
+	lockPath := path + ".lock"
+	lock := flock.New(lockPath)
+	lockCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	if ok, err := lock.TryLockContext(lockCtx, 50*time.Millisecond); err != nil || !ok {
+		if err != nil {
+			return false, fmt.Errorf("lock search cursors %s: %w", lockPath, err)
+		}
+		return false, fmt.Errorf("lock search cursors %s: timed out", lockPath)
+	}
+	defer func() { _ = lock.Unlock() }()
+
+	// Read again under the lock, so a concurrent writer's entries for other
+	// keys are kept.
+	file, rewrite, err = readSearchCursorsForWrite()
+	if err != nil {
+		return false, err
+	}
+	if !modify(&file) && !rewrite {
+		return false, nil
+	}
+
+	data, err := json.MarshalIndent(file, "", "  ")
+	if err != nil {
+		return false, fmt.Errorf("encode search cursors: %w", err)
+	}
+
+	// os.CreateTemp creates the file with 0o600 permissions: a cursor holds
+	// the search parameters, label matchers included.
+	tmp, err := os.CreateTemp(dir, searchCursorsFileName+"-*.tmp")
+	if err != nil {
+		return false, fmt.Errorf("create search cursors temp: %w", err)
+	}
+	tmpName := tmp.Name()
+	defer func() { _ = os.Remove(tmpName) }()
+
+	if _, err := tmp.Write(append(data, '\n')); err != nil {
+		_ = tmp.Close()
+		return false, fmt.Errorf("write search cursors: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return false, fmt.Errorf("close search cursors temp: %w", err)
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		return false, fmt.Errorf("rename search cursors: %w", err)
+	}
+	return rewrite, nil
+}
