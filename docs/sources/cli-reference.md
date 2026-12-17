@@ -8,7 +8,7 @@ weight: 100
 
 # CLI reference
 
-This reference describes gcx **v1.11.0**. Run `gcx version` to check your installed version.
+This reference describes gcx **v1.12.0**. Run `gcx version` to check your installed version.
 
 Flag defaults below are for human mode. Agent mode changes defaults such as output format; explicit flags override those defaults.
 
@@ -7494,6 +7494,256 @@ Manage your Grafana Cloud resources
 
 Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
 
+### `gcx cloud access-policies` {#gcx-cloud-access-policies}
+
+Manage Grafana Cloud access policies.
+
+An access policy grants scopes (such as metrics:read or stacks:write) on one or
+more realms: a whole organisation or individual stacks. Tokens issued for the
+policy authenticate with those scopes.
+
+Every command needs --region, the region the policy lives in. List regions with
+gcx cloud stacks list-regions; a stack's region is the regionSlug field of
+gcx cloud stacks get &lt;stack-slug&gt;.
+
+When signed in with gcx cloud login, every command also needs --org, the slug
+of the organisation the policies belong to; list slugs with gcx cloud orgs
+list. An access policy token belongs to one organisation, so omit --org with
+one.
+
+**Flags**
+
+```text
+  -h, --help   help for access-policies
+```
+
+#### Shared flags {#gcx-cloud-access-policies-flags}
+
+```text
+      --config string   Path to the configuration file to use
+```
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx cloud access-policies create` {#gcx-cloud-access-policies-create}
+
+Create an access policy from a JSON or YAML file. The file needs name, scopes
+and realms; displayName, labelPolicies and conditions are optional:
+
+name: my-policy
+displayName: My policy
+scopes: [metrics:read, logs:read]
+realms:
+  - type: stack
+    identifier: "123456"
+    labelPolicies:
+      - selector: '{env="prod"}'
+conditions:
+  allowedSubnets: [10.0.0.0/8]
+
+Names use lowercase letters, digits, hyphens and underscores. A realm identifier
+is an org ID or a stack ID. --dry-run validates the file locally and sends no
+request.
+
+```shell
+gcx cloud access-policies create -f <file> [flags]
+```
+
+**Examples**
+
+```shell
+# Check a policy file without creating it
+  gcx cloud access-policies create -f policy.yaml --region prod-us-central-0 --dry-run
+
+  # Create the policy
+  gcx cloud access-policies create -f policy.yaml --region prod-us-central-0
+
+  # Create a policy from stdin and keep its ID
+  cat policy.json | gcx cloud access-policies create -f - --region prod-us-central-0 --json target.id
+```
+
+**Flags**
+
+```text
+      --dry-run           Validate the policy locally without sending a request
+  -f, --filename string   File containing the access policy as JSON or YAML (required; - for stdin)
+  -h, --help              help for create
+      --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+      --org string        Organisation slug, required when signed in with gcx cloud login; omit with an access policy token (list with gcx cloud orgs list)
+  -o, --output string     Output format. One of: agents, json, table, yaml (default "table")
+      --region string     Region of the access policy, for example prod-us-central-0 or us (required; list with gcx cloud stacks list-regions)
+```
+
+Inherits `--config` from [`gcx cloud access-policies`](#gcx-cloud-access-policies-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx cloud access-policies delete` {#gcx-cloud-access-policies-delete}
+
+Delete an access policy. Every token issued for the policy stops working, so
+anything authenticating with those tokens loses access. This cannot be undone.
+
+Prompts for confirmation unless --force is passed. --dry-run sends no request.
+
+```shell
+gcx cloud access-policies delete <access-policy-id> [flags]
+```
+
+**Examples**
+
+```shell
+# Delete a policy after confirming
+  gcx cloud access-policies delete <access-policy-id> --region prod-us-central-0
+
+  # Delete without a prompt, for scripts
+  gcx cloud access-policies delete <access-policy-id> --region prod-us-central-0 --force
+```
+
+**Flags**
+
+```text
+      --dry-run         Show the deletion without sending a request
+      --force           Skip the confirmation prompt
+  -h, --help            help for delete
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+      --org string      Organisation slug, required when signed in with gcx cloud login; omit with an access policy token (list with gcx cloud orgs list)
+  -o, --output string   Output format. One of: agents, json, table, yaml (default "table")
+      --region string   Region of the access policy, for example prod-us-central-0 or us (required; list with gcx cloud stacks list-regions)
+```
+
+Inherits `--config` from [`gcx cloud access-policies`](#gcx-cloud-access-policies-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx cloud access-policies get` {#gcx-cloud-access-policies-get}
+
+Get an access policy by ID, including its scopes, realms, label policies and
+allowed subnets.
+
+The YAML output can be edited and passed to gcx cloud access-policies update -f.
+
+```shell
+gcx cloud access-policies get <access-policy-id> [flags]
+```
+
+**Examples**
+
+```shell
+# Show an access policy
+  gcx cloud access-policies get <access-policy-id> --region prod-us-central-0
+
+  # Save it for editing
+  gcx cloud access-policies get <access-policy-id> --region prod-us-central-0 > policy.yaml
+```
+
+**Flags**
+
+```text
+  -h, --help            help for get
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+      --org string      Organisation slug, required when signed in with gcx cloud login; omit with an access policy token (list with gcx cloud orgs list)
+  -o, --output string   Output format. One of: agents, json, yaml (default "yaml")
+      --region string   Region of the access policy, for example prod-us-central-0 or us (required; list with gcx cloud stacks list-regions)
+```
+
+Inherits `--config` from [`gcx cloud access-policies`](#gcx-cloud-access-policies-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx cloud access-policies list` {#gcx-cloud-access-policies-list}
+
+List the access policies of your organisation in one region.
+
+Filter by name, realm or status. The API is read until --limit policies are in
+hand; --limit 0 reads every page.
+
+```shell
+gcx cloud access-policies list [flags]
+```
+
+**Examples**
+
+```shell
+# List access policies in a region
+  gcx cloud access-policies list --region prod-us-central-0
+
+  # List access policies when signed in with gcx cloud login
+  gcx cloud access-policies list --region prod-us-central-0 --org my-org
+
+  # List policies that grant access to one stack
+  gcx cloud access-policies list --region prod-us-central-0 --realm-type stack --realm-identifier 123456
+
+  # Find a policy ID by name
+  gcx cloud access-policies list --region prod-us-central-0 --name my-policy --json id
+```
+
+**Flags**
+
+```text
+  -h, --help                      help for list
+      --jq string                 jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string               Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+      --limit int                 Maximum number of access policies to return. 0 means all results are returned (default 50)
+      --name string               Filter by policy name; omit to list all
+      --org string                Organisation slug, required when signed in with gcx cloud login; omit with an access policy token (list with gcx cloud orgs list)
+  -o, --output string             Output format. One of: agents, json, table, wide, yaml (default "table")
+      --realm-identifier string   Only list policies with a realm of this ID, an org ID or a stack ID (requires --realm-type)
+      --realm-type string         Only list policies with a realm of this type: org or stack; omit to list all
+      --region string             Region of the access policy, for example prod-us-central-0 or us (required; list with gcx cloud stacks list-regions)
+      --status string             Only list policies with this status: active or inactive; omit to list all
+```
+
+Inherits `--config` from [`gcx cloud access-policies`](#gcx-cloud-access-policies-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx cloud access-policies update` {#gcx-cloud-access-policies-update}
+
+Replace an access policy's scopes, realms and conditions from a JSON or YAML
+file, such as the edited output of gcx cloud access-policies get. displayName and
+status change when set in the file.
+
+The file replaces scopes, realms and conditions, so a scope or realm left out of
+it is removed, and omitting conditions removes any allowed subnets. The name
+cannot be changed, and id, name, orgId and timestamps in the file are ignored;
+an id that differs from the argument is rejected. --dry-run validates the file locally and sends no
+request.
+
+```shell
+gcx cloud access-policies update <access-policy-id> -f <file> [flags]
+```
+
+**Examples**
+
+```shell
+# Edit a policy
+  gcx cloud access-policies get <access-policy-id> --region prod-us-central-0 > policy.yaml
+  gcx cloud access-policies update <access-policy-id> -f policy.yaml --region prod-us-central-0
+
+  # Check the edited file without sending it
+  gcx cloud access-policies update <access-policy-id> -f policy.yaml --region prod-us-central-0 --dry-run
+```
+
+**Flags**
+
+```text
+      --dry-run           Validate the policy locally without sending a request
+  -f, --filename string   File containing the access policy as JSON or YAML (required; - for stdin)
+  -h, --help              help for update
+      --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+      --org string        Organisation slug, required when signed in with gcx cloud login; omit with an access policy token (list with gcx cloud orgs list)
+  -o, --output string     Output format. One of: agents, json, table, yaml (default "table")
+      --region string     Region of the access policy, for example prod-us-central-0 or us (required; list with gcx cloud stacks list-regions)
+```
+
+Inherits `--config` from [`gcx cloud access-policies`](#gcx-cloud-access-policies-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
 ### `gcx cloud login` {#gcx-cloud-login}
 
 Authenticate with the Grafana Cloud API and store the token in the gcx config.
@@ -7539,7 +7789,7 @@ gcx cloud login
   -h, --help                 help for login
       --oauth-manual         Complete browser OAuth without a local callback server: gcx prints the URL, then reads the redirect URL that you copy from the browser address bar. Use this when gcx runs on a remote host and the browser runs on your own computer
       --oauth-url string     Base URL for the OAuth login flow (used only by this command) (default "https://grafana.com")
-      --scope strings        OAuth2 scopes to request (default [profile,stacks:read,stacks:write,stacks:delete,metrics:write,logs:write,traces:write])
+      --scope strings        OAuth2 scopes to request (default [profile,stacks:read,stacks:write,stacks:delete,accesspolicies:read,accesspolicies:write,accesspolicies:delete,metrics:write,logs:write,traces:write])
 ```
 
 Inherits `--agent`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
@@ -7566,7 +7816,7 @@ Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `-
 
 List all organisation memberships returned by the Grafana Cloud.
 
-Returns organisation slugs and membership roles. To list stacks within
+Returns organisation IDs, slugs and membership roles. To list stacks within
 an organisation, use gcx cloud stacks list --org &lt;slug&gt;.
 
 ```shell
@@ -8367,6 +8617,64 @@ gcx dashboards get <name> [flags]
       --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
       --json string          Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
   -o, --output string        Output format. One of: agents, json, table, wide, yaml (default "table")
+```
+
+Inherits `--config` from [`gcx dashboards`](#gcx-dashboards-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx dashboards install` {#gcx-dashboards-install}
+
+Install a dashboard from the grafana.com catalog (--grafana-com) or a
+dashboard JSON or YAML file (-f), filling in its inputs, such as its
+datasource, the way Grafana's Import page does. Installing again updates the
+dashboard in place when the source is a newer revision of it, and does nothing
+for the same revision unless you pass --force. Replacing a newer revision, a
+dashboard from another source, or one without a revision, which saving it in
+Grafana leaves, asks for confirmation, which --force or GCX_AUTO_APPROVE=true
+skips; replacing one that another tool, such as Terraform or Git Sync,
+manages needs --include-managed. There is no --dry-run.
+
+```shell
+gcx dashboards install (--grafana-com <id> | -f <file>) [flags]
+```
+
+**Examples**
+
+```shell
+# Install the latest revision of a grafana.com dashboard
+  gcx dashboards install --grafana-com 19665 --datasource <prometheus-uid>
+
+  # Install a given revision
+  gcx dashboards install --grafana-com 19665 --revision 2 --datasource <prometheus-uid>
+
+  # Install a dashboard JSON file into a folder
+  gcx dashboards install -f ./k6-runs.json --folder <folder-uid>
+
+  # Fill each input of a dashboard that reads datasources of different types
+  gcx dashboards install --grafana-com 14055 --input DS_PROMETHEUS=<prometheus-uid> --input DS_LOKI=<loki-uid>
+
+  # Install again even if the stack already has this revision
+  gcx dashboards install --grafana-com 19665 --datasource <prometheus-uid> --force -o json
+```
+
+**Flags**
+
+```text
+      --api-version string   Version of the classic dashboard API to write with, such as v1beta1 or v1 (default "dashboard.grafana.app/v1beta1")
+      --datasource string    UID of the datasource for the dashboard's datasource inputs, or the default of its datasource variables, when they're all of one type
+  -f, --filename string      Dashboard JSON or YAML file to install ('-' reads stdin)
+      --folder string        UID of the folder to install the dashboard into, moving it if it's elsewhere (default: its current folder, or the root folder for a new one)
+      --force                Replace the installed dashboard without asking, even when it's the same revision; changes made to it in Grafana are lost. GCX_AUTO_APPROVE=true only answers the question
+      --grafana-com int      ID of the grafana.com dashboard to install, as its catalog page's "Copy ID to clipboard" copies it
+  -h, --help                 help for install
+      --include-managed      Also replace a dashboard that another tool, such as Terraform or Git Sync, manages; that tool may reject or revert the change
+      --input stringArray    Value of a dashboard input, as NAME=VALUE (repeatable), such as DS_PROMETHEUS=<datasource UID>
+      --jq string            jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string          Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string        Output format. One of: agents, json, text, yaml (default "text")
+      --revision int         With --grafana-com, the revision to install (default: the latest)
+      --uid string           UID to install the dashboard as, such as for a copy (default: the dashboard's own UID)
 ```
 
 Inherits `--config` from [`gcx dashboards`](#gcx-dashboards-flags).
@@ -14243,7 +14551,7 @@ gcx dev serve [RESOURCE_DIR]... [flags]
 **Flags**
 
 ```text
-      --address string         Address to bind (default loopback; use 0.0.0.0 to expose on all interfaces) (default "127.0.0.1")
+      --address string         Address to bind. Cross-site request checks are only complete on loopback, so keep the default unless you need remote access (default "127.0.0.1")
   -h, --help                   help for serve
       --max-concurrent int     Maximum number of concurrent operations (default 10)
       --no-watch               Do not watch for changes
@@ -14271,17 +14579,23 @@ Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `-
 
 ### `gcx docs get` {#gcx-docs-get}
 
-Fetch a documentation page as cleaned markdown. Supports section extraction and offset/limit paging for bounded retrieval.
+Fetch a documentation page as cleaned markdown. The argument can be a full URL or a shorthand query that is resolved via the docs index. Supports section extraction and offset/limit paging for bounded retrieval.
 
 ```shell
-gcx docs get <url> [flags]
+gcx docs get <url-or-query> [flags]
 ```
 
 **Examples**
 
 ```shell
-# Fetch a doc
+# Fetch by full URL
   gcx docs get https://grafana.com/docs/tempo/latest/traceql/construct-traceql-queries/
+
+  # Fetch by shorthand query (resolved via docs index)
+  gcx docs get traceql
+
+  # Scope shorthand resolution to a product
+  gcx docs get configuration --product tempo
 
   # Extract a single section
   gcx docs get https://grafana.com/docs/tempo/latest/traceql/construct-traceql-queries/ --section "Comparison operators"
@@ -14299,6 +14613,7 @@ gcx docs get <url> [flags]
       --limit int        Maximum lines to return (0 or negative uses the default of 80)
       --offset int       Line offset for paging (0-indexed)
   -o, --output string    Output format. One of: agents, json, text, yaml (default "text")
+      --product string   Scope shorthand resolution to a product (case-insensitive; matches exact, then prefix, then substring; empty = all products; ignored when the argument is a full URL)
       --section string   Heading text to extract (returns only that section)
 ```
 
@@ -14356,25 +14671,30 @@ Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `-
 
 ### `gcx docs outline` {#gcx-docs-outline}
 
-List the headings of a documentation page so you can target a section with 'gcx docs get --section'.
+List the headings of a documentation page so you can target a section with 'gcx docs get --section'. The argument can be a full URL or a shorthand query resolved via the docs index. For directory pages, direct child pages from the index are included in the output. Outlining downloads the docs index (up to ~10 MiB) on first use.
 
 ```shell
-gcx docs outline <url> [flags]
+gcx docs outline <url-or-query> [flags]
 ```
 
 **Examples**
 
 ```shell
-gcx docs outline https://grafana.com/docs/tempo/latest/traceql/construct-traceql-queries/
+# Outline by full URL
+  gcx docs outline https://grafana.com/docs/tempo/latest/traceql/construct-traceql-queries/
+
+  # Outline by shorthand query
+  gcx docs outline traceql
 ```
 
 **Flags**
 
 ```text
-  -h, --help            help for outline
-      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
-  -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
+  -h, --help             help for outline
+      --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string      Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string    Output format. One of: agents, json, text, yaml (default "text")
+      --product string   Scope shorthand resolution to a product (case-insensitive; matches exact, then prefix, then substring; empty = all products; ignored when the argument is a full URL)
 ```
 
 Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
@@ -23565,8 +23885,11 @@ Read:
                trace and profile label mappings used to build queries (meta
                metrics|logs|traces|profiles)
   stats        entity and active-insight counts
+  kpi          KPI values of the entities a Cypher query returns, such as
+               request rate and error ratio, computed as Grafana's KPI panels
+               compute them (experimental)
 
-Configure: prom-rules, model-rules, thresholds, suppressions and
+Configure: prom-rules, model-rules, derivations, thresholds, suppressions and
 notifications change how the graph is built and when it raises insights.
 relabel-rules shows the relabel rules in effect (read-only). Custom entities
 and relationships are written with 'entities upsert|delete' and
@@ -23585,6 +23908,198 @@ and relationships are written with 'entities upsert|delete' and
 ```text
       --config string   Path to the configuration file to use
 ```
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx kg derivations` {#gcx-kg-derivations}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+A relationship derivation (KgRelationDerivation) tells the Knowledge Graph
+to link two entity types by matching their properties, for example your own
+entity type to the telemetry metrics.Service. The Knowledge Graph re-applies
+derivations every model build, so entities created later are linked too.
+
+push checks a derivation against the schemas the stack has loaded before it
+publishes it, because the Knowledge Graph accepts a derivation that cannot
+link anything and reports no error. The resource has no status, so these
+commands cannot show the links a derivation created.
+
+The same resources are kgrelationderivations.kgatlas.ext.grafana.app in
+'gcx resources'.
+
+**Flags**
+
+```text
+  -h, --help   help for derivations
+```
+
+Inherits `--config` from [`gcx kg`](#gcx-kg-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx kg derivations delete` {#gcx-kg-derivations-delete}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Delete one KgRelationDerivation. The Knowledge Graph stops re-asserting its
+links, and they expire a few minutes later. Without --force, delete asks for
+confirmation; in agent mode, pass --force.
+
+```shell
+gcx kg derivations delete <name> [flags]
+```
+
+**Examples**
+
+```shell
+# Delete a derivation after confirmation
+  gcx kg derivations delete checkout-component-service
+
+  # Delete without a prompt
+  gcx kg derivations delete checkout-component-service --force
+```
+
+**Flags**
+
+```text
+      --force           Skip the confirmation prompt
+  -h, --help            help for delete
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
+```
+
+Inherits `--config` from [`gcx kg`](#gcx-kg-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx kg derivations get` {#gcx-kg-derivations-get}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Get one KgRelationDerivation manifest by its metadata.name. The YAML output
+can be edited and published again with 'gcx kg derivations push'.
+
+```shell
+gcx kg derivations get <name> [flags]
+```
+
+**Examples**
+
+```shell
+# Show a derivation
+  gcx kg derivations get checkout-component-service
+
+  # Save it for editing
+  gcx kg derivations get checkout-component-service -o yaml > derivation.yaml
+```
+
+**Flags**
+
+```text
+  -h, --help            help for get
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "yaml")
+```
+
+Inherits `--config` from [`gcx kg`](#gcx-kg-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx kg derivations list` {#gcx-kg-derivations-list}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+List the stack's KgRelationDerivation resources with the entity types each
+one links and the properties it matches. Derivations shared across stacks
+(SystemKgRelationDerivation) are not listed.
+
+```shell
+gcx kg derivations list [flags]
+```
+
+**Examples**
+
+```shell
+# List derivations
+  gcx kg derivations list
+
+  # Show the imports as well
+  gcx kg derivations list -o wide
+
+  # Return the manifests as JSON
+  gcx kg derivations list -o json
+```
+
+**Flags**
+
+```text
+  -h, --help            help for list
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string   Output format. One of: agents, json, table, wide, yaml (default "table")
+```
+
+Inherits `--config` from [`gcx kg`](#gcx-kg-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx kg derivations push` {#gcx-kg-derivations-push}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Create or update one KgRelationDerivation from a manifest. The namespace comes
+from the current context, so the manifest can omit it.
+
+Before publishing, push reads the schemas the stack has loaded (SystemKgSchema
+and the stack's own KgSchema) and checks that every import is loaded at its
+version and ready, that every reference prefix names an import, and that
+from and to are declared by their schema. Any of these errors stops the push.
+It warns when a match property or the relationship type is not declared, or
+when the derivation falls outside the first 20 by name, which are the ones
+the Knowledge Graph applies. --skip-validation publishes without the checks;
+the manifest must still be a KgRelationDerivation.
+
+--dry-run runs the checks and sends nothing; the result action is "checked",
+meaning only gcx checked it. Listing
+kgrelationderivations.kgatlas.ext.grafana.app in the context's
+resources.assume-server-dry-run sends the dry run to the server instead. gcx
+does not verify that kgatlas honors server-side dry run: add it only if you
+know it does, because an API that ignores dry run writes the derivation.
+
+```shell
+gcx kg derivations push -f <file> [flags]
+```
+
+**Examples**
+
+```shell
+# Check and publish a derivation
+  gcx kg derivations push -f derivation.yaml
+
+  # Check a derivation and change nothing
+  gcx kg derivations push -f derivation.yaml --dry-run
+
+  # Publish from stdin and return a JSON result
+  cat derivation.yaml | gcx kg derivations push -f - -o json
+```
+
+**Flags**
+
+```text
+      --dry-run           Run the checks and a dry-run push; change nothing
+  -f, --file string       Path to one KgRelationDerivation manifest in YAML or JSON ('-' reads stdin)
+  -h, --help              help for push
+      --include-managed   Push even if the manifest is marked as managed by another tool
+      --jq string         jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string       Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string     Output format. One of: agents, json, text, yaml (default "text")
+      --skip-validation   Publish without checking the derivation against the stack's loaded schemas
+```
+
+Inherits `--config` from [`gcx kg`](#gcx-kg-flags).
 
 Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
 
@@ -24272,6 +24787,134 @@ gcx kg insights sources [Type--Name] [flags]
       --site string         Site scope
       --to string           End time (RFC3339, Unix timestamp, or relative like 'now')
       --type string         Entity type
+```
+
+Inherits `--config` from [`gcx kg`](#gcx-kg-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx kg kpi` {#gcx-kg-kpi}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+List and query the KPIs of Knowledge Graph entities, such as request rate,
+error ratio and latency.
+
+A KPI is computed by the Knowledge Graph datasource, the same way the KPI
+panels and Explore compute it: 'list' shows the KPIs an entity type supports,
+and 'query' finds entities with a Cypher query and returns a KPI's value for
+each of them. Use them instead of building PromQL from 'kg meta metrics', so
+values match what users see in Grafana.
+
+KPIs must be enabled for the stack. When they aren't, both commands fail with
+the reason the datasource reports.
+
+Datasource. A stack can have several Knowledge Graph datasources, some reading
+another stack's graph. Pick one with -d. Without it, gcx uses
+datasources.knowledgegraph from the context config, the only Knowledge Graph
+datasource, or the stack's grafanacloud-&lt;stack&gt;-knowledgegraph (saved to the
+context config for later runs), and fails listing the choices otherwise.
+'kg graph query' always reads the stack's own graph, so find entities and
+query KPIs on the same stack.
+
+**Flags**
+
+```text
+  -h, --help   help for kpi
+```
+
+Inherits `--config` from [`gcx kg`](#gcx-kg-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx kg kpi list` {#gcx-kg-kpi-list}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+List the KPIs the Knowledge Graph datasource can compute: name, title, unit,
+the entity types each applies to, and a description. Pass a KPI's name to
+'kg kpi query'. --type keeps the KPIs for one entity type, written bare
+(Service) or qualified with its domain (metrics.Service).
+
+```shell
+gcx kg kpi list [flags]
+```
+
+**Examples**
+
+```shell
+gcx kg kpi list
+  gcx kg kpi list --type Service
+  gcx kg kpi list --type Service --json name,unit,description
+```
+
+**Flags**
+
+```text
+  -d, --datasource string   Knowledge Graph datasource UID
+  -h, --help                help for list
+      --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string       Output format. One of: agents, json, table, yaml (default "table")
+      --type string         Only KPIs for this entity type: bare (Service) or domain-qualified (metrics.Service)
+```
+
+Inherits `--config` from [`gcx kg`](#gcx-kg-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
+### `gcx kg kpi query` {#gcx-kg-kpi-query}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Compute a KPI for the entities a Cypher query returns, as the Knowledge
+Graph datasource computes it for KPI panels and Explore.
+
+The Cypher query must return entity nodes, such as RETURN n, not projected
+properties. Each series gets its entity, scope, and the average, maximum and
+last value of its samples in the window, taken about 300 times across it, so
+a spike shorter than that step can be missed. Prefer avg and max: the last
+sample can be a partial bucket that reads low. --points adds every sample; it
+needs -o json or -o yaml. --share-link prints a Grafana Explore URL that
+charts the same KPI, and --open opens it. Explore keeps the KPI only when the
+Cypher names an entity type the KPI applies to in a node pattern, such as
+(n:Service); otherwise it shows the Cypher's graph.
+
+Entities without data in the window are left out. The datasource can add
+notices, for example that the KPI isn't available for a type, but it doesn't
+list every entity left out. With table output the notices go to stderr. queries holds the PromQL the datasource ran.
+
+The KPI name comes from 'gcx kg kpi list', bare (RequestRate) or qualified
+with its domain (metrics.RequestRate). The window defaults to the last hour.
+
+```shell
+gcx kg kpi query <kpi> [flags]
+```
+
+**Examples**
+
+```shell
+gcx kg kpi query RequestRate --cypher "MATCH (n:Service {name: '<name>'}) RETURN n LIMIT 10"
+  gcx kg kpi query ErrorRatio --cypher "MATCH (n:Service {namespace: '<namespace>'}) RETURN n LIMIT 100" --since 6h
+  gcx kg kpi query LatencyP95 --cypher "MATCH (n:Service {name: '<name>'}) RETURN n LIMIT 10" --points -o json
+  gcx kg kpi query RequestRate --cypher "MATCH (n:Service {name: '<name>'}) RETURN n LIMIT 10" --share-link
+```
+
+**Flags**
+
+```text
+      --cypher string       Read-only Cypher query that returns the entities, such as "MATCH (n:Service {namespace: 'shop'}) RETURN n LIMIT 100"
+  -d, --datasource string   Knowledge Graph datasource UID
+      --from string         Start time (RFC3339, Unix seconds, or relative like 'now-1h'); requires --to
+  -h, --help                help for query
+      --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+      --open                Open the KPI query in Grafana Explore
+  -o, --output string       Output format. One of: agents, json, table, yaml (default "table")
+      --points              Include every sample of each series (with -o json or -o yaml)
+      --share-link          Print the Grafana Explore URL for the KPI query to stderr
+      --since string        Positive duration ending now (e.g. 1h, 30m, 7d); defaults to 1h; mutually exclusive with --from/--to
+      --to string           End time (RFC3339, Unix seconds, or relative like 'now'); requires --from
 ```
 
 Inherits `--config` from [`gcx kg`](#gcx-kg-flags).
@@ -29445,6 +30088,12 @@ pages.bindings.json, src/, and the Pages SDK with its docs under
 packages/pages-sdk/) into a local directory. Edit the files, then push.
 When the draft can't start, gcx archives its new conversation.
 
+With --runtime html, the draft is an HTML Page instead: plain HTML, CSS and
+JavaScript in index.html and the files it loads, which the stack saves
+without a sandbox or a build. gcx writes index.html and page.json, and
+with --style pages.design.json, which applies the style pack's fonts,
+palettes and element kit; push saves the page in a second.
+
 The draft is private to you until you publish it. No Assistant turn runs.
 
 ```shell
@@ -29456,18 +30105,21 @@ gcx pages drafts create [flags]
 ```shell
 gcx pages drafts create --title "Checkout health"
   gcx pages drafts create --title "Q3 review" --dir ./q3-review --style keynote
+  gcx pages drafts create --title "Incident summary" --runtime html
+  gcx pages drafts create --title "Launch review" --runtime html --style keynote
 ```
 
 **Flags**
 
 ```text
-      --dir string      Directory to write the page's project into; must be new or empty. Default: a folder named after the title
-  -h, --help            help for create
-      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
-      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
-  -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
-      --style string    A style pack from the SDK, such as keynote, newsroom or grafana-native
-      --title string    The page's title (required)
+      --dir string       Directory to write the page's project into; must be new or empty. Default: a folder named after the title
+  -h, --help             help for create
+      --jq string        jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string      Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string    Output format. One of: agents, json, text, yaml (default "text")
+      --runtime string   react for a React and TypeScript project the stack builds, or html for an HTML Page: plain HTML, CSS and JavaScript in index.html, saved without a sandbox or a build (default "react")
+      --style string     A style pack, such as keynote, newsroom or grafana-native; an HTML Page declares it in pages.design.json
+      --title string     The page's title (required)
 ```
 
 Inherits `--config` from [`gcx pages`](#gcx-pages-flags).
@@ -29532,6 +30184,11 @@ text as a reader sees it and lists what it left out. The first push from the
 directory builds a draft from the page, and publishing that draft makes your
 changes the page's next version.
 
+With the link of a draft started in Grafana (its conversation's
+.../workspace/ID, or the draft's .../pages/new/ID?page=PAGE_ID), write that
+draft into a new directory instead, so push and publish continue it. A
+conversation with several pages needs ?page= in its link.
+
 Without PAGE, download the directory's page into it again, for changes made
 in Grafana, such as by Grafana Assistant: its draft's current version, or the
 published version while it has no draft. It downloads from the page's own
@@ -29545,6 +30202,7 @@ gcx pages drafts pull [PAGE] [flags]
 
 ```shell
 gcx pages drafts pull checkout-health-0a1b2c3d4e5f --dir ./checkout-health
+  gcx pages drafts pull https://example.grafana.net/a/grafana-assistant-app/workspace/0a1b2c3d-0000-4000-8000-000000000000 --dir ./checkout-health-draft
   gcx pages drafts pull --dir ./checkout-health
 ```
 
@@ -29583,8 +30241,10 @@ Later pushes with that context keep the copy in step with the directory, and
 publish with that context publishes it on that stack. A copy keeps its
 stack's SDK and agent guidance. Datasource UIDs are copied as they are, so
 check that each UID in pages.bindings.json names the intended datasource on
-that stack. gcx writes text files only, so a page with images can't be
-copied.
+that stack.
+
+gcx writes UTF-8 text files and PNG, JPEG, GIF, WebP and AVIF images of at
+most 1400 KiB. Other binary files can't be pushed.
 
 ```shell
 gcx pages drafts push [flags]
@@ -29612,15 +30272,61 @@ Inherits `--config` from [`gcx pages`](#gcx-pages-flags).
 
 Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
 
+### `gcx pages drafts serve` {#gcx-pages-drafts-serve}
+
+This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
+
+Download the draft's latest build and serve it on 127.0.0.1 until you stop
+the command, so you can open the page in any browser, click through it and
+use its developer tools, or drive it with a browser automation tool. The page
+runs in a sandboxed frame, as in Grafana.
+
+The preview has no Grafana: queries, native panels and Grafana actions fail
+with a message saying so, and nothing is sent to the stack after the build is
+downloaded. The command prints what the page reports, such as when it is
+ready, its errors and the queries it asked for. Use snapshot to see the page
+with live data. After a push, run serve again to see the new build.
+
+```shell
+gcx pages drafts serve [flags]
+```
+
+**Examples**
+
+```shell
+gcx pages drafts serve --dir ./checkout-health
+  gcx pages drafts serve --dir ./checkout-health --port 8123 --theme light
+```
+
+**Flags**
+
+```text
+      --dir string      The page's project directory (default ".")
+  -h, --help            help for serve
+      --jq string       jq expression to apply to JSON output. Mutually exclusive with --json.
+      --json string     Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+  -o, --output string   Output format. One of: agents, json, text, yaml (default "text")
+      --port int        Port on 127.0.0.1 to serve the preview on. Default: a free one
+      --theme string    light or dark (default "dark")
+```
+
+Inherits `--config` from [`gcx pages`](#gcx-pages-flags).
+
+Inherits `--agent`, `--context`, `--insecure-log-http-payload`, `--no-color`, `--no-truncate`, `--verbose` from [`gcx`](#gcx-flags).
+
 ### `gcx pages drafts snapshot` {#gcx-pages-drafts-snapshot}
 
 This command is experimental. It may be removed, or its subcommands, flags and responses may change without following the normal semantic versioning conventions.
 
 Render the draft's latest build on the stack's server, with live data, and
 write the image (PNG or JPEG, at most 1568 pixels on its longer side) into
---output-dir. Look at the image after each meaningful push: a build that
-compiles can still render wrongly. A page that failed to render shows why
-in the image and fails the command.
+--output-dir. A capture covers the first 2,400 pixels of the page; with
+--click or --scroll-to it covers the 1080-pixel viewport after them instead,
+which is how to see a section further down. Look at the image after each
+meaningful push: a build that compiles can still render wrongly. A page that
+failed to render shows why in the image and fails the command. A capture the
+stack can't make, such as of a failed build or a page whose code keeps the
+browser busy, fails with the stack's reason.
 
 ```shell
 gcx pages drafts snapshot [flags]
@@ -29631,20 +30337,22 @@ gcx pages drafts snapshot [flags]
 ```shell
 gcx pages drafts snapshot --dir ./checkout-health
   gcx pages drafts snapshot --dir ./checkout-health --theme light --width 800
-  gcx pages drafts snapshot --dir ./q3-review --click '[aria-label="Next slide"]'
+  gcx pages drafts snapshot --dir ./q3-review --click '[aria-label="Next slide"]' --name slide-2
+  gcx pages drafts snapshot --dir ./checkout-health --scroll-to '#errors' --name errors
 ```
 
 **Flags**
 
 ```text
-      --click stringArray   CSS selector to click before the capture, such as a tab; repeat for several, in order
+      --click stringArray   CSS selector to click before the capture, such as a tab; repeat for several, in order. The capture is then the 1080-pixel viewport at that point
       --dir string          The page's project directory (default ".")
   -h, --help                help for snapshot
       --jq string           jq expression to apply to JSON output. Mutually exclusive with --json.
       --json string         Comma-separated list of dotted field paths to include in JSON output (e.g. spec.name), or 'list' (or '?') to discover the available paths
+      --name string         File name of the image, without its extension, so captures of different views don't replace each other. Default: the page's directory name
   -o, --output string       Output format. One of: agents, json, text, yaml (default "text")
       --output-dir string   Directory to write the image into (default ".")
-      --scroll-to string    CSS selector to scroll to before the capture
+      --scroll-to string    CSS selector to scroll to before the capture, to see a section below the first 2,400 pixels. The capture is then the 1080-pixel viewport there
       --theme string        light or dark. Default: the renderer's default (dark)
       --width int           Page width in CSS pixels, 320 to 2400 (default 1200)
 ```

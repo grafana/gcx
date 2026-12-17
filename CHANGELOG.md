@@ -1,3 +1,29 @@
+## v1.12.0 (2026-12-17)
+
+### New commands and improvements
+
+- Add `gcx dashboards install` to install a dashboard from grafana.com (`--grafana-com`) or a file, filling in its inputs (#2043)
+- Add `gcx cloud access-policies list`, `get`, `create`, `update` and `delete`; `gcx cloud login` and `gcx login` now request the `accesspolicies` scopes, and `gcx cloud orgs list` shows each org ID (#2026)
+- Add `gcx kg derivations list`, `get`, `push` and `delete` (experimental); `push` checks references against the stack's schemas first (#2084)
+- Add `gcx kg kpi list` and `kg kpi query` (experimental) to read KPIs from the Knowledge Graph (#2085)
+- `gcx docs get` and `outline` accept a shorthand query, scoped with `--product`; `outline` lists child pages (#1319)
+- Suggest corrections for mistyped commands and flags, and return them as `error.corrections` in structured errors; invalid invocations still exit 2 (#901)
+- Pages (experimental):
+  - `drafts create --runtime html` starts an HTML Page, which pushes without a build (#2100)
+  - Push images to React Pages, and push a draft's files in one build (#2108, #2092)
+  - `drafts pull` takes the link of a draft started in Grafana (#2124)
+  - `drafts publish` merges a version published since the draft started, instead of refusing (#2110)
+  - Add `drafts serve` to open a draft's build in a local browser (#2096)
+  - `drafts snapshot` explains why a capture failed, and `--name` keeps captures apart (#2094)
+  - Keep a page's extra-package lockfile on push, and its style pack when copied to another stack (#2093, #2095)
+- `gcx dev serve` only answers requests for a loopback address, an IP address or the hostname passed to `--address`, rejects cross-site requests, and stops other sites framing the preview (#2073, #2106)
+- OAuth bearers are only sent to the configured proxy origin, and namespace discovery refuses cross-origin redirects (#2072, #2106)
+- `resources pull` and `dev serve` dashboard saves write a temporary file and rename it, so a failed write keeps the old file; a symlink at a pulled file's path is replaced by a regular file (#2080, #2105, #2106)
+- Log messages keep the text after a malformed escape sequence and drop bidi control characters (#2081, #2104, #2106)
+- k6 Kubernetes manifests keep the script's indentation (#2071)
+- Document the `--json` output shape of list commands, list the extensions guide, and edit the resources and guides docs (#2064, #2078, #2087, #2091, #2099)
+
+
 ## v1.11.0 (2026-12-14)
 
 ### Breaking changes
