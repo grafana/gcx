@@ -236,6 +236,13 @@ func warnsUnknownParam(name string) func(string) bool {
 	}
 }
 
+// Validate returns the error that the search methods return, before any
+// request, for options that the servers reject.
+func (o SearchOptions) Validate() error {
+	_, err := checkedSearchExpression(o.Search, o.Expression)
+	return err
+}
+
 // checkedSearchExpression returns the search expression to send: expression
 // when it is set, else searchExpression(terms). It returns an error when the
 // servers would reject the expression as too long.

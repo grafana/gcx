@@ -11,6 +11,7 @@ import (
 
 	"github.com/grafana/gcx/internal/agent"
 	dsprometheus "github.com/grafana/gcx/internal/datasources/prometheus"
+	"github.com/grafana/gcx/internal/gcxerrors"
 	"github.com/grafana/gcx/internal/providers"
 	"github.com/grafana/gcx/internal/query/prometheus"
 	"github.com/spf13/cobra"
@@ -199,5 +200,40 @@ func TestSearchCmds_ExpressionFailsWhenTheServerIgnoresIt(t *testing.T) {
 			}
 			assert.Empty(t, stdout)
 		})
+	}
+}
+
+// TestSearchCmds_LocalValidationIsAUsageError proves that each leaf rejects
+// invalid input with exit 2 and sends no request. An oversized expression
+// fails before datasource resolution, which can discover and save a
+// datasource when -d is not given.
+func TestSearchCmds_LocalValidationIsAUsageError(t *testing.T) {
+	longExpr := strings.Repeat("a", 4097)
+	longTerm := strings.Repeat("a", 2100)
+	for _, args := range [][]string{
+		{"search-metric-names", "up", "-d", "prom-uid", "--limit", "0"},
+		{"search-metric-names", " ", "-d", "prom-uid"},
+		{"search-metric-names", "-d", "prom-uid", "--search-deprecated", " "},
+		{"search-metric-names", longExpr, "-d", "prom-uid"},
+		{"search-metric-names", longExpr},
+		{"search-metric-names", "-d", "prom-uid", "--search-deprecated", longTerm, "--search-deprecated", longTerm},
+		{"search-label-names", "job", "-d", "prom-uid", "--limit", "0"},
+		{"search-label-names", " ", "-d", "prom-uid"},
+		{"search-label-names", "job", "-d", "prom-uid", "--metric", ""},
+		{"search-label-names", longExpr},
+		{"search-label-values", "job", "api", "-d", "prom-uid", "--limit", "0"},
+		{"search-label-values", "job", " ", "-d", "prom-uid"},
+		{"search-label-values", " ", "api", "-d", "prom-uid"},
+		{"search-label-values", "job", "-d", "prom-uid", "--search-deprecated", " "},
+		{"search-label-values", "job", longExpr},
+	} {
+		p := newPagedSearch(t, []string{`{"results":[]}`, `{"status":"success"}`})
+		_, _, err := p.run(args...)
+		require.Error(t, err, args)
+		var usage *gcxerrors.UsageError
+		require.ErrorAs(t, err, &usage, args)
+		require.NotEmpty(t, usage.Suggestions, args)
+		assert.Contains(t, usage.Suggestions[0], args[0]+" --help", args)
+		assert.Empty(t, p.paths, args)
 	}
 }
