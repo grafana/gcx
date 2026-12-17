@@ -59,6 +59,17 @@ func (opts *labelsOpts) selectors() ([]string, error) {
 	return withNonEmptyNameMatcher(selectors)
 }
 
+// validationError returns err as a usage error, exit 2, when --metric-regex
+// is given. Without --metric-regex, err stays a plain error, exit 1, as in
+// the releases before --metric-regex, so scripts that check the exit code
+// keep working.
+func (opts *labelsOpts) validationError(cmd *cobra.Command, err error) error {
+	if cmd.Flags().Changed("metric-regex") {
+		return gcxerrors.NewCommandUsageError(cmd, "", err)
+	}
+	return err
+}
+
 func (opts *labelsOpts) Validate() error {
 	return opts.IO.Validate()
 }
@@ -110,12 +121,12 @@ func LabelsCmdWithDefault(loader *providers.ConfigLoader, defaultDS string) *cob
 			// returns label names instead of label values, in the same
 			// response shape. Error instead.
 			if err := rejectExplicitlyEmptyFlags(cmd, "metric", "metric-regex", "label"); err != nil {
-				return gcxerrors.NewCommandUsageError(cmd, "", err)
+				return opts.validationError(cmd, err)
 			}
 
 			selectors, err := opts.selectors()
 			if err != nil {
-				return gcxerrors.NewCommandUsageError(cmd, "", err)
+				return opts.validationError(cmd, err)
 			}
 
 			ctx := cmd.Context()

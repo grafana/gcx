@@ -1,18 +1,12 @@
 ## Unreleased
 
-### Breaking changes
-
-- `gcx metrics labels`, `gcx metrics billing labels` and
-  `gcx datasources prometheus labels` now exit 2, the usage error code,
-  instead of 1 for an empty `--metric`, `--metric-regex` or `--label`, an
-  invalid `--match` selector, and `--metric` or `--metric-regex` that
-  conflicts with a `--match` selector. (#2113)
-
 ### New commands and improvements
 
 - `gcx metrics labels`, `gcx metrics billing labels` and
   `gcx datasources prometheus labels` accept `--metric-regex` to scope results
-  to metrics whose name matches a regex. (#2113)
+  to metrics whose name matches a regex. An invalid input with `--metric-regex`
+  exits 2, the usage error code. Without `--metric-regex`, these commands keep
+  exit 1 for invalid input. (#2113)
 
 
 ## v1.11.0 (2026-12-14)

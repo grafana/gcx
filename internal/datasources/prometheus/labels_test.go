@@ -96,13 +96,18 @@ const (
 	labelValuesPath = "/api/datasources/uid/prom-uid/resources/api/v1/label/job/values"
 )
 
-// requireLabelsUsageError asserts the error maps to exit 2 with the labels
-// command's help suggestion, as docs/design/errors.md requires for flag
-// validation.
-func requireLabelsUsageError(t *testing.T, err error) {
+// requireLabelsErrorClass asserts how the error maps to an exit code. With
+// --metric-regex, a validation error is a usage error, exit 2, with the
+// labels command's help suggestion. Without it, the error stays plain, exit
+// 1, as in the releases before --metric-regex.
+func requireLabelsErrorClass(t *testing.T, err error, args []string) {
 	t.Helper()
 	var usage *gcxerrors.UsageError
-	require.ErrorAs(t, err, &usage)
+	if !slices.Contains(args, "--metric-regex") {
+		assert.NotErrorAs(t, err, &usage, args)
+		return
+	}
+	require.ErrorAs(t, err, &usage, args)
 	require.NotEmpty(t, usage.Suggestions)
 	assert.Contains(t, usage.Suggestions[0], "labels --help")
 }
@@ -246,10 +251,11 @@ func TestLabelsCmd_TableOutputThroughCodec(t *testing.T) {
 func TestLabelsCmd_RejectsExplicitlyEmptyFlagValues(t *testing.T) {
 	for _, flag := range []string{"metric", "metric-regex", "label"} {
 		t.Run(flag, func(t *testing.T) {
-			captured, err := runLabelsCmd(t, "--"+flag, "")
+			args := []string{"--" + flag, ""}
+			captured, err := runLabelsCmd(t, args...)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "invalid --"+flag)
-			requireLabelsUsageError(t, err)
+			requireLabelsErrorClass(t, err, args)
 			assert.Empty(t, captured, "no request should be made for an empty --%s", flag)
 		})
 	}
@@ -274,6 +280,10 @@ func TestLabelsCmd_InvalidMatchSelectorFailsBeforeAnyRequest(t *testing.T) {
 			name: "without metric",
 			args: []string{"--match", `{cluster="prod"`},
 		},
+		{
+			name: "with metric-regex",
+			args: []string{"--metric-regex", "up.*", "--match", `{cluster="prod"`},
+		},
 	}
 
 	for _, tc := range tests {
@@ -281,7 +291,7 @@ func TestLabelsCmd_InvalidMatchSelectorFailsBeforeAnyRequest(t *testing.T) {
 			captured, err := runLabelsCmd(t, tc.args...)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "invalid --match selector")
-			requireLabelsUsageError(t, err)
+			requireLabelsErrorClass(t, err, tc.args)
 			assert.Empty(t, captured)
 		})
 	}
@@ -315,7 +325,7 @@ func TestLabelsCmd_ContradictoryMetricFailsBeforeAnyRequest(t *testing.T) {
 			captured, err := runLabelsCmd(t, tc.args...)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "the intersection matches nothing")
-			requireLabelsUsageError(t, err)
+			requireLabelsErrorClass(t, err, tc.args)
 			assert.Empty(t, captured)
 		})
 	}
@@ -344,7 +354,7 @@ func TestLabelsCmd_InvalidMetricRegexFailsBeforeAnyRequest(t *testing.T) {
 			captured, err := runLabelsCmd(t, tc.args...)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tc.wantErr)
-			requireLabelsUsageError(t, err)
+			requireLabelsErrorClass(t, err, tc.args)
 			assert.Empty(t, captured)
 		})
 	}
