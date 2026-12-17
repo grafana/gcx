@@ -73,10 +73,15 @@ func convertAccessPolicyErrors(err error) (*gcxerrors.DetailedError, bool) {
 			},
 		}, true
 	case http.StatusConflict:
+		suggestions := []string{"Check the details: the API rejects invalid arguments and names already used in the organisation and region"}
+		// GCOM answers a gcx cloud login token without orgId with a 409.
+		if strings.Contains(httpErr.Body, "orgId") {
+			suggestions = append(suggestions, "Signed in with gcx cloud login? Pass --org <org-slug> (list with gcx cloud orgs list)")
+		}
 		return &gcxerrors.DetailedError{
 			Summary:     gcxerrors.SummaryResourceConflict,
 			Details:     details,
-			Suggestions: []string{"Check the details: the API rejects invalid arguments and names already used in the organisation and region"},
+			Suggestions: suggestions,
 		}, true
 	case http.StatusTooManyRequests:
 		return &gcxerrors.DetailedError{

@@ -40,6 +40,17 @@ func TestAccessPolicyErrors(t *testing.T) {
 	}
 }
 
+func TestAccessPolicyMissingOrgIDSuggestsOrg(t *testing.T) {
+	body := `{"code":"InvalidArgument","message":"Field is required when logged in: orgId"}`
+	got := toDetailedError(t, fmt.Errorf("failed to list access policies: %w", &cloud.GCOMHTTPError{Status: 409, Body: body}))
+	require.NotNil(t, got)
+	assert.Contains(t, fmt.Sprint(got.Suggestions), "--org <org-slug>")
+
+	got = toDetailedError(t, fmt.Errorf("failed to create access policy: %w", &cloud.GCOMHTTPError{Status: 409, Body: `{"code":"AlreadyExists","message":"name taken"}`}))
+	require.NotNil(t, got)
+	assert.NotContains(t, fmt.Sprint(got.Suggestions), "--org")
+}
+
 func TestAccessPolicyErrorsKeyOnPrefix(t *testing.T) {
 	// Server text containing an operation phrase must not select this converter.
 	err := fmt.Errorf("failed to list stacks: %w", &cloud.GCOMHTTPError{Status: 403, Body: "failed to get access policy"})
