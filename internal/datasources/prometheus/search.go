@@ -101,7 +101,9 @@ type searchOpts struct {
 	flags *pflag.FlagSet
 }
 
-func (opts *searchOpts) setup(cmd *cobra.Command, withMetric bool) {
+// setupShared binds the flags that every search command has, the search
+// metadata command included.
+func (opts *searchOpts) setupShared(cmd *cobra.Command) {
 	flags := cmd.Flags()
 	opts.flags = flags
 	flags.StringVarP(&opts.Datasource, "datasource", "d", "", "Datasource UID (required unless datasources.prometheus is configured)")
@@ -115,6 +117,11 @@ func (opts *searchOpts) setup(cmd *cobra.Command, withMetric bool) {
 	// state directory that cannot be written. The continue command in the
 	// output gives it with the token.
 	_ = flags.MarkHidden("cursor")
+}
+
+func (opts *searchOpts) setup(cmd *cobra.Command, withMetric bool) {
+	opts.setupShared(cmd)
+	flags := cmd.Flags()
 	opts.SetupTimeFlags(flags)
 
 	flags.StringArrayVar(&opts.Terms, "search-deprecated", nil, "Literal search term to use instead of EXPR, for older server releases that ignore EXPR; repeatable, and repeated terms combine as OR")
@@ -136,6 +143,11 @@ func (opts *searchOpts) setup(cmd *cobra.Command, withMetric bool) {
 	flags.StringVar(&opts.SortBy, "sort-by", "score", "Sort by: score (requires EXPR or --search-deprecated) or alpha")
 	flags.StringVar(&opts.SortDir, "sort-dir", "", "Sort direction for --sort-by alpha: asc (default) or dsc")
 	flags.BoolVar(&opts.IncludeScore, "include-score", false, "Include each result's relevance score (0 to 1; higher is a closer match)")
+}
+
+func (opts *searchOpts) setupMetadata(cmd *cobra.Command) {
+	opts.setupShared(cmd)
+	cmd.Flags().StringVar(&opts.SortDir, "sort-dir", "", "Sort direction of the names: asc (default) or dsc")
 }
 
 // searchDefiningFlags are the flags whose values a cursor holds. Servers
@@ -207,7 +219,8 @@ func searchExpressionArg(args []string, fixedArgs int) (string, error) {
 	return expr, nil
 }
 
-func (opts *searchOpts) Validate() error {
+// validateShared checks the flags that setupShared binds, and --sort-dir.
+func (opts *searchOpts) validateShared() error {
 	if err := opts.IO.Validate(); err != nil {
 		return err
 	}
@@ -218,6 +231,13 @@ func (opts *searchOpts) Validate() error {
 	}
 	if opts.Limit < 0 || (opts.Limit == 0 && opts.flags != nil && opts.flags.Changed("limit")) {
 		return fmt.Errorf("invalid --limit %d: must be 1 or more; omit --limit to use the server default", opts.Limit)
+	}
+	return nil
+}
+
+func (opts *searchOpts) Validate() error {
+	if err := opts.validateShared(); err != nil {
+		return err
 	}
 
 	switch opts.SortBy {
@@ -576,8 +596,8 @@ func emitSearchDiagnostics(w io.Writer, warnings []string, meta *cmdio.ListMeta)
 
 // SearchMetricNamesCmd returns the `search-metric-names` leaf command.
 //
-// This is one of three sibling leaf commands (see also SearchLabelNamesCmd
-// and SearchLabelValuesCmd). Each is a flat `<operation>-<subject>` leaf
+// This is one of four sibling leaf commands (see also SearchLabelNamesCmd,
+// SearchLabelValuesCmd and SearchMetadataCmd). Each is a flat `<operation>-<subject>` leaf
 // rather than children of a `search` subgroup, per the compound-verb rule in
 // docs/design/command-naming.md — a `search` group with `metric-names`/
 // `label-names`/`label-values` children would not pass the canonical-verb
@@ -601,7 +621,7 @@ Use --match to search only the series that match a PromQL selector.
 
 ` + searchAPINotes + `
 
-See also the sibling label-name search and label-value search commands.`,
+See also the sibling label-name search, label-value search and metadata search commands.`,
 		Args: opts.searchArgs(0, true),
 		Example: `
   # Search metric names (use datasource UID, not name)
@@ -693,7 +713,7 @@ it. Write ".*kube.*" for a contains search.
 
 ` + searchAPINotes + `
 
-See also the sibling metric-name search and label-value search commands.`
+See also the sibling metric-name search, label-value search and metadata search commands.`
 }
 
 // SearchLabelNamesCmd returns the `search-label-names` leaf command. See
@@ -807,7 +827,7 @@ it. Write ".*kube.*" for a contains search.
 
 ` + searchAPINotes + `
 
-See also the sibling metric-name search and label-name search commands.`
+See also the sibling metric-name search, label-name search and metadata search commands.`
 }
 
 // SearchLabelValuesCmd returns the `search-label-values` leaf command. See
@@ -911,6 +931,121 @@ func SearchLabelValuesCmd(loader *providers.ConfigLoader) *cobra.Command {
 	opts.IO.DefaultFormat("table")
 	opts.IO.BindFlags(cmd.Flags())
 	opts.setup(cmd, true)
+
+	return cmd
+}
+
+// SearchMetadataLong returns the Long help of the metadata search command.
+// metadataCmd is the metadata command on the same command path.
+func SearchMetadataLong(metadataCmd string) string {
+	return `This command is experimental. It may be removed, or its subcommands, flags and
+responses may change without following the normal semantic versioning conventions.
+
+Search the metric metadata of a Mimir datasource. The results are metadata records
+whose name or help text matches EXPR. Each metadata record includes its type, help text
+and unit. EXPR is required, except with --next.
+
+To list the metadata of every metric, or of one metric by its exact name, use
+'` + metadataCmd + `'. That command is not experimental and works on servers
+without the search endpoint.
+
+EXPR is a search expression: terms combined with AND, OR, NOT and
+parentheses, for example 'ingester AND ratio'. Quote the whole EXPR in the
+shell. In EXPR, put double quotes around a term that holds a space, a
+parenthesis or an operator word. Each term after NOT excludes only the values
+that contain it.
+
+Mimir searches only the metadata that its ingesters hold, so a metric that is
+only in long-term storage is not found. Prometheus and older Mimir releases do
+not have this endpoint. Grafana sends the request through the Prometheus
+datasource: a datasource release that does not allow the search metadata path
+refuses it.
+
+` + searchPagingNotes + `
+
+This API is experimental and disabled by default on self-hosted Mimir
+(requires -querier.experimental-search-api-enabled).
+
+See also the sibling metric-name search, label-name search and label-value search commands.`
+}
+
+// SearchMetadataCmd returns the `search-metadata` leaf command. See
+// SearchMetricNamesCmd for why this is a flat leaf, not a `search` subgroup.
+func SearchMetadataCmd(loader *providers.ConfigLoader) *cobra.Command {
+	opts := &searchOpts{}
+
+	cmd := &cobra.Command{
+		Use:   "search-metadata [EXPR]",
+		Short: "[experimental] Search metric metadata by their names and help text",
+		Long:  SearchMetadataLong("gcx datasources prometheus metadata"),
+		Args:  opts.searchArgs(0, true),
+		Example: `
+  # Match both terms in an expression (use datasource UID, not name)
+  gcx datasources prometheus search-metadata 'query_scheduler AND queue' -d UID
+
+  # Match either term in an expression, case-sensitive, at most 20 results
+  gcx datasources prometheus search-metadata 'query_scheduler OR reservations' -d UID --case-sensitive --limit 20
+
+  # Exclude a term that has a space
+  gcx datasources prometheus search-metadata 'query_scheduler AND NOT "query component"' -d UID
+
+  # Group terms with parentheses
+  gcx datasources prometheus search-metadata 'query_scheduler AND (cancelled OR enqueue)' -d UID
+
+  # Get the next page of results
+  gcx datasources prometheus search-metadata -d UID --next
+
+  # Output as JSON
+  gcx datasources prometheus search-metadata query_scheduler -d UID -o json`,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := opts.validateShared(); err != nil {
+				return gcxerrors.NewCommandUsageError(cmd, "", err)
+			}
+
+			var metadataOptions prometheus.SearchMetadataOptions
+			if opts.cursorMode() {
+				if err := opts.validateCursorMode(cmd); err != nil {
+					return gcxerrors.NewCommandUsageError(cmd, "", err)
+				}
+			} else {
+				expr, err := searchExpressionArg(args, 0)
+				if err != nil {
+					return gcxerrors.NewCommandUsageError(cmd, "", err)
+				}
+				metadataOptions = prometheus.SearchMetadataOptions{
+					Expression:    expr,
+					CaseSensitive: opts.CaseSensitive,
+					SortDir:       opts.SortDir,
+					Limit:         opts.Limit,
+				}
+				// The client makes the same check, but only after the
+				// datasource is resolved, which can discover and save a
+				// datasource.
+				if err := metadataOptions.Validate(); err != nil {
+					return gcxerrors.NewCommandUsageError(cmd, "", err)
+				}
+			}
+
+			call := func(ctx context.Context, client *prometheus.Client, datasourceUID, cursor string) (*prometheus.SearchResponse[prometheus.MetricNameResult], error) {
+				so := metadataOptions
+				so.Cursor = cursor
+				return client.SearchMetadata(ctx, datasourceUID, so)
+			}
+			return runSearch(cmd, loader, opts, searchTarget{endpoint: "metadata"}, call, "failed to search metadata")
+		},
+	}
+
+	cmd.Annotations = map[string]string{
+		agent.AnnotationTokenCost: "small",
+		agent.AnnotationLLMHint:   "gcx datasources prometheus search-metadata EXPR -d UID -o json",
+		agent.AnnotationStability: agent.StabilityExperimental,
+	}
+
+	withMetadata := true
+	opts.IO.RegisterCustomCodec("table", &searchMetricNamesTableCodec{includeScore: new(bool), includeMetadata: &withMetadata})
+	opts.IO.DefaultFormat("table")
+	opts.IO.BindFlags(cmd.Flags())
+	opts.setupMetadata(cmd)
 
 	return cmd
 }

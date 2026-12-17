@@ -2,6 +2,9 @@
 
 ### New commands and improvements
 
+- **New:** `gcx metrics search metadata` and
+  `gcx datasources prometheus search-metadata` (experimental) search the
+  metric names and help text of a Mimir datasource. (#2116)
 - The experimental search commands, `gcx metrics search` and
   `gcx datasources prometheus search-*`, now take one search expression,
   EXPR, instead of a list of terms. EXPR combines terms with `AND`, `OR`,

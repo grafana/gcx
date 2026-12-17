@@ -1099,9 +1099,11 @@ func TestListAndSearchCmds_PointToEachOther(t *testing.T) {
 		want []string
 	}{
 		{cmd: dsprometheus.LabelsCmd(nil), want: []string{"'gcx datasources prometheus search-label-names'", "'gcx datasources prometheus search-label-values'"}},
+		{cmd: dsprometheus.MetadataCmd(nil), want: []string{"'gcx datasources prometheus search-metadata'"}},
 		{cmd: dsprometheus.SearchMetricNamesCmd(nil), want: []string{"'gcx metrics list-names'"}},
 		{cmd: dsprometheus.SearchLabelNamesCmd(nil), want: []string{"'gcx datasources prometheus labels'"}},
 		{cmd: dsprometheus.SearchLabelValuesCmd(nil), want: []string{"'gcx datasources prometheus labels --label LABEL'"}},
+		{cmd: dsprometheus.SearchMetadataCmd(nil), want: []string{"'gcx datasources prometheus metadata'"}},
 	}
 
 	for _, tc := range tests {

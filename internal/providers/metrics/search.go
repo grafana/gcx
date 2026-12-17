@@ -9,21 +9,22 @@ import (
 
 // SearchCommands returns the `search` subcommand group exposing the
 // experimental Prometheus/Mimir search API under the cross-signal `gcx
-// metrics` family: metric-names, label-names, label-values.
+// metrics` family: metric-names, label-names, label-values, metadata.
 //
-// These three leaf names don't pass the canonical-verb naming gate as
-// children of a group (only "search-*" flat leaves would); all three full
-// paths are grandfathered in
+// metric-names, label-names and label-values don't pass the canonical-verb
+// naming gate as children of a group (only "search-*" flat leaves would);
+// these three full paths are grandfathered in
 // cmd/gcx/root/testdata/non_canonical_command_operations.json as a
-// deliberate, maintainer-requested exception, not an oversight.
+// deliberate, maintainer-requested exception, not an oversight. metadata is
+// a canonical operation.
 func SearchCommands(loader *providers.ConfigLoader) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "search",
-		Short: "[experimental] Search for metric names, label names or label values",
+		Short: "[experimental] Search for metric names, label names, label values or metric metadata",
 		Long: `This command is experimental. It may be removed, or its subcommands, flags and
 responses may change without following the normal semantic versioning conventions.
 
-Search for metric names, label names or label values via the experimental search API.
+Search for metric names, label names, label values or metric metadata via the experimental search API.
 
 This API is experimental and disabled by default on both self-hosted
 Prometheus (requires --enable-feature=search-api) and self-hosted Mimir
@@ -33,7 +34,7 @@ Prometheus (requires --enable-feature=search-api) and self-hosted Mimir
 		},
 	}
 
-	cmd.AddCommand(searchMetricNamesCmd(loader), searchLabelNamesCmd(loader), searchLabelValuesCmd(loader))
+	cmd.AddCommand(searchMetricNamesCmd(loader), searchLabelNamesCmd(loader), searchLabelValuesCmd(loader), searchMetadataCmd(loader))
 
 	return cmd
 }
@@ -140,5 +141,31 @@ func searchLabelValuesCmd(loader *providers.ConfigLoader) *cobra.Command {
   # Output as JSON
   gcx metrics search label-values job ingest -o json`
 	c.Annotations[agent.AnnotationLLMHint] = "gcx metrics search label-values LABEL EXPR --algorithm=substring_left -o json"
+	return c
+}
+
+func searchMetadataCmd(loader *providers.ConfigLoader) *cobra.Command {
+	c := dsprometheus.SearchMetadataCmd(loader)
+	c.Use = "metadata [EXPR]"
+	c.Long = dsprometheus.SearchMetadataLong("gcx metrics metadata")
+	c.Example = `
+  # Match both terms in an expression (configured default datasource)
+  gcx metrics search metadata 'query_scheduler AND queue'
+
+  # Match either term in an expression, case-sensitive, at most 20 results
+  gcx metrics search metadata 'query_scheduler OR reservations' --case-sensitive --limit 20
+
+  # Exclude a term that has a space
+  gcx metrics search metadata 'query_scheduler AND NOT "query component"'
+
+  # Group terms with parentheses
+  gcx metrics search metadata 'query_scheduler AND (cancelled OR enqueue)'
+
+  # Get the next page of results
+  gcx metrics search metadata --next
+
+  # Output as JSON
+  gcx metrics search metadata query_scheduler -o json`
+	c.Annotations[agent.AnnotationLLMHint] = "gcx metrics search metadata EXPR -o json"
 	return c
 }

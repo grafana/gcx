@@ -82,6 +82,7 @@ func (p *pagedSearch) runTo(stdout io.Writer, args ...string) (string, error) {
 		dsprometheus.SearchMetricNamesCmd(loader),
 		dsprometheus.SearchLabelNamesCmd(loader),
 		dsprometheus.SearchLabelValuesCmd(loader),
+		dsprometheus.SearchMetadataCmd(loader),
 	)
 	var stderr bytes.Buffer
 	root.SetOut(stdout)
@@ -111,7 +112,7 @@ func TestSearchCmds_DeprecatedAliasWithNewNameIsRejected(t *testing.T) {
 }
 
 // TestSearchCmds_ExpressionIsSentUnquoted proves EXPR goes out unquoted as
-// search, with no search[], on all three commands, and that it counts as a
+// search, with no search[], on all four commands, and that it counts as a
 // search term: score sorting stays on, and label-names sends no scope.
 func TestSearchCmds_ExpressionIsSentUnquoted(t *testing.T) {
 	const expr = `query-scheduler AND NOT ("frontend" OR bucket)`
@@ -122,6 +123,7 @@ func TestSearchCmds_ExpressionIsSentUnquoted(t *testing.T) {
 		{[]string{"search-metric-names", expr}, "metric_names"},
 		{[]string{"search-label-names", expr}, "label_names"},
 		{[]string{"search-label-values", "job", expr}, "label_values"},
+		{[]string{"search-metadata", expr}, "metadata"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.wantPath, func(t *testing.T) {
@@ -133,7 +135,9 @@ func TestSearchCmds_ExpressionIsSentUnquoted(t *testing.T) {
 			assert.Equal(t, []string{expr}, q["search"])
 			_, sent := q["search[]"]
 			assert.False(t, sent)
-			assert.Equal(t, "score", q.Get("sort_by"), "an expression is a search term, so score sorting stays on")
+			if tc.wantPath != "metadata" {
+				assert.Equal(t, "score", q.Get("sort_by"), "an expression is a search term, so score sorting stays on")
+			}
 		})
 	}
 }
@@ -187,6 +191,7 @@ func TestSearchCmds_ExpressionFailsWhenTheServerIgnoresIt(t *testing.T) {
 		wantFallback bool
 	}{
 		{[]string{"search-metric-names", "up AND NOT go"}, true},
+		{[]string{"search-metadata", "up AND NOT go"}, false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.args[0], func(t *testing.T) {
@@ -227,6 +232,10 @@ func TestSearchCmds_LocalValidationIsAUsageError(t *testing.T) {
 		{"search-label-values", " ", "api", "-d", "prom-uid"},
 		{"search-label-values", "job", "-d", "prom-uid", "--search-deprecated", " "},
 		{"search-label-values", "job", longExpr},
+		{"search-metadata", "up", "-d", "prom-uid", "--limit", "0"},
+		{"search-metadata", " ", "-d", "prom-uid"},
+		{"search-metadata", longExpr},
+		{"search-metadata", "-d", "prom-uid", "--next", "--limit", "5"},
 	} {
 		p := newPagedSearch(t, []string{`{"results":[]}`, `{"status":"success"}`})
 		_, _, err := p.run(args...)

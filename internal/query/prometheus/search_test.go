@@ -484,6 +484,56 @@ func TestClient_Search_CursorRequestCarriesOnlyCursor(t *testing.T) {
 	assert.True(t, resp.HasMore)
 }
 
+// TestClient_SearchMetadata_SendsNewNamesOnly proves the metadata request
+// sends the search expression under the new name only, and no parameter of
+// the other search endpoints: the endpoint exists only on releases from
+// after the rename, and it rejects or ignores the others.
+func TestClient_SearchMetadata_SendsNewNamesOnly(t *testing.T) {
+	var capturedPath string
+	var capturedQuery url.Values
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		capturedPath = r.URL.Path
+		capturedQuery = r.URL.Query()
+		writeNDJSON(w,
+			`{"results":[{"name":"http_requests","type":"counter","help":"Total HTTP requests.","unit":"requests"}]}`,
+			`{"status":"success","has_more":true,"next_cursor":"m2"}`,
+		)
+	}))
+	defer srv.Close()
+
+	resp, err := newTestClient(t, srv.URL).SearchMetadata(context.Background(), "prom", prometheus.SearchMetadataOptions{
+		Expression: `"http" OR "request"`,
+		SortDir:    "dsc",
+		Limit:      5,
+	})
+	require.NoError(t, err)
+
+	assert.Equal(t, "/api/datasources/uid/prom/resources/api/v1/search/metadata", capturedPath)
+	assert.Equal(t, url.Values{
+		"search":         []string{`"http" OR "request"`},
+		"case_sensitive": []string{"false"},
+		"sort_dir":       []string{"dsc"},
+		"limit":          []string{"5"},
+	}, capturedQuery)
+	assert.Equal(t, []prometheus.MetricNameResult{{Name: "http_requests", Type: "counter", Help: "Total HTTP requests.", Unit: "requests"}}, resp.Results)
+	assert.Equal(t, "m2", resp.NextCursor)
+}
+
+func TestClient_SearchMetadata_CursorRequestCarriesOnlyCursor(t *testing.T) {
+	var capturedQuery url.Values
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		capturedQuery = r.URL.Query()
+		writeNDJSON(w, `{"results":[]}`, `{"status":"success"}`)
+	}))
+	defer srv.Close()
+
+	_, err := newTestClient(t, srv.URL).SearchMetadata(context.Background(), "prom", prometheus.SearchMetadataOptions{
+		Cursor: "m2", Expression: "http", Limit: 5,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, url.Values{"cursor": []string{"m2"}}, capturedQuery)
+}
+
 // TestClient_Search_IgnoredSearchFails proves a request that sends search
 // without search[] fails when the server reports search as an unknown
 // parameter: the server then searched without any term, so its results do
@@ -509,6 +559,10 @@ func TestClient_Search_IgnoredSearchFails(t *testing.T) {
 		}},
 		{"expression, 400", badRequest, func(c *prometheus.Client) error {
 			_, err := c.SearchLabelNames(context.Background(), "prom", prometheus.SearchOptions{Expression: "job OR instance"})
+			return err
+		}},
+		{"metadata expression, trailer warning", trailer, func(c *prometheus.Client) error {
+			_, err := c.SearchMetadata(context.Background(), "prom", prometheus.SearchMetadataOptions{Expression: "http"})
 			return err
 		}},
 	}
@@ -570,6 +624,8 @@ func TestClient_Search_ExpressionIsSentUnquoted(t *testing.T) {
 	const expr = `query-scheduler AND NOT ("frontend" OR bucket)`
 	_, err := c.SearchMetricNames(context.Background(), "prom", prometheus.SearchOptions{Expression: expr, Search: []string{"ignored"}})
 	require.NoError(t, err)
+	_, err = c.SearchMetadata(context.Background(), "prom", prometheus.SearchMetadataOptions{Expression: expr})
+	require.NoError(t, err)
 
 	for _, q := range queries {
 		assert.Equal(t, []string{expr}, q["search"])
@@ -593,7 +649,18 @@ func TestClient_Search_RawExpressionByteCap(t *testing.T) {
 	_, err = c.SearchMetricNames(context.Background(), "prom", prometheus.SearchOptions{Expression: strings.Repeat("a", 4097)})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "search expression too long: it takes 4097 bytes, and servers accept at most 4096")
+	_, err = c.SearchMetadata(context.Background(), "prom", prometheus.SearchMetadataOptions{Expression: strings.Repeat("a", 4097)})
+	require.Error(t, err)
 	assert.Equal(t, 1, requests, "an expression over the cap sends no request")
+}
+
+func TestSearchMetadataOptions_Validate(t *testing.T) {
+	require.NoError(t, prometheus.SearchMetadataOptions{Expression: strings.Repeat("a", 4096)}.Validate())
+	require.NoError(t, prometheus.SearchMetadataOptions{}.Validate())
+
+	err := prometheus.SearchMetadataOptions{Expression: strings.Repeat("a", 4097)}.Validate()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "search expression too long: it takes 4097 bytes")
 }
 
 func TestSearchOptions_Validate(t *testing.T) {
@@ -630,7 +697,7 @@ func TestClient_Search_DatasourcePathRefusedGetsHint(t *testing.T) {
 			}))
 			defer srv.Close()
 
-			_, err := newTestClient(t, srv.URL).SearchMetricNames(context.Background(), "prom", prometheus.SearchOptions{Expression: "http"})
+			_, err := newTestClient(t, srv.URL).SearchMetadata(context.Background(), "prom", prometheus.SearchMetadataOptions{Expression: "http"})
 			require.Error(t, err)
 			if tc.wantHint {
 				assert.Contains(t, err.Error(), "does not allow this search API path")
