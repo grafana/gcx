@@ -3,14 +3,21 @@ package assistant_test
 import (
 	"bytes"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	client "github.com/grafana/gcx/internal/assistant"
 	"github.com/grafana/gcx/internal/config"
 	gcxerrors "github.com/grafana/gcx/internal/gcxerrors"
 	assistant "github.com/grafana/gcx/internal/providers/assistant"
 	"github.com/spf13/cobra"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // TestConventions_GroupCommandFlags verifies that the assistant group binds
@@ -293,4 +300,44 @@ func TestRequireGrafanaCloud(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPromptContinueKeepsAgent(t *testing.T) {
+	home := t.TempDir()
+	for _, key := range []string{"HOME", "XDG_CONFIG_HOME", "AppData", "USERPROFILE"} {
+		t.Setenv(key, home)
+	}
+	const id = "35e66d55-7fa4-4575-923d-90f1fb07baaa"
+	var paths []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			assert.True(t, strings.HasSuffix(r.URL.Path, "/chats/"+id))
+			fmt.Fprintf(w, `{"data":{"id":%q,"engine":"legacy"}}`, id)
+			return
+		}
+		paths = append(paths, strings.TrimPrefix(r.URL.Path, "/api/plugins/grafana-assistant-app/resources/api/v1/a2a/agents/"))
+		fmt.Fprintf(w, `data: {"jsonrpc":"2.0","result":{"kind":"status-update","taskId":"task","contextId":%q,"status":{"state":"input-required","message":{"parts":[{"kind":"text","text":"Which service?"}]}},"final":true}}`+"\n\n", id)
+	}))
+	defer server.Close()
+	cfg := writeAssistantTestConfig(t, server.URL)
+	run := func(args ...string) {
+		t.Helper()
+		cmd := assistant.Command()
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetErr(&bytes.Buffer{})
+		cmd.SilenceErrors, cmd.SilenceUsage = true, true
+		cmd.SetArgs(append([]string{"prompt", "hello", "--config", cfg, "--json", "--no-stream"}, args...))
+		err := cmd.ExecuteContext(t.Context())
+		var emitted *gcxerrors.EmittedError
+		require.ErrorAs(t, err, &emitted)
+		require.Equal(t, gcxerrors.ExitGeneralError, emitted.Code)
+		require.Contains(t, out.String(), "Which service?")
+	}
+	run("--agent-id", "specialist")
+	run("--continue")
+	run("--continue", "--agent-id", client.DefaultAgentID)
+	require.NoError(t, (&client.State{LastContextID: id}).Save())
+	run("--continue")
+	require.Equal(t, []string{"specialist", "specialist", client.DefaultAgentID, client.DefaultAgentID}, paths)
 }

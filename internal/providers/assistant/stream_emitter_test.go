@@ -2,6 +2,7 @@ package assistant //nolint:testpackage // exercises the unexported stream emitte
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -109,7 +110,7 @@ func runStream(t *testing.T, em *streamEmitter, client *assistant.Client) error 
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	streamOpts := assistant.StreamOptions{Timeout: 30, OnEvent: em.onEvent()}
-	result := client.ChatWithApproval(t.Context(), "hello", streamOpts, em.approvalHandler(nil))
+	result := client.ChatWithApproval(t.Context(), "hello", streamOpts, em.approvalHandler(strings.NewReader("")))
 	return em.finish(result, 30)
 }
 
@@ -449,7 +450,7 @@ func TestFinishTerminalWriteFailureSurfaces(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			setAgentMode(t, tt.agentMode)
 			home := t.TempDir()
-			t.Setenv("HOME", home) // keep SaveLastContextID away from the real home
+			t.Setenv("HOME", home) // keep saved conversation state away from the real home
 			t.Setenv("USERPROFILE", home)
 			em := newStreamEmitter(&failingWriter{err: writeErr}, &bytes.Buffer{}, &tt.opts)
 
@@ -578,7 +579,58 @@ func TestInputRequiredSavesConversation(t *testing.T) {
 	em := newStreamEmitter(&stdout, &stderr, &promptOpts{jsonOut: true, noStream: true})
 	var saved string
 	em.saveContextID = func(id string) error { saved = id; return nil }
-	require.NoError(t, em.finish(assistant.StreamResult{ContextID: "chat", InputRequired: true, Response: "Which service?"}, 30))
+	requireEmittedGeneralError(t, em.finish(assistant.StreamResult{ContextID: "chat", InputRequired: true, Response: "Which service?"}, 30))
 	require.Equal(t, "chat", saved)
 	require.JSONEq(t, `{"contextId":"chat","status":"input-required","response":"Which service?"}`, stdout.String())
+}
+
+func TestPromptHTTPFailureAfterStreamStart(t *testing.T) {
+	for _, tc := range []struct{ status, code int }{
+		{http.StatusUnauthorized, gcxerrors.ExitAuthFailure},
+		{http.StatusForbidden, gcxerrors.ExitAuthFailure},
+		{http.StatusInternalServerError, gcxerrors.ExitGeneralError},
+	} {
+		t.Run(http.StatusText(tc.status), func(t *testing.T) {
+			setAgentMode(t, true)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case strings.HasSuffix(r.URL.Path, "/agent-card.json"):
+					fmt.Fprintln(w, `{"capabilities":{"extensions":[{"uri":"https://grafana.com/extensions/chat-execution/v1","params":{"create":true}}]}}`)
+				case strings.HasSuffix(r.URL.Path, "/chats"):
+					fmt.Fprintln(w, `{"data":{"id":"35e66d55-7fa4-4575-923d-90f1fb07baaa","engine":"aisdk"}}`)
+				default:
+					assert.True(t, strings.HasSuffix(r.URL.Path, "/execution"))
+					http.Error(w, "unavailable", tc.status)
+				}
+			}))
+			defer server.Close()
+			var stdout bytes.Buffer
+			em := newStreamEmitter(&stdout, &bytes.Buffer{}, &promptOpts{})
+			client := assistant.New(assistant.ClientOptions{APIEndpoint: server.URL, HTTPClient: server.Client()})
+			result, err := client.Prompt(t.Context(), "hello", assistant.StreamOptions{OnEvent: em.onEvent()}, nil, nil)
+			require.NoError(t, err)
+			requireEmittedCode(t, em.finish(result, 30), tc.code)
+			lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")
+			require.Len(t, lines, 2)
+			var end streamEndEvent
+			require.NoError(t, json.Unmarshal([]byte(lines[1]), &end))
+			require.False(t, end.OK)
+			require.NotNil(t, end.Error)
+			require.Equal(t, tc.code, end.Error.ExitCode)
+		})
+	}
+}
+
+func TestUnconfirmedStop(t *testing.T) {
+	for _, mode := range []streamMode{modeJSONStream, modeJSONDoc, modeHuman, modeAgent} {
+		var out, stderr bytes.Buffer
+		em := &streamEmitter{mode: mode, w: &out, errW: &stderr}
+		err := em.finish(assistant.StreamResult{ContextID: "chat", Cause: context.Canceled, ErrorMessage: "Check conversation chat before retrying"}, 30)
+		require.Error(t, err)
+		require.Contains(t, out.String()+stderr.String(), "Check conversation chat")
+		require.NotContains(t, out.String(), `"canceled"`)
+		if mode == modeAgent {
+			requireEmittedCode(t, err, gcxerrors.ExitCancelled)
+		}
+	}
 }

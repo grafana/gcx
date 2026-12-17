@@ -1,6 +1,8 @@
 package assistant
 
 import (
+	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -11,11 +13,7 @@ import (
 	cmdio "github.com/grafana/gcx/internal/output"
 )
 
-// This file is the single terminal-rendering layer for the A2A streaming
-// commands (assistant prompt). The A2A protocol layer
-// (internal/assistant) is untouched: it keeps producing the same
-// assistant.StreamEvent payloads, and this emitter only decides how those
-// events and the terminal outcome reach stdout/stderr per consumer mode.
+// This emitter renders prompt events and terminal outcomes for both transports.
 //
 // Contract per mode:
 //   - modeHuman:      stderr prose progress, stdout prose response block —
@@ -73,7 +71,6 @@ type streamEmitter struct {
 	// broken stdout can carry no further terminal output.
 	writeErr error
 	// saveContextID persists the completed task's context ID for --continue.
-	// Defaults to assistant.SaveLastContextID; a test seam.
 	saveContextID func(string) error
 }
 
@@ -89,7 +86,9 @@ func newStreamEmitter(w, errW io.Writer, opts *promptOpts) *streamEmitter {
 	case agent.IsAgentMode():
 		mode = modeAgent
 	}
-	return &streamEmitter{mode: mode, w: w, errW: errW, saveContextID: assistant.SaveLastContextID}
+	return &streamEmitter{mode: mode, w: w, errW: errW, saveContextID: func(id string) error {
+		return (&assistant.State{LastContextID: id, LastAgentID: opts.agentID}).Save()
+	}}
 }
 
 // agentStreamEvent is one agent-mode JSONL line: the typed, versioned
@@ -126,7 +125,7 @@ type streamEndEvent struct {
 // streamEndError mirrors the fused-error vocabulary agents already parse
 // from gcx.error envelopes (summary, exitCode), plus the domain reason.
 type streamEndError struct {
-	Reason   string `json:"reason"` // timeout | failed | canceled | unknown
+	Reason   string `json:"reason"` // timeout | failed | canceled | unknown | input-required
 	Summary  string `json:"summary"`
 	ExitCode int    `json:"exitCode"`
 }
@@ -179,10 +178,10 @@ func (e *streamEmitter) notice(text string) {
 // approvalHandler returns the tool-approval handler for the mode: interactive
 // prompting for humans, an explicit non-blocking auto-decline in agent mode,
 // and nil (the SSE layer's silent auto-deny) for the legacy --json modes.
-func (e *streamEmitter) approvalHandler(logger assistant.Logger) assistant.ApprovalHandler { //nolint:ireturn
+func (e *streamEmitter) approvalHandler(input io.Reader) assistant.ApprovalHandler { //nolint:ireturn
 	switch e.mode { //nolint:exhaustive
 	case modeHuman:
-		return &assistant.InteractiveApprovalHandler{Logger: logger}
+		return &assistant.InteractiveApprovalHandler{Output: e.errW, Input: bufio.NewReader(input)}
 	case modeAgent:
 		return agentDenyApprovalHandler{errW: e.errW}
 	default:
@@ -216,8 +215,13 @@ func (e *streamEmitter) finish(result assistant.StreamResult, timeoutSeconds int
 	// A conversation's context ID persists regardless of stdout health:
 	// --continue must keep working after a broken pipe — the conversation
 	// happened whether or not the consumer read the tail of the stream.
+	saved := false
 	if (result.Completed || result.InputRequired) && result.ContextID != "" && e.saveContextID != nil {
-		_ = e.saveContextID(result.ContextID)
+		if err := e.saveContextID(result.ContextID); err != nil {
+			e.notice(fmt.Sprintf("Could not save conversation %q. Use --context-id with the original agent.", result.ContextID))
+		} else {
+			saved = true
+		}
 	}
 	if e.writeErr != nil {
 		// The event stream broke mid-flight (recorded by writeEventLine).
@@ -231,7 +235,7 @@ func (e *streamEmitter) finish(result assistant.StreamResult, timeoutSeconds int
 	}
 	switch {
 	case result.Completed, result.InputRequired:
-		return e.finishReply(result)
+		return e.finishReply(result, saved)
 	case result.TimedOut:
 		return e.finishTimedOut(result, timeoutSeconds)
 	case result.Failed:
@@ -243,28 +247,35 @@ func (e *streamEmitter) finish(result assistant.StreamResult, timeoutSeconds int
 	}
 }
 
-func (e *streamEmitter) finishReply(result assistant.StreamResult) error {
+func (e *streamEmitter) finishReply(result assistant.StreamResult, saved bool) error {
 	status := "completed"
+	var pending error
 	if result.InputRequired {
 		status = "input-required"
+		pending = errors.New("reply to Assistant with --continue")
+		if !saved {
+			pending = errors.New("open the conversation in Grafana to reply to Assistant")
+		}
 	}
 	switch e.mode {
 	case modeJSONDoc:
 		// A failed terminal write surfaces as the command error: the
 		// consumer never received the document, so exit 0 would lie.
-		return jsonPretty(e.w, promptResult{
+		if err := jsonPretty(e.w, promptResult{
 			TaskID:    result.TaskID,
 			ContextID: result.ContextID,
 			Status:    status,
 			Response:  result.Response,
-		})
+		}); err != nil {
+			return err
+		}
 	case modeAgent:
-		// Same contract for the terminal gcx.stream_end line.
+		if pending != nil {
+			return emittedAfter(e.end(&streamEndError{Reason: status, Summary: pending.Error(), ExitCode: gcxerrors.ExitGeneralError}), pending)
+		}
 		return e.end(nil)
 	case modeHuman:
-		if result.InputRequired {
-			cmdio.Info(e.errW, "Assistant needs your input. Reply with --continue.")
-		} else {
+		if pending == nil {
 			cmdio.Success(e.errW, "Completed!")
 		}
 		fmt.Fprintln(e.w)
@@ -273,9 +284,17 @@ func (e *streamEmitter) finishReply(result assistant.StreamResult) error {
 		fmt.Fprintln(e.w, result.Response)
 		fmt.Fprintln(e.w)
 		fmt.Fprintln(e.w, "----------------")
+		if pending != nil {
+			cmdio.Info(e.errW, "Input required. Please %s.", pending)
+			return gcxerrors.ErrAlreadyReported
+		}
+		return nil
 	case modeJSONStream:
 		// Events were already streamed; the final status event is
 		// the terminal signal in the legacy NDJSON shape.
+	}
+	if pending != nil {
+		return emittedFailure(pending)
 	}
 	return nil
 }
@@ -313,31 +332,39 @@ func (e *streamEmitter) finishTimedOut(result assistant.StreamResult, timeoutSec
 
 func (e *streamEmitter) finishFailed(result assistant.StreamResult) error {
 	err := fmt.Errorf("request failed: %s", result.ErrorMessage)
+	code := gcxerrors.ExitGeneralError
+	if result.AuthFailed() {
+		code = gcxerrors.ExitAuthFailure
+	}
+	var writeErr error
 	switch e.mode {
 	case modeJSONStream:
 		if !result.ErrorEventEmitted {
-			return emittedAfter(jsonLine(e.w, assistant.StreamEvent{
-				Type:      "error",
-				TaskID:    result.TaskID,
-				ContextID: result.ContextID,
-				Error:     result.ErrorMessage,
-			}), err)
+			writeErr = jsonLine(e.w, assistant.StreamEvent{
+				Type: "error", TaskID: result.TaskID, ContextID: result.ContextID, Error: result.ErrorMessage,
+			})
 		}
-		return emittedFailure(err)
 	case modeJSONDoc:
-		return emittedAfter(jsonPretty(e.w, promptResult{
-			TaskID:    result.TaskID,
-			ContextID: result.ContextID,
-			Status:    "failed",
-			Response:  result.Response,
-			Error:     result.ErrorMessage,
-		}), err)
+		writeErr = jsonPretty(e.w, promptResult{
+			TaskID: result.TaskID, ContextID: result.ContextID, Status: "failed",
+			Response: result.Response, Error: result.ErrorMessage,
+		})
 	case modeAgent:
-		return emittedAfter(e.end(&streamEndError{Reason: "failed", Summary: err.Error(), ExitCode: gcxerrors.ExitGeneralError}), err)
+		writeErr = e.end(&streamEndError{Reason: "failed", Summary: err.Error(), ExitCode: code})
 	case modeHuman:
+		if code == gcxerrors.ExitAuthFailure {
+			if result.ContextID != "" {
+				cmdio.Info(e.errW, "Check conversation %s in Grafana before retrying.", result.ContextID)
+			}
+			return result.Cause
+		}
+		cmdio.Error(e.errW, "Request failed: %s", result.ErrorMessage)
+		return err
 	}
-	cmdio.Error(e.errW, "Request failed: %s", result.ErrorMessage)
-	return err
+	if writeErr != nil {
+		return writeErr
+	}
+	return gcxerrors.NewEmittedError(code, err)
 }
 
 func (e *streamEmitter) finishCanceled(result assistant.StreamResult) error {
@@ -371,19 +398,33 @@ func (e *streamEmitter) finishCanceled(result assistant.StreamResult) error {
 
 func (e *streamEmitter) finishUnknown(result assistant.StreamResult) error {
 	err := errors.New("request ended in unknown state")
+	summary := "stream ended unexpectedly"
+	code := gcxerrors.ExitGeneralError
+	if errors.Is(result.Cause, context.Canceled) {
+		summary = result.ErrorMessage
+		err = errors.New(summary)
+		if e.mode == modeAgent {
+			code = gcxerrors.ExitCancelled
+		}
+	}
 	switch e.mode {
 	case modeJSONStream:
-		return emittedAfter(jsonLine(e.w, assistant.StreamEvent{Type: "error", TaskID: result.TaskID, ContextID: result.ContextID, Error: "stream ended unexpectedly"}), err)
+		return emittedAfter(jsonLine(e.w, assistant.StreamEvent{Type: "error", TaskID: result.TaskID, ContextID: result.ContextID, Error: summary}), err)
 	case modeJSONDoc:
 		return emittedAfter(jsonPretty(e.w, promptResult{
-			TaskID:    result.TaskID,
-			ContextID: result.ContextID,
-			Status:    "unknown",
-			Response:  result.Response,
+			TaskID: result.TaskID, ContextID: result.ContextID, Status: "unknown",
+			Response: result.Response, Error: result.ErrorMessage,
 		}), err)
 	case modeAgent:
-		return emittedAfter(e.end(&streamEndError{Reason: "unknown", Summary: "stream ended unexpectedly", ExitCode: gcxerrors.ExitGeneralError}), err)
+		if writeErr := e.end(&streamEndError{Reason: "unknown", Summary: summary, ExitCode: code}); writeErr != nil {
+			return writeErr
+		}
+		return gcxerrors.NewEmittedError(code, err)
 	case modeHuman:
+	}
+	if errors.Is(result.Cause, context.Canceled) {
+		cmdio.Warning(e.errW, "%s", summary)
+		return gcxerrors.ErrAlreadyReported
 	}
 	cmdio.Warning(e.errW, "Request ended unexpectedly. The stream closed without a completion signal.")
 	if result.ContextID != "" {

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -24,15 +25,23 @@ type ApprovalHandler interface {
 }
 
 func approvalDecision(ctx context.Context, handler ApprovalHandler, req ApprovalRequest) (bool, error) {
-	if _, interactive := handler.(*InteractiveApprovalHandler); !interactive {
+	interactive, ok := handler.(*InteractiveApprovalHandler)
+	if !ok {
 		return handler.HandleApproval(req), nil
 	}
 	// A terminal read may still be waiting when the prompt deadline expires.
-	decision := make(chan bool, 1)
-	go func() { decision <- handler.HandleApproval(req) }()
+	type decision struct {
+		approved bool
+		err      error
+	}
+	done := make(chan decision, 1)
+	go func() {
+		approved, err := interactive.prompt(req)
+		done <- decision{approved, err}
+	}()
 	select {
-	case approved := <-decision:
-		return approved, nil
+	case d := <-done:
+		return d.approved, d.err
 	case <-ctx.Done():
 		return false, ctx.Err()
 	}
@@ -40,40 +49,53 @@ func approvalDecision(ctx context.Context, handler ApprovalHandler, req Approval
 
 // InteractiveApprovalHandler prompts the user via stdin for approval.
 type InteractiveApprovalHandler struct {
-	Logger Logger
+	Input  *bufio.Reader
+	Output io.Writer
 }
 
 // HandleApproval prompts the user for approval via stdin.
 func (h *InteractiveApprovalHandler) HandleApproval(req ApprovalRequest) bool {
-	prompt := "Approve " + strconv.QuoteToASCII(req.ToolName)
+	approved, _ := h.prompt(req)
+	return approved
+}
+
+func (h *InteractiveApprovalHandler) prompt(req ApprovalRequest) (bool, error) {
+	// Show the complete action before accepting input, including on legacy chats.
+	const maxApprovalDisplay = 64 << 10
+	// Older agents may describe an action without sending structured input.
+	hasInput := len(req.ToolInput) > 0 && string(req.ToolInput) != "null"
+	if req.ToolName == "" || (!hasInput && strings.TrimSpace(req.Description) == "") {
+		return false, errors.New("tool details missing, review the pending action in Grafana")
+	}
+	prompt := "No tool input provided.\n"
+	if hasInput {
+		prompt = "Tool input: " + strconv.QuoteToASCII(string(req.ToolInput)) + "\n"
+	}
 	if req.Description != "" {
-		prompt += " - " + strconv.QuoteToASCII(req.Description)
+		prompt += strconv.QuoteToASCII(req.Description) + "\n"
 	}
-	if len(req.ToolInput) > 4096 {
-		if h.Logger != nil {
-			h.Logger.Warning("Declining tool request because the input is too long to display")
-		}
-		return false
+	prompt += "Approve " + strconv.QuoteToASCII(req.ToolName) + "? [y/n]: "
+	if len(prompt) > maxApprovalDisplay {
+		return false, errors.New("tool details too large to display, review the pending action in Grafana")
 	}
-	if len(req.ToolInput) > 0 {
-		prompt += " " + strconv.QuoteToASCII(string(req.ToolInput))
+	output := h.Output
+	if output == nil {
+		output = os.Stderr
 	}
-	prompt += "? [y/n]: "
-
-	if h.Logger != nil {
-		h.Logger.Info(prompt)
-	} else {
-		fmt.Fprint(os.Stdout, prompt)
+	if _, err := io.WriteString(output, prompt); err != nil {
+		return false, fmt.Errorf("display tool approval: %w", err)
 	}
 
-	reader := bufio.NewReader(os.Stdin)
-	input, err := reader.ReadString('\n')
+	if h.Input == nil {
+		h.Input = bufio.NewReader(os.Stdin)
+	}
+	input, err := h.Input.ReadString('\n')
 	if err != nil {
-		return false
+		return false, fmt.Errorf("interactive input unavailable, review the pending action in Grafana: %w", err)
 	}
 
 	input = strings.TrimSpace(strings.ToLower(input))
-	return input == "y" || input == "yes"
+	return input == "y" || input == "yes", nil
 }
 
 // StreamChat sends a message and streams the response via A2A SSE.
@@ -129,9 +151,9 @@ func StreamChatWithApproval(ctx context.Context, baseURL, token, agentID, prompt
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
-		respBody, _ := io.ReadAll(resp.Body)
-		logger.Warning(fmt.Sprintf("HTTP %d: %s", resp.StatusCode, string(respBody)))
-		return StreamResult{Failed: true, ErrorMessage: fmt.Sprintf("HTTP %d: %s", resp.StatusCode, string(respBody))}
+		err := promptHTTPError("message", resp)
+		logger.Warning(err.Error())
+		return StreamResult{Failed: true, ErrorMessage: err.Error(), Cause: err}
 	}
 
 	return processA2ASSEStream(ctx, resp.Body, logger, baseURL, token, approvalHandler, opts.OnEvent, httpClient)
@@ -180,7 +202,7 @@ func (s *streamState) handleStatusUpdate(statusUpdate A2AStatusUpdate) bool {
 }
 
 func (s *streamState) handleStatusCompleted(statusUpdate A2AStatusUpdate) bool {
-	s.result.Completed = true
+	s.result.Completed = statusUpdate.Final
 	if statusUpdate.Status.Message != nil {
 		s.addReply(statusUpdate.Status.Message.Parts)
 	}
@@ -336,6 +358,10 @@ func (s *streamState) handleArtifactApproval(ctx context.Context, artifactUpdate
 			var err error
 			approved, err = approvalDecision(ctx, s.approvalHandler, approvalReq)
 			if err != nil {
+				if ctx.Err() == nil {
+					s.result.Failed = true
+					s.result.ErrorMessage = err.Error()
+				}
 				return
 			}
 		} else {
@@ -345,7 +371,8 @@ func (s *streamState) handleArtifactApproval(ctx context.Context, artifactUpdate
 		if err := SubmitApproval(ctx, s.baseURL, s.token, approvalReq.ID, approvalReq.ChatID, approvalReq.TenantID, approvalReq.UserID, approved, s.httpClient); err != nil {
 			if ctx.Err() == nil {
 				s.result.Failed = true
-				s.result.ErrorMessage = fmt.Sprintf("failed to submit approval: %v", err)
+				s.result.ErrorMessage = err.Error()
+				s.result.Cause = err
 			}
 			return
 		} else if approved {

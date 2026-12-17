@@ -38,19 +38,18 @@ func (t *promptTurn) endpoint() string {
 	return GetChatEndpoints(t.client.baseURL).Chat(t.result.ContextID) + "/execution"
 }
 
-func (t *promptTurn) stop(ctx context.Context) {
+func (t *promptTurn) stop(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	resp, err := t.client.promptRequest(ctx, t.endpoint()+"/"+t.result.TaskID+"/cancel?stoppedByUser=true", map[string]any{})
-	if err == nil {
-		defer func() { _ = resp.Body.Close() }()
-		if resp.StatusCode/100 != 2 {
-			err = promptHTTPError("cancel", resp)
-		}
-	}
 	if err != nil {
-		t.client.logger.Warning(fmt.Sprintf("Could not confirm cancellation for conversation %s: %v", t.result.ContextID, err))
+		return err
 	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode/100 != 2 {
+		return promptHTTPError("cancel", resp)
+	}
+	return nil
 }
 
 func localTimeZone() string {
@@ -98,10 +97,11 @@ func (t *promptTurn) run(ctx context.Context, text string) error {
 			return err
 		}
 		if seg.next != "" {
-			if id, err := uuid.Parse(seg.next); err != nil || id == uuid.Nil || seg.next == requestID {
+			id, err := uuid.Parse(seg.next)
+			if err != nil || id == uuid.Nil || id.String() == requestID {
 				return errors.New("invalid execution continuation")
 			}
-			requestID, body = seg.next, nil
+			requestID, body = id.String(), nil
 			continue
 		}
 		if len(seg.approvals) > 0 {
@@ -135,8 +135,8 @@ func (t *promptTurn) approve(ctx context.Context, req ApprovalRequest) (bool, er
 		return false, nil
 	}
 	// Never ask someone to approve an unseen or truncated action.
-	if req.ToolName == "" || len(req.ToolInput) == 0 || string(req.ToolInput) == "null" || len(req.ToolInput) > 4096 {
-		t.client.logger.Warning("Declining tool request with missing or oversized input")
+	if req.ToolName == "" || len(req.ToolInput) == 0 || string(req.ToolInput) == "null" {
+		t.client.logger.Warning("Declining tool request with missing input")
 		return false, nil
 	}
 	return approvalDecision(ctx, t.handler, req)
@@ -317,6 +317,9 @@ func (t *promptTurn) readEvents(resp *http.Response, seg *segment) error {
 			}
 		}
 		seg.sequence = batch.Sequence
+	}
+	if errors.Is(scanner.Err(), bufio.ErrTooLong) {
+		return errors.New("execution event exceeds the 16 MiB limit")
 	}
 	return io.ErrUnexpectedEOF
 }

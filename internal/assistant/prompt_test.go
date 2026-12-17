@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/grafana/gcx/internal/assistant"
@@ -233,4 +235,65 @@ func TestPrompt_RejectsMissingChat(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error when chat does not exist")
 	}
+}
+
+func TestPromptConversationIdentity(t *testing.T) {
+	const id = "35e66d55-7fa4-4575-923d-90f1fb07baaa"
+	for _, tc := range []struct {
+		requested, returned string
+		match               bool
+	}{
+		{strings.ToUpper(id), id, true},
+		{id, uuid.NewString(), false},
+		{"opaque", "OPAQUE", false},
+		{"opaque", "opaque", true},
+	} {
+		t.Run(tc.requested, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodGet {
+					fmt.Fprintf(w, `{"data":{"id":%q,"engine":"legacy"}}`, tc.returned)
+					return
+				}
+				assert.True(t, tc.match)
+				body, err := io.ReadAll(r.Body)
+				assert.NoError(t, err)
+				assert.Contains(t, string(body), tc.returned)
+				fmt.Fprintln(w, `data: {"jsonrpc":"2.0","result":{"kind":"status-update","status":{"state":"completed"},"final":true}}`)
+			}))
+			defer server.Close()
+			c := assistant.New(assistant.ClientOptions{GrafanaURL: server.URL, HTTPClient: server.Client()})
+			result, err := c.Prompt(t.Context(), "hello", assistant.StreamOptions{ContextID: tc.requested}, nil, nil)
+			if tc.match {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, "unexpected conversation ID")
+			}
+			require.Equal(t, tc.match, result.Completed)
+		})
+	}
+}
+
+func TestPromptDeadlineIncludesDiscovery(t *testing.T) {
+	id := uuid.NewString()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if discoverPrompt(w, r, id) {
+			return
+		}
+		fmt.Fprintln(w, `data: {"sequence":1,"chunks":[{"type":"finish","finishReason":"stop"}]}`)
+		fmt.Fprintln(w, "data: [DONE]")
+	}))
+	defer server.Close()
+	var deadlines []time.Time
+	c := assistant.New(assistant.ClientOptions{APIEndpoint: server.URL, HTTPClient: server.Client(), TokenRefresher: func(ctx context.Context) (string, error) {
+		d, ok := ctx.Deadline()
+		require.True(t, ok)
+		deadlines = append(deadlines, d)
+		return "token", nil
+	}})
+	result, err := c.Prompt(t.Context(), "hello", assistant.StreamOptions{ContextID: id, Timeout: 5}, nil, nil)
+	require.NoError(t, err)
+	require.True(t, result.Completed)
+	require.Len(t, deadlines, 3)
+	require.Equal(t, deadlines[0], deadlines[1])
+	require.Equal(t, deadlines[0], deadlines[2])
 }

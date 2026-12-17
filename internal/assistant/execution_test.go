@@ -97,10 +97,12 @@ func TestPromptInterrupted(t *testing.T) {
 		{name: "disconnect", frame: `data: {"sequence":1,"chunks":[{"type":"text-delta","delta":"partial"}]}`},
 		{name: "abort", frame: `data: {"sequence":1,"chunks":[{"type":"abort"}]}`},
 		{name: "cancel", cancel: true},
+		{name: "stop failed", cancel: true},
+		{name: "broken pipe"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
+			ctx, cancel := context.WithCancelCause(t.Context())
+			defer cancel(nil)
 			id := uuid.NewString()
 			var posts int
 			stopped := make(chan string, 1)
@@ -111,14 +113,21 @@ func TestPromptInterrupted(t *testing.T) {
 				if strings.HasSuffix(r.URL.Path, "/cancel") {
 					assert.Equal(t, http.MethodPost, r.Method)
 					assert.Equal(t, "true", r.URL.Query().Get("stoppedByUser"))
+					if tc.name == "stop failed" {
+						w.WriteHeader(http.StatusInternalServerError)
+					}
 					stopped <- r.URL.Path
 					return
 				}
 				if r.Method == http.MethodPost {
 					posts++
 				}
+				if tc.name == "broken pipe" {
+					cancel(io.ErrClosedPipe)
+					return
+				}
 				if tc.cancel {
-					cancel()
+					cancel(context.Canceled)
 					return
 				}
 				fmt.Fprintln(w, tc.frame)
@@ -135,18 +144,28 @@ func TestPromptInterrupted(t *testing.T) {
 			require.False(t, result.Completed)
 			require.Equal(t, id, result.ContextID)
 			require.NotEmpty(t, result.TaskID)
-			if tc.cancel || tc.name == "abort" {
+			if tc.name == "stop failed" {
+				require.Empty(t, final)
+				require.False(t, result.Canceled)
+				require.ErrorIs(t, result.Cause, context.Canceled)
+				require.Contains(t, result.ErrorMessage, id)
+			} else if tc.cancel || tc.name == "abort" {
 				require.Equal(t, []assistant.StreamEvent{{Type: "status", State: "canceled", Final: true, ContextID: id, TaskID: result.TaskID}}, final)
 			}
 			switch {
 			case tc.cancel:
-				require.True(t, result.Canceled)
+				require.Equal(t, tc.name != "stop failed", result.Canceled)
 				select {
 				case path := <-stopped:
 					require.Equal(t, "/api/cli/v1/chats/"+id+"/execution/"+result.TaskID+"/cancel", path)
 				default:
 					t.Fatal("missing stop request")
 				}
+			case tc.name == "broken pipe":
+				require.Empty(t, stopped)
+				require.Empty(t, final)
+				require.False(t, result.Canceled)
+				require.ErrorIs(t, result.Cause, io.ErrClosedPipe)
 			case tc.name == "disconnect":
 				require.False(t, result.Failed)
 				require.NotEmpty(t, result.ErrorMessage)

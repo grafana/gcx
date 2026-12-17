@@ -18,6 +18,13 @@ const chatExecutionExtension = "https://grafana.com/extensions/chat-execution/v1
 // Prompt selects a transport before submitting any work. A failed submission
 // can already have started a turn, so it must never be retried on another route.
 func (c *Client) Prompt(ctx context.Context, text string, opts StreamOptions, handler ApprovalHandler, notice func(string)) (StreamResult, error) {
+	timeout := opts.Timeout
+	if timeout <= 0 {
+		timeout = 300
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Duration(timeout)*time.Second)
+	defer cancel()
+
 	var chat *promptConversation
 	var err error
 	if opts.ContextID != "" {
@@ -25,6 +32,7 @@ func (c *Client) Prompt(ctx context.Context, text string, opts StreamOptions, ha
 		if err != nil {
 			return StreamResult{}, err
 		}
+		opts.ContextID = chat.ID
 	}
 
 	native, err := c.useChatExecution(ctx, chat)
@@ -73,7 +81,12 @@ func (c *Client) promptConversation(ctx context.Context, id string) (*promptConv
 	}
 	chat := &envelope.Data
 	if chat.ID != id {
-		return nil, fmt.Errorf("unexpected conversation ID %q", chat.ID)
+		requested, reqErr := uuid.Parse(id)
+		returned, respErr := uuid.Parse(chat.ID)
+		if reqErr != nil || respErr != nil || requested != returned {
+			return nil, fmt.Errorf("unexpected conversation ID %q", chat.ID)
+		}
+		chat.ID = returned.String()
 	}
 	if chat.Shared || chat.IsPublic {
 		return nil, fmt.Errorf("shared conversation %s is read-only", id)
@@ -98,7 +111,7 @@ func (c *Client) useChatExecution(ctx context.Context, chat *promptConversation)
 		return false, nil
 	}
 	if resp.StatusCode != http.StatusOK {
-		return false, fmt.Errorf("discover chat support: HTTP %d", resp.StatusCode)
+		return false, promptHTTPError("discover chat support", resp)
 	}
 	var card struct {
 		Capabilities struct {
@@ -176,20 +189,10 @@ func (c *Client) promptRequest(ctx context.Context, url string, body map[string]
 }
 
 func promptHTTPError(action string, resp *http.Response) error {
-	detail := transcriptErrorMessage(resp)
-	if detail == "" {
-		return fmt.Errorf("%s: HTTP %d", action, resp.StatusCode)
-	}
-	return fmt.Errorf("%s: HTTP %d: %s", action, resp.StatusCode, detail)
+	return &assistantAPIError{operation: action, status: resp.StatusCode, message: transcriptErrorMessage(resp)}
 }
 
 func (c *Client) executePrompt(ctx context.Context, chatID, text string, opts StreamOptions, handler ApprovalHandler) StreamResult {
-	timeout := opts.Timeout
-	if timeout <= 0 {
-		timeout = 300
-	}
-	ctx, cancel := context.WithTimeout(ctx, time.Duration(timeout)*time.Second)
-	defer cancel()
 	turn := promptTurn{client: c, result: StreamResult{ContextID: chatID, TaskID: newUUID()}, onEvent: opts.OnEvent, handler: handler}
 	err := turn.run(ctx, text)
 	switch {
@@ -201,14 +204,22 @@ func (c *Client) executePrompt(ctx context.Context, chatID, text string, opts St
 		turn.result.ErrorMessage = err.Error()
 	case errors.Is(err, errTurnStopped):
 		turn.result.Canceled = true
+	case errors.Is(context.Cause(ctx), io.ErrClosedPipe):
+		// Losing an output consumer is not a request to stop remote work.
+		turn.result.Cause = io.ErrClosedPipe
 	case ctx.Err() != nil:
 		turn.result.TimedOut = ctx.Err() == context.DeadlineExceeded
 		if !turn.result.TimedOut {
+			if stopErr := turn.stop(ctx); stopErr != nil {
+				turn.result.ErrorMessage = fmt.Sprintf("Could not confirm cancellation. Check conversation %s in Grafana before retrying.", chatID)
+				turn.result.Cause = errors.Join(ctx.Err(), stopErr)
+				return turn.result
+			}
 			turn.result.Canceled = true
-			turn.stop(ctx)
 		}
 	default:
 		turn.result.Failed = true
+		turn.result.Cause = err
 		turn.result.ErrorMessage = fmt.Sprintf("%v. Check conversation %s in Grafana before retrying.", err, chatID)
 	}
 	if turn.result.Canceled {
