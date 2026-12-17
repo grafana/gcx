@@ -226,34 +226,23 @@ func (c *Client) GetConfig(ctx context.Context) (Config, error) {
 
 // UpdateConfig replaces the Adaptive Traces tenant configuration. The API does
 // not support partial patches — the entire payload is required on every call.
-func (c *Client) UpdateConfig(ctx context.Context, cfg Config) (Config, error) {
+func (c *Client) UpdateConfig(ctx context.Context, cfg Config) error {
 	body, err := json.Marshal(cfg)
 	if err != nil {
-		return nil, fmt.Errorf("marshalling config: %w", err)
+		return fmt.Errorf("marshalling config: %w", err)
 	}
 
 	resp, err := c.doRequest(ctx, http.MethodPut, configPath, bytes.NewReader(body))
 	if err != nil {
-		return nil, fmt.Errorf("updating config: %w", err)
+		return fmt.Errorf("updating config: %w", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
-		return nil, fmt.Errorf("adaptive-traces: update config: %w", handleErrorResponse(resp))
+		return fmt.Errorf("adaptive-traces: update config: %w", handleErrorResponse(resp))
 	}
 
-	if resp.StatusCode == http.StatusNoContent {
-		return cfg, nil
-	}
-
-	var updated Config
-	if err := json.NewDecoder(resp.Body).Decode(&updated); err != nil {
-		return nil, fmt.Errorf("decoding updated config: %w", err)
-	}
-	if updated == nil {
-		updated = Config{}
-	}
-	return updated, nil
+	return nil
 }
 
 func (c *Client) doRequest(ctx context.Context, method, path string, body io.Reader) (*http.Response, error) {

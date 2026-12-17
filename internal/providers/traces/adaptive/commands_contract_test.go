@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/grafana/gcx/internal/agent"
@@ -61,9 +62,15 @@ type cmdResult struct {
 }
 
 // runAdaptiveCmd executes the real adaptive traces command tree with the
-// given agent-mode state. Agent mode must be set before the tree is built
-// because output defaults are resolved at flag-binding time.
+// given agent-mode state and empty stdin. Agent mode must be set before the
+// tree is built because output defaults are resolved at flag-binding time.
 func runAdaptiveCmd(t *testing.T, loader *providers.ConfigLoader, agentMode bool, args ...string) cmdResult {
+	t.Helper()
+	return runAdaptiveCmdWithStdin(t, loader, agentMode, "", args...)
+}
+
+// runAdaptiveCmdWithStdin is runAdaptiveCmd with the given stdin contents.
+func runAdaptiveCmdWithStdin(t *testing.T, loader *providers.ConfigLoader, agentMode bool, stdin string, args ...string) cmdResult {
 	t.Helper()
 
 	prior := agent.IsAgentMode()
@@ -78,7 +85,7 @@ func runAdaptiveCmd(t *testing.T, loader *providers.ConfigLoader, agentMode bool
 	var stdout, stderr bytes.Buffer
 	root.SetOut(&stdout)
 	root.SetErr(&stderr)
-	root.SetIn(strings.NewReader(""))
+	root.SetIn(strings.NewReader(stdin))
 	root.SetArgs(args)
 	err := root.Execute()
 	return cmdResult{stdout: stdout.String(), stderr: stderr.String(), err: err}
@@ -299,5 +306,174 @@ func TestTracesPoliciesDelete_OutputContract(t *testing.T) {
 		res := runAdaptiveCmd(t, loader, true, "policies", "delete", "p1")
 		require.ErrorIs(t, res.err, providers.ErrAgentModeRequiresForce)
 		assert.Empty(t, res.stdout)
+	})
+}
+
+// fakeConfigAPI serves the Adaptive Traces config endpoint from an in-memory
+// document and records every request to it.
+type fakeConfigAPI struct {
+	mu       sync.Mutex
+	stored   map[string]any
+	requests int
+	puts     []map[string]any
+}
+
+func newFakeConfigAPI(stored map[string]any) *fakeConfigAPI {
+	return &fakeConfigAPI{stored: stored}
+}
+
+func (f *fakeConfigAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/adaptive-traces/api/v1/config" {
+		http.NotFound(w, r)
+		return
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.requests++
+	switch r.Method {
+	case http.MethodGet:
+		body, err := json.Marshal(f.stored)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(body)
+	case http.MethodPut:
+		var next map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&next); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		f.stored = next
+		f.puts = append(f.puts, next)
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		w.WriteHeader(http.StatusMethodNotAllowed)
+	}
+}
+
+func (f *fakeConfigAPI) snapshot() (int, []map[string]any) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.requests, append([]map[string]any(nil), f.puts...)
+}
+
+func TestTracesConfig_OutputContract(t *testing.T) {
+	// The stored document carries a nested field gcx has no type for, so the
+	// round trip proves the opaque Config passes it through unchanged.
+	current := func() map[string]any {
+		return map[string]any{
+			"default_sampling_percentage": 10.0,
+			"feature_flags":               map[string]any{"recommendations_enabled": true},
+			"conditions":                  []any{map[string]any{"name": "errors", "sampling_percentage": 100.0}},
+		}
+	}
+	const replacement = `default_sampling_percentage: 25
+feature_flags:
+  recommendations_enabled: false
+`
+	wantSent := map[string]any{
+		"default_sampling_percentage": 25.0,
+		"feature_flags":               map[string]any{"recommendations_enabled": false},
+	}
+
+	t.Run("agent get emits the config as one JSON value", func(t *testing.T) {
+		api := newFakeConfigAPI(current())
+		res := runAdaptiveCmd(t, newContractLoader(t, api.ServeHTTP), true, "config", "get")
+		require.NoError(t, res.err, "stderr: %s", res.stderr)
+		assert.Equal(t, current(), decodeOneJSONValue(t, res.stdout))
+	})
+
+	t.Run("human get defaults to YAML", func(t *testing.T) {
+		api := newFakeConfigAPI(current())
+		res := runAdaptiveCmd(t, newContractLoader(t, api.ServeHTTP), false, "config", "get")
+		require.NoError(t, res.err, "stderr: %s", res.stderr)
+		assert.Contains(t, res.stdout, "default_sampling_percentage: 10\n")
+	})
+
+	t.Run("human update from stdin needs no --force and prints a summary", func(t *testing.T) {
+		// Regression: an earlier draft confirmed on the stdin it had just
+		// read the document from, so a piped update failed without --force.
+		api := newFakeConfigAPI(current())
+		res := runAdaptiveCmdWithStdin(t, newContractLoader(t, api.ServeHTTP), false, replacement,
+			"config", "update", "-f", "-")
+		require.NoError(t, res.err, "stderr: %s", res.stderr)
+		assert.Contains(t, res.stdout, "Updated Adaptive Traces tenant configuration")
+		assert.Empty(t, res.stderr, "update must not prompt or write diagnostics on success")
+
+		_, puts := api.snapshot()
+		require.Len(t, puts, 1)
+		assert.Equal(t, wantSent, puts[0])
+	})
+
+	t.Run("agent update emits one mutation doc", func(t *testing.T) {
+		api := newFakeConfigAPI(current())
+		res := runAdaptiveCmdWithStdin(t, newContractLoader(t, api.ServeHTTP), true, replacement,
+			"config", "update", "-f", "-")
+		require.NoError(t, res.err, "stderr: %s", res.stderr)
+
+		doc, ok := decodeOneJSONValue(t, res.stdout).(map[string]any)
+		require.True(t, ok, "stdout document must be an object")
+		assert.Equal(t, "gcx.mutation", doc["type"])
+		assert.Equal(t, "1", doc["schema_version"])
+		assert.Equal(t, "updated", doc["action"])
+		assert.Equal(t, map[string]any{"kind": "config"}, doc["target"])
+
+		_, puts := api.snapshot()
+		require.Len(t, puts, 1)
+		assert.Equal(t, wantSent, puts[0])
+	})
+
+	t.Run("update reads a file path", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		require.NoError(t, os.WriteFile(path, []byte(replacement), 0o600))
+
+		api := newFakeConfigAPI(current())
+		res := runAdaptiveCmd(t, newContractLoader(t, api.ServeHTTP), false, "config", "update", "-f", path)
+		require.NoError(t, res.err, "stderr: %s", res.stderr)
+
+		_, puts := api.snapshot()
+		require.Len(t, puts, 1)
+		assert.Equal(t, wantSent, puts[0])
+	})
+
+	t.Run("get then update round-trips every field", func(t *testing.T) {
+		api := newFakeConfigAPI(current())
+		loader := newContractLoader(t, api.ServeHTTP)
+
+		got := runAdaptiveCmd(t, loader, false, "config", "get", "-o", "yaml")
+		require.NoError(t, got.err, "stderr: %s", got.stderr)
+
+		res := runAdaptiveCmdWithStdin(t, loader, false, got.stdout, "config", "update", "-f", "-")
+		require.NoError(t, res.err, "stderr: %s", res.stderr)
+
+		_, puts := api.snapshot()
+		require.Len(t, puts, 1)
+		assert.Equal(t, current(), puts[0])
+	})
+
+	t.Run("missing --filename is a usage error before any request", func(t *testing.T) {
+		api := newFakeConfigAPI(current())
+		res := runAdaptiveCmd(t, newContractLoader(t, api.ServeHTTP), true, "config", "update")
+
+		var usageErr *gcxerrors.UsageError
+		require.ErrorAs(t, res.err, &usageErr)
+		assert.Contains(t, usageErr.Message, "--filename/-f is required")
+		assert.Empty(t, res.stdout)
+		requests, _ := api.snapshot()
+		assert.Zero(t, requests)
+	})
+
+	t.Run("oversized stdin fails before any request", func(t *testing.T) {
+		oversized := "default_sampling_percentage: 10\n#" + strings.Repeat("x", traces.MaxConfigFileSize)
+
+		api := newFakeConfigAPI(current())
+		res := runAdaptiveCmdWithStdin(t, newContractLoader(t, api.ServeHTTP), false, oversized,
+			"config", "update", "-f", "-")
+		require.ErrorContains(t, res.err, "stdin: config payload exceeds the 512 KiB limit")
+		assert.Empty(t, res.stdout)
+		requests, _ := api.snapshot()
+		assert.Zero(t, requests)
 	})
 }

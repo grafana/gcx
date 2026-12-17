@@ -687,14 +687,29 @@ func (o *configGetOpts) setup(flags *pflag.FlagSet) {
 	o.IO.BindFlags(flags)
 }
 
+func (o *configGetOpts) Validate() error {
+	return o.IO.Validate()
+}
+
 func (h *tracesHelper) configGetCommand() *cobra.Command {
 	opts := &configGetOpts{}
 	cmd := &cobra.Command{
 		Use:   "get",
 		Short: "Get the Adaptive Traces tenant configuration.",
-		Args:  cobra.NoArgs,
+		Long: "Get the Adaptive Traces tenant configuration document. The output defaults to YAML " +
+			"so you can edit it and pass it back to `gcx traces adaptive config update`. Fields " +
+			"pass through as the API returns them, including fields this gcx version does not know.",
+		Example: `  # Show the tenant configuration
+  gcx traces adaptive config get
+
+  # Save the configuration to a file for editing
+  gcx traces adaptive config get -o yaml > config.yaml
+
+  # Return the configuration as JSON
+  gcx traces adaptive config get -o json`,
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := opts.IO.Validate(); err != nil {
+			if err := opts.Validate(); err != nil {
 				return err
 			}
 
@@ -722,57 +737,52 @@ func (h *tracesHelper) configGetCommand() *cobra.Command {
 // ---------------------------------------------------------------------------
 
 type configUpdateOpts struct {
-	IO    cmdio.Options
-	File  string
-	Force bool
+	IO   cmdio.Options
+	File string
 }
 
 func (o *configUpdateOpts) setup(flags *pflag.FlagSet) {
-	o.IO.DefaultFormat("yaml")
+	o.IO.RegisterCustomCodec("text", &configUpdateTextCodec{})
+	o.IO.DefaultFormat("text")
 	o.IO.BindFlags(flags)
-	flags.StringVarP(&o.File, "filename", "f", "", "File containing the full configuration payload (use - for stdin)")
-	flags.BoolVar(&o.Force, "force", false, "Skip confirmation prompt")
+	flags.StringVarP(&o.File, "filename", "f", "", "File containing the full configuration document (use - for stdin)")
 }
 
-func (o *configUpdateOpts) Validate() error {
+func (o *configUpdateOpts) Validate(cmd *cobra.Command) error {
 	if o.File == "" {
-		return errors.New("--filename/-f is required")
+		return gcxerrors.NewCommandUsageError(cmd, "--filename/-f is required (use - to read from stdin)", nil)
 	}
-	return nil
+	return o.IO.Validate()
 }
 
 func (h *tracesHelper) configUpdateCommand() *cobra.Command {
 	opts := &configUpdateOpts{}
 	cmd := &cobra.Command{
 		Use:   "update",
-		Short: "Replace the Adaptive Traces tenant configuration.",
-		Long: "Replace the Adaptive Traces tenant configuration with the contents of the " +
-			"supplied file. The API does not support partial patches — the entire payload is " +
-			"required and the existing document is overwritten.\n\n" +
-			"To avoid clobbering fields you did not intend to change, run `gcx traces adaptive " +
-			"config get` first, edit the returned document, and pass the full result back to " +
-			"`update`. Any field omitted from the payload is dropped, not preserved.",
+		Short: "Replace the Adaptive Traces tenant configuration from a file.",
+		Long: "Replace the Adaptive Traces tenant configuration with the document in --filename. " +
+			"The API has no partial updates: it replaces the whole document, and any field missing " +
+			"from the file is dropped. Run `gcx traces adaptive config get -o yaml` first, edit the " +
+			"result, and pass the complete document back. The command does not prompt and has no " +
+			"--dry-run preview.",
+		Example: `  # Replace the configuration with an edited copy of the current one
+  gcx traces adaptive config get -o yaml > config.yaml
+  gcx traces adaptive config update -f config.yaml
+
+  # Read the replacement document from stdin
+  cat config.yaml | gcx traces adaptive config update -f -
+
+  # Return the update result as JSON
+  gcx traces adaptive config update -f config.yaml -o json`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := opts.Validate(); err != nil {
-				return err
-			}
-			if err := opts.IO.Validate(); err != nil {
+			if err := opts.Validate(cmd); err != nil {
 				return err
 			}
 
 			cfg, err := readConfigFromFile(opts.File, cmd.InOrStdin())
 			if err != nil {
 				return err
-			}
-
-			proceed, err := providers.ConfirmDestructive(cmd.InOrStdin(), cmd.ErrOrStderr(), opts.Force,
-				"Replace the Adaptive Traces tenant configuration? This overwrites the entire existing document.")
-			if err != nil {
-				return err
-			}
-			if !proceed {
-				return nil
 			}
 
 			ctx := cmd.Context()
@@ -782,17 +792,34 @@ func (h *tracesHelper) configUpdateCommand() *cobra.Command {
 				return err
 			}
 
-			updated, err := client.UpdateConfig(ctx, cfg)
-			if err != nil {
+			if err := client.UpdateConfig(ctx, cfg); err != nil {
 				return err
 			}
 
-			cmdio.Success(cmd.ErrOrStderr(), "Replaced Adaptive Traces tenant configuration")
-			return opts.IO.Encode(cmd.OutOrStdout(), updated)
+			result := cmdio.NewSingleMutation("updated", cmdio.MutationTarget{Kind: "config"})
+			return opts.IO.Encode(cmd.OutOrStdout(), result)
 		},
 	}
 	opts.setup(cmd.Flags())
 	return cmd
+}
+
+// configUpdateTextCodec renders the human summary of a config update on stdout.
+// Agent mode and explicit -o json/yaml encode the SingleMutation instead.
+type configUpdateTextCodec struct{}
+
+func (c *configUpdateTextCodec) Format() format.Format { return "text" }
+
+func (c *configUpdateTextCodec) Encode(w io.Writer, v any) error {
+	if _, ok := v.(cmdio.SingleMutation); !ok {
+		return fmt.Errorf("adaptive-traces: config update text codec: expected mutation result, got %T", v)
+	}
+	cmdio.Success(w, "Updated Adaptive Traces tenant configuration")
+	return nil
+}
+
+func (c *configUpdateTextCodec) Decode(_ io.Reader, _ any) error {
+	return errors.New("text format does not support decoding")
 }
 
 // maxConfigFileSize is the maximum size of a config file (512 KiB). The config

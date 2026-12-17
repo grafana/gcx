@@ -412,10 +412,6 @@ func TestClient_ApplyRecommendation(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// DismissRecommendation
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
 // GetConfig
 // ---------------------------------------------------------------------------
 
@@ -485,11 +481,10 @@ func TestClient_UpdateConfig(t *testing.T) {
 		name    string
 		input   traces.Config
 		handler http.HandlerFunc
-		want    traces.Config
-		wantErr bool
+		wantErr string
 	}{
 		{
-			name:  "success sends full payload via PUT",
+			name:  "200 sends full payload via PUT",
 			input: traces.Config{"default_sampling_percentage": 25.0},
 			handler: func(w http.ResponseWriter, r *http.Request) {
 				assert.Equal(t, http.MethodPut, r.Method)
@@ -502,24 +497,13 @@ func TestClient_UpdateConfig(t *testing.T) {
 				assert.Equal(t, map[string]any{"default_sampling_percentage": 25.0}, sent)
 				writeJSON(w, sent)
 			},
-			want: traces.Config{"default_sampling_percentage": 25.0},
 		},
 		{
-			name:  "204 no content echoes input",
+			name:  "204 no content",
 			input: traces.Config{"default_sampling_percentage": 7.5},
 			handler: func(w http.ResponseWriter, _ *http.Request) {
 				w.WriteHeader(http.StatusNoContent)
 			},
-			want: traces.Config{"default_sampling_percentage": 7.5},
-		},
-		{
-			name:  "null body returns empty config",
-			input: traces.Config{"default_sampling_percentage": 1.0},
-			handler: func(w http.ResponseWriter, _ *http.Request) {
-				w.Header().Set("Content-Type", "application/json")
-				_, _ = w.Write([]byte("null"))
-			},
-			want: traces.Config{},
 		},
 		{
 			name:  "server error",
@@ -528,7 +512,7 @@ func TestClient_UpdateConfig(t *testing.T) {
 				w.WriteHeader(http.StatusBadRequest)
 				writeJSON(w, map[string]string{"error": "invalid"})
 			},
-			wantErr: true,
+			wantErr: "unexpected status 400",
 		},
 	}
 
@@ -538,16 +522,19 @@ func TestClient_UpdateConfig(t *testing.T) {
 			defer srv.Close()
 
 			client := newTestClient(srv)
-			got, err := client.UpdateConfig(context.Background(), tc.input)
-			if tc.wantErr {
-				require.Error(t, err)
+			err := client.UpdateConfig(context.Background(), tc.input)
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
 				return
 			}
 			require.NoError(t, err)
-			assert.Equal(t, tc.want, got)
 		})
 	}
 }
+
+// ---------------------------------------------------------------------------
+// DismissRecommendation
+// ---------------------------------------------------------------------------
 
 //nolint:dupl // Similar test pattern for similar API, acceptable duplication.
 func TestClient_DismissRecommendation(t *testing.T) {
