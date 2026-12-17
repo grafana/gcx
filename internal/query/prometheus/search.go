@@ -60,6 +60,11 @@ type SearchOptions struct {
 	IncludeScore bool
 	// IncludeMetadata attaches metric type/help/unit; metric_names only.
 	IncludeMetadata bool
+	// Cursor is a SearchResponse.NextCursor from an earlier page. When set,
+	// the request carries only the cursor: it stands for every other search
+	// parameter, and servers reject a cursor request that also carries one.
+	// Every other field is then ignored.
+	Cursor string
 	// Expression is a search expression, sent unquoted as search: terms
 	// combined with AND, OR, NOT and parentheses. When set, Search is
 	// ignored. search[] cannot carry an operator, so the expression goes
@@ -102,6 +107,10 @@ type SearchResponse[T any] struct {
 	// never continuable by raising --limit — regardless of what --limit the
 	// caller already used — while a real has_more=true page may be.
 	Incomplete bool
+	// NextCursor resumes the search after this page: pass it as
+	// SearchOptions.Cursor. Empty when the server sent none, which includes
+	// every server release without cursor pagination.
+	NextCursor string
 }
 
 // SearchMetricNames searches metric names (and, with IncludeMetadata, their
@@ -124,20 +133,25 @@ func (c *Client) SearchLabelValues(ctx context.Context, datasourceUID, label str
 
 // search performs a request against one of the three endpoints that share
 // SearchOptions. extra carries endpoint-specific query parameters (e.g.
-// "label" for search/label_values). It is a function rather than a method
-// because methods cannot take type parameters.
+// "label" for search/label_values); a cursor request sends neither extra nor
+// the common parameters (see SearchOptions.Cursor). It is a function rather
+// than a method because methods cannot take type parameters.
 func search[T any](ctx context.Context, c *Client, apiPath string, extra url.Values, opts SearchOptions, operation string) (*SearchResponse[T], error) {
-	expression, err := checkedSearchExpression(opts.Search, opts.Expression)
-	if err != nil {
-		return nil, err
-	}
 	q := url.Values{}
-	for k, vs := range extra {
-		for _, v := range vs {
-			q.Add(k, v)
+	if opts.Cursor != "" {
+		q.Set("cursor", opts.Cursor)
+	} else {
+		expression, err := checkedSearchExpression(opts.Search, opts.Expression)
+		if err != nil {
+			return nil, err
 		}
+		for k, vs := range extra {
+			for _, v := range vs {
+				q.Add(k, v)
+			}
+		}
+		addSearchParams(q, opts, expression)
 	}
-	addSearchParams(q, opts, expression)
 	return doSearch[T](ctx, c, searchRequest{
 		path:      apiPath,
 		query:     q,
@@ -168,6 +182,14 @@ func (r searchRequest) searchOneName() bool {
 	_, expression := r.query["search"]
 	_, terms := r.query["search[]"]
 	return expression && !terms
+}
+
+// cursorRequest reports whether the request sends a cursor. A server that
+// does not know cursor would then search without the terms and filters of
+// the first page, so a report that it ignored cursor fails the request.
+func (r searchRequest) cursorRequest() bool {
+	_, ok := r.query["cursor"]
+	return ok
 }
 
 // doSearch performs a GET against a search endpoint and streams the NDJSON
@@ -210,6 +232,9 @@ func doSearch[T any](ctx context.Context, c *Client, r searchRequest) (*SearchRe
 			out.Warnings = append(out.Warnings, "gcx could not check that the server applied the search expression, because the stream ended before its trailer; a server release that does not know the search parameter returns unfiltered results")
 		}
 	}
+	if r.cursorRequest() && slices.ContainsFunc(out.Warnings, warnsUnknownParam("cursor")) {
+		return nil, cursorIgnoredError(r.operation)
+	}
 	out.Warnings = dropRenamedParamsFromWarnings(out.Warnings, r.sentRenamed())
 	return out, nil
 }
@@ -229,6 +254,15 @@ var ErrSearchNotEnabled = errors.New("the experimental search API is not enabled
 
 func searchIgnoredError(operation string) error {
 	return fmt.Errorf("%s: %w", operation, ErrSearchIgnored)
+}
+
+// ErrCursorIgnored is wrapped by the error for a server that reported cursor
+// as an unknown parameter. Its results are not the next page, so they are
+// not returned.
+var ErrCursorIgnored = errors.New("this server release does not know the cursor parameter, so it ignored the cursor and searched without the terms and filters of the first page")
+
+func cursorIgnoredError(operation string) error {
+	return fmt.Errorf("%s: %w", operation, ErrCursorIgnored)
 }
 
 // warnsUnknownParam returns a func that reports whether a warning is an
@@ -485,12 +519,13 @@ func addSearchParams(q url.Values, opts SearchOptions, expression string) {
 // sends them on the first batch (the trailer only repeats a changed set),
 // Mimir on the trailer.
 type searchStreamFrame[T any] struct {
-	Results   []T      `json:"results"`
-	Status    string   `json:"status"`
-	HasMore   bool     `json:"has_more"`
-	Warnings  []string `json:"warnings"`
-	ErrorType string   `json:"errorType"`
-	Error     string   `json:"error"`
+	Results    []T      `json:"results"`
+	Status     string   `json:"status"`
+	HasMore    bool     `json:"has_more"`
+	NextCursor string   `json:"next_cursor"`
+	Warnings   []string `json:"warnings"`
+	ErrorType  string   `json:"errorType"`
+	Error      string   `json:"error"`
 }
 
 // decodeSearchStream reads an NDJSON search response: zero or more batch
@@ -555,7 +590,7 @@ func decodeSearchStream[T any](ctx context.Context, body io.Reader, limit int64,
 				apiErr.TransportStatus = http.StatusOK
 				return nil, apiErr
 			}
-			return &SearchResponse[T]{Results: results, HasMore: frame.HasMore, Warnings: warnings}, nil
+			return &SearchResponse[T]{Results: results, HasMore: frame.HasMore, Warnings: warnings, NextCursor: frame.NextCursor}, nil
 		}
 
 		results = append(results, frame.Results...)
@@ -655,6 +690,8 @@ func messageRequiresSearch(message string) bool {
 //     without search[], for example a search expression. The server reports
 //     search as an unknown parameter, or says that sort_by=score requires a
 //     search.
+//   - A server that does not know cursor rejected a cursor request and
+//     reported cursor as an unknown parameter.
 //
 // The error is flagged experimental so a bare 404 from a server that lacks
 // the endpoint gets the CLI's generic route-absent handling rather than a
@@ -671,6 +708,8 @@ func searchError(r searchRequest, statusCode int, body []byte) error {
 	case r.searchOneName() && statusCode == http.StatusBadRequest &&
 		(messageNamesUnknownParam(parsed.Error, "search") || messageRequiresSearch(parsed.Error)):
 		return fmt.Errorf("%w: %w", searchIgnoredError(r.operation), apiErr)
+	case r.cursorRequest() && statusCode == http.StatusBadRequest && messageNamesUnknownParam(parsed.Error, "cursor"):
+		return fmt.Errorf("%w: %w", cursorIgnoredError(r.operation), apiErr)
 	case statusCode == http.StatusForbidden && parsed.Message == datasourcePathRefused:
 		return fmt.Errorf("%w: %w", ErrSearchPathRefused, apiErr)
 	case statusCode == http.StatusNotFound && parsed.ErrorType == "feature_not_enabled",

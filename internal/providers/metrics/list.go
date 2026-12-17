@@ -94,8 +94,8 @@ func listCmd(loader *providers.ConfigLoader) *cobra.Command {
 			"When you know part of a metric name and the server has the search endpoint,\n" +
 			"use 'gcx metrics search metric-names'. Do not use --contains for this. The\n" +
 			"search command accepts search expressions: terms combined with AND, OR, NOT\n" +
-			"and parentheses. The server returns only the matching results, ordered\n" +
-			"by relevance with the closest match first. The search command is\n" +
+			"and parentheses. The server returns only the matching results in pages,\n" +
+			"ordered by relevance with the closest match first. The search command is\n" +
 			"experimental.\n\n" +
 			"--contains filters on the client. gcx gets every metric name from the server\n" +
 			"before it applies the filter, and --limit trims only the output. Use\n" +
