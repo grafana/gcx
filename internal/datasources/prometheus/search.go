@@ -318,31 +318,31 @@ func checkTerms(terms []string) error {
 }
 
 // resolveClient loads the config/context, resolves the datasource UID, and
-// builds a query client. Shared by the search subcommands. The
-// returned context name is the Grafana URL when no config context loaded.
-func resolveClient(cmd *cobra.Command, loader *providers.ConfigLoader, datasource string) (string, string, *prometheus.Client, error) {
+// builds a query client. Shared by the search subcommands. The returned key
+// has no Endpoint or Label.
+func resolveClient(cmd *cobra.Command, loader *providers.ConfigLoader, datasource string) (searchCursorKey, *prometheus.Client, error) {
 	ctx := cmd.Context()
 
 	cfgCtx, cfg, err := dsquery.LoadContextAndConfig(ctx, loader)
 	if err != nil {
-		return "", "", nil, err
+		return searchCursorKey{}, nil, err
 	}
 
 	datasourceUID, err := dsquery.ResolveAndSaveDatasource(ctx, loader, datasource, cfgCtx, cfg, "prometheus")
 	if err != nil {
-		return "", "", nil, err
+		return searchCursorKey{}, nil, err
 	}
 
 	client, err := prometheus.NewClient(cfg)
 	if err != nil {
-		return "", "", nil, fmt.Errorf("failed to create client: %w", err)
+		return searchCursorKey{}, nil, fmt.Errorf("failed to create client: %w", err)
 	}
 
-	contextName := cfg.GrafanaURL
-	if cfgCtx != nil && cfgCtx.Name != "" {
-		contextName = cfgCtx.Name
+	key := searchCursorKey{Server: cfg.GrafanaURL, OrgID: cfg.OrgID, Datasource: datasourceUID}
+	if cfgCtx != nil {
+		key.Context = cfgCtx.Name
 	}
-	return contextName, datasourceUID, client, nil
+	return key, client, nil
 }
 
 // searchTarget names the search API endpoint a command calls and, for label
@@ -362,11 +362,12 @@ type searchCall[T any] func(ctx context.Context, client *prometheus.Client, data
 func runSearch[T any](cmd *cobra.Command, loader *providers.ConfigLoader, opts *searchOpts, target searchTarget, call searchCall[T], failure string) error {
 	ctx := cmd.Context()
 
-	contextName, datasourceUID, client, err := resolveClient(cmd, loader, opts.Datasource)
+	key, client, err := resolveClient(cmd, loader, opts.Datasource)
 	if err != nil {
 		return err
 	}
-	key := searchCursorKey{Context: contextName, Datasource: datasourceUID, Endpoint: target.endpoint, Label: target.label}
+	key.Endpoint, key.Label = target.endpoint, target.label
+	datasourceUID := key.Datasource
 
 	var cursor string
 	switch {

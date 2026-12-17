@@ -21,9 +21,12 @@ func searchCursorsPath() string {
 
 // searchCursorKey identifies the search that --next continues. It holds no
 // search terms or filters: --next continues the most recent search for the
-// key.
+// key. Server and OrgID are in the key because one context name can point to
+// a different Grafana, for example through GRAFANA_SERVER or --config.
 type searchCursorKey struct {
 	Context    string `json:"context"`
+	Server     string `json:"server"`
+	OrgID      int64  `json:"org_id,omitempty"`
 	Datasource string `json:"datasource"`
 	Endpoint   string `json:"endpoint"`
 	Label      string `json:"label,omitempty"`
