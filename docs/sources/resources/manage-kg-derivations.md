@@ -105,7 +105,7 @@ A pair of scope keys, with a scope key on both sides, doesn't need a strict pair
 
 {{< admonition type="caution" >}}
 Grafana Cloud stacks get support for `matchIfBothMissing` step by step.
-A stack without that support rejects a derivation that sets the field, to any value. `gcx` can't check this, so `push --dry-run` doesn't find this problem.
+A stack without that support rejects a derivation that sets the field, to any value. `gcx` can't check this, so by default `push --dry-run` doesn't find this problem. A server-side dry run can find it (see the caution under `--dry-run` below).
 A stack on an older version can also remove the field without an error. Then the pair uses the default behavior.
 {{< /admonition >}}
 

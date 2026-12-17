@@ -208,6 +208,15 @@ func TestValidateDerivationManifest(t *testing.T) {
 			want: []string{`error: spec.match[0].matchIfBothMissing "serviceName=name": is true on a pair that is not a scope-key pair, and no pair is strict`},
 		},
 		{
+			name: "matchIfBothMissing true on a pair with one scope key needs a strict pair",
+			obj: testDerivation(func(s map[string]any) {
+				s["match"] = []any{
+					map[string]any{"fromProperty": "serviceName", "toProperty": "env", "matchIfBothMissing": true},
+				}
+			}),
+			want: []string{`error: spec.match[0].matchIfBothMissing "serviceName=env": is true on a pair that is not a scope-key pair, and no pair is strict`},
+		},
+		{
 			name: "matchIfBothMissing false makes a legacy pair strict",
 			obj: testDerivation(func(s map[string]any) {
 				specItem(s, "match", 0)["matchIfBothMissing"] = true
