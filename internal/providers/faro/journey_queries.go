@@ -639,6 +639,9 @@ func parseJourneyFunnelCounts(resp *querysql.QueryResponse, stepCount int) ([]in
 		if lvl < 0 || lvl > int64(stepCount) {
 			return nil, fmt.Errorf("faro: funnel returned out-of-range level %d for %d-step journey", lvl, stepCount)
 		}
+		if lvl > math.MaxInt32 {
+			return nil, fmt.Errorf("faro: funnel returned level %d that exceeds supported int index range", lvl)
+		}
 		idx := int(lvl)
 		if seenLevels[idx] {
 			return nil, fmt.Errorf("faro: funnel returned duplicate row for level %d", lvl)
