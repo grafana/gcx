@@ -111,7 +111,7 @@ The flag was renamed to make the risk explicit. Using the old name
 `--log-http-payload` now exits with an error:
 
 ```
-unknown flag: --log-http-payload has been renamed; use --insecure-log-http-payload instead
+--log-http-payload has been renamed; use --insecure-log-http-payload instead
 ```
 
 The rename itself did not change the dump. It changed the flag name and added

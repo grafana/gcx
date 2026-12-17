@@ -255,6 +255,25 @@ func pflagError(t *testing.T, args ...string) error {
 	return err
 }
 
+// The flag-error hook wraps the usage error built by flagUsageError, so the
+// classification must still reach the pflag error through Unwrap.
+func TestFlagFailureTelemetryInfoThroughUsageError(t *testing.T) {
+	rootCmd := parseFailureTestTree()
+	get, _, err := rootCmd.Find([]string{"dashboards", "get"})
+	require.NoError(t, err)
+
+	unknown := &flagParseError{cmd: get, err: flagUsageError(get, pflagError(t, "--frmat=json"), []string{"dashboards", "get", "--frmat=json"})}
+	info := flagFailureTelemetryInfo(unknown, "")
+	require.NotNil(t, info.ParseError)
+	assert.Equal(t, parseErrorUnknownFlag, info.ParseError.Kind)
+	assert.Equal(t, "frmat", info.ParseError.Flags)
+
+	invalid := &flagParseError{cmd: get, err: flagUsageError(get, pflagError(t, "--limit=abc"), nil)}
+	info = flagFailureTelemetryInfo(invalid, "")
+	require.NotNil(t, info.ParseError)
+	assert.Equal(t, parseErrorInvalidArgs, info.ParseError.Kind)
+}
+
 func TestFlagFailureTelemetryInfo(t *testing.T) {
 	rootCmd := parseFailureTestTree()
 	dashboards, _, err := rootCmd.Find([]string{"dashboards"})

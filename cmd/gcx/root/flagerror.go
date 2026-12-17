@@ -20,15 +20,37 @@ import (
 // Other flag errors keep the shared usage-error handling.
 func flagUsageError(cmd *cobra.Command, err error, invocationArgs []string) error {
 	notExist, unknown := errors.AsType[*pflag.NotExistError](err)
-	if cmd == nil || !unknown {
+	if !unknown {
+		// Build the diagnostic from flag metadata, not the rejected value or
+		// the conversion error, which may repeat the value as well.
+		if invalid, ok := errors.AsType[*pflag.InvalidValueError](err); ok {
+			flag := invalid.GetFlag()
+			if renamed, ok := flag.Value.(*renamedFlag); ok {
+				return fail.NewCommandUsageError(cmd, fmt.Sprintf("--%s has been renamed; use --%s instead", flag.Name, renamed.newName), err)
+			}
+			return fail.NewCommandUsageError(cmd, fmt.Sprintf("invalid value for --%s: expected %s", flag.Name, flag.Value.Type()), err)
+		}
+		if _, ok := errors.AsType[*pflag.InvalidSyntaxError](err); ok {
+			return fail.NewCommandUsageError(cmd, "bad flag syntax: expected --name", err)
+		}
 		return commandUsageError(cmd, err)
 	}
 
+	var message string
+	shorthand := notExist.GetSpecifiedShortnames() != ""
+	if shorthand {
+		message = fmt.Sprintf("unknown shorthand flag: %q", rune(notExist.GetSpecifiedName()[0]))
+	} else {
+		message = err.Error()
+	}
+	if cmd == nil {
+		return fail.NewCommandUsageError(cmd, message, err)
+	}
 	suggestions := []string{}
 	corrections := []gcxerrors.Correction{}
 	// Fuzzy matching only makes sense for long flags; a mistyped shorthand
 	// is a single character away from most valid shorthands.
-	if notExist.GetSpecifiedShortnames() == "" {
+	if !shorthand {
 		unknown := "--" + notExist.GetSpecifiedName()
 		for _, candidate := range suggest.Candidates(unknown, availableFlagNames(cmd)) {
 			suggestions = append(suggestions, fmt.Sprintf("Did you mean '%s'?", candidate))
@@ -43,7 +65,6 @@ func flagUsageError(cmd *cobra.Command, err error, invocationArgs []string) erro
 	}
 
 	commandPath := strings.TrimSpace(cmd.CommandPath())
-	message := err.Error()
 	if commandPath != "" {
 		message = fmt.Sprintf("%s for %q", message, commandPath)
 		suggestions = append(suggestions, fmt.Sprintf("Run '%s --help' for full usage and examples", commandPath))
