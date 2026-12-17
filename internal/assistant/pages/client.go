@@ -266,6 +266,9 @@ type ListOptions struct {
 	Search  string
 	Limit   int
 	Cursor  string
+	// SourcePageID finds the caller's publication of this conversation page
+	// instead of a section's pages.
+	SourcePageID string
 }
 
 // Categories are the publication categories the catalog accepts.
@@ -315,6 +318,9 @@ func (c *Client) List(ctx context.Context, opts ListOptions) (*ListBatch, error)
 	}
 	if opts.Cursor != "" {
 		q.Set("cursor", opts.Cursor)
+	}
+	if opts.SourcePageID != "" {
+		q.Set("sourcePageId", opts.SourcePageID)
 	}
 	path := catalogPath
 	if len(q) > 0 {

@@ -6,13 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"net/url"
 	"os"
 	"regexp"
 	"strings"
-
-	"github.com/grafana/gcx/internal/gcxerrors"
 )
 
 // Build statuses a push reports.
@@ -365,15 +362,7 @@ var errNeverPublished = errors.New("the page was never published")
 // history doesn't show is 0, so publishing merges the newest one first, which
 // changes nothing when the draft already has it.
 func (c *Client) draftPublication(ctx context.Context, page Page) (*Publication, error) {
-	id := page.EditOfID
-	if id == "" {
-		// A page published from its own conversation is its publication.
-		id = page.ID
-	}
-	current, err := c.Get(ctx, id)
-	if page.EditOfID == "" && notFound(err) {
-		return nil, errNeverPublished
-	}
+	current, err := c.publicationOf(ctx, page)
 	if err != nil {
 		return nil, err
 	}
@@ -402,15 +391,27 @@ func (c *Client) draftPublication(ctx context.Context, page Page) (*Publication,
 	return publication, nil
 }
 
+// publicationOf is the publication page saves to: the one it edits, or the
+// caller's publication of the page itself, found as the publish dialog finds
+// it. That publication's ID is the page's own only for pages published since
+// publications shared their draft's row.
+func (c *Client) publicationOf(ctx context.Context, page Page) (*Entry, error) {
+	if page.EditOfID != "" {
+		return c.Get(ctx, page.EditOfID)
+	}
+	batch, err := c.List(ctx, ListOptions{SourcePageID: page.ID, Limit: 1})
+	if err != nil {
+		return nil, err
+	}
+	if len(batch.Pages) == 0 {
+		return nil, errNeverPublished
+	}
+	return &batch.Pages[0], nil
+}
+
 // maxHistoryBatches bounds how far back draftPublication looks for the
 // version a draft started from.
 const maxHistoryBatches = 5
-
-// notFound reports a 404 from the Assistant.
-func notFound(err error) bool {
-	var status *gcxerrors.HTTPStatusError
-	return errors.As(err, &status) && status.Status == http.StatusNotFound
-}
 
 // published downloads a published page's whole project. When the Assistant
 // won't, because it predates the download or the caller can't create pages,

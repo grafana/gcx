@@ -96,6 +96,9 @@ type fakeAssistant struct {
 	history          []pages.Version
 	// extraPages are more pages of the conversation, after the draft.
 	extraPages []any
+	// ownPublication is the caller's publication of the draft page itself,
+	// which the catalog lists by sourcePageId; nil when it was never published.
+	ownPublication *pages.Entry
 }
 
 const (
@@ -221,6 +224,12 @@ func (f *fakeAssistant) serve(w http.ResponseWriter, r *http.Request) {
 		f.respond(w, map[string]any{"notes": f.notes})
 	case r.Method == http.MethodGet && path == "/page-catalog/pub-1":
 		f.respond(w, map[string]any{"page": f.catalog})
+	case r.Method == http.MethodGet && path == "/page-catalog" && r.URL.Query().Get("sourcePageId") == pageID:
+		listed := []pages.Entry{}
+		if f.ownPublication != nil {
+			listed = append(listed, *f.ownPublication)
+		}
+		f.respond(w, map[string]any{"pages": listed})
 	case r.Method == http.MethodGet && path == "/page-catalog/pub-1/history":
 		f.respond(w, map[string]any{"versions": f.history})
 	case r.Method == http.MethodGet && path == "/page-catalog/pub-1/source":
@@ -760,6 +769,28 @@ func TestPullOfAConversationDraftContinuesIt(t *testing.T) {
 	local, err = client.Pull(context.Background(), filepath.Join(t.TempDir(), "named"), "https://example.grafana.net/a/grafana-assistant-app/pages/new/"+chatID+"?page="+pageID)
 	require.NoError(t, err, "the builder link push prints names the page")
 	assert.Equal(t, pageID, local.PageID)
+}
+
+// A draft that edits no publication saves to the caller's publication of the
+// page itself, which the catalog finds by the page; an older one has an ID of
+// its own. With none, publishing makes a new page.
+func TestPullOfAConversationDraftFindsItsOwnPublication(t *testing.T) {
+	f, client := newFake(t)
+	f.release, f.editBase = "release-1", "revision-3"
+	f.catalog.RevisionID = "revision-3"
+	f.ownPublication = &f.catalog
+	link := "https://example.grafana.net/a/grafana-assistant-app/workspace/" + chatID
+
+	local, err := client.Pull(context.Background(), filepath.Join(t.TempDir(), "published"), link)
+	require.NoError(t, err)
+	assert.Equal(t, &pages.Publication{ID: "pub-1", Version: 3}, local.Publication, "found by the page, not assumed to share its ID")
+	assert.Contains(t, f.requests, "GET /page-catalog")
+
+	f.ownPublication = nil
+	local, err = client.Pull(context.Background(), filepath.Join(t.TempDir(), "new"), link)
+	require.NoError(t, err)
+	assert.Nil(t, local.Publication, "publishing a page never published makes a new one")
+	assert.Nil(t, mustLink(t, local.Dir).Publication)
 }
 
 func TestPushRefusesAnImportFormatManifestBeforeMakingADraft(t *testing.T) {
