@@ -1,0 +1,495 @@
+package prometheus_test
+
+import (
+	"errors"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/grafana/gcx/internal/agent"
+	dsprometheus "github.com/grafana/gcx/internal/datasources/prometheus"
+	"github.com/grafana/gcx/internal/providers"
+	"github.com/grafana/gcx/internal/query/prometheus"
+	"github.com/spf13/cobra"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestSearchCmds_NextFollowsSavedCursors(t *testing.T) {
+	p := newPagedSearch(t,
+		[]string{`{"results":[{"name":"up","score":0.9}]}`, `{"status":"success","has_more":true,"next_cursor":"c1"}`},
+		[]string{`{"results":[{"name":"up2","score":0.8}]}`, `{"status":"success","has_more":true,"next_cursor":"c2"}`},
+		[]string{`{"results":[{"name":"up3","score":0.7}]}`, `{"status":"success","has_more":false}`},
+	)
+
+	stdout, stderr, err := p.run("search-metric-names", "up", "-d", "prom-uid", "-o", "json", "--include-score", "--limit", "1", "--since", "7d")
+	require.NoError(t, err)
+	assert.Equal(t, "1", p.lastQuery().Get("limit"))
+	assert.Contains(t, stdout, `"continue": "test search-metric-names -d prom-uid --output=json --include-score --cursor c1"`,
+		"the continuation drops EXPR, --limit and --since, because the cursor holds them")
+	assert.Contains(t, stderr, "test search-metric-names -d prom-uid --output=json --include-score --next")
+	assert.NotContains(t, stderr, "--cursor")
+
+	// The table output shows SCORE because --next restores --include-score
+	// from the saved cursor.
+	stdout, _, err = p.run("search-metric-names", "-d", "prom-uid", "--next")
+	require.NoError(t, err)
+	assert.Equal(t, url.Values{"cursor": []string{"c1"}}, p.lastQuery())
+	assert.Contains(t, stdout, "SCORE")
+	assert.Contains(t, stdout, "up2")
+
+	stdout, stderr, err = p.run("search-metric-names", "-d", "prom-uid", "-o", "json", "--next")
+	require.NoError(t, err)
+	assert.Equal(t, url.Values{"cursor": []string{"c2"}}, p.lastQuery())
+	assert.NotContains(t, stdout, "list_meta")
+	assert.Empty(t, stderr)
+
+	// The last page was complete, so its cursor was deleted.
+	_, _, err = p.run("search-metric-names", "-d", "prom-uid", "--next")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "No saved search cursor")
+	assert.Len(t, p.queries, 3, "--next without a saved cursor sends no request")
+}
+
+func TestSearchCmds_CursorFlagSendsOnlyTheCursor(t *testing.T) {
+	p := newPagedSearch(t,
+		[]string{`{"results":[{"value":"b"}]}`, `{"status":"success","has_more":true,"next_cursor":"c3"}`},
+	)
+
+	stdout, _, err := p.run("search-label-values", "job", "-d", "prom-uid", "-o", "json", "--cursor", "c2")
+	require.NoError(t, err)
+	assert.Equal(t, "/api/datasources/uid/prom-uid/resources/api/v1/search/label_values", p.paths[0])
+	assert.Equal(t, url.Values{"cursor": []string{"c2"}}, p.lastQuery(), "the cursor holds the label, so the request does not send it")
+	assert.Contains(t, stdout, `"continue": "test search-label-values job -d prom-uid --output=json --cursor c3"`)
+
+	// --cursor also saves the next cursor for --next.
+	_, _, err = p.run("search-label-values", "job", "-d", "prom-uid", "--next")
+	require.NoError(t, err)
+	assert.Equal(t, url.Values{"cursor": []string{"c3"}}, p.lastQuery())
+}
+
+func TestSearchCmds_SavedCursorKeyIncludesEndpointAndLabel(t *testing.T) {
+	p := newPagedSearch(t,
+		[]string{`{"results":[{"value":"a"}]}`, `{"status":"success","has_more":true,"next_cursor":"c1"}`},
+	)
+
+	_, _, err := p.run("search-label-values", "job", "-d", "prom-uid")
+	require.NoError(t, err)
+
+	for _, args := range [][]string{
+		{"search-label-values", "instance", "-d", "prom-uid", "--next"},
+		{"search-label-names", "-d", "prom-uid", "--next"},
+		{"search-label-values", "job", "-d", "other-uid", "--next"},
+	} {
+		_, _, err := p.run(args...)
+		require.Error(t, err, args)
+		assert.Contains(t, err.Error(), "No saved search cursor", args)
+	}
+
+	_, _, err = p.run("search-label-values", "job", "-d", "prom-uid", "--next")
+	require.NoError(t, err)
+	assert.Equal(t, url.Values{"cursor": []string{"c1"}}, p.lastQuery())
+}
+
+func TestSearchCmds_CursorModeRejectsSearchInputs(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    []string
+		wantErr string
+	}{
+		{"EXPR with --next", []string{"search-metric-names", "up", "--next"}, "EXPR cannot be used with --cursor or --next"},
+		{"EXPR with --cursor", []string{"search-label-names", "job", "--cursor", "c1"}, "EXPR cannot be used with --cursor or --next"},
+		{"no LABEL", []string{"search-label-values", "--next"}, "requires at least 1 arg"},
+		{"LABEL and EXPR", []string{"search-label-values", "job", "pro", "--next"}, "EXPR cannot be used with --cursor or --next"},
+		{"--search-deprecated", []string{"search-metric-names", "--next", "--search-deprecated", "up"}, "--search-deprecated cannot be used with --cursor or --next"},
+		{"--limit", []string{"search-metric-names", "--next", "--limit", "5"}, "--limit cannot be used with --cursor or --next"},
+		{"--match", []string{"search-label-names", "--cursor", "c1", "--match", `{job="api"}`}, "--match cannot be used"},
+		{"--since", []string{"search-label-values", "job", "--next", "--since", "7d"}, "--since cannot be used"},
+		{"deprecated alias", []string{"search-metric-names", "--next", "--fuzz-alg", "subsequence"}, "--fuzz-alg cannot be used"},
+		{"explicit default", []string{"search-metric-names", "--next", "--sort-by", "score"}, "--sort-by cannot be used"},
+		{"empty cursor", []string{"search-metric-names", "--cursor", ""}, "invalid --cursor: value is empty"},
+		{"both", []string{"search-metric-names", "--cursor", "c1", "--next"}, "[cursor next]"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newPagedSearch(t, []string{`{"results":[]}`, `{"status":"success"}`})
+			_, _, err := p.run(append(tc.args, "-d", "prom-uid")...)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.wantErr)
+			assert.Empty(t, p.queries, "no request is sent")
+		})
+	}
+}
+
+// TestSearchCmds_AgentModeHintNamesTheCursor proves agents get the --cursor
+// form in the hint too: it does not depend on state a later process may not
+// share.
+func TestSearchCmds_AgentModeHintNamesTheCursor(t *testing.T) {
+	p := newPagedSearch(t,
+		[]string{`{"results":[{"name":"up"}]}`, `{"status":"success","has_more":true,"next_cursor":"c1"}`},
+	)
+	agent.SetFlag(true)
+
+	_, stderr, err := p.run("search-metric-names", "up", "-d", "prom-uid", "-o", "json")
+	require.NoError(t, err)
+	assert.Contains(t, stderr, `"command":"test search-metric-names -d prom-uid --output=json --cursor c1"`)
+	assert.NotContains(t, stderr, "--next")
+}
+
+func TestSearchCmds_CursorSaveFailureIsAWarning(t *testing.T) {
+	p := newPagedSearch(t,
+		[]string{`{"results":[{"name":"up"}]}`, `{"status":"success","has_more":true,"next_cursor":"c1"}`},
+	)
+	// A file where the state directory must be makes the save fail.
+	stateFile := filepath.Join(t.TempDir(), "state")
+	require.NoError(t, os.WriteFile(stateFile, nil, 0o600))
+	t.Setenv("XDG_STATE_HOME", stateFile)
+
+	stdout, stderr, err := p.run("search-metric-names", "up", "-d", "prom-uid", "-o", "json")
+	require.NoError(t, err)
+	assert.Contains(t, stdout, `"name": "up"`)
+	assert.Contains(t, stderr, "could not save the search cursor for --next")
+	assert.Contains(t, stderr, "--cursor c1", "without a saved cursor the hint gives the cursor itself")
+	assert.NotContains(t, stderr, "--next\n")
+}
+
+// TestSearchCmds_ServerWithoutCursors proves that on a server release
+// without cursor pagination the continuation stays the larger --limit, and
+// that the search deletes the saved cursor of an earlier search, so --next
+// cannot continue the wrong search.
+func TestSearchCmds_ServerWithoutCursors(t *testing.T) {
+	p := newPagedSearch(t,
+		[]string{`{"results":[{"name":"up"}]}`, `{"status":"success","has_more":true,"next_cursor":"c1"}`},
+		[]string{`{"results":[{"name":"go"}]}`, `{"status":"success","has_more":true}`},
+	)
+
+	_, _, err := p.run("search-metric-names", "up", "-d", "prom-uid")
+	require.NoError(t, err)
+
+	stdout, _, err := p.run("search-metric-names", "go", "-d", "prom-uid", "-o", "json", "--limit", "1")
+	require.NoError(t, err)
+	assert.Contains(t, stdout, "--limit 2")
+	assert.NotContains(t, stdout, "--cursor")
+
+	_, _, err = p.run("search-metric-names", "-d", "prom-uid", "--next")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "No saved search cursor")
+}
+
+// TestSearchCmds_CursorPageWithoutNextCursorHasNoContinuation proves a
+// cursor page that reports more results but gives no cursor suggests no
+// command: the --limit continuation is not valid with --cursor.
+func TestSearchCmds_CursorPageWithoutNextCursorHasNoContinuation(t *testing.T) {
+	p := newPagedSearch(t,
+		[]string{`{"results":[{"name":"up"}]}`, `{"status":"success","has_more":true}`},
+	)
+
+	stdout, _, err := p.run("search-metric-names", "-d", "prom-uid", "-o", "json", "--cursor", "c1")
+	require.NoError(t, err)
+	assert.Contains(t, stdout, `"truncated": true`)
+	assert.NotContains(t, stdout, `"continue"`)
+}
+
+// TestSearchCmds_IncompleteCursorPageKeepsTheCursor proves --next requests a
+// page again when its stream was cut short.
+func TestSearchCmds_IncompleteCursorPageKeepsTheCursor(t *testing.T) {
+	p := newPagedSearch(t,
+		[]string{`{"results":[{"name":"up"}]}`, `{"status":"success","has_more":true,"next_cursor":"c1"}`},
+		[]string{`{"results":[{"name":"go"}]}`},
+	)
+
+	_, _, err := p.run("search-metric-names", "up", "-d", "prom-uid")
+	require.NoError(t, err)
+	_, stderr, err := p.run("search-metric-names", "-d", "prom-uid", "--next")
+	require.NoError(t, err)
+	assert.Contains(t, stderr, "the page was cut short. Request it again with: test search-metric-names -d prom-uid --next")
+	assert.NotContains(t, stderr, "Refine filters")
+	_, _, err = p.run("search-metric-names", "-d", "prom-uid", "--next")
+	require.NoError(t, err)
+	assert.Equal(t, url.Values{"cursor": []string{"c1"}}, p.lastQuery())
+}
+
+func TestSearchCmds_CursorFileIsPrivate(t *testing.T) {
+	p := newPagedSearch(t,
+		[]string{`{"results":[{"name":"up"}]}`, `{"status":"success","has_more":true,"next_cursor":"c1"}`},
+	)
+
+	_, _, err := p.run("search-metric-names", "up", "-d", "prom-uid")
+	require.NoError(t, err)
+
+	info, err := os.Stat(filepath.Join(os.Getenv("XDG_STATE_HOME"), "gcx", "search-cursors.json"))
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+}
+
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("broken pipe") }
+
+// TestSearchCmds_FailedWriteKeepsTheCursor proves the cursor changes only
+// after the page is written: --next must not skip a page nobody saw.
+func TestSearchCmds_FailedWriteKeepsTheCursor(t *testing.T) {
+	p := newPagedSearch(t,
+		[]string{`{"results":[{"name":"up"}]}`, `{"status":"success","has_more":true,"next_cursor":"c1"}`},
+		[]string{`{"results":[{"name":"up2"}]}`, `{"status":"success","has_more":true,"next_cursor":"c2"}`},
+	)
+
+	_, _, err := p.run("search-metric-names", "up", "-d", "prom-uid")
+	require.NoError(t, err)
+	_, err = p.runTo(failingWriter{}, "search-metric-names", "-d", "prom-uid", "--next", "-o", "json")
+	require.Error(t, err)
+
+	_, _, err = p.run("search-metric-names", "-d", "prom-uid", "--next")
+	require.NoError(t, err)
+	assert.Equal(t, url.Values{"cursor": []string{"c1"}}, p.lastQuery())
+}
+
+// TestSearchCmds_CursorOfOlderSearchKeepsTheSavedCursor proves a complete
+// --cursor page of an older search does not delete the cursor that --next
+// keeps for the most recent search.
+func TestSearchCmds_CursorOfOlderSearchKeepsTheSavedCursor(t *testing.T) {
+	p := newPagedSearch(t,
+		[]string{`{"results":[{"name":"go"}]}`, `{"status":"success","has_more":true,"next_cursor":"b1"}`},
+		[]string{`{"results":[{"name":"up9"}]}`, `{"status":"success","has_more":false}`},
+		[]string{`{"results":[{"name":"go2"}]}`, `{"status":"success","has_more":false}`},
+	)
+
+	_, _, err := p.run("search-metric-names", "go", "-d", "prom-uid")
+	require.NoError(t, err)
+	_, _, err = p.run("search-metric-names", "-d", "prom-uid", "--cursor", "a1")
+	require.NoError(t, err)
+
+	_, _, err = p.run("search-metric-names", "-d", "prom-uid", "--next")
+	require.NoError(t, err)
+	assert.Equal(t, url.Values{"cursor": []string{"b1"}}, p.lastQuery())
+}
+
+// TestSearchCmds_CorruptCursorFile proves a state file that does not parse
+// fails --next with the way out, and that the next search replaces it with
+// one warning.
+func TestSearchCmds_CorruptCursorFile(t *testing.T) {
+	p := newPagedSearch(t, []string{`{"results":[{"name":"up"}]}`, `{"status":"success","has_more":false}`})
+	path := filepath.Join(os.Getenv("XDG_STATE_HOME"), "gcx", "search-cursors.json")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	require.NoError(t, os.WriteFile(path, []byte("{not json"), 0o600))
+
+	_, _, err := p.run("search-metric-names", "-d", "prom-uid", "--next")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "delete the file to reset --next")
+	assert.Empty(t, p.queries)
+
+	_, stderr, err := p.run("search-metric-names", "up", "-d", "prom-uid")
+	require.NoError(t, err)
+	assert.Contains(t, stderr, path+" did not parse, so gcx replaced it")
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"cursors":null}`, string(data))
+
+	_, stderr, err = p.run("search-metric-names", "up", "-d", "prom-uid")
+	require.NoError(t, err)
+	assert.Empty(t, stderr, "the replaced file parses, so the next search does not warn")
+}
+
+// TestSearchCmds_CursorIgnoredSaysToUseLimit proves a server release
+// without cursor pagination fails a cursor request instead of printing the
+// unfiltered results it sends.
+func TestSearchCmds_CursorIgnoredSaysToUseLimit(t *testing.T) {
+	p := newPagedSearch(t,
+		[]string{`{"results":[{"name":"up"}]}`, `{"status":"success","warnings":["ignored unknown parameters: \"cursor\""]}`},
+	)
+
+	stdout, _, err := p.run("search-metric-names", "-d", "prom-uid", "--cursor", "c1")
+	require.ErrorIs(t, err, prometheus.ErrCursorIgnored)
+	assert.Contains(t, err.Error(), "run the search again with a larger --limit")
+	assert.Empty(t, stdout)
+}
+
+// TestSearchCmds_StreamErrorOnNextIsNotBlamedOnTheCursor proves a bad_data
+// error inside a 200 stream is not reported as a refused cursor.
+func TestSearchCmds_StreamErrorOnNextIsNotBlamedOnTheCursor(t *testing.T) {
+	p := newPagedSearch(t,
+		[]string{`{"results":[{"name":"up"}]}`, `{"status":"success","has_more":true,"next_cursor":"c1"}`},
+		[]string{`{"results":[{"name":"up2"}]}`, `{"status":"error","errorType":"bad_data","error":"too many series"}`},
+	)
+
+	_, _, err := p.run("search-metric-names", "up", "-d", "prom-uid")
+	require.NoError(t, err)
+	_, _, err = p.run("search-metric-names", "-d", "prom-uid", "--next")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "too many series")
+	assert.NotContains(t, err.Error(), "refused the saved cursor")
+}
+
+// TestSearchCmds_SavedCursorsOfSeveralSearches proves the cursor file keeps
+// one cursor per key: a search saves or deletes only its own cursor.
+func TestSearchCmds_SavedCursorsOfSeveralSearches(t *testing.T) {
+	p := newPagedSearch(t,
+		[]string{`{"results":[{"name":"up"}]}`, `{"status":"success","has_more":true,"next_cursor":"m1"}`},
+		[]string{`{"results":[{"name":"job"}]}`, `{"status":"success","has_more":true,"next_cursor":"l1"}`},
+		[]string{`{"results":[{"name":"up2"}]}`, `{"status":"success","has_more":false}`},
+	)
+
+	_, _, err := p.run("search-metric-names", "up", "-d", "prom-uid")
+	require.NoError(t, err)
+	_, _, err = p.run("search-label-names", "job", "-d", "prom-uid")
+	require.NoError(t, err)
+
+	// The last page of the metric-names search deletes only its cursor.
+	_, _, err = p.run("search-metric-names", "-d", "prom-uid", "--next")
+	require.NoError(t, err)
+	assert.Equal(t, url.Values{"cursor": []string{"m1"}}, p.lastQuery())
+
+	_, _, err = p.run("search-label-names", "-d", "prom-uid", "--next")
+	require.NoError(t, err)
+	assert.Equal(t, url.Values{"cursor": []string{"l1"}}, p.lastQuery())
+
+	_, _, err = p.run("search-metric-names", "-d", "prom-uid", "--next")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "No saved search cursor")
+}
+
+// TestSearchCmds_SavedCursorKeyIncludesContext proves two contexts that use
+// the same datasource UID do not share a cursor: --next must not send the
+// cursor of one server to another.
+func TestSearchCmds_SavedCursorKeyIncludesContext(t *testing.T) {
+	p := newPagedSearch(t,
+		[]string{`{"results":[{"name":"up"}]}`, `{"status":"success","has_more":true,"next_cursor":"c1"}`},
+	)
+	grafana := `
+    grafana:
+      server: "` + p.serverURL + `"
+      token: "test-token"
+      org-id: 1
+      tls:
+        insecure-skip-verify: true`
+	p.configFile = filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(p.configFile, []byte("contexts:\n  a:"+grafana+"\n  b:"+grafana+"\ncurrent-context: a\n"), 0o600))
+
+	p.contextName = "a"
+	_, _, err := p.run("search-metric-names", "up", "-d", "prom-uid")
+	require.NoError(t, err)
+
+	p.contextName = "b"
+	_, _, err = p.run("search-metric-names", "-d", "prom-uid", "--next")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "No saved search cursor")
+
+	p.contextName = "a"
+	_, _, err = p.run("search-metric-names", "-d", "prom-uid", "--next")
+	require.NoError(t, err)
+	assert.Equal(t, url.Values{"cursor": []string{"c1"}}, p.lastQuery())
+}
+
+// TestSearchCmds_EmptySavedCursorIsNotFound proves --next does not send a
+// new search without its terms and filters when the saved cursor is empty.
+func TestSearchCmds_EmptySavedCursorIsNotFound(t *testing.T) {
+	p := newPagedSearch(t,
+		[]string{`{"results":[{"name":"up"}]}`, `{"status":"success","has_more":true,"next_cursor":"c1"}`},
+	)
+	_, _, err := p.run("search-metric-names", "up", "-d", "prom-uid")
+	require.NoError(t, err)
+
+	path := filepath.Join(os.Getenv("XDG_STATE_HOME"), "gcx", "search-cursors.json")
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Contains(t, string(data), `"cursor": "c1"`)
+	require.NoError(t, os.WriteFile(path, []byte(strings.Replace(string(data), `"cursor": "c1"`, `"cursor": ""`, 1)), 0o600))
+
+	_, _, err = p.run("search-metric-names", "-d", "prom-uid", "--next")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "No saved search cursor")
+	assert.Len(t, p.queries, 1, "--next sends no request")
+}
+
+// TestSearchCmds_NextRejectsChangedIncludeFlags proves --next does not show
+// columns that the server does not fill: the cursor holds the include flags.
+func TestSearchCmds_NextRejectsChangedIncludeFlags(t *testing.T) {
+	p := newPagedSearch(t,
+		[]string{`{"results":[{"name":"up"}]}`, `{"status":"success","has_more":true,"next_cursor":"c1"}`},
+	)
+	_, _, err := p.run("search-metric-names", "up", "-d", "prom-uid", "--include-metadata")
+	require.NoError(t, err)
+
+	for _, flag := range []string{"--include-score", "--include-metadata=false"} {
+		_, _, err = p.run("search-metric-names", "-d", "prom-uid", "--next", flag)
+		require.Error(t, err, flag)
+		assert.Contains(t, err.Error(), "does not match the search that --next continues", flag)
+	}
+	assert.Len(t, p.queries, 1, "a rejected --next sends no request")
+
+	// The --next hint repeats the include flags of the saved search.
+	_, _, err = p.run("search-metric-names", "-d", "prom-uid", "--next", "--include-metadata", "--include-score=false")
+	require.NoError(t, err)
+	assert.Equal(t, url.Values{"cursor": []string{"c1"}}, p.lastQuery())
+}
+
+func TestSearchCmds_CursorDeleteFailureIsAWarning(t *testing.T) {
+	p := newPagedSearch(t,
+		[]string{`{"results":[{"name":"up"}]}`, `{"status":"success","has_more":false}`},
+	)
+	// A file where the state directory must be makes the delete fail.
+	stateFile := filepath.Join(t.TempDir(), "state")
+	require.NoError(t, os.WriteFile(stateFile, nil, 0o600))
+	t.Setenv("XDG_STATE_HOME", stateFile)
+
+	_, stderr, err := p.run("search-metric-names", "up", "-d", "prom-uid")
+	require.NoError(t, err)
+	assert.Contains(t, stderr, "could not delete the saved search cursor, so --next can still use it")
+	assert.NotContains(t, stderr, "could not save")
+}
+
+// TestSearchCmds_RefusedSavedCursorSaysHowToStartAgain proves a 400 on a
+// --next request tells the user to start a new search.
+func TestSearchCmds_RefusedSavedCursorSaysHowToStartAgain(t *testing.T) {
+	p := newPagedSearch(t,
+		[]string{`{"results":[{"name":"up"}]}`, `{"status":"success","has_more":true,"next_cursor":"c1"}`},
+		[]string{"400", `{"status":"error","errorType":"bad_data","error":"invalid cursor"}`},
+	)
+
+	_, _, err := p.run("search-metric-names", "up", "-d", "prom-uid")
+	require.NoError(t, err)
+	_, _, err = p.run("search-metric-names", "-d", "prom-uid", "--next")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "run the search without --next to start a new one")
+	assert.Contains(t, err.Error(), "invalid cursor")
+}
+
+// TestSearchCmds_CursorFlagIsHidden proves operators see only --next: help
+// text does not show --cursor, and the flag still works.
+func TestSearchCmds_CursorFlagIsHidden(t *testing.T) {
+	for _, newCmd := range []func(*providers.ConfigLoader) *cobra.Command{
+		dsprometheus.SearchMetricNamesCmd,
+		dsprometheus.SearchLabelNamesCmd,
+		dsprometheus.SearchLabelValuesCmd,
+	} {
+		cmd := newCmd(&providers.ConfigLoader{})
+		require.NotNil(t, cmd.Flags().Lookup("cursor"), cmd.Name())
+		assert.True(t, cmd.Flags().Lookup("cursor").Hidden, cmd.Name())
+		assert.NotContains(t, cmd.Long, "--cursor", cmd.Name())
+		assert.NotContains(t, cmd.Example, "--cursor", cmd.Name())
+		assert.NotContains(t, cmd.UsageString(), "--cursor", cmd.Name())
+		assert.Contains(t, cmd.UsageString(), "--next", cmd.Name())
+	}
+}
+
+// TestSearchCmds_ExpressionThenNext proves --next continues an expression
+// search: the cursor holds the expression, so the --next request and the
+// continuation carry no EXPR.
+func TestSearchCmds_ExpressionThenNext(t *testing.T) {
+	p := newPagedSearch(t,
+		[]string{`{"results":[{"name":"a"}]}`, `{"status":"success","has_more":true,"next_cursor":"e1"}`},
+		[]string{`{"results":[{"name":"b"}]}`, `{"status":"success","has_more":false}`},
+	)
+
+	stdout, stderr, err := p.run("search-metric-names", "a AND NOT b", "-d", "prom-uid", "-o", "json")
+	require.NoError(t, err)
+	assert.Contains(t, stdout, `"continue": "test search-metric-names -d prom-uid --output=json --cursor e1"`)
+	assert.Contains(t, stderr, "test search-metric-names -d prom-uid --output=json --next")
+
+	_, _, err = p.run("search-metric-names", "-d", "prom-uid", "--next")
+	require.NoError(t, err)
+	assert.Equal(t, url.Values{"cursor": []string{"e1"}}, p.lastQuery())
+}

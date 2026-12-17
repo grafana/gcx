@@ -23,7 +23,8 @@ import (
 // every request after the last page with the last page. A page whose first
 // line is "400" is sent as an HTTP 400 with its second line as the body.
 // Each run uses a new
-// command tree, as separate gcx invocations do.
+// command tree, as separate gcx invocations do, and all runs share one
+// cursor state directory.
 type pagedSearch struct {
 	t           *testing.T
 	configFile  string
