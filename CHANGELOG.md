@@ -1,5 +1,12 @@
 ## Unreleased
 
+### Breaking changes
+
+- `gcx metrics labels` and `gcx datasources prometheus labels` now exit 2, the
+  usage error code, instead of 1 for an empty `--metric`, `--metric-regex` or
+  `--label`, an invalid `--match` selector, and `--metric` or `--metric-regex`
+  that conflicts with a `--match` selector. (#2113)
+
 ### New commands and improvements
 
 - `gcx metrics labels` and `gcx datasources prometheus labels` accept

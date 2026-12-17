@@ -5,6 +5,7 @@ import (
 
 	"github.com/grafana/gcx/internal/agent"
 	dsquery "github.com/grafana/gcx/internal/datasources/query"
+	"github.com/grafana/gcx/internal/gcxerrors"
 	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/grafana/gcx/internal/providers"
 	"github.com/grafana/gcx/internal/query/prometheus"
@@ -105,12 +106,12 @@ func LabelsCmdWithDefault(loader *providers.ConfigLoader, defaultDS string) *cob
 			// returns label names instead of label values, in the same
 			// response shape. Error instead.
 			if err := rejectExplicitlyEmptyFlags(cmd, "metric", "metric-regex", "label"); err != nil {
-				return err
+				return gcxerrors.NewCommandUsageError(cmd, "", err)
 			}
 
 			selectors, err := opts.selectors()
 			if err != nil {
-				return err
+				return gcxerrors.NewCommandUsageError(cmd, "", err)
 			}
 
 			ctx := cmd.Context()

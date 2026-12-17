@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	dsprometheus "github.com/grafana/gcx/internal/datasources/prometheus"
+	"github.com/grafana/gcx/internal/gcxerrors"
 	"github.com/grafana/gcx/internal/providers"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
@@ -91,6 +92,17 @@ const (
 	labelsPath      = "/api/datasources/uid/prom-uid/resources/api/v1/labels"
 	labelValuesPath = "/api/datasources/uid/prom-uid/resources/api/v1/label/job/values"
 )
+
+// requireLabelsUsageError asserts the error maps to exit 2 with the labels
+// command's help suggestion, as docs/design/errors.md requires for flag
+// validation.
+func requireLabelsUsageError(t *testing.T, err error) {
+	t.Helper()
+	var usage *gcxerrors.UsageError
+	require.ErrorAs(t, err, &usage)
+	require.NotEmpty(t, usage.Suggestions)
+	assert.Contains(t, usage.Suggestions[0], "labels --help")
+}
 
 func TestLabelsCmd_MatchSelectors(t *testing.T) {
 	tests := []struct {
@@ -208,6 +220,7 @@ func TestLabelsCmd_RejectsExplicitlyEmptyFlagValues(t *testing.T) {
 			captured, err := runLabelsCmd(t, "--"+flag, "")
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "invalid --"+flag)
+			requireLabelsUsageError(t, err)
 			assert.Empty(t, captured, "no request should be made for an empty --%s", flag)
 		})
 	}
@@ -239,6 +252,7 @@ func TestLabelsCmd_InvalidMatchSelectorFailsBeforeAnyRequest(t *testing.T) {
 			captured, err := runLabelsCmd(t, tc.args...)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "invalid --match selector")
+			requireLabelsUsageError(t, err)
 			assert.Empty(t, captured)
 		})
 	}
@@ -272,6 +286,7 @@ func TestLabelsCmd_ContradictoryMetricFailsBeforeAnyRequest(t *testing.T) {
 			captured, err := runLabelsCmd(t, tc.args...)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "the intersection matches nothing")
+			requireLabelsUsageError(t, err)
 			assert.Empty(t, captured)
 		})
 	}
@@ -300,6 +315,7 @@ func TestLabelsCmd_InvalidMetricRegexFailsBeforeAnyRequest(t *testing.T) {
 			captured, err := runLabelsCmd(t, tc.args...)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tc.wantErr)
+			requireLabelsUsageError(t, err)
 			assert.Empty(t, captured)
 		})
 	}
