@@ -93,7 +93,7 @@ func (c *Client) ListJourneys(ctx context.Context, appID string) ([]JourneyDefin
 
 	out := make([]JourneyDefinition, 0, len(wireJourneys))
 	for _, item := range wireJourneys {
-		def, err := journeyFromAPI(appID, item)
+		def, err := journeySummaryFromAPI(appID, item)
 		if err != nil {
 			return nil, err
 		}

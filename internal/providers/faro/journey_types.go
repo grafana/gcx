@@ -340,6 +340,45 @@ func validJourneyHTTPMethod(method string) bool {
 	return true
 }
 
+// journeySummaryFromAPI converts a server response for list views without
+// enforcing per-step criteria validation, so one journey with a future or
+// unrecognized step type cannot prevent listing all other journeys for an app.
+func journeySummaryFromAPI(appID string, api journeyAPI) (JourneyDefinition, error) {
+	if api.ID <= 0 {
+		return JourneyDefinition{}, fmt.Errorf("faro: invalid journey response: missing positive id (got %d)", api.ID)
+	}
+	win := api.DefaultWindowSeconds
+	if win <= 0 {
+		win = journeyDefaultWindowSeconds
+	}
+	var desc *string
+	if api.Description != nil && *api.Description != "" {
+		d := *api.Description
+		desc = &d
+	}
+	steps := make([]JourneyStep, len(api.Steps))
+	for i, s := range api.Steps {
+		steps[i] = JourneyStep{
+			Type:         s.Type,
+			Value:        s.Value,
+			FromPageID:   s.FromPageID,
+			ToPageID:     s.ToPageID,
+			Method:       s.Method,
+			ResultFilter: s.ResultFilter,
+		}
+	}
+	return JourneyDefinition{
+		ID:                   strconv.FormatInt(api.ID, 10),
+		AppID:                appID,
+		Name:                 api.Name,
+		Description:          desc,
+		DefaultWindowSeconds: &win,
+		Steps:                steps,
+		CreatedAt:            api.CreatedAt,
+		UpdatedAt:            api.UpdatedAt,
+	}, nil
+}
+
 // journeyFromAPI canonicalizes a server response by sorting steps by position
 // and rejecting malformed positions, inconsistent goal markers, or unsupported criteria.
 func journeyFromAPI(appID string, api journeyAPI) (JourneyDefinition, error) {

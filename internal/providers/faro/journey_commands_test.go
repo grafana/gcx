@@ -181,7 +181,7 @@ func newJourneyTestServer(t *testing.T) *journeyTestServer {
 					return
 				}
 				list := make([]map[string]any, 0, len(s.journeys))
-				for _, id := range []string{"17", "18"} {
+				for _, id := range []string{"17", "18", "19"} {
 					if j, ok := s.journeys[id]; ok {
 						list = append(list, j)
 					}
@@ -297,6 +297,34 @@ func TestListJourneys_SearchLimitAndEmptyEnvelope(t *testing.T) {
 		_, _, err := runJourneyCmd(t, newListJourneysCommand(loader), "", []string{"--app", "shop-42"})
 		require.Error(t, err)
 		assert.ErrorIs(t, err, ErrJourneyRouteUnavailable)
+	})
+
+	t.Run("future step type on one stored journey does not break list", func(t *testing.T) {
+		srv.mu.Lock()
+		srv.journeys["19"] = map[string]any{
+			"id":                   19,
+			"name":                 "Future journey",
+			"defaultWindowSeconds": 1800,
+			"steps": []map[string]any{
+				{"position": 1, "type": "future_signal", "value": "x", "isGoal": false},
+				{"position": 2, "type": "navigation", "value": "/done", "isGoal": true},
+			},
+		}
+		srv.mu.Unlock()
+		t.Cleanup(func() {
+			srv.mu.Lock()
+			delete(srv.journeys, "19")
+			srv.mu.Unlock()
+		})
+
+		stdout, _, err := runJourneyCmd(t, newListJourneysCommand(loader), "", []string{"--app", "shop-42", "-o", "json"})
+		require.NoError(t, err)
+		assert.Contains(t, stdout, `"Future journey"`)
+
+		// Strict validation still applies when fetching the full definition.
+		_, _, err = runJourneyCmd(t, newGetJourneyCommand(loader), "", []string{"19", "--app", "shop-42"})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "unsupported type")
 	})
 }
 
