@@ -3,6 +3,7 @@ package prometheus_test
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -390,6 +391,42 @@ func TestSearchCmds_SavedCursorKeyIncludesContext(t *testing.T) {
 	assert.Contains(t, err.Error(), "No saved search cursor")
 
 	p.contextName = "a"
+	_, _, err = p.run("search-metric-names", "-d", "prom-uid", "--next")
+	require.NoError(t, err)
+	assert.Equal(t, url.Values{"cursor": []string{"c1"}}, p.lastQuery())
+}
+
+// TestSearchCmds_CursorKeyHasServerAndOrg proves --next does not send the
+// cursor of one Grafana to another when the context name stays the same.
+func TestSearchCmds_CursorKeyHasServerAndOrg(t *testing.T) {
+	p := newPagedSearch(t,
+		[]string{`{"results":[{"name":"up"}]}`, `{"status":"success","has_more":true,"next_cursor":"c1"}`},
+	)
+	writeConfig := func(server string, orgID int) {
+		grafana := fmt.Sprintf("\n    grafana:\n      server: %q\n      token: \"test-token\"\n      org-id: %d\n      tls:\n        insecure-skip-verify: true", server, orgID)
+		require.NoError(t, os.WriteFile(p.configFile, []byte("contexts:\n  a:"+grafana+"\ncurrent-context: a\n"), 0o600))
+	}
+	p.configFile = filepath.Join(t.TempDir(), "config.yaml")
+	p.contextName = "a"
+	writeConfig(p.serverURL, 1)
+	_, _, err := p.run("search-metric-names", "up", "-d", "prom-uid")
+	require.NoError(t, err)
+
+	for _, cfg := range []struct {
+		server string
+		orgID  int
+	}{
+		{"https://other.example", 1},
+		{p.serverURL, 2},
+	} {
+		writeConfig(cfg.server, cfg.orgID)
+		_, _, err = p.run("search-metric-names", "-d", "prom-uid", "--next")
+		require.Error(t, err, cfg)
+		assert.Contains(t, err.Error(), "No saved search cursor", cfg)
+	}
+	assert.Len(t, p.queries, 1, "a --next without a saved cursor sends no request")
+
+	writeConfig(p.serverURL, 1)
 	_, _, err = p.run("search-metric-names", "-d", "prom-uid", "--next")
 	require.NoError(t, err)
 	assert.Equal(t, url.Values{"cursor": []string{"c1"}}, p.lastQuery())
