@@ -1,11 +1,8 @@
 package pages
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -52,11 +49,18 @@ func markReady(dir string, diff Diff) (bool, error) {
 		Version int               `json:"version"`
 		Files   map[string]string `json:"files"`
 	}{Version: 1}
+	changed := false
 	data, err := os.ReadFile(name)
 	switch {
 	case err == nil:
-		if err := json.Unmarshal(data, &manifest); err != nil {
-			return false, fmt.Errorf("%s: %w", readyFile, err)
+		if json.Unmarshal(data, &manifest) != nil {
+			// Unreadable, as after a hand edit: every module here is
+			// complete, so mark them all again.
+			files, err := localModules(dir)
+			if err != nil {
+				return false, err
+			}
+			manifest.Version, manifest.Files, changed = 1, files, true
 		}
 	case !errors.Is(err, fs.ErrNotExist):
 		return false, err
@@ -64,14 +68,12 @@ func markReady(dir string, diff Diff) (bool, error) {
 	if manifest.Files == nil {
 		manifest.Files = map[string]string{}
 	}
-	changed := false
 	for _, change := range diff.Changed {
 		if !readyModule(change.Path) {
 			continue
 		}
-		sum := sha256.Sum256(change.Content)
-		if digest := hex.EncodeToString(sum[:]); manifest.Files[change.Path] != digest {
-			manifest.Files[change.Path], changed = digest, true
+		if sum := digest(change.Content); manifest.Files[change.Path] != sum {
+			manifest.Files[change.Path], changed = sum, true
 		}
 	}
 	for _, path := range diff.Deleted {
@@ -88,6 +90,28 @@ func markReady(dir string, diff Diff) (bool, error) {
 		return false, err
 	}
 	return true, os.WriteFile(name, append(out, '\n'), filePerm)
+}
+
+// localModules is the digest of each module under dir's src/.
+func localModules(dir string) (map[string]string, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	files := map[string]string{}
+	err = fs.WalkDir(root.FS(), "src", func(name string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() || !readyModule(name) {
+			return err
+		}
+		data, err := root.ReadFile(name)
+		if err != nil {
+			return err
+		}
+		files[name] = digest(data)
+		return nil
+	})
+	return files, err
 }
 
 // pushChanges is what a push from dir sends: Changes, with a streaming Page's

@@ -824,6 +824,11 @@ func TestPushMarksAStreamingPagesModulesReady(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"src/Extra.js"}, result.Deleted)
 	assert.JSONEq(t, `{"version":1,"files":{"src/App.tsx":"`+sha(app)+`"}}`, string(f.files[ready]), "a deleted module is no longer marked")
+
+	write(t, dir, "src/pages.ready.json", "<<<<<<< your changes\n")
+	_, err = client.Push(context.Background(), dir, mustLink(t, dir))
+	require.NoError(t, err, "an unreadable manifest doesn't stop pushes")
+	assert.JSONEq(t, `{"version":1,"files":{"src/App.tsx":"`+sha(app)+`"}}`, string(f.files[ready]), "it marks every module again")
 }
 
 func sha(text string) string {
