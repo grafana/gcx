@@ -2,7 +2,9 @@ package pages_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -810,6 +812,41 @@ func TestPullOfAConversationDraftFindsItsOwnPublication(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, local.Publication, "publishing a page never published makes a new one")
 	assert.Nil(t, mustLink(t, local.Dir).Publication)
+}
+
+// A streaming Page shows a module only once its manifest names that content,
+// so push marks each module it sends ready, and drops the ones it deletes.
+func TestPushMarksAStreamingPagesModulesReady(t *testing.T) {
+	f, client := newFake(t)
+	dir := filepath.Join(t.TempDir(), "page")
+	_, err := client.Pull(context.Background(), dir, "pub-1")
+	require.NoError(t, err)
+	write(t, dir, "page.json", `{"apiVersion":"grafana.ai/v0alpha1","kind":"Page","metadata":{"name":"Checkout health","uid":"pub-uid"},"spec":{"runtime":"streaming"}}`)
+	app, extra := "export default function App() { return 'faster'; }\n", "export const extra = 1;\n"
+	write(t, dir, "src/App.tsx", app)
+	write(t, dir, "src/Extra.js", extra)
+	ready := "/workspace/pages/" + project + "/" + "src/pages.ready.json"
+
+	result, err := client.Push(context.Background(), dir, mustLink(t, dir))
+	require.NoError(t, err)
+	assert.Contains(t, result.Written, "src/pages.ready.json")
+	assert.JSONEq(t, `{"version":1,"files":{"src/App.tsx":"`+sha(app)+`","src/Extra.js":"`+sha(extra)+`"}}`, string(f.files[ready]))
+
+	require.NoError(t, os.Remove(filepath.Join(dir, "src/Extra.js")))
+	result, err = client.Push(context.Background(), dir, mustLink(t, dir))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"src/Extra.js"}, result.Deleted)
+	assert.JSONEq(t, `{"version":1,"files":{"src/App.tsx":"`+sha(app)+`"}}`, string(f.files[ready]), "a deleted module is no longer marked")
+
+	write(t, dir, "src/pages.ready.json", "<<<<<<< your changes\n")
+	_, err = client.Push(context.Background(), dir, mustLink(t, dir))
+	require.NoError(t, err, "an unreadable manifest doesn't stop pushes")
+	assert.JSONEq(t, `{"version":1,"files":{"src/App.tsx":"`+sha(app)+`"}}`, string(f.files[ready]), "it marks every module again")
+}
+
+func sha(text string) string {
+	sum := sha256.Sum256([]byte(text))
+	return hex.EncodeToString(sum[:])
 }
 
 func TestPushRefusesAnImportFormatManifestBeforeMakingADraft(t *testing.T) {

@@ -628,7 +628,7 @@ func (c *Client) Push(ctx context.Context, dir string, root *Link) (*PushResult,
 		}
 		madeCopy = true
 	}
-	diff, err := Changes(dir, link)
+	diff, err := pushChanges(dir, link)
 	if err != nil {
 		return nil, err
 	}

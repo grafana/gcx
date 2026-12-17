@@ -272,5 +272,6 @@ The following limits apply:
 
 - `push` uploads UTF-8 text files without NUL bytes, splitting large files automatically, and PNG, JPEG, GIF, WebP and AVIF images. If an upload is interrupted, run `push` again to resend the incomplete file. The draft keeps its previous version until the completed upload builds.
 - Keep each image you add under 1,400 KiB. Use SVG on a stack whose Grafana Assistant can't take image files yet.
+- Some stacks create streaming Pages, whose `page.json` has `"runtime": "streaming"` and which start at `src/App.js`. A streaming Page shows each module once `src/pages.ready.json` marks it complete. `push` marks every module it uploads, so don't edit that file. A streaming Page can't import images, CSV or JSON: export the data from a `.js` module, or use a `data:` URL.
 - Pages build with the packages in the project's `package.json`. gcx can't install others.
 - A page runs in an isolated frame without network access. Its data comes from its queries, which run as each viewer.
