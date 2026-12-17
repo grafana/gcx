@@ -1,6 +1,7 @@
 package prometheus
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -20,16 +21,31 @@ import (
 	"github.com/spf13/pflag"
 )
 
-// searchAPINotes documents the server behavior all three search commands
-// share.
-const searchAPINotes = `Without --from/--to or --since, the server searches only the last hour; use
---since (for example --since 7d) to look further back.
+// searchAPINotes documents the behavior that the metric-name, label-name and
+// label-value search commands share.
+const searchAPINotes = `Without --from/--to or --since, gcx searches the last hour. Use --since, for
+example --since 7d, to look further back.
+
+` + searchExpressionNotes + `
 
 This API is experimental and disabled by default on both self-hosted
 Prometheus (requires --enable-feature=search-api) and self-hosted Mimir
 (requires -querier.experimental-search-api-enabled).`
 
-// searchOpts holds the flags common to all three search subcommands.
+const searchExpressionNotes = `EXPR is a search expression: terms combined with AND, OR, NOT and
+parentheses, for example 'http AND NOT bucket'. Quote the whole EXPR in the
+shell. In EXPR, put double quotes around a term that holds a space, a
+parenthesis or an operator word. Each term after NOT excludes only the values
+that contain it.
+
+Older Prometheus and Mimir releases do not support EXPR. These servers ignore
+EXPR. When the server reports this, gcx fails and does not show the unfiltered
+results. Some of these releases do not report it: with --sort-by=alpha, gcx
+then shows unfiltered results. For these servers, use --search-deprecated
+instead. Each --search-deprecated value is a literal term, and repeated values
+combine as OR.`
+
+// searchOpts holds the flags of the search subcommands.
 type searchOpts struct {
 	dsquery.TimeRangeOpts
 
@@ -48,36 +64,105 @@ type searchOpts struct {
 	MetricRegex string
 
 	CaseSensitive   bool
-	FuzzAlg         string
-	FuzzThreshold   int
+	Algorithm       string
+	Threshold       int
 	SortBy          string
 	SortDir         string
 	Limit           int
 	IncludeScore    bool
 	IncludeMetadata bool
+
+	// Terms are the --search-deprecated values. gcx sends them as search[]
+	// and as an OR expression in search, so they work on server releases
+	// from before and after the rename. The flag is deprecated and will be
+	// removed in a subsequent release.
+	Terms []string
+
+	// flags is kept so validation can tell an explicit --limit 0 from the
+	// unset default, and searchArgs whether --search-deprecated was given.
+	flags *pflag.FlagSet
 }
 
-func (opts *searchOpts) setup(flags *pflag.FlagSet, withMetric bool) {
+func (opts *searchOpts) setup(cmd *cobra.Command, withMetric bool) {
+	flags := cmd.Flags()
+	opts.flags = flags
+	flags.StringVarP(&opts.Datasource, "datasource", "d", "", "Datasource UID (required unless datasources.prometheus is configured)")
+	flags.BoolVar(&opts.CaseSensitive, "case-sensitive", false, "Case-sensitive search expression matching (case-insensitive by default)")
+	flags.IntVar(&opts.Limit, "limit", 0, "Maximum results to return; must be 1 or more. Without --limit the server default applies, and the server rejects a value above its configured maximum")
 	opts.SetupTimeFlags(flags)
 
-	flags.StringVarP(&opts.Datasource, "datasource", "d", "", "Datasource UID (required unless datasources.prometheus is configured)")
+	flags.StringArrayVar(&opts.Terms, "search-deprecated", nil, "Literal search term to use instead of EXPR, for older server releases that ignore EXPR; repeatable, and repeated terms combine as OR")
 	flags.StringArrayVar(&opts.Match, "match", nil, "PromQL series selector(s) restricting candidates; repeatable (repeated selectors combine as a union, per the Prometheus match[] API)")
 	if withMetric {
 		flags.StringVar(&opts.Metric, "metric", "", "Only results from series of this metric name; mutually exclusive with --metric-regex")
 		flags.StringVar(&opts.MetricRegex, "metric-regex", "", `Only results from series whose metric name matches this regex. Used exactly as given. To match all metric names which contain "kube" use ".*kube.*". Mutually exclusive with --metric.`)
 	}
-	flags.BoolVar(&opts.CaseSensitive, "case-sensitive", false, "Case-sensitive search term matching (case-insensitive by default)")
-	flags.StringVar(&opts.FuzzAlg, "fuzz-alg", "jarowinkler", "Fuzzy match algorithm: jarowinkler or subsequence")
-	flags.IntVar(&opts.FuzzThreshold, "fuzz-threshold", 70, "Minimum fuzzy match score as a percentage, 0-100; scores are reported from 0 to 1. With jarowinkler the threshold applies only to fuzzy matches: substring matches are always kept, and 0 turns fuzzy matching off")
-	flags.StringVar(&opts.SortBy, "sort-by", "score", "Sort by: score (requires a search term) or alpha")
+	flags.StringVar(&opts.Algorithm, "algorithm", "jarowinkler", "Match algorithm: jarowinkler, subsequence, substring or substring_left. Older server releases reject substring and substring_left")
+	flags.IntVar(&opts.Threshold, "threshold", 70, "Minimum fuzzy match score as a percentage, 0-100; scores are reported from 0 to 1. With jarowinkler the threshold applies only to fuzzy matches: substring matches are always kept, and 0 turns fuzzy matching off")
+	flags.StringVar(&opts.Algorithm, "fuzz-alg", "jarowinkler", "Deprecated alias of --algorithm")
+	flags.IntVar(&opts.Threshold, "fuzz-threshold", 70, "Deprecated alias of --threshold")
+	_ = flags.MarkDeprecated("fuzz-alg", "use --algorithm instead")
+	_ = flags.MarkDeprecated("fuzz-threshold", "use --threshold instead")
+	// Each alias writes the same field as its new name, so the value given
+	// last would win without an error.
+	cmd.MarkFlagsMutuallyExclusive("algorithm", "fuzz-alg")
+	cmd.MarkFlagsMutuallyExclusive("threshold", "fuzz-threshold")
+	flags.StringVar(&opts.SortBy, "sort-by", "score", "Sort by: score (requires EXPR or --search-deprecated) or alpha")
 	flags.StringVar(&opts.SortDir, "sort-dir", "", "Sort direction for --sort-by alpha: asc (default) or dsc")
-	flags.IntVar(&opts.Limit, "limit", 50, "Maximum results to return (0: unlimited on Mimir, subject to server-side caps; Prometheus requires a positive value)")
 	flags.BoolVar(&opts.IncludeScore, "include-score", false, "Include each result's relevance score (0 to 1; higher is a closer match)")
+}
+
+// searchArgs returns the positional argument rule for a search command.
+// fixedArgs is the number of arguments before EXPR: 1 for LABEL, else 0.
+// required is true when the command needs EXPR, or --search-deprecated where
+// the command has that flag.
+func (opts *searchOpts) searchArgs(fixedArgs int, required bool) cobra.PositionalArgs {
+	return func(cmd *cobra.Command, args []string) error {
+		if err := cobra.MinimumNArgs(fixedArgs)(cmd, args); err != nil {
+			return err
+		}
+		withTerms := opts.flags != nil && opts.flags.Changed("search-deprecated")
+		switch exprs := len(args) - fixedArgs; {
+		case exprs > 1:
+			return fmt.Errorf("accepts at most one EXPR, received %d: quote the whole expression, for example 'http OR grpc'", exprs)
+		case exprs == 1 && withTerms:
+			return errors.New("EXPR cannot be used with --search-deprecated: pass one of them")
+		case exprs == 0 && required && !withTerms:
+			if cmd.Flags().Lookup("search-deprecated") == nil {
+				return errors.New("requires EXPR")
+			}
+			return errors.New("requires EXPR or --search-deprecated")
+		}
+		return nil
+	}
+}
+
+// searchExpressionArg returns EXPR, the positional argument after the
+// fixedArgs arguments, or "" when there is none. It rejects an EXPR that is
+// empty or blank: an empty value would send no search, and the server
+// rejects a blank one.
+func searchExpressionArg(args []string, fixedArgs int) (string, error) {
+	if len(args) <= fixedArgs {
+		return "", nil
+	}
+	expr := args[fixedArgs]
+	if strings.TrimSpace(expr) == "" {
+		return "", fmt.Errorf("invalid EXPR %q: value is empty or blank (unset shell variable?)", expr)
+	}
+	return expr, nil
 }
 
 func (opts *searchOpts) Validate() error {
 	if err := opts.IO.Validate(); err != nil {
 		return err
+	}
+	switch opts.SortDir {
+	case "", "asc", "dsc":
+	default:
+		return fmt.Errorf(`invalid --sort-dir %q: must be "asc" or "dsc"`, opts.SortDir)
+	}
+	if opts.Limit < 0 || (opts.Limit == 0 && opts.flags != nil && opts.flags.Changed("limit")) {
+		return fmt.Errorf("invalid --limit %d: must be 1 or more; omit --limit to use the server default", opts.Limit)
 	}
 
 	switch opts.SortBy {
@@ -85,46 +170,41 @@ func (opts *searchOpts) Validate() error {
 	default:
 		return fmt.Errorf(`invalid --sort-by %q: must be "score" or "alpha"`, opts.SortBy)
 	}
-	switch opts.SortDir {
-	case "", "asc", "dsc":
-	default:
-		return fmt.Errorf(`invalid --sort-dir %q: must be "asc" or "dsc"`, opts.SortDir)
-	}
 	// The --sort-dir/--sort-by=score incompatibility is checked in toOptions,
 	// not here: toOptions may downgrade SortBy to "alpha" when no term is
 	// given, and that resolved value — not the raw flag default — is what
 	// determines compatibility.
-	switch opts.FuzzAlg {
-	case "jarowinkler", "subsequence":
+	switch opts.Algorithm {
+	case "jarowinkler", "subsequence", "substring", "substring_left":
 	default:
-		return fmt.Errorf(`invalid --fuzz-alg %q: must be "jarowinkler" or "subsequence"`, opts.FuzzAlg)
+		return fmt.Errorf(`invalid --algorithm %q: must be "jarowinkler", "subsequence", "substring" or "substring_left"`, opts.Algorithm)
 	}
-	if opts.FuzzThreshold < 0 || opts.FuzzThreshold > 100 {
-		return fmt.Errorf("invalid --fuzz-threshold %d: must be between 0 and 100", opts.FuzzThreshold)
-	}
-	if opts.Limit < 0 {
-		return fmt.Errorf("invalid --limit %d: must be >= 0 (0 means unlimited on Mimir)", opts.Limit)
+	if opts.Threshold < 0 || opts.Threshold > 100 {
+		return fmt.Errorf("invalid --threshold %d: must be between 0 and 100", opts.Threshold)
 	}
 
 	return opts.ValidateTimeRange()
 }
 
-// toOptions resolves the parsed flags and search terms into a
+// toOptions resolves the parsed flags and EXPR into a
 // prometheus.SearchOptions, rejecting before any I/O the inputs both servers
-// reject. SortBy falls back to alpha when no term is given and --sort-by was
-// not passed explicitly.
-func (opts *searchOpts) toOptions(terms []string, sortByExplicit bool) (prometheus.SearchOptions, error) {
-	for _, term := range terms {
-		// An empty term, typically an unset shell variable, makes Prometheus
-		// drop the filter and return every name instead of failing.
-		if strings.TrimSpace(term) == "" {
-			return prometheus.SearchOptions{}, fmt.Errorf("invalid TERM %q: value is empty or blank (unset shell variable?)", term)
-		}
+// reject. SortBy falls back to alpha when no search is given and --sort-by
+// was not passed explicitly.
+func (opts *searchOpts) toOptions(expr string, sortByExplicit bool) (prometheus.SearchOptions, error) {
+	if err := checkTerms(opts.Terms); err != nil {
+		return prometheus.SearchOptions{}, err
 	}
 
-	start, end, err := opts.ParseTimeRange(time.Now())
+	now := time.Now()
+	start, end, err := opts.ParseTimeRange(now)
 	if err != nil {
 		return prometheus.SearchOptions{}, err
+	}
+	// The default range of a server can be configured, so gcx always sends
+	// one: the same command then searches the same range on every server.
+	if start.IsZero() && end.IsZero() {
+		end = now
+		start = now.Add(-time.Hour)
 	}
 
 	nameMatcher, flagName, err := resolveNameMatcher(opts.Metric, opts.MetricRegex)
@@ -138,9 +218,9 @@ func (opts *searchOpts) toOptions(terms []string, sortByExplicit bool) (promethe
 	}
 
 	sortBy := opts.SortBy
-	if len(terms) == 0 && sortBy == "score" {
+	if len(opts.Terms) == 0 && expr == "" && sortBy == "score" {
 		if sortByExplicit {
-			return prometheus.SearchOptions{}, errors.New("--sort-by=score requires a search TERM; pass a TERM or use --sort-by=alpha")
+			return prometheus.SearchOptions{}, errors.New("--sort-by=score requires EXPR or --search-deprecated; pass one or use --sort-by=alpha")
 		}
 		sortBy = "alpha"
 	}
@@ -149,19 +229,31 @@ func (opts *searchOpts) toOptions(terms []string, sortByExplicit bool) (promethe
 	}
 
 	return prometheus.SearchOptions{
-		Search:          terms,
+		Search:          opts.Terms,
+		Expression:      expr,
 		Match:           match,
 		Start:           start,
 		End:             end,
 		CaseSensitive:   opts.CaseSensitive,
-		FuzzAlg:         opts.FuzzAlg,
-		FuzzThreshold:   opts.FuzzThreshold,
+		Algorithm:       opts.Algorithm,
+		Threshold:       opts.Threshold,
 		SortBy:          sortBy,
 		SortDir:         opts.SortDir,
 		Limit:           opts.Limit,
 		IncludeScore:    opts.IncludeScore,
 		IncludeMetadata: opts.IncludeMetadata,
 	}, nil
+}
+
+func checkTerms(terms []string) error {
+	for _, term := range terms {
+		// An empty term, typically an unset shell variable, makes Prometheus
+		// drop the filter and return every name instead of failing.
+		if strings.TrimSpace(term) == "" {
+			return fmt.Errorf("invalid --search-deprecated %q: value is empty or blank (unset shell variable?)", term)
+		}
+	}
+	return nil
 }
 
 // resolveClient loads the config/context, resolves the datasource UID, and
@@ -187,6 +279,38 @@ func resolveClient(cmd *cobra.Command, loader *providers.ConfigLoader, datasourc
 	return datasourceUID, client, nil
 }
 
+// searchCall sends the search of a command.
+type searchCall[T any] func(ctx context.Context, client *prometheus.Client, datasourceUID string) (*prometheus.SearchResponse[T], error)
+
+// runSearch sends one search request, writes the page, and writes the
+// diagnostics.
+func runSearch[T any](cmd *cobra.Command, loader *providers.ConfigLoader, opts *searchOpts, call searchCall[T], failure string) error {
+	datasourceUID, client, err := resolveClient(cmd, loader, opts.Datasource)
+	if err != nil {
+		return err
+	}
+
+	resp, err := call(cmd.Context(), client, datasourceUID)
+	if err != nil {
+		return searchCallError(cmd, failure, err)
+	}
+
+	result, meta := buildSearchResult(resp.Results, resp.HasMore, resp.Incomplete, resp.Warnings, opts.Limit)
+	if err := opts.IO.Encode(cmd.OutOrStdout(), result); err != nil {
+		return err
+	}
+	emitSearchDiagnostics(cmd.ErrOrStderr(), resp.Warnings, meta)
+	return nil
+}
+
+// searchCallError adds to err the next step for the failures that have one.
+func searchCallError(cmd *cobra.Command, failure string, err error) error {
+	if errors.Is(err, prometheus.ErrSearchIgnored) && cmd.Flags().Lookup("search-deprecated") != nil {
+		return fmt.Errorf("%s: pass the terms with --search-deprecated instead of EXPR for this server: %w", failure, err)
+	}
+	return fmt.Errorf("%s: %w", failure, err)
+}
+
 type searchResult[T any] struct {
 	Results  []T             `json:"results" yaml:"results"`
 	Warnings []string        `json:"warnings,omitempty" yaml:"warnings,omitempty"`
@@ -195,18 +319,18 @@ type searchResult[T any] struct {
 
 func buildSearchResult[T any](results []T, hasMore bool, incomplete bool, warnings []string, limit int) (*searchResult[T], *cmdio.ListMeta) {
 	var safetyCap int
-	if limit <= 0 || incomplete {
-		// Either --limit 0 asked for everything, or the stream itself was
-		// cut short (decodeSearchStream's own size cap, or an interrupted
-		// connection) rather than stopping because a real trailer reported
-		// has_more=true. Either way this is a bound gcx did not request and
-		// a larger --limit cannot fix — including when the user's --limit
-		// was already positive: a stream cut after 2 of a requested 5 must
-		// not suggest "--limit 4", which is both smaller than what was
-		// already asked for and contradicts the incomplete-stream warning's
-		// own "request a smaller limit" advice. So this is the cap case, not
-		// the "ask for more" case: no continuation, refine filters instead
-		// (see PagedListMeta).
+	if incomplete {
+		// The stream itself was cut short (decodeSearchStream's own size
+		// cap, or an interrupted connection) rather than stopping because a
+		// real trailer reported has_more=true. This is a bound gcx did not
+		// request and a larger --limit cannot fix: a stream cut after 2 of a
+		// requested 5 must not suggest "--limit 4", which is both smaller
+		// than what was already asked for and contradicts the
+		// incomplete-stream warning's own "request a smaller limit" advice.
+		// So this is the cap case, not the "ask for more" case: no
+		// continuation, refine filters instead (see PagedListMeta). A limit
+		// of 0 means --limit was not set and the server default applied, so
+		// a real has_more=true page with it is still continuable.
 		safetyCap = len(results)
 	}
 	meta := cmdio.AttachListMeta(cmdio.PagedListMeta(len(results), limit, hasMore, safetyCap), os.Args)
@@ -235,36 +359,41 @@ func SearchMetricNamesCmd(loader *providers.ConfigLoader) *cobra.Command {
 	opts := &searchOpts{}
 
 	cmd := &cobra.Command{
-		Use:   "search-metric-names TERM...",
+		Use:   "search-metric-names [EXPR]",
 		Short: "[experimental] Search metric names",
 		Long: `This command is experimental. It may be removed, or its subcommands, flags and
 responses may change without following the normal semantic versioning conventions.
 
-Search metric names from a Prometheus/Mimir datasource. At least one TERM is required.
+Search metric names from a Prometheus/Mimir datasource. EXPR or
+--search-deprecated is required.
 
-This API allows for metric names to be discovered via a configurable fuzzy search. Multiple TERM values combine as OR.
+To list every metric name, use 'gcx metrics list-names'. That command is not
+experimental and works on servers without the search endpoint.
 
-Search terms can be augmented with matchers for additional filtering of considered series.
+Use --match to search only the series that match a PromQL selector.
 
 ` + searchAPINotes + `
 
 See also the sibling label-name search and label-value search commands.`,
-		Args: cobra.MinimumNArgs(1),
+		Args: opts.searchArgs(0, true),
 		Example: `
-  # Fuzzy search metric names (use datasource UID, not name)
-  gcx datasources prometheus search-metric-names http -d UID
+  # Search metric names (use datasource UID, not name)
+  gcx datasources prometheus search-metric-names 'query AND inflight' -d UID
 
   # Search metric names seen in the last 7 days (default: the last hour)
-  gcx datasources prometheus search-metric-names http -d UID --since 7d
+  gcx datasources prometheus search-metric-names 'query AND inflight' -d UID --since 7d
 
-  # Refine fuzzy search algorithm
-  gcx datasources prometheus search-metric-names http -d UID --fuzz-alg=subsequence --fuzz-threshold=85
+  # Refine search algorithm
+  gcx datasources prometheus search-metric-names 'query AND inflight' -d UID --algorithm=subsequence --threshold=85
 
   # Limit result sets and control ordering
-  gcx datasources prometheus search-metric-names http -d UID --limit=10 --sort-by=alpha
+  gcx datasources prometheus search-metric-names '(query OR ingest) AND inflight' -d UID --limit=10 --sort-by=alpha --sort-dir=dsc
 
   # Include relevance score and metric metadata
   gcx datasources prometheus search-metric-names http -d UID --include-score --include-metadata
+
+  # Match either term on older servers that ignore EXPR
+  gcx datasources prometheus search-metric-names -d UID --search-deprecated http --search-deprecated grpc
 
   # Output as JSON
   gcx datasources prometheus search-metric-names http -d UID -o json`,
@@ -273,43 +402,59 @@ See also the sibling label-name search and label-value search commands.`,
 				return err
 			}
 
-			searchOptions, err := opts.toOptions(args, cmd.Flags().Changed("sort-by"))
+			expr, err := searchExpressionArg(args, 0)
+			if err != nil {
+				return err
+			}
+			searchOptions, err := opts.toOptions(expr, cmd.Flags().Changed("sort-by"))
 			if err != nil {
 				return err
 			}
 
-			datasourceUID, client, err := resolveClient(cmd, loader, opts.Datasource)
-			if err != nil {
-				return err
+			call := func(ctx context.Context, client *prometheus.Client, datasourceUID string) (*prometheus.SearchResponse[prometheus.MetricNameResult], error) {
+				return client.SearchMetricNames(ctx, datasourceUID, searchOptions)
 			}
-
-			resp, err := client.SearchMetricNames(cmd.Context(), datasourceUID, searchOptions)
-			if err != nil {
-				return fmt.Errorf("failed to search metric names: %w", err)
-			}
-
-			result, meta := buildSearchResult(resp.Results, resp.HasMore, resp.Incomplete, resp.Warnings, opts.Limit)
-			if err := opts.IO.Encode(cmd.OutOrStdout(), result); err != nil {
-				return err
-			}
-			emitSearchDiagnostics(cmd.ErrOrStderr(), resp.Warnings, meta)
-			return nil
+			return runSearch(cmd, loader, opts, call, "failed to search metric names")
 		},
 	}
 
 	cmd.Annotations = map[string]string{
 		agent.AnnotationTokenCost: "small",
-		agent.AnnotationLLMHint:   "gcx datasources prometheus search-metric-names TERM -d UID -o json",
+		agent.AnnotationLLMHint:   "gcx datasources prometheus search-metric-names EXPR -d UID --algorithm=substring_left -o json",
 		agent.AnnotationStability: agent.StabilityExperimental,
 	}
 
 	opts.IO.RegisterCustomCodec("table", &searchMetricNamesTableCodec{includeScore: &opts.IncludeScore, includeMetadata: &opts.IncludeMetadata})
 	opts.IO.DefaultFormat("table")
 	opts.IO.BindFlags(cmd.Flags())
-	opts.setup(cmd.Flags(), false)
+	opts.setup(cmd, false)
 	cmd.Flags().BoolVar(&opts.IncludeMetadata, "include-metadata", false, "Include each result's metric type, help text, and unit (when available)")
 
 	return cmd
+}
+
+// SearchLabelNamesLong returns the Long help of the label names search
+// command. labelsCmd is the labels command on the same command path.
+func SearchLabelNamesLong(labelsCmd string) string {
+	return `This command is experimental. It may be removed, or its subcommands, flags and
+responses may change without following the normal semantic versioning conventions.
+
+Search label names from a Prometheus/Mimir datasource. EXPR or
+--search-deprecated is required.
+
+Use --metric, --metric-regex or --match to search only the series that match.
+
+To list every label name, use '` + labelsCmd + `'. That command is not
+experimental and works on servers without the search endpoint. Add --metric to
+list the label names on one metric.
+
+--metric-regex is used exactly as given. PromQL anchors =~ at ^...$, so
+"kube" matches only a metric literally named "kube", not one containing
+it. Write ".*kube.*" for a contains search.
+
+` + searchAPINotes + `
+
+See also the sibling metric-name search and label-value search commands.`
 }
 
 // SearchLabelNamesCmd returns the `search-label-names` leaf command. See
@@ -318,43 +463,28 @@ func SearchLabelNamesCmd(loader *providers.ConfigLoader) *cobra.Command {
 	opts := &searchOpts{}
 
 	cmd := &cobra.Command{
-		Use:   "search-label-names [TERM...]",
+		Use:   "search-label-names [EXPR]",
 		Short: "[experimental] Search label names",
-		Long: `This command is experimental. It may be removed, or its subcommands, flags and
-responses may change without following the normal semantic versioning conventions.
-
-Search label names from a Prometheus/Mimir datasource. Requires TERM (performs a fuzzy search; multiple TERM values combine as OR), or a scope instead: --metric, --metric-regex or --match.
-
-sort_by=score (the default) requires a search term — omitting TERM in favor
-of a scope falls back to sort_by=alpha, and an explicit --sort-by=score
-without TERM is rejected.
-
---metric-regex is used exactly as given — PromQL anchors =~ at ^...$, so
-"kube" matches only a metric literally named "kube", not one containing
-it. Write ".*kube.*" for a contains search.
-
-` + searchAPINotes + `
-
-See also the sibling metric-name search and label-value search commands.`,
-		Args: cobra.ArbitraryArgs,
+		Long:  SearchLabelNamesLong("gcx datasources prometheus labels"),
+		Args:  opts.searchArgs(0, true),
 		Example: `
-  # Fuzzy search label names (use datasource UID, not name)
-  gcx datasources prometheus search-label-names job -d UID
+  # Search for label names (use datasource UID, not name)
+  gcx datasources prometheus search-label-names 'name or job' -d UID
 
-  # Show label names available on a given metric
-  gcx datasources prometheus search-label-names -d UID --metric http_requests_total
+  # Search for label names available on a specific metric
+  gcx datasources prometheus search-label-names 'name or job' -d UID --metric http_requests_total
 
-  # Show label names on series matching a selector
-  gcx datasources prometheus search-label-names -d UID --match '{job="api"}'
+  # Search for label names available on a range of metrics
+  gcx datasources prometheus search-label-names 'name or job' -d UID --metric-regex '.*http_requests.+'
 
-  # Search for label names on a given metric
-  gcx datasources prometheus search-label-names namespace -d UID --metric http_requests_total
-
-  # Search for label names across a range of metrics
-  gcx datasources prometheus search-label-names namespace -d UID --metric-regex '.*kube.*'
+  # Search for label names on series matching a selector
+  gcx datasources prometheus search-label-names 'name or job' -d UID --match '{job="api"}'
 
   # Search label names seen in the last 7 days (default: the last hour)
-  gcx datasources prometheus search-label-names job -d UID --since 7d
+  gcx datasources prometheus search-label-names 'name or job' -d UID --since 7d
+
+  # Change search algorithm, ordering and limit
+  gcx datasources prometheus search-label-names 'name or job' -d UID --algorithm=subsequence --threshold=85 --limit 5 --sort-by=alpha --sort-dir=dsc
 
   # Output as JSON
   gcx datasources prometheus search-label-names job -d UID -o json`,
@@ -367,37 +497,25 @@ See also the sibling metric-name search and label-value search commands.`,
 				return err
 			}
 
-			if len(args) == 0 && opts.Metric == "" && opts.MetricRegex == "" && len(opts.Match) == 0 {
-				return errors.New("requires TERM, or a scope: --metric, --metric-regex or --match")
+			expr, err := searchExpressionArg(args, 0)
+			if err != nil {
+				return err
 			}
-
-			searchOptions, err := opts.toOptions(args, cmd.Flags().Changed("sort-by"))
+			searchOptions, err := opts.toOptions(expr, cmd.Flags().Changed("sort-by"))
 			if err != nil {
 				return err
 			}
 
-			datasourceUID, client, err := resolveClient(cmd, loader, opts.Datasource)
-			if err != nil {
-				return err
+			call := func(ctx context.Context, client *prometheus.Client, datasourceUID string) (*prometheus.SearchResponse[prometheus.LabelNameResult], error) {
+				return client.SearchLabelNames(ctx, datasourceUID, searchOptions)
 			}
-
-			resp, err := client.SearchLabelNames(cmd.Context(), datasourceUID, searchOptions)
-			if err != nil {
-				return fmt.Errorf("failed to search label names: %w", err)
-			}
-
-			result, meta := buildSearchResult(resp.Results, resp.HasMore, resp.Incomplete, resp.Warnings, opts.Limit)
-			if err := opts.IO.Encode(cmd.OutOrStdout(), result); err != nil {
-				return err
-			}
-			emitSearchDiagnostics(cmd.ErrOrStderr(), resp.Warnings, meta)
-			return nil
+			return runSearch(cmd, loader, opts, call, "failed to search label names")
 		},
 	}
 
 	cmd.Annotations = map[string]string{
 		agent.AnnotationTokenCost: "small",
-		agent.AnnotationLLMHint:   "gcx datasources prometheus search-label-names TERM -d UID -o json",
+		agent.AnnotationLLMHint:   "gcx datasources prometheus search-label-names EXPR -d UID --algorithm=substring_left -o json",
 		agent.AnnotationStability: agent.StabilityExperimental,
 	}
 
@@ -408,9 +526,35 @@ See also the sibling metric-name search and label-value search commands.`,
 	})
 	opts.IO.DefaultFormat("table")
 	opts.IO.BindFlags(cmd.Flags())
-	opts.setup(cmd.Flags(), true)
+	opts.setup(cmd, true)
 
 	return cmd
+}
+
+// SearchLabelValuesLong returns the Long help of the label values search
+// command. labelsCmd is the labels command on the same command path.
+func SearchLabelValuesLong(labelsCmd string) string {
+	return `This command is experimental. It may be removed, or its subcommands, flags and
+responses may change without following the normal semantic versioning conventions.
+
+Search the values of a single label from a Prometheus/Mimir datasource. LABEL
+is required. EXPR is optional: LABEL alone lists the values of that label. Use
+EXPR or --search-deprecated, not both. Use --metric or --metric-regex, not
+both.
+
+To list every value of a label, use '` + labelsCmd + ` --label LABEL'. That
+command is not experimental and works on servers without the search endpoint.
+
+--sort-by=score, the default, requires EXPR or --search-deprecated. Without
+them gcx sorts by alpha. An explicit --sort-by=score is then rejected.
+
+--metric-regex is used exactly as given. PromQL anchors =~ at ^...$, so
+"kube" matches only a metric literally named "kube", not one containing
+it. Write ".*kube.*" for a contains search.
+
+` + searchAPINotes + `
+
+See also the sibling metric-name search and label-name search commands.`
 }
 
 // SearchLabelValuesCmd returns the `search-label-values` leaf command. See
@@ -419,31 +563,16 @@ func SearchLabelValuesCmd(loader *providers.ConfigLoader) *cobra.Command {
 	opts := &searchOpts{}
 
 	cmd := &cobra.Command{
-		Use:   "search-label-values LABEL [TERM...]",
+		Use:   "search-label-values LABEL [EXPR]",
 		Short: "[experimental] Search the values of a label",
-		Long: `This command is experimental. It may be removed, or its subcommands, flags and
-responses may change without following the normal semantic versioning conventions.
-
-Search the values of a single label from a Prometheus/Mimir datasource. LABEL is always required; TERM (multiple values combine as OR), --metric, --metric-regex and --match are all optional and may be combined or omitted — LABEL alone lists that label's values.
-
-sort_by=score (the default) requires a search term — omitting TERM falls
-back to sort_by=alpha, and an explicit --sort-by=score without TERM is
-rejected.
-
---metric-regex is used exactly as given — PromQL anchors =~ at ^...$, so
-"kube" matches only a metric literally named "kube", not one containing
-it. Write ".*kube.*" for a contains search.
-
-` + searchAPINotes + `
-
-See also the sibling metric-name search and label-name search commands.`,
-		Args: cobra.MinimumNArgs(1),
+		Long:  SearchLabelValuesLong("gcx datasources prometheus labels"),
+		Args:  opts.searchArgs(1, false),
 		Example: `
   # List values of the "job" label (use datasource UID, not name)
   gcx datasources prometheus search-label-values job -d UID
 
-  # Fuzzy search values of the "job" label
-  gcx datasources prometheus search-label-values job pro -d UID
+  # Search values of the "job" label
+  gcx datasources prometheus search-label-values job 'ingest OR query' -d UID
 
   # List "job" label values present on a specific metric
   gcx datasources prometheus search-label-values job -d UID --metric http_requests_total
@@ -451,17 +580,28 @@ See also the sibling metric-name search and label-name search commands.`,
   # List "job" label values present on a range of metrics
   gcx datasources prometheus search-label-values job -d UID --metric-regex '.*kube.*'
 
+  # Search "pod" label values on series matching a selector
+  gcx datasources prometheus search-label-values pod ingester -d UID --match '{namespace="mimir"}'
+
   # List "job" label values seen in the last 7 days (default: the last hour)
   gcx datasources prometheus search-label-values job -d UID --since 7d
 
+  # Refine search algorithm
+  gcx datasources prometheus search-label-values job 'ingest OR query' -d UID --algorithm=subsequence --threshold=85
+
+  # Limit result sets and control ordering
+  gcx datasources prometheus search-label-values job 'ingest OR query' -d UID --limit=10 --sort-by=alpha --sort-dir=dsc
+
+  # Include relevance score
+  gcx datasources prometheus search-label-values job 'ingest OR query' -d UID --include-score
+
+  # Match either term on older servers that ignore EXPR
+  gcx datasources prometheus search-label-values job -d UID --search-deprecated ingest --search-deprecated query
+
   # Output as JSON
-  gcx datasources prometheus search-label-values job pro -d UID -o json`,
+  gcx datasources prometheus search-label-values job ingest -d UID -o json`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := opts.Validate(); err != nil {
-				return err
-			}
-
-			if err := rejectExplicitlyEmptyFlags(cmd, "metric", "metric-regex"); err != nil {
 				return err
 			}
 
@@ -469,35 +609,30 @@ See also the sibling metric-name search and label-name search commands.`,
 			if strings.TrimSpace(label) == "" {
 				return errors.New("invalid LABEL: value is empty or blank (unset shell variable?)")
 			}
-			terms := args[1:]
 
-			searchOptions, err := opts.toOptions(terms, cmd.Flags().Changed("sort-by"))
+			if err := rejectExplicitlyEmptyFlags(cmd, "metric", "metric-regex"); err != nil {
+				return err
+			}
+
+			expr, err := searchExpressionArg(args, 1)
+			if err != nil {
+				return err
+			}
+			searchOptions, err := opts.toOptions(expr, cmd.Flags().Changed("sort-by"))
 			if err != nil {
 				return err
 			}
 
-			datasourceUID, client, err := resolveClient(cmd, loader, opts.Datasource)
-			if err != nil {
-				return err
+			call := func(ctx context.Context, client *prometheus.Client, datasourceUID string) (*prometheus.SearchResponse[prometheus.LabelValueResult], error) {
+				return client.SearchLabelValues(ctx, datasourceUID, label, searchOptions)
 			}
-
-			resp, err := client.SearchLabelValues(cmd.Context(), datasourceUID, label, searchOptions)
-			if err != nil {
-				return fmt.Errorf("failed to search label values: %w", err)
-			}
-
-			result, meta := buildSearchResult(resp.Results, resp.HasMore, resp.Incomplete, resp.Warnings, opts.Limit)
-			if err := opts.IO.Encode(cmd.OutOrStdout(), result); err != nil {
-				return err
-			}
-			emitSearchDiagnostics(cmd.ErrOrStderr(), resp.Warnings, meta)
-			return nil
+			return runSearch(cmd, loader, opts, call, "failed to search label values")
 		},
 	}
 
 	cmd.Annotations = map[string]string{
 		agent.AnnotationTokenCost: "small",
-		agent.AnnotationLLMHint:   "gcx datasources prometheus search-label-values LABEL TERM -d UID -o json",
+		agent.AnnotationLLMHint:   "gcx datasources prometheus search-label-values LABEL EXPR -d UID --algorithm=substring_left -o json",
 		agent.AnnotationStability: agent.StabilityExperimental,
 	}
 
@@ -508,7 +643,7 @@ See also the sibling metric-name search and label-name search commands.`,
 	})
 	opts.IO.DefaultFormat("table")
 	opts.IO.BindFlags(cmd.Flags())
-	opts.setup(cmd.Flags(), true)
+	opts.setup(cmd, true)
 
 	return cmd
 }

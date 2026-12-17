@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/grafana/gcx/internal/agent"
@@ -46,6 +47,14 @@ func TestSearchCommands_ExampleOverridesReferenceMetricsPath(t *testing.T) {
 	}
 }
 
+// TestSearchCommands_LLMHintsRecommendSubstringLeft proves the hints give
+// agents --algorithm=substring_left.
+func TestSearchCommands_LLMHintsRecommendSubstringLeft(t *testing.T) {
+	for _, sub := range metrics.SearchCommands(nil).Commands() {
+		assert.Contains(t, sub.Annotations[agent.AnnotationLLMHint], "--algorithm=substring_left", "hint for %q", sub.Name())
+	}
+}
+
 // TestSearchCommands_Experimental proves the group and every leaf are
 // marked experimental, and that rewriting the leaves' LLM hint keeps the
 // annotations the datasource commands set.
@@ -76,7 +85,7 @@ func TestSearchCommands_MetricFlagPlacement(t *testing.T) {
 	assert.NotNil(t, byName["label-values"].Flags().Lookup("metric-regex"))
 }
 
-// TestSearchCommands_RequireTerm proves each command rejects a missing
+// TestSearchCommands_RequireExpression proves each command rejects a missing
 // TERM/scope before any config is loaded or request made. It binds a real
 // (unreachable-by-design) config rather than passing a nil loader: a nil
 // *providers.ConfigLoader is valid and falls through to layered config
@@ -86,7 +95,7 @@ func TestSearchCommands_MetricFlagPlacement(t *testing.T) {
 // guard were ever removed. Asserting the specific error message closes the
 // same gap: a coincidental error from reaching a live config would also
 // satisfy a bare require.Error.
-func TestSearchCommands_RequireTerm(t *testing.T) {
+func TestSearchCommands_RequireExpression(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Errorf("unexpected request to %s: a missing TERM/scope must fail before any request is made", r.URL.Path)
 		w.WriteHeader(http.StatusInternalServerError)
@@ -115,8 +124,8 @@ current-context: default
 		args    []string
 		wantErr string
 	}{
-		{name: "metric-names", args: []string{"metric-names"}, wantErr: "requires at least 1 arg"},
-		{name: "label-names", args: []string{"label-names"}, wantErr: "requires TERM, or a scope"},
+		{name: "metric-names", args: []string{"metric-names"}, wantErr: "requires EXPR or --search-deprecated"},
+		{name: "label-names", args: []string{"label-names"}, wantErr: "requires EXPR or --search-deprecated"},
 		{name: "label-values missing LABEL", args: []string{"label-values"}, wantErr: "requires at least 1 arg"},
 	}
 
@@ -133,4 +142,38 @@ current-context: default
 			assert.Contains(t, err.Error(), tc.wantErr)
 		})
 	}
+}
+
+// TestListAndSearchCmds_PointToEachOther proves each list command names its
+// search command, and each search command names its list command, on the
+// metrics path and never on the datasources path.
+func TestListAndSearchCmds_PointToEachOther(t *testing.T) {
+	root := (&metrics.Provider{}).Commands()[0]
+
+	tests := []struct {
+		path []string
+		want []string
+	}{
+		{path: []string{"labels"}, want: []string{"'gcx metrics search label-names'", "'gcx metrics search label-values'"}},
+		{path: []string{"list-names"}, want: []string{"'gcx metrics search metric-names'"}},
+		{path: []string{"search", "metric-names"}, want: []string{"'gcx metrics list-names'"}},
+		{path: []string{"search", "label-names"}, want: []string{"'gcx metrics labels'"}},
+		{path: []string{"search", "label-values"}, want: []string{"'gcx metrics labels --label LABEL'"}},
+	}
+
+	for _, tc := range tests {
+		t.Run(strings.Join(tc.path, " "), func(t *testing.T) {
+			cmd, _, err := root.Find(tc.path)
+			require.NoError(t, err)
+			require.Equal(t, tc.path[len(tc.path)-1], cmd.Name())
+			for _, want := range tc.want {
+				assert.Contains(t, cmd.Long, want)
+			}
+			assert.NotContains(t, cmd.Long, "datasources prometheus")
+		})
+	}
+
+	billing, _, err := root.Find([]string{"billing", "labels"})
+	require.NoError(t, err)
+	assert.NotContains(t, billing.Long, "search", "billing labels must not point to a search of another datasource")
 }

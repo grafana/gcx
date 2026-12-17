@@ -2,13 +2,18 @@ package prometheus_test
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/grafana/gcx/internal/query/prometheus"
@@ -47,8 +52,8 @@ func TestClient_SearchMetricNames(t *testing.T) {
 	resp, err := client.SearchMetricNames(context.Background(), "grafanacloud-prom", prometheus.SearchOptions{
 		Search:          []string{"up", "go"},
 		Match:           []string{`{job="api"}`},
-		FuzzAlg:         "jarowinkler",
-		FuzzThreshold:   50,
+		Algorithm:       "jarowinkler",
+		Threshold:       50,
 		SortBy:          "score",
 		Limit:           50,
 		IncludeScore:    true,
@@ -57,10 +62,15 @@ func TestClient_SearchMetricNames(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t, "/api/datasources/uid/grafanacloud-prom/resources/api/v1/search/metric_names", capturedPath)
+	// Each value goes under the parameter names from before and after the
+	// search parameter rename.
 	assert.Equal(t, []string{"up", "go"}, capturedQuery["search[]"])
+	assert.Equal(t, []string{`"up" OR "go"`}, capturedQuery["search"])
 	assert.Equal(t, []string{`{job="api"}`}, capturedQuery["match[]"])
-	assert.Equal(t, "jarowinkler", capturedQuery.Get("fuzz_alg"))
-	assert.Equal(t, "50", capturedQuery.Get("fuzz_threshold"))
+	assert.Equal(t, []string{"jarowinkler"}, capturedQuery["fuzz_alg"])
+	assert.Equal(t, []string{"jarowinkler"}, capturedQuery["algorithm"])
+	assert.Equal(t, []string{"50"}, capturedQuery["fuzz_threshold"])
+	assert.Equal(t, []string{"50"}, capturedQuery["threshold"])
 	assert.Equal(t, "score", capturedQuery.Get("sort_by"))
 	assert.Equal(t, "50", capturedQuery.Get("limit"))
 	assert.Equal(t, "true", capturedQuery.Get("include_score"))
@@ -92,14 +102,10 @@ func TestClient_SearchMetricNames_OmitsUnsetOptionalParams(t *testing.T) {
 	_, err := client.SearchMetricNames(context.Background(), "prom", prometheus.SearchOptions{})
 	require.NoError(t, err)
 
-	for _, key := range []string{"search[]", "match[]", "start", "end", "fuzz_alg", "fuzz_threshold", "sort_by", "sort_dir", "include_score", "include_metadata"} {
+	for _, key := range []string{"search[]", "search", "match[]", "start", "end", "fuzz_alg", "algorithm", "fuzz_threshold", "threshold", "sort_by", "sort_dir", "limit", "include_score", "include_metadata"} {
 		_, present := capturedQuery[key]
 		assert.False(t, present, "expected %q to be omitted", key)
 	}
-	// limit is always sent (0 is a meaningful value for the server:
-	// "unlimited"), so an unset Go zero value must not be indistinguishable
-	// from an explicit request for it.
-	assert.Equal(t, "0", capturedQuery.Get("limit"))
 	// case_sensitive is always sent, since false differs from the server
 	// default (true).
 	assert.Equal(t, "false", capturedQuery.Get("case_sensitive"))
@@ -373,37 +379,368 @@ func TestClient_Search_FeatureNotEnabled(t *testing.T) {
 	}
 }
 
-// TestClient_Search_LimitZeroRejectedByPrometheus proves Prometheus's
-// rejection of limit=0 (which Mimir accepts as unlimited) gets a hint, and
-// only when limit 0 was actually sent.
-func TestClient_Search_LimitZeroRejectedByPrometheus(t *testing.T) {
-	const body = `{"status":"error","errorType":"bad_data","error":"invalid limit \"0\": must be a positive integer"}`
-
+// TestClient_Search_ExpressionQuotesTerms proves the search expression
+// quotes every term, so operator words, parentheses and spaces in a term stay
+// literal, and escapes the only two characters the expression parser treats
+// as special inside quotes.
+func TestClient_Search_ExpressionQuotesTerms(t *testing.T) {
 	tests := []struct {
-		name     string
-		limit    int
-		wantHint bool
+		name  string
+		terms []string
+		want  string
 	}{
-		{name: "limit 0", limit: 0, wantHint: true},
-		{name: "positive limit", limit: 5},
+		{name: "one term", terms: []string{"up"}, want: `"up"`},
+		{name: "operator words and parentheses", terms: []string{"NOT", "a AND (b)"}, want: `"NOT" OR "a AND (b)"`},
+		{name: "quote and backslash", terms: []string{`say "hi"`, `C:\dir`}, want: `"say \"hi\"" OR "C:\\dir"`},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				w.WriteHeader(http.StatusBadRequest)
-				_, _ = w.Write([]byte(body))
+			var capturedQuery url.Values
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				capturedQuery = r.URL.Query()
+				writeNDJSON(w, `{"status":"success"}`)
 			}))
 			defer srv.Close()
 
-			_, err := newTestClient(t, srv.URL).SearchMetricNames(context.Background(), "prom", prometheus.SearchOptions{Limit: tc.limit})
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), `invalid limit "0"`, "the upstream error must stay in the chain")
-			if tc.wantHint {
-				assert.Contains(t, err.Error(), "only supported by Mimir")
-			} else {
-				assert.NotContains(t, err.Error(), "only supported by Mimir")
+			_, err := newTestClient(t, srv.URL).SearchMetricNames(context.Background(), "prom", prometheus.SearchOptions{Search: tc.terms})
+			require.NoError(t, err)
+			assert.Equal(t, []string{tc.want}, capturedQuery["search"])
+			assert.Equal(t, tc.terms, capturedQuery["search[]"])
+		})
+	}
+}
+
+// TestClient_Search_ExpressionByteCap proves an expression the servers'
+// parser would reject (over 4096 bytes) fails before any request, and one
+// at exactly the cap is sent. search[] has no byte cap, so without this check
+// the same terms would work on servers from before the parameter rename and
+// fail on servers after it.
+func TestClient_Search_ExpressionByteCap(t *testing.T) {
+	// One quoted term costs len(term)+2 bytes.
+	atCap := strings.Repeat("a", 4096-2)
+	overCap := atCap + "a"
+
+	tests := []struct {
+		name     string
+		term     string
+		wantSent bool
+	}{
+		{name: "at the cap", term: atCap, wantSent: true},
+		{name: "over the cap", term: overCap},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			requests := 0
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				requests++
+				writeNDJSON(w, `{"status":"success"}`)
+			}))
+			defer srv.Close()
+
+			_, err := newTestClient(t, srv.URL).SearchMetricNames(context.Background(), "prom", prometheus.SearchOptions{Search: []string{tc.term}})
+			if tc.wantSent {
+				require.NoError(t, err)
+				assert.Equal(t, 1, requests)
+				return
 			}
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "4097 bytes")
+			assert.Contains(t, err.Error(), "at most 4096")
+			assert.Equal(t, 0, requests)
+		})
+	}
+}
+
+// TestClient_Search_IgnoredSearchFails proves a request that sends search
+// without search[] fails when the server reports search as an unknown
+// parameter: the server then searched without any term, so its results do
+// not answer the search. A server reports it in the trailer, or in a 400
+// error message.
+func TestClient_Search_IgnoredSearchFails(t *testing.T) {
+	trailer := func(w http.ResponseWriter) {
+		writeNDJSON(w, `{"results":[{"name":"up"}]}`, `{"status":"success","warnings":["ignored unknown parameters: \"other\", \"search\""]}`)
+	}
+	badRequest := func(w http.ResponseWriter) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"status":"error","errorType":"bad_data","error":"missing search[]; ignored unknown parameters: \"search\""}`))
+	}
+	tests := []struct {
+		name  string
+		reply func(http.ResponseWriter)
+		call  func(*prometheus.Client) error
+	}{
+		{"expression, trailer warning", trailer, func(c *prometheus.Client) error {
+			_, err := c.SearchMetricNames(context.Background(), "prom", prometheus.SearchOptions{Expression: "up AND NOT go"})
+			return err
+		}},
+		{"expression, 400", badRequest, func(c *prometheus.Client) error {
+			_, err := c.SearchLabelNames(context.Background(), "prom", prometheus.SearchOptions{Expression: "job OR instance"})
+			return err
+		}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { tc.reply(w) }))
+			defer srv.Close()
+
+			err := tc.call(newTestClient(t, srv.URL))
+			require.ErrorIs(t, err, prometheus.ErrSearchIgnored)
+		})
+	}
+}
+
+// TestClient_Search_TermsBadRequestIsNotSearchIgnored proves a 400 to a
+// request with terms is not reported as an ignored search: gcx also sends
+// the terms as search[], which every server release knows.
+func TestClient_Search_TermsBadRequestIsNotSearchIgnored(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"status":"error","errorType":"bad_data","error":"invalid limit; ignored unknown parameters: \"search\""}`))
+	}))
+	defer srv.Close()
+
+	_, err := newTestClient(t, srv.URL).SearchLabelNames(context.Background(), "prom", prometheus.SearchOptions{Search: []string{"job"}})
+	require.Error(t, err)
+	require.NotErrorIs(t, err, prometheus.ErrSearchIgnored)
+	assert.Contains(t, err.Error(), "invalid limit")
+}
+
+// TestClient_Search_TermsKeepWorkingWhenSearchIsUnknown proves terms still
+// work on a server from before the rename: gcx also sends them as search[],
+// so the unknown search parameter is not an error, and its warning is
+// dropped.
+func TestClient_Search_TermsKeepWorkingWhenSearchIsUnknown(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		writeNDJSON(w, `{"results":[{"name":"up"}]}`, `{"status":"success","warnings":["ignored unknown parameters: \"algorithm\", \"search\", \"threshold\""]}`)
+	}))
+	defer srv.Close()
+
+	resp, err := newTestClient(t, srv.URL).SearchMetricNames(context.Background(), "prom", prometheus.SearchOptions{Search: []string{"up"}, Algorithm: "subsequence", Threshold: 80})
+	require.NoError(t, err)
+	assert.Empty(t, resp.Warnings)
+}
+
+// TestClient_Search_ExpressionIsSentUnquoted proves an expression goes out
+// as search exactly as given, with no search[], and that Search is ignored
+// next to it.
+func TestClient_Search_ExpressionIsSentUnquoted(t *testing.T) {
+	var queries []url.Values
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		queries = append(queries, r.URL.Query())
+		writeNDJSON(w, `{"results":[]}`, `{"status":"success"}`)
+	}))
+	defer srv.Close()
+	c := newTestClient(t, srv.URL)
+
+	const expr = `query-scheduler AND NOT ("frontend" OR bucket)`
+	_, err := c.SearchMetricNames(context.Background(), "prom", prometheus.SearchOptions{Expression: expr, Search: []string{"ignored"}})
+	require.NoError(t, err)
+
+	for _, q := range queries {
+		assert.Equal(t, []string{expr}, q["search"])
+		_, sent := q["search[]"]
+		assert.False(t, sent, "search[] cannot carry an operator, so it is not sent")
+	}
+}
+
+func TestClient_Search_RawExpressionByteCap(t *testing.T) {
+	requests := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests++
+		writeNDJSON(w, `{"results":[]}`, `{"status":"success"}`)
+	}))
+	defer srv.Close()
+	c := newTestClient(t, srv.URL)
+
+	_, err := c.SearchMetricNames(context.Background(), "prom", prometheus.SearchOptions{Expression: strings.Repeat("a", 4096)})
+	require.NoError(t, err)
+
+	_, err = c.SearchMetricNames(context.Background(), "prom", prometheus.SearchOptions{Expression: strings.Repeat("a", 4097)})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "search expression too long: it takes 4097 bytes, and servers accept at most 4096")
+	assert.Equal(t, 1, requests, "an expression over the cap sends no request")
+}
+
+// TestClient_Search_DatasourcePathRefusedGetsHint proves the 403 that the
+// Grafana Prometheus datasource sends for a resource path it does not allow
+// says that the request did not reach the server.
+func TestClient_Search_DatasourcePathRefusedGetsHint(t *testing.T) {
+	tests := []struct {
+		name     string
+		body     string
+		wantHint bool
+	}{
+		{"datasource refused the path", `{"message":"the requested resource path is not supported by this datasource"}`, true},
+		{"other 403", `{"message":"permission denied"}`, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer srv.Close()
+
+			_, err := newTestClient(t, srv.URL).SearchMetricNames(context.Background(), "prom", prometheus.SearchOptions{Expression: "http"})
+			require.Error(t, err)
+			if tc.wantHint {
+				assert.Contains(t, err.Error(), "does not allow this search API path")
+			} else {
+				assert.NotContains(t, err.Error(), "does not allow this search API path")
+			}
+			var qe *queryerror.APIError
+			require.ErrorAs(t, err, &qe, "the hint keeps the upstream error as the cause")
+			assert.Equal(t, http.StatusForbidden, qe.StatusCode)
+		})
+	}
+}
+
+// TestClient_Search_SubstringOnOldServerGetsHint proves the 400 a server
+// release without the substring algorithms sends gets a hint, in the error
+// formats of both servers, and that an unrelated 400 gets none.
+func TestClient_Search_SubstringOnOldServerGetsHint(t *testing.T) {
+	tests := []struct {
+		name      string
+		algorithm string
+		message   string
+		wantHint  bool
+	}{
+		{name: "Mimir", algorithm: "substring", message: `invalid fuzz_alg "substring" (allowed: subsequence, jarowinkler)`, wantHint: true},
+		{name: "Prometheus", algorithm: "substring_left", message: `unsupported fuzz_alg "substring_left": must be one of [subsequence jarowinkler]`, wantHint: true},
+		{name: "other 400", algorithm: "substring", message: `invalid limit: must be >= 0`},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			body, err := json.Marshal(map[string]string{"status": "error", "errorType": "bad_data", "error": tc.message})
+			require.NoError(t, err)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write(body)
+			}))
+			defer srv.Close()
+
+			_, err = newTestClient(t, srv.URL).SearchMetricNames(context.Background(), "prom", prometheus.SearchOptions{Search: []string{"up"}, Algorithm: tc.algorithm})
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.message, "the upstream error must stay in the chain")
+			if tc.wantHint {
+				assert.Contains(t, err.Error(), "does not support the "+tc.algorithm+" algorithm")
+			} else {
+				assert.NotContains(t, err.Error(), "does not support")
+			}
+		})
+	}
+}
+
+// TestClient_Search_DropsRenamedParamWarnings proves gcx hides the unknown
+// parameters warning that its own duplicate names cause, and keeps every
+// other name and every other warning. Mimir's format is
+// `ignored unknown parameters: "a", "b"`.
+func TestClient_Search_DropsRenamedParamWarnings(t *testing.T) {
+	withTerm := prometheus.SearchOptions{Search: []string{"up"}, Algorithm: "jarowinkler", Threshold: 70}
+
+	tests := []struct {
+		name    string
+		opts    prometheus.SearchOptions
+		warning string
+		want    []string
+	}{
+		{
+			name:    "server before the rename: only new names",
+			opts:    withTerm,
+			warning: `ignored unknown parameters: "algorithm", "search", "threshold"`,
+			want:    []string{"other"},
+		},
+		{
+			name:    "server after the rename: only old names",
+			opts:    withTerm,
+			warning: `ignored unknown parameters: "fuzz_alg", "fuzz_threshold", "search[]"`,
+			want:    []string{"other"},
+		},
+		{
+			name:    "datasource custom parameter stays",
+			opts:    withTerm,
+			warning: `ignored unknown parameters: "algorithm", "orgId", "search", "threshold"`,
+			want:    []string{`ignored unknown parameters: "orgId"`, "other"},
+		},
+		{
+			name:    "a name gcx did not send stays",
+			opts:    prometheus.SearchOptions{},
+			warning: `ignored unknown parameters: "search"`,
+			want:    []string{`ignored unknown parameters: "search"`, "other"},
+		},
+		{
+			name:    "text that does not parse stays",
+			opts:    withTerm,
+			warning: `ignored unknown parameters: "search", "algo`,
+			want:    []string{`ignored unknown parameters: "search", "algo`, "other"},
+		},
+		{
+			name:    "empty name list stays",
+			opts:    withTerm,
+			warning: `ignored unknown parameters: `,
+			want:    []string{`ignored unknown parameters: `, "other"},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			trailer, err := json.Marshal(map[string]any{"status": "success", "warnings": []string{tc.warning, "other"}})
+			require.NoError(t, err)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				writeNDJSON(w, string(trailer))
+			}))
+			defer srv.Close()
+
+			resp, err := newTestClient(t, srv.URL).SearchMetricNames(context.Background(), "prom", tc.opts)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, resp.Warnings)
+		})
+	}
+}
+
+// TestClient_Search_DropsRenamedParamsFromErrorMessage proves the same
+// filter applies to the suffix Mimir appends to a 400 error message.
+func TestClient_Search_DropsRenamedParamsFromErrorMessage(t *testing.T) {
+	tests := []struct {
+		name    string
+		message string
+		want    string
+		notWant string
+	}{
+		{
+			name:    "only gcx names: suffix removed",
+			message: `invalid limit: must be >= 0; ignored unknown parameters: "algorithm", "search", "threshold"`,
+			want:    "invalid limit: must be >= 0",
+			notWant: "ignored unknown parameters",
+		},
+		{
+			name:    "other names stay",
+			message: `invalid limit: must be >= 0; ignored unknown parameters: "orgId", "search"`,
+			want:    `invalid limit: must be >= 0; ignored unknown parameters: "orgId"`,
+			notWant: `"search"`,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			body, err := json.Marshal(map[string]string{"status": "error", "errorType": "bad_data", "error": tc.message})
+			require.NoError(t, err)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write(body)
+			}))
+			defer srv.Close()
+
+			_, err = newTestClient(t, srv.URL).SearchMetricNames(context.Background(), "prom", prometheus.SearchOptions{Search: []string{"up"}, Algorithm: "jarowinkler", Threshold: 70})
+			require.Error(t, err)
+			assert.True(t, strings.HasSuffix(err.Error(), tc.want), "got %q", err.Error())
+			assert.NotContains(t, err.Error(), tc.notWant)
 		})
 	}
 }
@@ -583,4 +920,83 @@ func TestClient_BuildSearchPathsEscapeUID(t *testing.T) {
 	assert.Contains(t, c.BuildSearchMetricNamesPath("uid/../admin"), "uid%2F..%2Fadmin")
 	assert.Contains(t, c.BuildSearchLabelNamesPath("uid/../admin"), "uid%2F..%2Fadmin")
 	assert.Contains(t, c.BuildSearchLabelValuesPath("uid/../admin"), "uid%2F..%2Fadmin")
+}
+
+// TestClient_Search_CutStreamWarnsThatExpressionIsUnchecked proves a stream
+// without a trailer warns when gcx sent search without search[]: Mimir sends
+// the report that it ignored search on the trailer only.
+func TestClient_Search_CutStreamWarnsThatExpressionIsUnchecked(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		writeNDJSON(w, `{"results":[{"name":"up"}]}`)
+	}))
+	defer srv.Close()
+	c := newTestClient(t, srv.URL)
+	const unchecked = "gcx could not check that the server applied the search expression"
+
+	resp, err := c.SearchMetricNames(context.Background(), "prom", prometheus.SearchOptions{Expression: "up AND NOT go"})
+	require.NoError(t, err)
+	assert.True(t, resp.Incomplete)
+	assert.True(t, slices.ContainsFunc(resp.Warnings, func(w string) bool { return strings.Contains(w, unchecked) }), resp.Warnings)
+
+	resp, err = c.SearchMetricNames(context.Background(), "prom", prometheus.SearchOptions{Search: []string{"up"}})
+	require.NoError(t, err)
+	assert.False(t, slices.ContainsFunc(resp.Warnings, func(w string) bool { return strings.Contains(w, unchecked) }),
+		"search[] carries the terms, which every server release knows")
+}
+
+// TestClient_Search_ScoreSortWithoutSearchIsSearchIgnored proves the 400 of a
+// server release that does not know search, and does not report unknown
+// parameters, is reported as an ignored search.
+func TestClient_Search_ScoreSortWithoutSearchIsSearchIgnored(t *testing.T) {
+	for _, message := range []string{
+		"sort_by=score requires search[] to be set",
+		"sort_by=score requires search[] or search_expr to be set",
+	} {
+		body, err := json.Marshal(map[string]string{"status": "error", "errorType": "bad_data", "error": message})
+		require.NoError(t, err)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write(body)
+		}))
+		c := newTestClient(t, srv.URL)
+
+		_, err = c.SearchLabelValues(context.Background(), "prom", "job", prometheus.SearchOptions{Expression: "api", SortBy: "score"})
+		require.ErrorIs(t, err, prometheus.ErrSearchIgnored, message)
+
+		_, err = c.SearchLabelValues(context.Background(), "prom", "job", prometheus.SearchOptions{Search: []string{"api"}, SortBy: "score"})
+		require.NotErrorIs(t, err, prometheus.ErrSearchIgnored, message)
+		srv.Close()
+	}
+}
+
+// TestClient_Search_KeepsWarningWhenServerReadNeitherName proves the warning
+// filter keeps a pair that the server reported under both names: the server
+// then read neither, so the user must see it.
+func TestClient_Search_KeepsWarningWhenServerReadNeitherName(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		writeNDJSON(w, `{"results":[{"name":"up"}]}`, `{"status":"success","warnings":["ignored unknown parameters: \"algorithm\", \"fuzz_alg\", \"search\""]}`)
+	}))
+	defer srv.Close()
+
+	resp, err := newTestClient(t, srv.URL).SearchMetricNames(context.Background(), "prom", prometheus.SearchOptions{Search: []string{"up"}, Algorithm: "subsequence"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{`ignored unknown parameters: "algorithm", "fuzz_alg"`}, resp.Warnings)
+}
+
+// TestDecodeSearchStream_ReadErrorIsNotAParseError proves a failed read is
+// reported as a read error, and malformed JSON as a parse error.
+func TestDecodeSearchStream_ReadErrorIsNotAParseError(t *testing.T) {
+	body := io.MultiReader(strings.NewReader(`{"results":[{"name":"up"}]}`+"\n"), iotest.ErrReader(errors.New("connection reset by peer")))
+	n, hasMore, _, _, err := prometheus.DecodeSearchStream(context.Background(), body, 1<<20)
+	require.Error(t, err)
+	assert.Zero(t, n)
+	assert.False(t, hasMore)
+	assert.Contains(t, err.Error(), "read search stream after 1 results: connection reset by peer")
+
+	n, hasMore, _, _, err = prometheus.DecodeSearchStream(context.Background(), strings.NewReader(`{"results":[}`+"\n"), 1<<20)
+	require.Error(t, err)
+	assert.Zero(t, n)
+	assert.False(t, hasMore)
+	assert.Contains(t, err.Error(), "failed to parse response")
 }
