@@ -594,6 +594,14 @@ func roundPercent(num, denom int64) *float64 {
 	return &v
 }
 
+func rowCell(row []any, cols map[string]int, colName string) (any, error) {
+	idx, ok := cols[colName]
+	if !ok || idx < 0 || idx >= len(row) {
+		return nil, fmt.Errorf("row has %d cell(s), missing column %q at index %d", len(row), colName, idx)
+	}
+	return row[idx], nil
+}
+
 func parseJourneyFunnelCounts(resp *querysql.QueryResponse, stepCount int) ([]int64, error) {
 	countsByLevel := make([]int64, stepCount+1)
 	// StarTree Pinot returns zero frames (no columns, no rows) for valid empty GROUP BY queries.
@@ -607,19 +615,36 @@ func parseJourneyFunnelCounts(resp *querysql.QueryResponse, stepCount int) ([]in
 	if len(resp.Rows) > stepCount+1 {
 		return nil, fmt.Errorf("faro: funnel query returned %d rows for a %d-step journey (unexpected result shape)", len(resp.Rows), stepCount)
 	}
+	seenLevels := make([]bool, stepCount+1)
 	for _, row := range resp.Rows {
-		lvl, err := toInt64(row[cols["level"]])
+		lvlCell, err := rowCell(row, cols, "level")
+		if err != nil {
+			return nil, fmt.Errorf("faro: funnel %w", err)
+		}
+		usersCell, err := rowCell(row, cols, "users")
+		if err != nil {
+			return nil, fmt.Errorf("faro: funnel %w", err)
+		}
+		lvl, err := toInt64(lvlCell)
 		if err != nil {
 			return nil, fmt.Errorf("faro: funnel level: %w", err)
 		}
-		users, err := toInt64(row[cols["users"]])
+		users, err := toInt64(usersCell)
 		if err != nil {
 			return nil, fmt.Errorf("faro: funnel users: %w", err)
+		}
+		if users < 0 {
+			return nil, fmt.Errorf("faro: funnel returned negative user count %d for level %d", users, lvl)
 		}
 		if lvl < 0 || lvl > int64(stepCount) {
 			return nil, fmt.Errorf("faro: funnel returned out-of-range level %d for %d-step journey", lvl, stepCount)
 		}
-		countsByLevel[int(lvl)] += users
+		idx := int(lvl)
+		if seenLevels[idx] {
+			return nil, fmt.Errorf("faro: funnel returned duplicate row for level %d", lvl)
+		}
+		seenLevels[idx] = true
+		countsByLevel[idx] = users
 	}
 	return countsByLevel, nil
 }
@@ -686,16 +711,30 @@ func parseSummaryKPIsRow(kpis *querysql.QueryResponse) (int64, int64, error) {
 	if len(kpis.Rows) == 0 {
 		return 0, 0, nil
 	}
-	entrants, err := toInt64(kpis.Rows[0][cols["entrants"]])
+	entrantsCell, err := rowCell(kpis.Rows[0], cols, "entrants")
+	if err != nil {
+		return 0, 0, fmt.Errorf("faro: summary KPIs %w", err)
+	}
+	completedCell, err := rowCell(kpis.Rows[0], cols, "completed")
+	if err != nil {
+		return 0, 0, fmt.Errorf("faro: summary KPIs %w", err)
+	}
+	entrants, err := toInt64(entrantsCell)
 	if err != nil {
 		return 0, 0, fmt.Errorf("faro: summary entrants: %w", err)
 	}
-	if entrants == 0 && kpis.Rows[0][cols["completed"]] == nil {
+	if entrants < 0 {
+		return 0, 0, fmt.Errorf("faro: summary returned negative entrants %d", entrants)
+	}
+	if entrants == 0 && completedCell == nil {
 		return 0, 0, nil
 	}
-	completed, err := toInt64(kpis.Rows[0][cols["completed"]])
+	completed, err := toInt64(completedCell)
 	if err != nil {
 		return 0, 0, fmt.Errorf("faro: summary completed: %w", err)
+	}
+	if completed < 0 {
+		return 0, 0, fmt.Errorf("faro: summary returned negative completed %d", completed)
 	}
 	return entrants, completed, nil
 }
@@ -711,7 +750,11 @@ func parseSummaryP75Row(p75 *querysql.QueryResponse, completed int64) (*float64,
 	if len(p75.Rows) == 0 || completed <= 0 {
 		return nil, nil //nolint:nilnil // nil duration means no completed sessions
 	}
-	val, ok, err := toOptionalFloat64(p75.Rows[0][cols["p75_seconds"]])
+	p75Cell, err := rowCell(p75.Rows[0], cols, "p75_seconds")
+	if err != nil {
+		return nil, fmt.Errorf("faro: summary p75 %w", err)
+	}
+	val, ok, err := toOptionalFloat64(p75Cell)
 	if err != nil {
 		return nil, fmt.Errorf("faro: summary p75_seconds: %w", err)
 	}
@@ -733,13 +776,24 @@ func parseSummaryErrorsRow(resp *querysql.QueryResponse) (int64, int64, error) {
 	if len(resp.Rows) == 0 {
 		return 0, 0, nil
 	}
-	errorCount, err := toInt64(resp.Rows[0][cols["error_count"]])
+	countCell, err := rowCell(resp.Rows[0], cols, "error_count")
+	if err != nil {
+		return 0, 0, fmt.Errorf("faro: summary errors %w", err)
+	}
+	sessionsCell, err := rowCell(resp.Rows[0], cols, "error_sessions")
+	if err != nil {
+		return 0, 0, fmt.Errorf("faro: summary errors %w", err)
+	}
+	errorCount, err := toInt64(countCell)
 	if err != nil {
 		return 0, 0, fmt.Errorf("faro: summary error_count: %w", err)
 	}
-	errorSessions, err := toInt64(resp.Rows[0][cols["error_sessions"]])
+	errorSessions, err := toInt64(sessionsCell)
 	if err != nil {
 		return 0, 0, fmt.Errorf("faro: summary error_sessions: %w", err)
+	}
+	if errorCount < 0 || errorSessions < 0 {
+		return 0, 0, fmt.Errorf("faro: summary returned negative error totals (error_count=%d, error_sessions=%d)", errorCount, errorSessions)
 	}
 	return errorCount, errorSessions, nil
 }
@@ -794,17 +848,32 @@ func parseJourneyTrendBuckets(resp *querysql.QueryResponse, interval time.Durati
 	buckets := make([]JourneyTrendBucket, 0, len(resp.Rows))
 	hasProvisional := false
 	for _, row := range resp.Rows {
-		tsMs, err := toInt64(row[cols["time"]])
+		timeCell, err := rowCell(row, cols, "time")
+		if err != nil {
+			return nil, false, fmt.Errorf("faro: trend %w", err)
+		}
+		entrantsCell, err := rowCell(row, cols, "entrants")
+		if err != nil {
+			return nil, false, fmt.Errorf("faro: trend %w", err)
+		}
+		completionsCell, err := rowCell(row, cols, "completions")
+		if err != nil {
+			return nil, false, fmt.Errorf("faro: trend %w", err)
+		}
+		tsMs, err := toInt64(timeCell)
 		if err != nil {
 			return nil, false, fmt.Errorf("faro: trend time: %w", err)
 		}
-		entrants, err := toInt64(row[cols["entrants"]])
+		entrants, err := toInt64(entrantsCell)
 		if err != nil {
 			return nil, false, fmt.Errorf("faro: trend entrants: %w", err)
 		}
-		completions, err := toInt64(row[cols["completions"]])
+		completions, err := toInt64(completionsCell)
 		if err != nil {
 			return nil, false, fmt.Errorf("faro: trend completions: %w", err)
+		}
+		if entrants < 0 || completions < 0 {
+			return nil, false, fmt.Errorf("faro: trend returned negative counts (entrants=%d, completions=%d)", entrants, completions)
 		}
 		bucketStart := time.UnixMilli(tsMs).UTC()
 		provisional := bucketStart.Add(interval).Add(window).After(rangeEnd)

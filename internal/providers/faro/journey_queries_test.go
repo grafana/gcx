@@ -214,6 +214,31 @@ func TestParseJourneyFunnelResponse_RFCWorkedExampleAndEmpty(t *testing.T) {
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "out-of-range level")
 	})
+
+	t.Run("rejects ragged row without panicking", func(t *testing.T) {
+		_, err := parseJourneyFunnelResponse(&querysql.QueryResponse{
+			Columns: []querysql.Column{{Name: "level"}, {Name: "users"}},
+			Rows:    [][]any{{int64(1)}},
+		}, steps)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), `missing column "users"`)
+	})
+
+	t.Run("rejects duplicate levels and negative counts", func(t *testing.T) {
+		_, err := parseJourneyFunnelResponse(&querysql.QueryResponse{
+			Columns: []querysql.Column{{Name: "level"}, {Name: "users"}},
+			Rows:    [][]any{{int64(1), int64(2)}, {int64(1), int64(3)}},
+		}, steps)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "duplicate row for level 1")
+
+		_, err = parseJourneyFunnelResponse(&querysql.QueryResponse{
+			Columns: []querysql.Column{{Name: "level"}, {Name: "users"}},
+			Rows:    [][]any{{int64(1), int64(-2)}},
+		}, steps)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "negative user count")
+	})
 }
 
 func TestParseJourneySummaryResponses_ErrorMathAndNulls(t *testing.T) {
