@@ -19,40 +19,20 @@ type PermissionTester interface {
 	TestPermissions(ctx context.Context, scope Scope, permissions []string) (granted []string, err error)
 }
 
-// Status is the outcome of one preflight check.
-type Status string
-
-// Check outcomes. Warn means the check could not run, which is not a block.
-const (
-	StatusOK   Status = "ok"
-	StatusWarn Status = "warn"
-	StatusFail Status = "fail"
-	StatusSkip Status = "skipped"
+// Status, Check and Report are the cloud-neutral preflight types.
+type (
+	Status = flow.Status
+	Check  = flow.Check
+	Report = flow.Report
 )
 
-// Check is one preflight result. Fix says what to run or whom to ask.
-type Check struct {
-	ID     string `json:"id"`
-	Status Status `json:"status"`
-	Detail string `json:"detail,omitempty"`
-	Fix    string `json:"fix,omitempty"`
-}
-
-// Report is the full preflight result.
-type Report struct {
-	Account string  `json:"account,omitempty"`
-	Checks  []Check `json:"checks"`
-}
-
-// Ready is true when no check failed.
-func (r Report) Ready() bool {
-	for _, c := range r.Checks {
-		if c.Status == StatusFail {
-			return false
-		}
-	}
-	return true
-}
+// Check outcomes.
+const (
+	StatusOK   = flow.StatusOK
+	StatusWarn = flow.StatusWarn
+	StatusFail = flow.StatusFail
+	StatusSkip = flow.StatusSkip
+)
 
 // Check IDs.
 const (

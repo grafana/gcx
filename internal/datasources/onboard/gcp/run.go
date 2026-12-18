@@ -17,17 +17,7 @@ type PreflightError struct {
 }
 
 func (e *PreflightError) Error() string {
-	var parts []string
-	for _, c := range e.Report.Checks {
-		if c.Status == StatusFail {
-			msg := c.ID + ": " + c.Detail
-			if c.Fix != "" {
-				msg += " (" + c.Fix + ")"
-			}
-			parts = append(parts, msg)
-		}
-	}
-	return "preflight checks failed, nothing was changed: " + strings.Join(parts, "; ")
+	return "preflight checks failed, nothing was changed: " + e.Report.FailureSummary()
 }
 
 // Summary is the machine-readable outcome of a run. It holds no credentials.
@@ -108,15 +98,7 @@ func Run(ctx context.Context, opts Options, d Deps) (Summary, error) {
 		return Summary{}, err
 	}
 	if !report.Ready() {
-		fmt.Fprintln(d.Out, "\nPreflight checks:")
-		for _, c := range report.Checks {
-			if c.Status == StatusFail || c.Status == StatusWarn {
-				fmt.Fprintf(d.Out, "  %s %s: %s\n", c.Status, c.ID, c.Detail)
-				if c.Fix != "" {
-					fmt.Fprintf(d.Out, "    %s\n", c.Fix)
-				}
-			}
-		}
+		report.WriteProblems(d.Out)
 		if cmds, cerr := plan.AdminCommands(); cerr == nil {
 			fmt.Fprintln(d.Out, "\nAn administrator can apply the plan with:")
 			for _, c := range cmds {
