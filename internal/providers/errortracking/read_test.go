@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -294,7 +295,12 @@ func TestErrorsListPaging(t *testing.T) {
 				require.NotNil(t, got.Metadata.Limits.Requested)
 				assert.Equal(t, 2, *got.Metadata.Limits.Requested)
 				require.NotNil(t, got.Metadata.Next)
-				assert.Contains(t, *got.Metadata.Next, "--limit 4")
+				// On Windows `go test` renders the command PowerShell-quoted.
+				wantLimit := "--limit 4"
+				if runtime.GOOS == "windows" {
+					wantLimit = "'--limit' '4'"
+				}
+				assert.Contains(t, *got.Metadata.Next, wantLimit)
 			}},
 		{name: "selected fields from every page", args: []string{"errors", "list", "--project", "314", "--limit", "0", "--json", "id"},
 			calls: []string{route, route}, items: `[{"id":1},{"id":2},{"id":3}]`},
