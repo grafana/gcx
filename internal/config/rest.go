@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"slices"
@@ -12,13 +13,48 @@ import (
 	"time"
 
 	"github.com/gofrs/flock"
+	"github.com/grafana/gcx/internal/agent"
 	"github.com/grafana/gcx/internal/auth"
 	"github.com/grafana/gcx/internal/credentials"
 	"github.com/grafana/gcx/internal/httputils"
 	"github.com/grafana/gcx/internal/retry"
 	"github.com/grafana/gcx/internal/version"
 	"k8s.io/client-go/rest"
+	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 )
+
+// execCredentialAPIVersion is the client-go exec credential plugin API version.
+const execCredentialAPIVersion = "client.authentication.k8s.io/v1"
+
+// execProviderConfig maps the gcx exec config to a client-go exec provider.
+func execProviderConfig(e *ExecConfig) *clientcmdapi.ExecConfig {
+	e = e.clone()
+	if e == nil {
+		return nil
+	}
+	mode := clientcmdapi.IfAvailableExecInteractiveMode
+	if e.InteractiveMode != "" {
+		mode = clientcmdapi.ExecInteractiveMode(e.InteractiveMode)
+	}
+	env := make([]clientcmdapi.ExecEnvVar, 0, len(e.Env))
+	for _, v := range e.Env {
+		env = append(env, clientcmdapi.ExecEnvVar{Name: v.Name, Value: v.Value})
+	}
+	if len(env) == 0 {
+		env = nil
+	}
+	return &clientcmdapi.ExecConfig{
+		APIVersion:              execCredentialAPIVersion,
+		Command:                 e.Command,
+		Args:                    e.Args,
+		Env:                     env,
+		InstallHint:             e.InstallHint,
+		InteractiveMode:         mode,
+		ProvideClusterInfo:      false,
+		StdinUnavailable:        agent.IsAgentMode(),
+		StdinUnavailableMessage: "exec credential helper requires interactive stdin, which is disabled in agent mode; configure interactive-mode: Never or run interactively first",
+	}
+}
 
 // NamespacedRESTConfig is a REST config with a namespace.
 // TODO: move to app SDK?
@@ -443,22 +479,11 @@ func NewNamespacedRESTConfig(ctx context.Context, cfg Context) (NamespacedRESTCo
 	}
 
 	if selectedGrafana.TLS != nil {
-		resolvedTLS := *selectedGrafana.TLS
-		// Resolve file paths to data before passing to the k8s REST client.
-		if err := resolvedTLS.ResolveFiles(); err != nil {
-			return NamespacedRESTConfig{}, fmt.Errorf("TLS configuration: %w", err)
+		tlsClientConfig, err := restTLSClientConfig(selectedGrafana.TLS)
+		if err != nil {
+			return NamespacedRESTConfig{}, err
 		}
-		// Kubernetes really is wonderful, huh.
-		// tl;dr it has its own TLSClientConfig,
-		// and it's not compatible with the one from the "crypto/tls" package.
-		rcfg.TLSClientConfig = rest.TLSClientConfig{
-			Insecure:   resolvedTLS.Insecure,
-			ServerName: resolvedTLS.ServerName,
-			CertData:   resolvedTLS.CertData,
-			KeyData:    resolvedTLS.KeyData,
-			CAData:     resolvedTLS.CAData,
-			NextProtos: resolvedTLS.NextProtos,
-		}
+		rcfg.TLSClientConfig = tlsClientConfig
 	}
 
 	// Authentication
@@ -499,17 +524,27 @@ func NewNamespacedRESTConfig(ctx context.Context, cfg Context) (NamespacedRESTCo
 	case grafanaAuthBasic:
 		rcfg.Username = cfg.Grafana.User
 		rcfg.Password = cfg.Grafana.Password
+	case grafanaAuthExec:
+		// client-go places its exec round tripper outside WrapTransport, so
+		// the origin guard below strips the minted Authorization header from
+		// requests that leave the configured Grafana origin.
+		rcfg.ExecProvider = execProviderConfig(cfg.Grafana.Exec)
 	}
 
 	// Wrap transport with debug logging so `-vvv` shows every HTTP request.
 	// When --insecure-log-http-payload is set, also add full request/response body dumps.
 	// Outermost layer: retry for rate limiting (429) and transient errors.
-	prevWrap := rcfg.WrapTransport
 	payloadLogging := httputils.PayloadLogging(ctx)
 	grafanaEndpoint, err := url.Parse(rcfg.Host)
 	if err != nil {
 		return NamespacedRESTConfig{}, err
 	}
+	if authSelection.mode == grafanaAuthExec {
+		rcfg.WrapTransport = func(rt http.RoundTripper) http.RoundTripper {
+			return &sameOriginExecTransport{base: rt, origin: grafanaEndpoint}
+		}
+	}
+	prevWrap := rcfg.WrapTransport
 	rcfg.WrapTransport = func(rt http.RoundTripper) http.RoundTripper {
 		rt = httputils.WireTransport(rt)
 		// Innermost layer: dump the bytes that reach the wire, after every
@@ -545,6 +580,145 @@ func NewNamespacedRESTConfig(ctx context.Context, cfg Context) (NamespacedRESTCo
 		oauthCredentialBinding: oauthCredentialBinding,
 		keychainPolicy:         cfg.keychainPolicy,
 	}, nil
+}
+
+// restTLSClientConfig resolves TLS files into client-go's TLS configuration.
+//
+// Kubernetes really is wonderful, huh. tl;dr it has its own TLSClientConfig,
+// and it's not compatible with the one from the "crypto/tls" package.
+func restTLSClientConfig(tlsConfig *TLS) (rest.TLSClientConfig, error) {
+	resolvedTLS := *tlsConfig
+	// Resolve file paths to data before passing to the k8s REST client.
+	if err := resolvedTLS.ResolveFiles(); err != nil {
+		return rest.TLSClientConfig{}, fmt.Errorf("TLS configuration: %w", err)
+	}
+	return rest.TLSClientConfig{
+		Insecure:   resolvedTLS.Insecure,
+		ServerName: resolvedTLS.ServerName,
+		CertData:   resolvedTLS.CertData,
+		KeyData:    resolvedTLS.KeyData,
+		CAData:     resolvedTLS.CAData,
+		NextProtos: resolvedTLS.NextProtos,
+	}, nil
+}
+
+// sameOriginExecTransport sits inside client-go's exec round tripper, which
+// attaches the minted bearer token to every request without checking the
+// host. A redirect to another origin would otherwise receive that token, so
+// any request outside the configured Grafana origin is sent without
+// Authorization.
+type sameOriginExecTransport struct {
+	base   http.RoundTripper
+	origin *url.URL
+}
+
+func (t *sameOriginExecTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if auth.SameOrigin(req.URL, t.origin) {
+		return t.base.RoundTrip(req)
+	}
+	if req.Header.Get("Authorization") == "" {
+		return t.base.RoundTrip(req)
+	}
+	stripped := req.Clone(req.Context())
+	stripped.Header.Del("Authorization")
+	return t.base.RoundTrip(stripped)
+}
+
+// NewExecHTTPClient returns an HTTP client that authenticates every request to
+// the context's Grafana server with its exec credential command, for callers
+// that build their own request instead of using NewNamespacedRESTConfig. Like
+// the REST config, it retries 429 and 5xx responses.
+func (c *Context) NewExecHTTPClient(ctx context.Context) (*http.Client, error) {
+	if c == nil || c.Grafana == nil {
+		return nil, errors.New("grafana not configured")
+	}
+	selectedTLS, err := c.EffectiveGrafanaTLS()
+	if err != nil {
+		return nil, fmt.Errorf("grafana TLS configuration: %w", err)
+	}
+	return newExecHTTPClient(ctx, c.Grafana.Server, selectedTLS, c.Grafana.Exec, true, 0)
+}
+
+// perRequestTimeoutTransport enforces a per-request timeout on the inner HTTP
+// round trip (headers and response body consumption) without bounding outer
+// wrappers such as client-go's exec credential helper.
+type perRequestTimeoutTransport struct {
+	base    http.RoundTripper
+	timeout time.Duration
+}
+
+func (t *perRequestTimeoutTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	reqCtx, cancel := context.WithTimeout(req.Context(), t.timeout)
+	resp, err := t.base.RoundTrip(req.Clone(reqCtx))
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	if resp == nil || resp.Body == nil {
+		cancel()
+		return resp, nil
+	}
+	resp.Body = &cancelOnCloseReadCloser{ReadCloser: resp.Body, cancel: cancel}
+	return resp, nil
+}
+
+type cancelOnCloseReadCloser struct {
+	io.ReadCloser
+
+	cancel context.CancelFunc
+}
+
+func (c *cancelOnCloseReadCloser) Close() error {
+	err := c.ReadCloser.Close()
+	c.cancel()
+	return err
+}
+
+// newExecHTTPClient builds an *http.Client through rest.HTTPClientFor that
+// authenticates every request to server with the exec credential command.
+// Client certificates are dropped because client-go skips exec auth when they
+// are present, and the token is never sent to another origin. When httpTimeout
+// is positive, it bounds only the inner HTTP round trip (including response
+// body consumption) so interactive exec helpers can complete before the HTTP
+// deadline begins.
+func newExecHTTPClient(ctx context.Context, server string, selectedTLS *TLS, execCfg *ExecConfig, withRetry bool, httpTimeout time.Duration) (*http.Client, error) {
+	if execCfg == nil {
+		return nil, errors.New("exec credential configuration is required")
+	}
+	host := strings.TrimSuffix(server, "/")
+	origin, err := url.Parse(host)
+	if err != nil {
+		return nil, err
+	}
+	rcfg := rest.Config{
+		UserAgent:    version.UserAgent(),
+		Host:         host,
+		ExecProvider: execProviderConfig(execCfg),
+	}
+	if serverTrust := selectedTLS.ServerTrustOnly(); serverTrust != nil {
+		tlsClientConfig, err := restTLSClientConfig(serverTrust)
+		if err != nil {
+			return nil, err
+		}
+		rcfg.TLSClientConfig = tlsClientConfig
+	}
+	payloadLogging := httputils.PayloadLogging(ctx)
+	rcfg.WrapTransport = func(rt http.RoundTripper) http.RoundTripper {
+		rt = httputils.WireTransport(rt)
+		if payloadLogging {
+			rt = &httputils.RequestResponseLoggingRoundTripper{DecoratedTransport: rt}
+		}
+		rt = &sameOriginExecTransport{base: rt, origin: origin}
+		rt = &httputils.LoggingRoundTripper{Base: rt}
+		if withRetry {
+			rt = &retry.Transport{Base: rt}
+		}
+		if httpTimeout > 0 {
+			rt = &perRequestTimeoutTransport{base: rt, timeout: httpTimeout}
+		}
+		return rt
+	}
+	return rest.HTTPClientFor(&rcfg)
 }
 
 // The REST transport is also reused for direct Cloud and product APIs, whose

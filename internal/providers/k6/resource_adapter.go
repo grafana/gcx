@@ -106,6 +106,12 @@ func authenticatedClient(ctx context.Context, loader CloudConfigLoader) (API, st
 		return client, restCfg.Namespace, nil
 	}
 
+	// Exec credentials are only valid for Grafana itself; api.k6.io needs a
+	// raw service-account token, so fail before any Cloud config or cache work.
+	if restCfg.ExecProvider != nil {
+		return nil, "", errors.New(`k6: auth-method "exec" is not supported by direct api.k6.io authentication; use a glsa_* service-account token or Grafana Cloud OAuth`)
+	}
+
 	// SA-token path: direct api.k6.io with /start exchange + cross-invocation cache.
 	cloudCfg, err := snapshot.ResolveCloudConfig(ctx)
 	if err != nil {

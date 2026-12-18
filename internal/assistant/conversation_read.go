@@ -288,7 +288,7 @@ func (c *Client) doTranscriptRequest(ctx context.Context, operation, endpoint st
 		return fmt.Errorf("create Assistant %s request: %w", operation, err)
 	}
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("Authorization", "Bearer "+token)
+	setBearerAuth(req, token)
 	req.Header.Set("X-App-Source", "cli")
 	resp, err := c.httpClient.Do(req)
 	if err != nil {

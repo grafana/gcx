@@ -135,7 +135,7 @@ func resolveGuardTarget(cfgCtx *config.Context, cfg config.NamespacedRESTConfig)
 		if endpoint := strings.TrimSuffix(cfgCtx.Grafana.ProxyEndpoint, "/"); endpoint != "" {
 			src.url = endpoint + policyPathCLI
 		}
-	case "token":
+	case "token", "exec":
 		if server := strings.TrimSuffix(cfgCtx.Grafana.Server, "/"); server != "" {
 			src.url = server + policyPathPlugin
 		}
