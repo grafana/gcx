@@ -10,6 +10,8 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -379,17 +381,110 @@ func TestNewListRuleScoresCommand_TruncationWarning(t *testing.T) {
 	assert.Contains(t, stderr.String(), "more results are available")
 	assert.NotContains(t, stdout.String(), "showing first")
 
-	// The rule command emits the list envelope, carrying list_meta in-band.
+	// The rule command emits the gcx.list envelope, carrying metadata in-band.
 	var got struct {
+		Type     string         `json:"type"`
 		Items    []scores.Score `json:"items"`
-		ListMeta *struct {
+		Metadata struct {
 			Truncated bool `json:"truncated"`
-		} `json:"list_meta"`
+			Counts    struct {
+				Returned int  `json:"returned"`
+				Total    *int `json:"total"`
+			} `json:"counts"`
+			Filters struct {
+				Applied   map[string]any `json:"applied"`
+				Available []string       `json:"available"`
+			} `json:"filters"`
+			Next *string `json:"next"`
+		} `json:"metadata"`
 	}
 	require.NoError(t, json.Unmarshal(stdout.Bytes(), &got))
+	assert.Equal(t, "gcx.list", got.Type)
 	assert.Len(t, got.Items, 2)
-	require.NotNil(t, got.ListMeta, "envelope must carry list_meta when truncated")
-	assert.True(t, got.ListMeta.Truncated)
+	assert.True(t, got.Metadata.Truncated)
+	assert.Equal(t, 2, got.Metadata.Counts.Returned)
+	assert.Nil(t, got.Metadata.Counts.Total, "a server cursor does not reveal the total")
+	assert.Empty(t, got.Metadata.Filters.Applied, "--limit is not a filter")
+	assert.Equal(t, []string{"--agent-name", "--evaluator-id", "--from", "--max-value", "--min-value", "--model", "--passed", "--provider", "--score-value", "--to"}, got.Metadata.Filters.Available)
+	require.NotNil(t, got.Metadata.Next)
+	// On Windows `go test` renders the command PowerShell-quoted.
+	wantLimit := "--limit 4"
+	if runtime.GOOS == "windows" {
+		wantLimit = "'--limit' '4'"
+	}
+	assert.Contains(t, *got.Metadata.Next, wantLimit)
+}
+
+func TestNewListRuleScoresCommand_EnvelopeFiltersAndYAMLOrder(t *testing.T) {
+	home := testutils.SandboxConfigEnv(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{"items": []scores.Score{{ScoreID: "s-1", ScoreKey: "relevance"}}}))
+	}))
+	t.Cleanup(srv.Close)
+	writeSandboxGrafanaConfig(t, home, srv.URL)
+
+	run := func(args ...string) string {
+		cmd := scores.NewListRuleScoresCommand(nil)
+		var stdout, stderr bytes.Buffer
+		cmd.SetOut(&stdout)
+		cmd.SetErr(&stderr)
+		cmd.SetArgs(append([]string{"rule-1"}, args...))
+		require.NoError(t, cmd.ExecuteContext(context.Background()), "stderr: %s", stderr.String())
+		return stdout.String()
+	}
+
+	// Only the filters the user set are applied; --passed=false counts because
+	// it was set, and --sort-dir is not a filter.
+	out := run("-o", "json", "--passed=false", "--evaluator-id", "ev-1", "--min-value", "0.5", "--model", "a", "--model", "b", "--sort-dir", "asc")
+	var got struct {
+		Metadata struct {
+			Filters struct {
+				Applied map[string]any `json:"applied"`
+			} `json:"filters"`
+		} `json:"metadata"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(out), &got))
+	assert.Equal(t, map[string]any{"--passed": false, "--evaluator-id": "ev-1", "--min-value": 0.5, "--model": []any{"a", "b"}}, got.Metadata.Filters.Applied)
+
+	yamlOut := run("-o", "yaml")
+	last := -1
+	for _, key := range []string{"\ntype: ", "\nschema_version: ", "\nmetadata:", "\nitems:"} {
+		idx := strings.Index("\n"+yamlOut, key)
+		require.Greater(t, idx, last, "key %q out of order in:\n%s", key, yamlOut)
+		last = idx
+	}
+}
+
+// TestNewListRuleScoresCommand_EmptyItemsEncodeAsArray covers U14: a server
+// that returns a null or empty items list still yields "items": [].
+func TestNewListRuleScoresCommand_EmptyItemsEncodeAsArray(t *testing.T) {
+	for name, body := range map[string]string{
+		"null items":    `{"items":null}`,
+		"empty items":   `{"items":[]}`,
+		"missing items": `{}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			home := testutils.SandboxConfigEnv(t)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(body))
+			}))
+			t.Cleanup(srv.Close)
+			writeSandboxGrafanaConfig(t, home, srv.URL)
+
+			cmd := scores.NewListRuleScoresCommand(nil)
+			var stdout, stderr bytes.Buffer
+			cmd.SetOut(&stdout)
+			cmd.SetErr(&stderr)
+			cmd.SetArgs([]string{"rule-1", "-o", "json"})
+			require.NoError(t, cmd.ExecuteContext(context.Background()), "stderr: %s", stderr.String())
+
+			var got map[string]json.RawMessage
+			require.NoError(t, json.Unmarshal(stdout.Bytes(), &got))
+			assert.JSONEq(t, `[]`, string(got["items"]))
+		})
+	}
 }
 
 func TestNewListRuleScoresCommand_CapBoundedHint(t *testing.T) {
@@ -414,22 +509,27 @@ func TestNewListRuleScoresCommand_CapBoundedHint(t *testing.T) {
 	require.NoError(t, cmd.ExecuteContext(context.Background()), "stderr: %s", stderr.String())
 
 	// Cap-bounded: the hint says so and offers no --limit continuation.
-	assert.Contains(t, stderr.String(), "safety cap")
-	assert.Contains(t, stderr.String(), "Refine filters")
+	assert.Contains(t, stderr.String(), "the most gcx fetches here")
+	assert.Contains(t, stderr.String(), "Narrow with")
 
 	var got struct {
 		Items    []scores.Score `json:"items"`
-		ListMeta *struct {
-			Truncated bool   `json:"truncated"`
-			Cap       int    `json:"cap"`
-			Continue  string `json:"continue"`
-		} `json:"list_meta"`
+		Metadata struct {
+			Truncated bool `json:"truncated"`
+			Limits    struct {
+				Requested *int `json:"requested"`
+				HardCap   *int `json:"hardcap"`
+			} `json:"limits"`
+			Next *string `json:"next"`
+		} `json:"metadata"`
 	}
 	require.NoError(t, json.Unmarshal(stdout.Bytes(), &got))
 	assert.Len(t, got.Items, scores.ScoreHardCap())
-	require.NotNil(t, got.ListMeta)
-	assert.Equal(t, scores.ScoreHardCap(), got.ListMeta.Cap)
-	assert.Empty(t, got.ListMeta.Continue, "cap-bounded page offers no larger --limit continuation")
+	assert.True(t, got.Metadata.Truncated)
+	assert.Nil(t, got.Metadata.Limits.Requested, "--limit 0 is unbounded")
+	require.NotNil(t, got.Metadata.Limits.HardCap)
+	assert.Equal(t, scores.ScoreHardCap(), *got.Metadata.Limits.HardCap)
+	assert.Nil(t, got.Metadata.Next, "cap-bounded page offers no larger --limit continuation")
 }
 
 func TestNewListRuleScoresCommand_RejectEmptyID(t *testing.T) {
@@ -479,8 +579,8 @@ func TestNewListRuleScoresCommand_TableOutput(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	cmd.SetOut(&stdout)
 	cmd.SetErr(&stderr)
-	// Default (table) output must render the envelope's rows, not error on the type.
-	cmd.SetArgs([]string{"rule-1"})
+	// Table output must render the envelope's rows, not error on the type.
+	cmd.SetArgs([]string{"rule-1", "-o", "table"})
 	require.NoError(t, cmd.ExecuteContext(context.Background()), "stderr: %s", stderr.String())
 	assert.Contains(t, stdout.String(), "SCORE KEY")
 	assert.Contains(t, stdout.String(), "relevance")

@@ -8,9 +8,10 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"runtime"
+	"strings"
 	"testing"
 
-	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/grafana/gcx/internal/providers"
 	"github.com/grafana/gcx/internal/query/prometheus"
 	"github.com/spf13/cobra"
@@ -96,16 +97,65 @@ func TestListCmd_Flags(t *testing.T) {
 
 const listNamesPath = "/api/datasources/uid/prom-uid/resources/api/v1/label/__name__/values"
 
-// listPayload mirrors the metricNamesListResult envelope for decoding stdout.
+// listPayload mirrors the gcx.list envelope for decoding stdout.
 type listPayload struct {
-	Data     []string        `json:"data"`
-	ListMeta *cmdio.ListMeta `json:"list_meta"`
+	Type  string `json:"type"`
+	Items []struct {
+		Name string `json:"name"`
+	} `json:"items"`
+	Metadata struct {
+		Truncated bool `json:"truncated"`
+		Limits    struct {
+			Requested *int `json:"requested"`
+		} `json:"limits"`
+		Counts struct {
+			Returned int  `json:"returned"`
+			Total    *int `json:"total"`
+		} `json:"counts"`
+		Filters struct {
+			Applied   map[string]any `json:"applied"`
+			Available []string       `json:"available"`
+		} `json:"filters"`
+		Next *string `json:"next"`
+	} `json:"metadata"`
+}
+
+// names returns the item names.
+func (p *listPayload) names() []string {
+	out := make([]string, 0, len(p.Items))
+	for _, it := range p.Items {
+		out = append(out, it.Name)
+	}
+	return out
 }
 
 // runListCmd executes the list command against a capture server returning the
 // given metric names. It reports the captured query values per path along
 // with the decoded stdout payload and stderr text.
 func runListCmd(t *testing.T, names []string, args ...string) (map[string]url.Values, *listPayload, string, error) {
+	t.Helper()
+
+	captured, out, stderr, execErr := execList(t, names, args...)
+
+	var resp *listPayload
+	if execErr == nil && len(out) > 0 {
+		resp = &listPayload{}
+		require.NoError(t, json.Unmarshal(out, resp))
+	}
+	return captured, resp, stderr, execErr
+}
+
+// runListRaw runs the command successfully and returns its raw stdout.
+func runListRaw(t *testing.T, names []string, args ...string) string {
+	t.Helper()
+	_, out, _, err := execList(t, names, args...)
+	require.NoError(t, err)
+	return string(out)
+}
+
+// execList runs list-names against a capture server and returns the captured
+// queries, raw stdout and stderr.
+func execList(t *testing.T, names []string, args ...string) (map[string]url.Values, []byte, string, error) {
 	t.Helper()
 
 	captured := map[string]url.Values{}
@@ -149,13 +199,7 @@ current-context: default
 	root.SetArgs(append([]string{"list-names", "-d", "prom-uid", "-o", "json"}, args...))
 
 	execErr := root.Execute()
-
-	var resp *listPayload
-	if execErr == nil && stdout.Len() > 0 {
-		resp = &listPayload{}
-		require.NoError(t, json.Unmarshal(stdout.Bytes(), resp))
-	}
-	return captured, resp, stderr.String(), execErr
+	return captured, stdout.Bytes(), stderr.String(), execErr
 }
 
 func TestListCmd_MatchReachesRequest(t *testing.T) {
@@ -169,48 +213,93 @@ func TestListCmd_MatchReachesRequest(t *testing.T) {
 	require.True(t, ok, "expected a request to %s, got %v", listNamesPath, captured)
 	assert.Equal(t, []string{`{job="api"}`, `{job="worker"}`}, query["match[]"])
 	require.NotNil(t, resp)
-	assert.Equal(t, []string{"up", "http_requests_total"}, resp.Data)
+	assert.Equal(t, []string{"up", "http_requests_total"}, resp.names())
+	// --match narrows the list, so it is a filter; --datasource is scope.
+	assert.Equal(t, map[string]any{"--match": []any{`{job="api"}`, `{job="worker"}`}}, resp.Metadata.Filters.Applied)
+	assert.Equal(t, []string{"--contains", "--match", "--prefix", "--suffix"}, resp.Metadata.Filters.Available)
 }
 
-func TestListCmd_LimitTruncatesWithListMetaAndHint(t *testing.T) {
+func TestListCmd_LimitTruncatesWithMetadataAndHint(t *testing.T) {
 	names := []string{"a_total", "b_total", "c_total", "d_total", "e_total"}
 
 	captured, resp, stderr, err := runListCmd(t, names, "--limit", "2")
 	require.NoError(t, err)
 	require.Contains(t, captured, listNamesPath)
 	require.NotNil(t, resp)
-	assert.Equal(t, []string{"a_total", "b_total"}, resp.Data)
+	assert.Equal(t, []string{"a_total", "b_total"}, resp.names())
 
-	// Truncation must be machine-legible in the payload itself, per the
-	// list truncation contract (internal/output/listmeta.go).
-	require.NotNil(t, resp.ListMeta, "truncated page must carry list_meta")
-	assert.True(t, resp.ListMeta.Truncated)
-	assert.Equal(t, 2, resp.ListMeta.Returned)
-	require.NotNil(t, resp.ListMeta.Total)
-	assert.Equal(t, 5, *resp.ListMeta.Total)
+	// Truncation must be machine-legible in the payload itself.
+	assert.Equal(t, "gcx.list", resp.Type)
+	assert.True(t, resp.Metadata.Truncated)
+	assert.Equal(t, 2, resp.Metadata.Counts.Returned)
+	require.NotNil(t, resp.Metadata.Counts.Total)
+	assert.Equal(t, 5, *resp.Metadata.Counts.Total)
+	require.NotNil(t, resp.Metadata.Limits.Requested)
+	assert.Equal(t, 2, *resp.Metadata.Limits.Requested)
+	require.NotNil(t, resp.Metadata.Next)
+	// On Windows `go test` renders the command PowerShell-quoted.
+	wantLimit := "--limit 0"
+	if runtime.GOOS == "windows" {
+		wantLimit = "'--limit' '0'"
+	}
+	assert.Contains(t, *resp.Metadata.Next, wantLimit)
 	assert.Contains(t, stderr, "showing first 2 of 5")
 
 	_, resp, stderr, err = runListCmd(t, names, "--limit", "0")
 	require.NoError(t, err)
 	require.NotNil(t, resp)
-	assert.Len(t, resp.Data, 5)
-	assert.Nil(t, resp.ListMeta, "complete result set must omit list_meta")
+	assert.Len(t, resp.Items, 5)
+	assert.False(t, resp.Metadata.Truncated)
+	assert.Nil(t, resp.Metadata.Next)
+	assert.Nil(t, resp.Metadata.Limits.Requested)
 	assert.NotContains(t, stderr, "showing first")
 }
 
-// TestListCmd_ListMetaSurvivesFieldSelection guards the truncation signal on
+// TestListCmd_MetadataSurvivesFieldSelection guards the truncation signal on
 // the --json path agent mode steers consumers toward: the payload must carry
-// list_meta even under field selection (round 3 review on #1050).
-func TestListCmd_ListMetaSurvivesFieldSelection(t *testing.T) {
+// metadata even under field selection (round 3 review on #1050).
+func TestListCmd_MetadataSurvivesFieldSelection(t *testing.T) {
 	names := []string{"a_total", "b_total", "c_total", "d_total", "e_total"}
 
-	_, resp, _, err := runListCmd(t, names, "--limit", "2", "--json", "data")
+	_, resp, _, err := runListCmd(t, names, "--limit", "2", "--json", "name")
 	require.NoError(t, err)
 	require.NotNil(t, resp)
-	assert.Equal(t, []string{"a_total", "b_total"}, resp.Data)
-	require.NotNil(t, resp.ListMeta, "list_meta must survive --json field selection")
-	assert.True(t, resp.ListMeta.Truncated)
-	assert.Equal(t, 2, resp.ListMeta.Returned)
+	assert.Equal(t, []string{"a_total", "b_total"}, resp.names())
+	assert.True(t, resp.Metadata.Truncated, "metadata must survive --json field selection")
+	assert.Equal(t, 2, resp.Metadata.Counts.Returned)
+}
+
+// TestListCmd_EnvelopeJSON pins the whole gcx.list envelope of a complete page.
+func TestListCmd_EnvelopeJSON(t *testing.T) {
+	stdout := runListRaw(t, []string{"up", "down"}, "--prefix", "u")
+	assert.JSONEq(t, `{"type":"gcx.list","schema_version":"1",
+		"metadata":{"truncated":false,"limits":{"requested":100,"hardcap":null},
+		"counts":{"returned":1,"total":1},
+		"filters":{"applied":{"--prefix":"u"},"available":["--contains","--match","--prefix","--suffix"]},
+		"next":null,"warnings":[],"context":{}},
+		"items":[{"name":"up"}]}`, stdout)
+}
+
+// TestListCmd_TableOutputIsUnchanged keeps the table codec on the display
+// value: one METRIC column, one name per row, no envelope keys.
+func TestListCmd_TableOutputIsUnchanged(t *testing.T) {
+	stdout := runListRaw(t, []string{"up", "down"}, "-o", "table")
+	assert.Contains(t, stdout, "METRIC")
+	assert.Contains(t, stdout, "up")
+	assert.Contains(t, stdout, "down")
+	assert.NotContains(t, stdout, "gcx.list")
+	assert.NotContains(t, stdout, "metadata")
+}
+
+// TestListCmd_YAMLKeyOrder pins the gcx.list key order in YAML output.
+func TestListCmd_YAMLKeyOrder(t *testing.T) {
+	stdout := runListRaw(t, []string{"up"}, "-o", "yaml")
+	last := -1
+	for _, key := range []string{"\ntype: ", "\nschema_version: ", "\nmetadata:", "\nitems:"} {
+		idx := strings.Index("\n"+stdout, key)
+		require.Greater(t, idx, last, "key %q out of order in:\n%s", key, stdout)
+		last = idx
+	}
 }
 
 func TestListCmd_RejectsPositionalArgs(t *testing.T) {
@@ -256,7 +345,7 @@ func TestListCmd_FiltersReachOutput(t *testing.T) {
 			_, resp, _, err := runListCmd(t, names, tc.args...)
 			require.NoError(t, err)
 			require.NotNil(t, resp)
-			assert.Equal(t, tc.want, resp.Data)
+			assert.Equal(t, tc.want, resp.names())
 		})
 	}
 }

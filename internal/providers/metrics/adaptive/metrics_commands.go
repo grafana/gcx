@@ -3,7 +3,6 @@ package metrics
 import (
 	"fmt"
 	"io"
-	"os"
 	"strconv"
 
 	cmdio "github.com/grafana/gcx/internal/output"
@@ -64,8 +63,10 @@ func (h *metricsHelper) metricsListCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "list",
 		Short: "List analyzed metrics.",
-		Long:  "List the segment's analyzed metrics, ranked by projected savings by default.",
-		Args:  cobra.NoArgs,
+		Long: "List the segment's analyzed metrics, ranked by projected savings by default.\n" +
+			"JSON and YAML output is a gcx.list envelope: the metrics are under .items and .metadata\n" +
+			"reports whether --limit cut the list.",
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := opts.Validate(); err != nil {
 				return err
@@ -90,15 +91,19 @@ func (h *metricsHelper) metricsListCommand() *cobra.Command {
 				return err
 			}
 
-			metrics, meta := cmdio.TruncatePagedList(metrics, opts.Limit)
-			meta = cmdio.AttachListMeta(meta, os.Args)
+			// The fetch asks for one spare metric, which proves more exist
+			// without revealing the total.
+			metrics, result := cmdio.OverFetchedList(metrics, opts.Limit)
 			if metrics == nil {
 				metrics = []AdaptiveMetric{}
 			}
-			if err := opts.Encode(cmd.OutOrStdout(), metricsListEnvelope{Items: metrics, ListMeta: meta}); err != nil {
+			// --action is the only filter; --segment scopes and --sort orders.
+			listOpt := cmdio.ListOptions{FilterFlags: []string{"action"}}
+			page := cmdio.NewListPage(metrics, result, cmd.Flags(), listOpt)
+			if err := cmdio.EncodeList(&opts.Options, cmd.OutOrStdout(), page, metricsListEnvelope{Items: metrics}); err != nil {
 				return err
 			}
-			cmdio.EmitListTruncationHint(cmd.ErrOrStderr(), meta)
+			opts.EmitListPageHint(cmd.ErrOrStderr(), page.Metadata, listOpt)
 			fmt.Fprintf(cmd.ErrOrStderr(), "%d metric(s)\n", len(metrics))
 			return nil
 		},
@@ -107,9 +112,10 @@ func (h *metricsHelper) metricsListCommand() *cobra.Command {
 	return cmd
 }
 
+// metricsListEnvelope is the display value the table and wide codecs render.
+// JSON/YAML get the gcx.list envelope instead (see cmdio.EncodeList).
 type metricsListEnvelope struct {
-	Items    []AdaptiveMetric `json:"items" yaml:"items"`
-	ListMeta *cmdio.ListMeta  `json:"list_meta,omitempty" yaml:"list_meta,omitempty"`
+	Items []AdaptiveMetric `json:"items" yaml:"items"`
 }
 
 func metricsListTable() cmdio.TableAdapter[metricsListEnvelope, AdaptiveMetric] {
