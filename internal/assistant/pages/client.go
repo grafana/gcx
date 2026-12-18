@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -55,6 +56,8 @@ var (
 	ErrRefused = errors.New("this Grafana Assistant does not accept gcx's Pages commands yet")
 	// ErrUnavailable reports a stack without Pages.
 	ErrUnavailable = errors.New("grafana Pages is not enabled on this stack")
+	// ErrNoHTMLPages reports a stack whose Pages don't take HTML Pages yet.
+	ErrNoHTMLPages = errors.New("this stack doesn't offer HTML Pages yet")
 	// errNoDownload reports that the Assistant won't download a published
 	// page's whole project: it predates the download, or the caller is a
 	// reader or a service account, since the download needs a person who can
@@ -80,9 +83,12 @@ type Entry struct {
 	Version       int        `json:"version"`
 	Published     bool       `json:"published"`
 	ChatID        string     `json:"chatId,omitempty"`
-	Views         int        `json:"views"`
-	UpdatedAt     time.Time  `json:"updatedAt"`
-	UpdatedBy     string     `json:"updatedBy,omitempty"`
+	// SourcePageID is the conversation page the caller published this from;
+	// the catalog sends it only to the page's owner.
+	SourcePageID string    `json:"sourcePageId,omitempty"`
+	Views        int       `json:"views"`
+	UpdatedAt    time.Time `json:"updatedAt"`
+	UpdatedBy    string    `json:"updatedBy,omitempty"`
 	// URL is where the page opens in Grafana. gcx fills it in.
 	URL string `json:"url,omitempty"`
 }
@@ -170,6 +176,10 @@ type Page struct {
 	Error       string `json:"error,omitempty"`
 	ProjectPath string `json:"projectPath,omitempty"`
 	EditOfID    string `json:"editOfId,omitempty"`
+	// EditBaseRevisionID is the published revision the draft started from.
+	EditBaseRevisionID string `json:"editBaseRevisionId,omitempty"`
+	// Runtime is RuntimeHTML for an HTML Page, saved without a build.
+	Runtime string `json:"runtime,omitempty"`
 }
 
 // Project is the sandbox's report on one page project after an operation.
@@ -259,6 +269,9 @@ type ListOptions struct {
 	Search  string
 	Limit   int
 	Cursor  string
+	// SourcePageID finds the caller's publication of this conversation page
+	// instead of a section's pages.
+	SourcePageID string
 }
 
 // Categories are the publication categories the catalog accepts.
@@ -308,6 +321,9 @@ func (c *Client) List(ctx context.Context, opts ListOptions) (*ListBatch, error)
 	}
 	if opts.Cursor != "" {
 		q.Set("cursor", opts.Cursor)
+	}
+	if opts.SourcePageID != "" {
+		q.Set("sourcePageId", opts.SourcePageID)
 	}
 	path := catalogPath
 	if len(q) > 0 {
@@ -528,19 +544,30 @@ var errOneFilePerWrite = errors.New("the Assistant writes one file per operation
 // that predates multi-file writes refuses the operation with
 // errOneFilePerWrite, and every later call is refused the same way without
 // a request.
+//
+// Images travel in base64. An Assistant that predates base64 files refuses
+// them with errImagesUnsupported.
 func (c *Client) WriteFiles(ctx context.Context, chatID, project string, files []WriteRequest) (*WorkspaceResult, error) {
+	images := slices.ContainsFunc(files, func(file WriteRequest) bool { return isImage(file.Path) })
 	if c.oneFilePerWrite.Load() {
+		if images {
+			return nil, errImagesUnsupported
+		}
 		return nil, errOneFilePerWrite
 	}
 	writes := make([]map[string]any, len(files))
 	for i, file := range files {
-		writes[i] = map[string]any{"path": "/workspace/pages/" + project + "/" + file.Path, "content": string(file.Content)}
+		writes[i] = writeEntry(project, file)
 	}
 	op := map[string]any{"file": map[string]any{"tool": "sandbox_write", "files": writes}}
 	result, err := c.workspaceStarted(ctx, chatID, op, fmt.Sprintf("write %d files", len(files)))
 	var status *gcxerrors.HTTPStatusError
 	if errors.As(err, &status) && status.Status == http.StatusUnprocessableEntity {
-		// The Assistant rejects an unknown property before running anything.
+		// The Assistant rejects an unknown property before running anything:
+		// files, or a file's encoding. Only text says which.
+		if images {
+			return nil, errImagesUnsupported
+		}
 		c.oneFilePerWrite.Store(true)
 		return nil, errOneFilePerWrite
 	}
@@ -757,7 +784,7 @@ func classify(err error) error {
 	case status.Status == http.StatusNotFound && strings.Contains(status.ServerMessage, "disabled"):
 		return fmt.Errorf("%w: %w", ErrUnavailable, err)
 	case status.Status == http.StatusConflict && strings.Contains(status.ServerMessage, "page-changed"):
-		return fmt.Errorf("%w (someone published a newer version; pull the page again, reapply your changes, push and publish)", err)
+		return fmt.Errorf("%w (someone published a newer version while this one was published; publish again, which merges it into your draft)", err)
 	case status.Status == http.StatusUnauthorized:
 		return fmt.Errorf("%w (publishing and editing published pages need a user identity; sign in with gcx login rather than a service account token)", err)
 	case status.Status == http.StatusNotFound:

@@ -1,7 +1,6 @@
 package root
 
 import (
-	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -33,6 +32,7 @@ import (
 	"github.com/grafana/gcx/internal/notifier"
 	"github.com/grafana/gcx/internal/output"
 	"github.com/grafana/gcx/internal/providers"
+	_ "github.com/grafana/gcx/internal/providers/accesspolicies"  // Provider registrations — blank imports trigger init() self-registration.
 	_ "github.com/grafana/gcx/internal/providers/agento11y"       // Provider registrations — blank imports trigger init() self-registration.
 	_ "github.com/grafana/gcx/internal/providers/alert"           // Provider registrations — blank imports trigger init() self-registration.
 	_ "github.com/grafana/gcx/internal/providers/annotations"     // Provider registrations — blank imports trigger init() self-registration.
@@ -251,12 +251,9 @@ func newCommand(version string, pp []providers.Provider) *cobra.Command {
 	}
 
 	rootCmd.SetFlagErrorFunc(func(cmd *cobra.Command, err error) error {
-		if strings.Contains(err.Error(), "--log-http-payload") && strings.Contains(err.Error(), "flag has been renamed") {
-			err = errors.New("--log-http-payload has been renamed; use --insecure-log-http-payload instead")
-		}
 		// Carry the failing command out with the error so the exit path can
-		// classify the parse_error usage event.
-		return commandUsageError(cmd, &flagParseError{cmd: cmd, err: err})
+		// classify the parse_error usage event. Keep typo recovery guidance.
+		return &flagParseError{cmd: cmd, err: flagUsageError(cmd, err, os.Args[1:])}
 	})
 
 	rootCmd.SetOut(os.Stdout)

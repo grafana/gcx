@@ -29,13 +29,14 @@ var commandAnnotations = map[string]annotation{
 	// -----------------------------------------------------------------------
 
 	// docs — Grafana documentation lookup (read-only, no auth required).
-	// search/list-products pay a one-time index download (up to ~10 MiB) on
-	// the first call; get/outline fetch a single page (capped at 2 MiB).
+	// search/list-products/outline pay a one-time index download (up to ~10 MiB)
+	// on the first call; get fetches a single page (capped at 2 MiB) and only
+	// downloads the index for shorthand queries.
 	// list-links is served from a built-in registry with no network, so it
 	// alone is "small".
 	"gcx docs search":        {Cost: "medium", Hint: "search Grafana docs by keyword; first call downloads the docs index. --product <name> --limit 10 -o json. For curated canonical URLs run 'gcx docs list-links'"},
-	"gcx docs get":           {Cost: "medium", Hint: "fetch a doc page as bounded markdown; --section <heading> --offset 0 --limit 80 -o json"},
-	"gcx docs outline":       {Cost: "medium", Hint: "fetch a doc page and list its headings to target sections with 'gcx docs get --section'"},
+	"gcx docs get":           {Cost: "medium", Hint: "fetch a doc page as bounded markdown; accepts a full URL or a shorthand query resolved via the docs index. --product <name> scopes shorthand resolution. --section <heading> --offset 0 --limit 80 -o json"},
+	"gcx docs outline":       {Cost: "medium", Hint: "list headings and direct child pages of a doc page to target sections with 'gcx docs get --section'; first call downloads the docs index; accepts a full URL or a shorthand query resolved via the docs index. --product <name> scopes shorthand resolution"},
 	"gcx docs list-products": {Cost: "medium", Hint: "list indexed doc products with entry counts; first call downloads the docs index"},
 	"gcx docs list-links":    {Cost: "small", Hint: "list curated canonical doc URLs (no network); pass a URL to 'gcx docs get' to read content"},
 
@@ -73,6 +74,7 @@ var commandAnnotations = map[string]annotation{
 	"gcx pages drafts create":                      {Cost: "small", Hint: "Start a page as a local React project instead of an HTML artifact: --title \"Checkout health\" --dir ./checkout-health. Then read packages/pages-sdk/README.md in it, write pages.bindings.json and src/App.tsx, push, snapshot"},
 	"gcx pages drafts pull":                        {Cost: "small", Hint: "<page-id-or-url> --dir <new-dir> writes a published page's source (read-only; the first push builds a draft); without PAGE refreshes --dir from Grafana"},
 	"gcx pages drafts push":                        {Cost: "small", Hint: "--dir <project>; builds on the stack. A failed build returns the compiler errors; fix and push again"},
+	"gcx pages drafts serve":                       {Cost: "small", Hint: "--dir <project>; serves the latest build on 127.0.0.1 until stopped, with no live data, and prints the page's errors. Run it in the background and open the URL in a browser to click through the page"},
 	"gcx pages drafts snapshot":                    {Cost: "small", Hint: "--dir <project> [--theme light] [--click <selector>]; writes an image of the latest build. Read the image after each meaningful push"},
 	"gcx pages drafts publish":                     {Cost: "small", Hint: "Shares the page; only when the user asked. New page: --dir <project> --folder <uid> or --unlisted --link-sharing. Pulled or published before: --dir <project>"},
 	"gcx pages drafts speaker-notes get":           {Cost: "small", Hint: "--dir <project> -o json; the draft's presenter notes by slide ID, shared with its published page"},
@@ -232,6 +234,7 @@ var commandAnnotations = map[string]annotation{
 	"gcx dashboards create":           {Cost: "small", Hint: "-f <manifest.yaml>. Write new manifests as apiVersion dashboard.grafana.app/v2 (TabsLayout and RowsLayout need v2) unless the server has no v2; the manifest's apiVersion is used when the server serves it. Add --draft only when 'gcx resources get lifecyclesettings.dashboardlifecycle.grafana.app/default --jq .spec.draftMode' prints true; --draft fails when draft mode is off or unavailable."},
 	"gcx dashboards update":           {Cost: "small", Hint: "<name> -f <manifest.yaml>"},
 	"gcx dashboards delete":           {Cost: "small"},
+	"gcx dashboards install":          {Cost: "small", Hint: "--grafana-com <id> --datasource <uid> -o json"},
 	"gcx dashboards search":           {Cost: "medium", Hint: "Prefer 'gcx resources search' for topics. Use this command for text search when global search is unavailable, or to filter with --tag or --folder."},
 	"gcx dashboards list-versions":    {Cost: "small", Hint: "<name> -o json"},
 	"gcx dashboards versions restore": {Cost: "small"},
@@ -434,6 +437,8 @@ var commandAnnotations = map[string]annotation{
 	// Knowledge Graph provider
 	// -----------------------------------------------------------------------
 	"gcx kg entities query":       {Cost: "medium", Hint: "deprecated legacy Cypher search (entities, edges, pageNum, lastPage); retained through v1.x | prefer gcx kg graph query for new workflows and update output parsing | narrow MATCH and include LIMIT for targeted lookups"},
+	"gcx kg kpi list":             {Cost: "small", Hint: "[--type Service] | KPI names, units, entity types and descriptions from the Knowledge Graph datasource; pass a name to 'gcx kg kpi query'"},
+	"gcx kg kpi query":            {Cost: "medium", Hint: "<kpi> --cypher \"MATCH (n:<Type> {name: '<name>'}) RETURN n LIMIT 10\" [--since 1h | --from/--to] -o json | computes the KPI as Grafana's KPI panels do; Cypher must RETURN entity nodes; narrow with name/env/namespace and LIMIT; entities without data are left out, not always with a notice; each series has avg, max and last of ~300 samples over the window (prefer avg/max: last can be a partial bucket); --points adds every sample"},
 	"gcx kg graph query":          {Cost: "medium", Hint: "<cypher-query> [--since 1h | --from/--to] -o json | read-only Cypher returning columns, rows and stats for projections, aggregates and bounded paths; output is table, json or yaml (no -o text) | needs a literal LIMIT even for a single count() row, capped per tenant (300 by default); rowCount equal to LIMIT can mean more rows | matches what existed at any point in the window (default last 1h; --from must be before --to, equal values are rejected) | discover env/site/namespace values with 'gcx kg meta scopes' instead of guessing them; before writing queries, read the schema once per window with 'gcx kg meta schema --from <start> --to <end> -o text' (each type with its properties, then every 'A --TYPE--> B') and use only the labels, properties, relationship types and directions it lists | a label, property, relationship type, direction or scope value that does not exist matches nothing or returns null, not an error | rows carry no insights: kg entities list --type <type> --property name=<name> [--insight any] and kg entities inspect return them, scoped by --env/--site/--namespace, the node's properties of the same names. Example: \"MATCH (n:Node {env: '<env>'}) RETURN n.name AS name ORDER BY name LIMIT 100\" --from <start> --to <end>"},
 	"gcx kg entities correlate":   {Cost: "medium", Hint: "--alert-labels 'alertname=<name>,job=<job>' [--since 1h] | resolve the affected entities for a firing alert from its labels (the \"I have an alert, which entity?\" entry point) | provide alerts inline (repeatable), from an Alertmanager webhook via -f/stdin, or both | empty result exits 0 with a notice | use this instead of list/inspect when you have an alert rather than a known entity name"},
 	"gcx kg diagnose":             {Cost: "medium", Hint: "[--env <env>] | run diagnostic checks on the Knowledge Graph pipeline: stack status, sanity checks, entity counts, scopes, telemetry configs, recording rule metrics, and an aggregate instrumentation-quality summary"},
@@ -451,6 +456,10 @@ var commandAnnotations = map[string]annotation{
 	"gcx kg meta schema":          {Cost: "medium", Hint: "entity types + relationships [--since 1h | --from/--to] | -o text prints each type with its properties, then every 'A --TYPE--> B' | JSON nests under .schema: --jq '.schema.entityTypes[] | select(.type == \"Pod\") | .properties' for one type's properties, --jq '.schema.relationships[]' for 'A --TYPE--> B' strings"},
 	"gcx kg meta scopes":          {Cost: "small", Hint: "all valid env/namespace/site filter values — run before filtering entities"},
 	"gcx kg meta traces":          {Cost: "small", Hint: "Tempo label mappings for trace drilldown"},
+	"gcx kg derivations list":     {Cost: "small", Hint: "the stack's KgRelationDerivations; -o json for the manifests"},
+	"gcx kg derivations get":      {Cost: "small", Hint: "<name> -o yaml returns the manifest to edit and push"},
+	"gcx kg derivations push":     {Cost: "small", Hint: "-f derivation.yaml checks imports, types and properties against loaded schemas, then publishes; --dry-run to check only"},
+	"gcx kg derivations delete":   {Cost: "small", Hint: "<name> --force"},
 	"gcx kg model-rules upsert":   {Cost: "small"},
 	"gcx kg model-rules delete":   {Cost: "small"},
 	"gcx kg model-rules get":      {Cost: "small"},
@@ -676,6 +685,9 @@ var commandAnnotations = map[string]annotation{
 	"gcx irm oncall webhooks presets list":       {Cost: "small", Hint: "Older spelling. Use `webhooks list-presets`."},
 	"gcx irm oncall webhooks triggers list":      {Cost: "small", Hint: "Older spelling. Use `webhooks list-triggers`."},
 	"gcx irm oncall webhooks update":             {Cost: "small", Hint: "<id> -f webhook.yaml"},
+
+	// Experimental plugin operations
+	"gcx irm plugin sync": {Cost: "small", Hint: "Run after you create a Grafana team or user, before you create the IRM objects that reference it. A successful request can leave the IRM copy out of date. If the IRM create returns \"Object does not exist\", wait before you retry the create."},
 
 	// -----------------------------------------------------------------------
 	// Profiles provider

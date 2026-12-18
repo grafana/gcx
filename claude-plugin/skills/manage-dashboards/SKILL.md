@@ -21,6 +21,7 @@ cannot perform the requested operation.
 | Generate a Go builder skeleton only | `generate-resource-stubs` |
 | Convert an existing live dashboard to Go code | `import-dashboards` |
 | List, search, inspect, delete, restore, pull, push, validate, promote, or snapshot existing dashboards | this skill |
+| Install a dashboard from the grafana.com catalog, or a dashboard JSON file, and update it by revision | this skill |
 | Configure gcx/auth first | `setup-gcx` |
 
 ## Preflight for Mutations
@@ -79,6 +80,8 @@ Use JSON/YAML for programmatic work and table/wide output for human summaries.
 | Create from finished file | `gcx dashboards create -f <dashboard.yaml>` |
 | Create as a draft | `gcx dashboards create -f <dashboard.yaml> --draft` |
 | Update from finished file | `gcx dashboards update <dashboard-name> -f <dashboard.yaml>` |
+| Install from grafana.com | `gcx dashboards install --grafana-com <id> --datasource <uid> -o json` |
+| Install a dashboard JSON file | `gcx dashboards install -f <dashboard.json> -o json` |
 | Delete with confirmation | `gcx dashboards delete <dashboard-name>` |
 | Delete non-interactively | `gcx dashboards delete <dashboard-name> --force` |
 | Version history | `gcx dashboards list-versions <dashboard-name>` |

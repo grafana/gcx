@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -150,25 +151,57 @@ func (writer *FSWriter) writeSingle(root *os.Root, rootAbs string, resource *res
 		return fmt.Errorf("could not ensure resource directory exists: %w", err)
 	}
 
-	// Write to a temporary file and rename it into place: truncating the
-	// target would write through an existing hard link, and a failed encode
-	// would leave a truncated file behind.
-	existing, statErr := root.Lstat(rel)
-	replacingFile := statErr == nil && existing.Mode().IsRegular()
-	// Renaming would replace a read-only file that truncating refused to
-	// touch, and that Windows still refuses to rename over.
-	if replacingFile && existing.Mode().Perm()&0200 == 0 {
-		return fmt.Errorf("could not write resource: %q is read-only: %w", rel, fs.ErrPermission)
-	}
-	tmp, tmpName, err := createTemp(root, rel)
-	if err != nil {
-		return fmt.Errorf("could not create resource file: %w", err)
-	}
 	obj := resource.ToUnstructured()
 	// MarshalJSON() methods for [unstructured.UnstructuredList] and
 	// [unstructured.Unstructured] types are defined on pointer receivers,
 	// so we need to make sure we dereference `resource` before formatting it.
-	err = writer.Encoder.Encode(tmp, &obj)
+	if err := replaceFile(root, rel, func(w io.Writer) error { return writer.Encoder.Encode(w, &obj) }); err != nil {
+		return fmt.Errorf("could not write resource: %w", err)
+	}
+
+	if writer.OnWritten != nil {
+		writer.OnWritten(filepath.Join(writer.Path, rel), resource)
+	}
+
+	return nil
+}
+
+// ReplaceFile writes the file at path with encode, replacing it rather than
+// writing through a hard link. A symlink at path is followed, since the caller
+// chose the path and expects its target to change.
+func ReplaceFile(path string, encode func(io.Writer) error) error {
+	target := path
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		target = resolved
+	}
+	root, err := os.OpenRoot(filepath.Dir(target))
+	if err != nil {
+		return fmt.Errorf("could not write %s: %w", path, err)
+	}
+	defer root.Close()
+	if err := replaceFile(root, filepath.Base(target), encode); err != nil {
+		return fmt.Errorf("could not write %s: %w", path, err)
+	}
+	return nil
+}
+
+// replaceFile writes to a temporary file and renames it into place:
+// truncating the target would write through an existing link, and a failed
+// encode would leave a truncated file behind.
+func replaceFile(root *os.Root, rel string, encode func(io.Writer) error) error {
+	// Stat follows a link that stays in root, so its target's mode is kept.
+	existing, statErr := root.Stat(rel)
+	replacingFile := statErr == nil && existing.Mode().IsRegular()
+	// Renaming would replace a read-only file that truncating refused to
+	// touch, and that Windows still refuses to rename over.
+	if replacingFile && existing.Mode().Perm()&0200 == 0 {
+		return fmt.Errorf("%q is read-only: %w", rel, fs.ErrPermission)
+	}
+	tmp, tmpName, err := createTemp(root, rel)
+	if err != nil {
+		return err
+	}
+	err = encode(tmp)
 	// Keep the mode of a file being replaced, as truncating it in place did.
 	if err == nil && replacingFile {
 		err = tmp.Chmod(existing.Mode().Perm())
@@ -181,14 +214,21 @@ func (writer *FSWriter) writeSingle(root *os.Root, rootAbs string, resource *res
 	}
 	if err != nil {
 		_ = root.Remove(tmpName)
-		return fmt.Errorf("could not write resource: %w", err)
+		return err
 	}
-
-	if writer.OnWritten != nil {
-		writer.OnWritten(filepath.Join(writer.Path, rel), resource)
-	}
-
 	return nil
+}
+
+const (
+	tempPrefix = ".gcx-"
+	tempSuffix = ".tmp"
+)
+
+// IsTempFile reports whether path is a temporary file this package writes
+// before renaming it into place.
+func IsTempFile(path string) bool {
+	name := filepath.Base(path)
+	return strings.HasPrefix(name, tempPrefix) && strings.HasSuffix(name, tempSuffix)
 }
 
 // createTemp creates an exclusive temporary file next to rel inside root.
@@ -200,7 +240,7 @@ func createTemp(root *os.Root, rel string) (*os.File, string, error) {
 			return nil, "", err
 		}
 		// Fixed length, so a name the target can hold always fits.
-		name := filepath.Join(dir, ".gcx-"+hex.EncodeToString(suffix)+".tmp")
+		name := filepath.Join(dir, tempPrefix+hex.EncodeToString(suffix)+tempSuffix)
 		file, err := root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
 		if !errors.Is(err, fs.ErrExist) {
 			return file, name, err
