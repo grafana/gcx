@@ -51,9 +51,9 @@ what started it and any alert groups that joined it later; a callback checks
 them one source at a time, and one source must have every rule label. Labels
 from different sources are never combined. Each source's labels are copied
 when it starts or joins, so editing the investigation's labels doesn't change
-matching, except for investigations started through the API or by a team Grot,
-and older ones, which have no copy and match on the investigation's own
-labels.
+matching. Investigations started through the API or by a team Grot keep the
+labels they were created with. Older investigations have no copy and match on
+the investigation's own labels.
 
 Callback URLs, signing secrets and bearer tokens are write-only: the server
 returns only the URL's scheme and host and whether each credential is saved.
