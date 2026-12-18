@@ -2,6 +2,7 @@ package onboard
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"time"
 
@@ -72,10 +73,19 @@ one result document.`,
 				Out:     cmd.ErrOrStderr(),
 				Confirm: func(azure.Plan) (bool, error) { return confirmApply(cmd, opts.Force) },
 			})
-			if err != nil {
+			var pre *azure.PreflightError
+			switch {
+			case errors.As(err, &pre):
+				return preflightFailure(pre.Report)
+			case err != nil:
+				return err
+			case summary.Outcome == flow.OutcomeDeclined:
+				return cancelledError("the plan was not confirmed")
+			}
+			if err := opts.IO.Encode(cmd.OutOrStdout(), summary); err != nil {
 				return err
 			}
-			return opts.IO.Encode(cmd.OutOrStdout(), summary)
+			return resultStatus(summary.Result.Failed(), len(summary.Result.Accounts))
 		},
 	}
 

@@ -2,6 +2,7 @@ package onboard
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"time"
 
@@ -69,10 +70,19 @@ stderr; stdout holds one result document.`,
 				Out:     cmd.ErrOrStderr(),
 				Confirm: confirm,
 			})
-			if err != nil {
+			var pre *gcp.PreflightError
+			switch {
+			case errors.As(err, &pre):
+				return preflightFailure(pre.Report)
+			case err != nil:
+				return err
+			case summary.Outcome == flow.OutcomeDeclined:
+				return cancelledError("the plan was not confirmed")
+			}
+			if err := opts.IO.Encode(cmd.OutOrStdout(), summary); err != nil {
 				return err
 			}
-			return opts.IO.Encode(cmd.OutOrStdout(), summary)
+			return resultStatus(summary.Result.Failed(), len(summary.Result.Projects))
 		},
 	}
 
