@@ -3,8 +3,6 @@ package onboard
 import (
 	"context"
 	"errors"
-	"net/http"
-	"time"
 
 	cmdconfig "github.com/grafana/gcx/cmd/gcx/config"
 	"github.com/grafana/gcx/internal/agent"
@@ -71,7 +69,7 @@ stderr; stdout holds one result document.`,
 
 			summary, err := gcp.Run(cmd.Context(), gcp.Options{DryRun: opts.DryRun}, gcp.Deps{
 				Runner:  gcp.ExecRunner{},
-				HTTP:    &http.Client{Timeout: 60 * time.Second},
+				HTTP:    cloudClient(cmd.Context()),
 				Grafana: &lazyGrafana{load: func(ctx context.Context) (flow.Grafana, error) { return newGrafana(ctx, configOpts, "clientEmail") }},
 				Out:     cmd.ErrOrStderr(),
 				Confirm: confirm,

@@ -3,8 +3,6 @@ package onboard
 import (
 	"context"
 	"errors"
-	"net/http"
-	"time"
 
 	cmdconfig "github.com/grafana/gcx/cmd/gcx/config"
 	"github.com/grafana/gcx/internal/agent"
@@ -74,7 +72,7 @@ one result document.`,
 			}
 			summary, err := azure.Run(cmd.Context(), azure.Options{DryRun: opts.DryRun, SubscriptionScope: opts.SubscriptionScope}, azure.Deps{
 				Runner:  flow.ExecRunner{},
-				HTTP:    &http.Client{Timeout: 60 * time.Second},
+				HTTP:    cloudClient(cmd.Context()),
 				Grafana: &lazyGrafana{load: func(ctx context.Context) (flow.Grafana, error) { return newGrafana(ctx, configOpts, azure.IdentityKey) }},
 				Out:     cmd.ErrOrStderr(),
 				Confirm: func(azure.Plan) (bool, error) { return confirmApply(cmd, opts.Force) },
