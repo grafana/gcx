@@ -22,7 +22,7 @@ func TestGateFlagsValidate(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			if err := tt.flags.validate(); (err != nil) != tt.wantErr {
+			if err := tt.flags.Validate(); (err != nil) != tt.wantErr {
 				t.Errorf("validate() = %v, wantErr %v", err, tt.wantErr)
 			}
 		})

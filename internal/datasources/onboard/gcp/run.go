@@ -22,7 +22,9 @@ func (e *PreflightError) Error() string {
 
 // Summary is the machine-readable outcome of a run. It holds no credentials.
 type Summary struct {
-	Outcome   Outcome  `json:"outcome"`
+	Outcome Outcome `json:"outcome"`
+	// Reason says why a plan was not applied, when the outcome is declined.
+	Reason    string   `json:"reason,omitempty"`
 	Plan      Plan     `json:"plan"`
 	Skipped   []string `json:"skippedProjects,omitempty"`
 	Preflight Report   `json:"preflight"`
@@ -122,7 +124,9 @@ func Run(ctx context.Context, opts Options, d Deps) (Summary, error) {
 	}
 	if !approval.Granted() {
 		fmt.Fprintf(d.Out, "\nNothing was changed. %s.\n", capitalizeFirst(approval.Reason()))
-		return sum(OutcomeDeclined, plan, skipped, report, Result{}), nil
+		s := sum(OutcomeDeclined, plan, skipped, report, Result{})
+		s.Reason = approval.Reason()
+		return s, nil
 	}
 
 	existing, err := d.Grafana.List(ctx)

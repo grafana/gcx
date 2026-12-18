@@ -2,6 +2,7 @@ package onboard
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"time"
 
@@ -27,6 +28,14 @@ func (o *gcpOpts) setup(flags *pflag.FlagSet) {
 	o.IO.BindFlags(flags)
 }
 
+// Validate checks the flags before anything runs.
+func (o *gcpOpts) Validate() error {
+	if err := o.IO.Validate(); err != nil {
+		return err
+	}
+	return o.Gate.Validate()
+}
+
 func gcpCmd() *cobra.Command {
 	configOpts := &cmdconfig.Options{}
 	opts := &gcpOpts{}
@@ -42,25 +51,22 @@ BigQuery datasource per project.
 
 The plan states which project is billed for Cloud Monitoring API calls. Nothing
 changes until the plan is confirmed. Without a terminal, or in agent mode, gcx
-prints the plan and stops unless --yes is given. The plan and progress go to
+prints the plan and stops unless --force is given. The plan and progress go to
 stderr; stdout holds one result document.`,
 		Example: `
 	# Review the plan and check your rights, changing nothing
 	gcx datasources onboard gcp --dry-run
 
 	# Apply the plan without a prompt
-	gcx datasources onboard gcp --yes`,
+	gcx datasources onboard gcp --force`,
 		Args: cobra.NoArgs,
 		Annotations: map[string]string{
 			agent.AnnotationStability: agent.StabilityExperimental,
 			agent.AnnotationTokenCost: "medium",
-			agent.AnnotationLLMHint:   "--dry-run to review the plan first, then --yes to apply it",
+			agent.AnnotationLLMHint:   "--dry-run to review the plan first, then --force to apply it",
 		},
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := opts.IO.Validate(); err != nil {
-				return err
-			}
-			if err := opts.Gate.validate(); err != nil {
+			if err := opts.Validate(); err != nil {
 				return err
 			}
 
@@ -71,10 +77,19 @@ stderr; stdout holds one result document.`,
 				Out:     cmd.ErrOrStderr(),
 				Approve: opts.Gate.gate(cmd).Approve,
 			})
-			if err != nil {
+			var pre *gcp.PreflightError
+			switch {
+			case errors.As(err, &pre):
+				return preflightFailure(pre.Report)
+			case err != nil:
+				return err
+			case summary.Outcome == flow.OutcomeDeclined:
+				return cancelledError(summary.Reason)
+			}
+			if err := opts.IO.Encode(cmd.OutOrStdout(), summary); err != nil {
 				return err
 			}
-			return opts.IO.Encode(cmd.OutOrStdout(), summary)
+			return resultStatus(summary.Result.Failed(), len(summary.Result.Projects))
 		},
 	}
 

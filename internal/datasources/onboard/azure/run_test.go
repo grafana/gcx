@@ -1,9 +1,11 @@
 package azure_test
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -48,7 +50,7 @@ func newRunDeps(t *testing.T, f *fakeTenant, g *stubGrafana, confirm bool) (azur
 	runner.outputs["az account get-access-token --resource https://graph.microsoft.com"] = "graph-token\n"
 	return azure.Deps{
 		Runner: runner, HTTP: srv.Client(), Grafana: g, Out: out,
-		Approve: flow.Gate{Yes: confirm, In: strings.NewReader(""), Out: out}.Approve,
+		Approve: testGate(confirm, out).Approve,
 		Tokens:  stubTokens{},
 		URLs:    &azure.URLs{ARM: srv.URL, Graph: srv.URL, Login: srv.URL},
 		NoWait:  true,
@@ -214,9 +216,9 @@ func TestRunLargePlanNeedsTheExactCount(t *testing.T) {
 		gate      flow.Gate
 		wantApply bool
 	}{
-		{name: "yes alone is not enough above the threshold", gate: flow.Gate{Yes: true, Threshold: 1}},
-		{name: "a wrong count does not approve", gate: flow.Gate{Yes: true, Threshold: 1, ConfirmCount: 1}},
-		{name: "the exact count approves", gate: flow.Gate{Yes: true, Threshold: 1, ConfirmCount: 2}, wantApply: true},
+		{name: "yes alone is not enough above the threshold", gate: flow.Gate{Bypass: forceBypass, Threshold: 1}},
+		{name: "a wrong count does not approve", gate: flow.Gate{Bypass: forceBypass, Threshold: 1, ConfirmCount: 1}},
+		{name: "the exact count approves", gate: flow.Gate{Bypass: forceBypass, Threshold: 1, ConfirmCount: 2}, wantApply: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -225,7 +227,7 @@ func TestRunLargePlanNeedsTheExactCount(t *testing.T) {
 			f.subscriptions[1]["tenantId"] = tenantID // two subscriptions in the signed-in tenant
 			deps, out := newRunDeps(t, f, g, true)
 			gate := tt.gate
-			gate.In, gate.Out = strings.NewReader(""), out
+			gate.In, gate.Out, gate.Prompt = bufio.NewReader(strings.NewReader("")), out, func(string) (bool, error) { return false, nil }
 			deps.Approve = gate.Approve
 			sum, err := azure.Run(context.Background(), azure.Options{}, deps)
 			if err != nil {
@@ -251,3 +253,16 @@ func TestRunNamesTheCauseWhenAzDoesNotAnswer(t *testing.T) {
 		t.Errorf("the error should name the timeout and the fix, got %v", err)
 	}
 }
+
+// testGate returns a gate that approves with --force and otherwise declines,
+// the way a person answering "n" would.
+func testGate(force bool, out io.Writer) flow.Gate {
+	return flow.Gate{
+		Bypass: func() (bool, error) { return force, nil },
+		Prompt: func(string) (bool, error) { return false, nil },
+		In:     bufio.NewReader(strings.NewReader("")),
+		Out:    out,
+	}
+}
+
+func forceBypass() (bool, error) { return true, nil }

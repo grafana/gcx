@@ -1,11 +1,13 @@
 package onboard
 
 import (
+	"bufio"
 	"fmt"
 	"os"
 
 	"github.com/grafana/gcx/internal/agent"
 	"github.com/grafana/gcx/internal/datasources/onboard/flow"
+	"github.com/grafana/gcx/internal/providers"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"golang.org/x/term"
@@ -14,21 +16,21 @@ import (
 // gateFlags are the flags that control the confirmation of a plan. Both
 // onboarding commands share them so the rules are the same everywhere.
 type gateFlags struct {
-	Yes          bool
+	Force        bool
 	MaxAccounts  int
 	ConfirmCount int
 }
 
 func (g *gateFlags) bind(flags *pflag.FlagSet) {
-	flags.BoolVar(&g.Yes, "yes", false, "Apply the plan without asking for confirmation")
+	flags.BoolVar(&g.Force, "force", false, "Apply the plan without asking for confirmation")
 	flags.IntVar(&g.MaxAccounts, "max-accounts", flow.DefaultLargePlanThreshold,
 		"Plans that create more accounts than this need a second confirmation by number. Without a terminal it can only lower the default, not raise it")
 	flags.IntVar(&g.ConfirmCount, "confirm-count", 0,
 		"Acknowledge a plan above --max-accounts by giving the exact number of accounts it creates")
 }
 
-// validate rejects values that would switch the second confirmation off.
-func (g *gateFlags) validate() error {
+// Validate rejects values that would switch the second confirmation off.
+func (g *gateFlags) Validate() error {
 	if g.MaxAccounts < 1 {
 		return fmt.Errorf("--max-accounts must be at least 1, got %d", g.MaxAccounts)
 	}
@@ -49,15 +51,20 @@ func (g *gateFlags) threshold(interactive bool) int {
 	return g.MaxAccounts
 }
 
-// gate returns the approval gate between a printed plan and the first change.
-// It applies only with --yes or an interactive "y", never in agent mode and
-// never without a terminal; a plan above --max-accounts also needs its count.
+// gate returns the approval gate between a printed plan and the first change. It
+// follows the shared destructive-operation rules: --force or GCX_AUTO_APPROVE
+// proceed, agent mode without them is refused, and otherwise a person is asked
+// [y/N]. A plan above --max-accounts also needs its exact count.
 func (g *gateFlags) gate(cmd *cobra.Command) flow.Gate {
+	// One buffered reader serves the prompt and the typed count.
+	in := bufio.NewReader(cmd.InOrStdin())
+	out := cmd.ErrOrStderr()
 	return flow.Gate{
-		Yes:          g.Yes,
+		Bypass:       func() (bool, error) { return providers.CheckDestructiveBypass(g.Force) },
+		Prompt:       func(question string) (bool, error) { return providers.Prompt(in, out, question) },
 		Interactive:  isInteractive,
-		In:           cmd.InOrStdin(),
-		Out:          cmd.ErrOrStderr(),
+		In:           in,
+		Out:          out,
 		Threshold:    g.threshold(isInteractive()),
 		ConfirmCount: g.ConfirmCount,
 	}

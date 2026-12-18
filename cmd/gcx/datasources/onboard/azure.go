@@ -2,6 +2,7 @@ package onboard
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"time"
 
@@ -29,6 +30,14 @@ func (o *azureOpts) setup(flags *pflag.FlagSet) {
 	o.IO.BindFlags(flags)
 }
 
+// Validate checks the flags before anything runs.
+func (o *azureOpts) Validate() error {
+	if err := o.IO.Validate(); err != nil {
+		return err
+	}
+	return o.Gate.Validate()
+}
+
 func azureCmd() *cobra.Command {
 	configOpts := &cmdconfig.Options{}
 	opts := &azureOpts{}
@@ -45,7 +54,7 @@ Monitor datasource per subscription.
 The role is Monitoring Reader, assigned on each resource group by default.
 --subscription-scope assigns it on the whole subscription instead; the plan
 warns about the wider access. Nothing changes until the plan is confirmed.
-Without a terminal, or in agent mode, gcx prints the plan and stops unless --yes
+Without a terminal, or in agent mode, gcx prints the plan and stops unless --force
 is given. A failed account is rolled back. The client secret expires after 180
 days and is reported by date. The plan and progress go to stderr; stdout holds
 one result document.`,
@@ -54,18 +63,15 @@ one result document.`,
 	gcx datasources onboard azure --dry-run
 
 	# Apply the plan without a prompt
-	gcx datasources onboard azure --yes`,
+	gcx datasources onboard azure --force`,
 		Args: cobra.NoArgs,
 		Annotations: map[string]string{
 			agent.AnnotationStability: agent.StabilityExperimental,
 			agent.AnnotationTokenCost: "medium",
-			agent.AnnotationLLMHint:   "--dry-run to review the plan first, then --yes to apply it",
+			agent.AnnotationLLMHint:   "--dry-run to review the plan first, then --force to apply it",
 		},
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := opts.IO.Validate(); err != nil {
-				return err
-			}
-			if err := opts.Gate.validate(); err != nil {
+			if err := opts.Validate(); err != nil {
 				return err
 			}
 			summary, err := azure.Run(cmd.Context(), azure.Options{DryRun: opts.DryRun, SubscriptionScope: opts.SubscriptionScope}, azure.Deps{
@@ -75,10 +81,19 @@ one result document.`,
 				Out:     cmd.ErrOrStderr(),
 				Approve: opts.Gate.gate(cmd).Approve,
 			})
-			if err != nil {
+			var pre *azure.PreflightError
+			switch {
+			case errors.As(err, &pre):
+				return preflightFailure(pre.Report)
+			case err != nil:
+				return err
+			case summary.Outcome == flow.OutcomeDeclined:
+				return cancelledError(summary.Reason)
+			}
+			if err := opts.IO.Encode(cmd.OutOrStdout(), summary); err != nil {
 				return err
 			}
-			return opts.IO.Encode(cmd.OutOrStdout(), summary)
+			return resultStatus(summary.Result.Failed(), len(summary.Result.Accounts))
 		},
 	}
 

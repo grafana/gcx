@@ -239,7 +239,7 @@ func TestResultsNeverContainTheSecret(t *testing.T) {
 // approved returns a real approval from a gate with --yes, the only way to get one.
 func approved(t *testing.T) flow.Approval {
 	t.Helper()
-	a, err := flow.Gate{Yes: true, In: strings.NewReader(""), Out: &bytes.Buffer{}}.Approve(1)
+	a, err := testGate(true, &bytes.Buffer{}).Approve(1)
 	if err != nil || !a.Granted() {
 		t.Fatalf("approval %+v err %v", a, err)
 	}
