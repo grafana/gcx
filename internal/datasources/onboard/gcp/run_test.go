@@ -20,6 +20,8 @@ type fakeGCP struct {
 	mu       sync.Mutex
 	projects []string
 	denyKeys bool
+	// saLacks lists permissions the new service account does not hold.
+	saLacks map[string]bool
 	// deletedKeys holds the paths of revoked keys.
 	deletedKeys []string
 	calls       []string
@@ -30,7 +32,12 @@ func (f *fakeGCP) handler(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, r.Method+" "+r.URL.Path)
-	if r.Header.Get("Authorization") != "Bearer test-token" {
+	auth := r.Header.Get("Authorization")
+	if auth == "Bearer sa-token" && !strings.HasSuffix(r.URL.Path, ":testIamPermissions") {
+		http.Error(w, "the service account may only test permissions", http.StatusForbidden)
+		return
+	}
+	if auth != "Bearer test-token" && auth != "Bearer sa-token" {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
@@ -47,7 +54,14 @@ func (f *fakeGCP) handler(w http.ResponseWriter, r *http.Request) {
 			Permissions []string `json:"permissions"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&in)
-		writeJSON(w, map[string]any{"permissions": in.Permissions})
+		granted := []string{}
+		for _, p := range in.Permissions {
+			if auth == "Bearer sa-token" && f.saLacks[p] {
+				continue
+			}
+			granted = append(granted, p)
+		}
+		writeJSON(w, map[string]any{"permissions": granted})
 	case strings.HasSuffix(path, ":batchEnable"):
 		writeJSON(w, map[string]any{"name": "operations/op1", "done": true})
 	case strings.HasSuffix(path, "/serviceAccounts") && r.Method == http.MethodPost:
@@ -127,6 +141,7 @@ func newDeps(t *testing.T, f *fakeGCP, g *fakeGrafana, confirm bool) (gcp.Deps, 
 		HTTP:    srv.Client(),
 		Grafana: g,
 		Out:     out,
+		Tokens:  fixedToken("sa-token"),
 		Confirm: func(gcp.Plan) (bool, error) { return confirm, nil },
 		URLs:    &gcp.URLs{ResourceManager: srv.URL, ServiceUsage: srv.URL, IAM: srv.URL},
 		NoWait:  true,
@@ -358,4 +373,47 @@ func writeJSON(w http.ResponseWriter, v any) {
 		panic(err)
 	}
 	_, _ = w.Write(b)
+}
+
+type fixedToken string
+
+func (f fixedToken) Token(context.Context, []byte) (string, error) { return string(f), nil }
+
+func TestRunCreatesOnlyReachableServices(t *testing.T) {
+	t.Parallel()
+	f := &fakeGCP{projects: []string{"example-proj-a"}, saLacks: map[string]bool{"bigquery.jobs.create": true}}
+	g := &fakeGrafana{}
+	deps, out := newDeps(t, f, g, true)
+	sum, err := gcp.Run(context.Background(), gcp.Options{}, deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(g.created) != 1 || g.created[0].Type != gcp.TypeMonitoring {
+		t.Fatalf("only the Cloud Monitoring datasource should be created, got %+v", g.created)
+	}
+	if sum.Result.Failed() != 0 || len(f.deletedKeys) != 0 {
+		t.Errorf("a partly reachable project keeps its key (failed %d, deleted %v)", sum.Result.Failed(), f.deletedKeys)
+	}
+	if !strings.Contains(out.String(), "bigquery.jobs.create") {
+		t.Errorf("next steps should name the missing permission:\n%s", out)
+	}
+}
+
+func TestRunRevokesKeyAndCreatesNothingWhenNothingIsReachable(t *testing.T) {
+	t.Parallel()
+	f := &fakeGCP{projects: []string{"example-proj-a"}, saLacks: map[string]bool{
+		"monitoring.timeSeries.list": true, "bigquery.jobs.create": true, "bigquery.tables.getData": true,
+	}}
+	g := &fakeGrafana{}
+	deps, _ := newDeps(t, f, g, true)
+	sum, err := gcp.Run(context.Background(), gcp.Options{}, deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.Result.Failed() != 1 || sum.Result.Projects[0].Step != "verify key" {
+		t.Fatalf("expected a verify failure, got %+v", sum.Result.Projects)
+	}
+	if len(g.created) != 0 || len(f.deletedKeys) != 1 {
+		t.Errorf("nothing should be created and the key revoked (created %d, deleted %v)", len(g.created), f.deletedKeys)
+	}
 }
