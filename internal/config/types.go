@@ -528,6 +528,9 @@ func (context *Context) Validate(ctx context.Context) error {
 			},
 		}
 	}
+	if LooksLikeToken(context.Grafana.Server) {
+		return TokenAsServerError{Source: tokenServerSource(context.Grafana.Server)}
+	}
 	authSelection, err := context.selectGrafanaAuth()
 	if err != nil {
 		return err
@@ -874,6 +877,9 @@ func (grafana GrafanaConfig) validateWithAuthSelection(ctx context.Context, cont
 				"Set the address of the Grafana server to connect to",
 			},
 		}
+	}
+	if LooksLikeToken(grafana.Server) {
+		return TokenAsServerError{Source: tokenServerSource(grafana.Server)}
 	}
 
 	if err := grafana.validateSelectedAuth(selection, contextName); err != nil {
