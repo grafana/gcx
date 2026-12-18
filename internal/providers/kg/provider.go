@@ -91,6 +91,7 @@ and relationships are written with 'entities upsert|delete' and
 		newDerivationsCommand(loader),
 		newSuppressionsCommand(loader),
 		newNotificationsCommand(loader),
+		newDashboardsCommand(loader),
 		newRelabelRulesCommand(loader),
 		// Entities
 		newEntitiesCommand(loader),
