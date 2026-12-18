@@ -59,6 +59,8 @@ var frozenListMetaRefs = map[string]int{ //nolint:gochecknoglobals // Frozen rat
 	"internal/datasources/athena/metadata.go":                    5,
 	"internal/datasources/prometheus/search.go":                  6,
 	"internal/datasources/tempo/baseline.go":                     3,
+	"internal/providers/accesspolicies/common.go":                3,
+	"internal/providers/accesspolicies/policies.go":              3,
 	"internal/providers/agento11y/eval/reviewqueues/commands.go": 6,
 	"internal/providers/agento11y/scores/commands.go":            5,
 	"internal/providers/assistant/changereview/commands.go":      2,
