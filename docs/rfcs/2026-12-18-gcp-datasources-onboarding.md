@@ -152,6 +152,8 @@ Design decisions:
 - May the person also ask for an owner-only copy of the key on disk?
 - Who may apply a plan an administrator received, and should the plan record who wrote it and when?
 - At what number of projects should a grant move from a project list to a folder?
+- With one account per project in milestone 1, what does `--key-file` do? A supplied key belongs to one account that may reach many projects, so it is unclear whether it replaces discovery, which projects and datasources it maps to, and how it is compared with a plan. Phase 6 should not add the flag until this is decided.
+- What grouping rule turns discovered projects into shared accounts (folder, label, name pattern, or an explicit choice by the person)? Phase 6 depends on this.
 
 Technical validation:
 
