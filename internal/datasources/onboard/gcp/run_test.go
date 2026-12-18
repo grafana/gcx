@@ -417,3 +417,17 @@ func TestRunRevokesKeyAndCreatesNothingWhenNothingIsReachable(t *testing.T) {
 		t.Errorf("nothing should be created and the key revoked (created %d, deleted %v)", len(g.created), f.deletedKeys)
 	}
 }
+
+func TestAPIErrorBodiesAreRedacted(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, `{"error":"bad","private_key":"fake-private-value"}`, http.StatusBadRequest)
+	}))
+	t.Cleanup(srv.Close)
+	api := gcp.NewAPI(srv.Client(), "test-token")
+	api.URLs = gcp.URLs{ResourceManager: srv.URL, ServiceUsage: srv.URL, IAM: srv.URL}
+	_, err := api.ListProjects(context.Background())
+	if err == nil || strings.Contains(err.Error(), "fake-private-value") || !strings.Contains(err.Error(), "bad") {
+		t.Errorf("error should keep the reason and drop the secret, got %v", err)
+	}
+}
