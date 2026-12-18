@@ -70,6 +70,13 @@ func TestStripArgValues(t *testing.T) {
 			want:      []string{"-t<value>"},
 		},
 		{
+			name:      "attached header value containing equals",
+			in:        []string{"-HX-Example: sentinel-secret-value=example"},
+			boolFlags: noBools,
+			subCmds:   nil,
+			want:      []string{"-H<value>"},
+		},
+		{
 			name:      "token flag value hidden",
 			in:        []string{"--token", "mysecrettoken"},
 			boolFlags: noBools,

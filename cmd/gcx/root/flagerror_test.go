@@ -147,7 +147,7 @@ func TestFlagUsageError_UnknownShorthandWrappedWithoutFuzzyMatch(t *testing.T) {
 
 	usageErr := &fail.UsageError{}
 	require.ErrorAs(t, err, &usageErr)
-	assert.Contains(t, usageErr.Message, `unknown shorthand flag: 'z' in -z for "gcx resources get"`)
+	assert.Contains(t, usageErr.Message, `unknown shorthand flag: 'z' for "gcx resources get"`)
 	assert.Equal(t, []string{"Run 'gcx resources get --help' for full usage and examples"}, usageErr.Suggestions)
 	assert.Empty(t, usageErr.Corrections)
 }

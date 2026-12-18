@@ -1,7 +1,6 @@
 package root
 
 import (
-	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -252,12 +251,9 @@ func newCommand(version string, pp []providers.Provider) *cobra.Command {
 	}
 
 	rootCmd.SetFlagErrorFunc(func(cmd *cobra.Command, err error) error {
-		if strings.Contains(err.Error(), "--log-http-payload") && strings.Contains(err.Error(), "flag has been renamed") {
-			err = errors.New("--log-http-payload has been renamed; use --insecure-log-http-payload instead")
-		}
 		// Carry the failing command out with the error so the exit path can
 		// classify the parse_error usage event. Keep typo recovery guidance.
-		return flagUsageError(cmd, &flagParseError{cmd: cmd, err: err}, os.Args[1:])
+		return &flagParseError{cmd: cmd, err: flagUsageError(cmd, err, os.Args[1:])}
 	})
 
 	rootCmd.SetOut(os.Stdout)
