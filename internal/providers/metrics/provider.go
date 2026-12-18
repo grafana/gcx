@@ -61,6 +61,9 @@ func (p *Provider) descriptor() signals.Descriptor {
   # Get values a label takes on a metric
   gcx metrics labels -d UID --metric http_requests_total --label job
 
+  # List labels present on metrics whose name matches a regex
+  gcx metrics labels -d UID --metric-regex '.*http_requests.*'
+
   # Scope with an arbitrary series selector
   gcx metrics labels -d UID --match '{job="api"}'
 
