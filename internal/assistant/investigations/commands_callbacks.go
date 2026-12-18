@@ -41,19 +41,19 @@ func newCallbacksCommand(loader *providers.ConfigLoader) *cobra.Command {
 		Long: `Manage the stack-wide callbacks that receive an investigation's result when it
 finishes. Assistant POSTs a versioned JSON body to each callback's HTTPS
 endpoint, signed when the callback has a signing secret. A callback chooses
-investigations by what started them: alerts, incidents, watchers, team Grots
-(agent) or other service accounts calling the API (api). Investigations people
-start themselves, including with gcx under a user login or with their private
-Grot, are never sent; attach a per-request callback to those instead.
+investigations by what started them: alerts, incidents, watchers or service
+accounts calling the API (api). Investigations people start themselves,
+including with gcx under a user login, are never sent; attach a per-request
+callback to those instead.
 
 Source label rules narrow a callback further. An investigation's sources are
 what started it and any alert groups that joined it later; a callback checks
 them one source at a time, and one source must have every rule label. Labels
 from different sources are never combined. Each source's labels are copied
 when it starts or joins, so editing the investigation's labels doesn't change
-matching. Investigations started through the API or by a team Grot keep the
-labels they were created with. Older investigations have no copy and match on
-the investigation's own labels.
+matching. Investigations started through the API keep the labels they were
+created with. Older investigations have no copy and match on the
+investigation's own labels.
 
 Callback URLs, signing secrets and bearer tokens are write-only: the server
 returns only the URL's scheme and host and whether each credential is saved.
@@ -195,7 +195,7 @@ const includeReportUsage = "Include the model-written report (status, summary an
 const sourceLabelUsage = "Source label rule as NAME=VALUE, for example team=payments (repeatable). Repeat a name to accept several values; one source must match every name"
 
 // sourceUsage describes --source on create, update and preview.
-const sourceUsage = "Launch source to match: alert, incident, watcher, agent (team Grots) or api (other service accounts); repeatable or comma-separated"
+const sourceUsage = "Launch source to match: alert, incident, watcher or api (service accounts); repeatable or comma-separated"
 
 // notifyUsage describes --notify on create and update.
 const notifyUsage = "When to send: firstCompletion (server default: failed or canceled runs this callback matches until the first completion it matches, then that one) or everyFinish (every finished run it matches)"
