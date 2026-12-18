@@ -52,11 +52,11 @@ gcx checks gcloud and the active account, lists the projects the person can see,
 
 ```
 gcx datasources onboard gcp --dry-run      # stop after the plan
-gcx datasources onboard gcp --yes          # skip the confirmation
+gcx datasources onboard gcp --force        # skip the confirmation
 gcx datasources onboard gcp --key-file K   # bring your own key
 ```
 
-Without a terminal, gcx prints the plan as text or JSON and stops. If a needed right is missing, gcx writes the plan and prints the commands an administrator must run. Bring your own key is for CI and for accounts an administrator prepared: gcx verifies what the key reaches, compares it with the plan if there is one, and continues from there.
+Without a terminal, gcx prints the plan, changes nothing and reports that no confirmation is available. If a needed right is missing, gcx writes the plan and prints the commands an administrator must run. Bring your own key is for CI and for accounts an administrator prepared: gcx verifies what the key reaches, compares it with the plan if there is one, and continues from there.
 
 The command finishes with a next-steps report. An empty report means onboarding is done.
 
@@ -117,7 +117,7 @@ Each phase ships on its own, with tests, behind an experimental `datasources onb
 1. **Plan model and preflight.** Done in the first slice: the plan type, the gcloud runner seam, the rights checks and the administrator commands. Still to do: the `datasources onboard gcp` command, plan printing as text or JSON, `--dry-run`, and the billing-project line for each datasource.
 2. **Discovery of everything.** List every project the person can see through the Resource Manager API, which APIs are enabled in each, and existing Grafana datasources. No filtering. The real `PermissionTester` lands here.
 3. **One account per resource.** Build one plan entry per project: a service account in that project with its roles granted on that project, and one datasource per usable service. Print the count of accounts and datasources the plan will create.
-4. **Apply and agent gate.** Idempotent steps through the Google Cloud APIs: enable APIs, create the account, grant roles, create a key. The agent gate sits between the printed plan and the first change. Without a terminal and without confirmation, gcx prints the plan and stops.
+4. **Apply and agent gate.** Idempotent steps through the Google Cloud APIs: enable APIs, create the account, grant roles, create a key. The agent gate sits between the printed plan and the first change. Without confirmation, gcx prints the plan, changes nothing and exits 5; in agent mode it refuses and names `--force`.
 5. **Verify and datasources.** Per-key reach check, matching by type and account email, create or update through the Grafana API, health check, and the next-steps report.
 6. **Grouping.** Group projects into shared accounts, choose the lowest grant node, show each grant's reach, and add `--key-file` for bring your own key.
 7. **Hardening.** Agent annotations and token-cost hints, help text and examples, user documentation, and an end-to-end test against a fake Google Cloud server if gcx gains a way to point at another API address.
@@ -125,7 +125,7 @@ Each phase ships on its own, with tests, behind an experimental `datasources onb
 ## Decisions and additions
 
 - **Core.** The feature lives in gcx core, not in a skill or extension.
-- **Approval gate.** The gate between the printed plan and the first change is a shared `flow.Gate`. It returns an `Approval` that the apply code requires, including immediately before a service account key or client secret is created, so credentials cannot be created without a confirmation. In agent mode or without a terminal gcx never prompts: it applies only with `--yes`.
+- **Approval gate.** The gate between the printed plan and the first change is a shared `flow.Gate`. It follows the safety guide's destructive-operation rules (`--force` or `GCX_AUTO_APPROVE` proceed, agent mode without them is refused, otherwise a `[y/N]` prompt) and returns an `Approval` that the apply code requires, including immediately before a service account key or client secret is created, so credentials cannot be created without a confirmation. In agent mode gcx never prompts: it applies only with `--force` or auto-approval. A declined plan exits 5, a failed preflight exits 3, and a partial failure exits 4 after the result is written.
 - **Second confirmation for large plans.** A plan that creates more accounts than `--max-accounts` (default 10, an arbitrary starting point) needs the exact account count, typed by a person or given as `--confirm-count`. `--max-accounts` must be at least 1 and, without a terminal, cannot be raised above the default. `--confirm-count` is an acknowledgement by number, not a barrier against someone who controls the command line.
 - **Azure.** `gcx datasources onboard azure` follows the same stages with one app registration and one Azure Monitor datasource per subscription. The role is Monitoring Reader on each resource group by default; a role on a whole subscription is valid only with the explicit `--subscription-scope` opt-in, which the plan records and prints a warning for. Credentials are client secrets that expire after 180 days; rotation is not managed.
 - **Shared code.** Runner, preflight report, approval gate, redaction, rollback stack and Grafana datasource types live in `internal/datasources/onboard/flow` and are used by both clouds.

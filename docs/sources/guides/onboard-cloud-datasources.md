@@ -38,20 +38,20 @@ If a check fails, gcx prints the failed check, how to fix it, and the cloud CLI 
 
 ## Apply the plan
 
-Run the command without `--dry-run`. At a terminal, gcx asks `Apply this plan? (y/n)`. To skip the question, pass `--yes`:
+Run the command without `--dry-run`. At a terminal, gcx asks `Apply this plan? [y/N]`. To skip the question, pass `--force`, or set `GCX_AUTO_APPROVE=true`:
 
 ```shell
-gcx datasources onboard gcp --yes
+gcx datasources onboard gcp --force
 ```
 
-Without a terminal, or in agent mode, gcx never asks. It prints the plan and stops unless you pass `--yes`.
+In agent mode gcx never asks: without `--force` or `GCX_AUTO_APPROVE` it refuses and names `--force`. With closed input it reports that no confirmation is available. If you answer no, gcx changes nothing and exits with status 5 (cancelled).
 
 ### Large plans
 
 A plan that creates more accounts and credentials than `--max-accounts` (default 10) needs a second confirmation by number. At a terminal, gcx asks you to type the number. In scripts and agent runs, pass the exact number with `--confirm-count`:
 
 ```shell
-gcx datasources onboard gcp --yes --confirm-count 42
+gcx datasources onboard gcp --force --confirm-count 42
 ```
 
 `--max-accounts` must be at least 1. Without a terminal it can lower the default but not raise it.
@@ -65,6 +65,8 @@ gcx datasources onboard gcp --yes --confirm-count 42
 | Role scope | The project | Each resource group |
 | Credential | A service account key, handed to Grafana and never printed | A client secret that expires after 180 days, handed to Grafana and never printed |
 | Datasources | Cloud Monitoring and BigQuery per project | Azure Monitor per subscription |
+
+If some accounts fail, the result lists each one and the exit status is 4 (partial failure), or 1 if every account failed. A failed preflight check exits with status 3 and prints what to ask an administrator for.
 
 Both commands verify, as the new identity, that it can reach what the datasource needs, before creating the datasource. If a step fails, gcx rolls back what it created for that account and reports anything it could not undo. A project or subscription that already has the datasource is left alone.
 
