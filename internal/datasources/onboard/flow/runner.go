@@ -2,9 +2,11 @@ package flow
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"strings"
+	"time"
 )
 
 // Runner runs an external command, such as gcloud or az, and returns its
@@ -13,14 +15,34 @@ type Runner interface {
 	Run(ctx context.Context, name string, args ...string) ([]byte, error)
 }
 
+// DefaultCommandTimeout bounds one run of a cloud CLI. A CLI that does not
+// answer, such as one waiting on a network or a prompt, must not hang gcx.
+const DefaultCommandTimeout = 12 * time.Second
+
 // ExecRunner runs real commands.
-type ExecRunner struct{}
+type ExecRunner struct {
+	// Timeout bounds each command. Zero means DefaultCommandTimeout.
+	Timeout time.Duration
+}
 
 // Run runs the command and returns its standard output. The error names the
 // command and how it ended, not its output, which may hold credentials.
-func (ExecRunner) Run(ctx context.Context, name string, args ...string) ([]byte, error) {
-	out, err := exec.CommandContext(ctx, name, args...).Output()
+func (r ExecRunner) Run(ctx context.Context, name string, args ...string) ([]byte, error) {
+	timeout := r.Timeout
+	if timeout <= 0 {
+		timeout = DefaultCommandTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, name, args...)
+	// A wrapper script can leave a child that still holds the output pipe after
+	// it is killed; do not wait for it forever.
+	cmd.WaitDelay = time.Second
+	out, err := cmd.Output()
 	if err != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return nil, fmt.Errorf("running %s: no answer within %s", name, timeout)
+		}
 		return nil, fmt.Errorf("running %s: %w", name, err)
 	}
 	return out, nil

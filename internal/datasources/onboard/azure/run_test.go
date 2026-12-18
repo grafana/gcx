@@ -206,3 +206,14 @@ func TestRunNeedsAnAzureSignIn(t *testing.T) {
 }
 
 var errNotSignedIn = errors.New("not signed in")
+
+func TestRunNamesTheCauseWhenAzDoesNotAnswer(t *testing.T) {
+	t.Parallel()
+	f, g := tenantWithOneSubscription(), &stubGrafana{}
+	deps, _ := newRunDeps(t, f, g, true)
+	deps.Runner = &fakeRunner{errs: map[string]error{"az account get-access-token": errors.New("running az: no answer within 12s")}}
+	_, err := azure.Run(context.Background(), azure.Options{}, deps)
+	if err == nil || !strings.Contains(err.Error(), "no answer within 12s") || !strings.Contains(err.Error(), "az login") {
+		t.Errorf("the error should name the timeout and the fix, got %v", err)
+	}
+}
