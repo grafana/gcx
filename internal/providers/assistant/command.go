@@ -53,7 +53,7 @@ func Command() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "assistant",
 		Short: "Interact with Grafana Assistant",
-		Long: `Send prompts to Grafana Assistant and receive streaming responses via the A2A protocol.
+		Long: `Send prompts to Grafana Assistant and stream the responses.
 
 Requires Grafana Cloud. Conversational commands use OAuth authentication
 (gcx login with browser flow). Management reads use the selected context
@@ -113,7 +113,7 @@ type promptOpts struct {
 // setup binds the shared streaming flags, including --agent-id for selecting
 // which A2A agent to target.
 func (o *promptOpts) setup(cmd *cobra.Command) {
-	cmd.Flags().IntVar(&o.timeout, "timeout", 300, "Timeout in seconds when waiting for a response")
+	cmd.Flags().IntVar(&o.timeout, "timeout", 300, "Total seconds for discovery, submission and response")
 	cmd.Flags().StringVar(&o.contextID, "context-id", "", "Context ID for conversation threading")
 	cmd.Flags().BoolVar(&o.cont, "continue", false, "Continue the previous chat session")
 	cmd.Flags().BoolVar(&o.jsonOut, "json", false, "Output as JSON (streams NDJSON events by default)")
@@ -147,8 +147,18 @@ func promptCommand(configOpts *providers.ConfigLoader) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "prompt <message>",
 		Short: "Send a single message to Grafana Assistant",
-		Long: `Send a single message to Grafana Assistant and stream the response via
-the A2A (Agent-to-Agent) protocol over Server-Sent Events.
+		Long: `Send a single message to Grafana Assistant and stream the response.
+
+Use --continue to resume the last conversation with the same agent.
+An explicit --agent-id overrides the saved agent.
+Use --context-id to select a conversation. If it cannot be resumed here, open it in Grafana.
+Supported chats stream tool progress and show reply text once it settles.
+In scripts, check for completed before using the answer. An input-required
+reply exits nonzero. Read the question and answer with --continue.
+A timeout stops waiting and work may continue. If a stop is unconfirmed
+or a stream ends early, check the conversation in Grafana before retrying.
+Review tool actions interactively. Machine output modes decline them.
+If the full action cannot be displayed, review it in Grafana.
 
 Use it when the user requests Grafana Assistant or continues an authorized
 Assistant workflow. Discovery, queries, and resource operations have direct gcx
@@ -183,13 +193,27 @@ func promptRunE(opts *promptOpts, configOpts *providers.ConfigLoader) func(*cobr
 		if err := opts.Validate(); err != nil {
 			return err
 		}
-		return runPrompt(cmd, args[0], opts, configOpts)
+		return runPrompt(cmd, args[0], *opts, configOpts)
 	}
 }
 
-func runPrompt(cmd *cobra.Command, message string, opts *promptOpts, configOpts *providers.ConfigLoader) error {
+func runPrompt(cmd *cobra.Command, message string, opts promptOpts, configOpts *providers.ConfigLoader) error {
 	ctx := cmd.Context()
 	errW := cmd.ErrOrStderr()
+
+	if opts.cont {
+		state, err := assistant.LoadState()
+		if err != nil {
+			return err
+		}
+		if state.LastContextID == "" {
+			return errors.New("no previous chat session found")
+		}
+		opts.contextID = state.LastContextID
+		if state.LastAgentID != "" && !cmd.Flags().Changed("agent-id") {
+			opts.agentID = state.LastAgentID
+		}
+	}
 
 	// The emitter owns every stdout/stderr rendering decision for the four
 	// consumer modes (human, agent JSONL, --json NDJSON, --json --no-stream).
@@ -201,24 +225,14 @@ func runPrompt(cmd *cobra.Command, message string, opts *promptOpts, configOpts 
 	// on stderr for humans). The command no longer pre-emits its own JSON
 	// error here — doing so produced two error documents on stdout for
 	// machine consumers.
-	em := newStreamEmitter(cmd.OutOrStdout(), errW, opts)
+	em := newStreamEmitter(cmd.OutOrStdout(), errW, &opts)
 
 	// The emitter cancels this context on the first stdout write failure
 	// (broken pipe): the SSE stream loop stops instead of draining events
 	// nobody can read, and em.finish returns the write error.
-	ctx, cancelStream := context.WithCancel(ctx)
-	defer cancelStream()
-	em.cancel = cancelStream
-
-	// Resolve context ID
-	contextID := opts.contextID
-	if opts.cont {
-		lastContextID, err := assistant.GetLastContextID()
-		if err != nil {
-			return err
-		}
-		contextID = lastContextID
-	}
+	ctx, cancelStream := context.WithCancelCause(ctx)
+	defer cancelStream(nil)
+	em.cancel = func() { cancelStream(io.ErrClosedPipe) }
 
 	clientOpts, err := ResolveClientOptions(ctx, configOpts, opts.timeout, opts.agentID)
 	if err != nil {
@@ -226,38 +240,32 @@ func runPrompt(cmd *cobra.Command, message string, opts *promptOpts, configOpts 
 	}
 	c := assistant.New(clientOpts)
 
-	// Validate context ID if provided
-	if contextID != "" {
-		notice, err := c.ValidateCLIContext(ctx, contextID)
-		if engineErr, ok := errors.AsType[*assistant.UnsupportedEngineError](err); ok {
-			return gcxerrors.DetailedError{
-				Summary: "Unsupported conversation",
-				Details: fmt.Sprintf("Conversation %s runs on the %q chat engine. gcx sends prompts over A2A, "+
-					"which adds replies only to legacy conversations today.", contextID, engineErr.Engine),
-				Suggestions: []string{`Start a new conversation instead: gcx assistant prompt "<message>"`},
-			}
-		}
-		if err != nil {
-			return err
-		}
-		em.notice(notice)
-	}
-
 	// Human mode gets prose progress logging on stderr; the machine modes
 	// keep stderr for typed diagnostics emitted by the emitter itself.
-	var logger assistant.Logger
 	if em.mode == modeHuman {
-		logger = &sseLogger{w: errW}
-		c.SetLogger(logger)
+		c.SetLogger(&sseLogger{w: errW})
 	}
 
 	streamOpts := assistant.StreamOptions{
 		Timeout:   opts.timeout,
-		ContextID: contextID,
+		ContextID: opts.contextID,
 		OnEvent:   em.onEvent(),
 	}
 
-	result := c.ChatWithApproval(ctx, message, streamOpts, em.approvalHandler(logger))
+	result, err := c.Prompt(ctx, message, streamOpts, em.approvalHandler(cmd.InOrStdin()), em.notice)
+	if errors.Is(err, context.DeadlineExceeded) {
+		return em.finish(assistant.StreamResult{TimedOut: true, ContextID: opts.contextID}, opts.timeout)
+	}
+	if engineErr, ok := errors.AsType[*assistant.UnsupportedEngineError](err); ok {
+		return gcxerrors.DetailedError{
+			Summary:     "Unsupported conversation",
+			Details:     fmt.Sprintf("Conversation %s uses the %q engine and cannot be continued with this agent or connection.", engineErr.ContextID, engineErr.Engine),
+			Suggestions: []string{"Continue in Grafana or start a new conversation without --continue or --context-id."},
+		}
+	}
+	if err != nil {
+		return err
+	}
 
 	return em.finish(result, opts.timeout)
 }

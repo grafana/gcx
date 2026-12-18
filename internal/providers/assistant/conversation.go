@@ -75,8 +75,9 @@ func conversationListCommand(configOpts *providers.ConfigLoader) *cobra.Command 
 
 Use this to discover conversation IDs, then pull a transcript with
 'gcx assistant conversation get' or continue one with
-'gcx assistant prompt --context-id'. AI SDK conversations cannot be continued
-from gcx yet.`,
+'gcx assistant prompt --context-id'. Continuing an AI SDK conversation requires
+a supported server and an OAuth connection with the default agent. Open
+shared or unsupported conversations in Grafana.`,
 		Args: cobra.NoArgs,
 		Example: `  gcx assistant conversation list
   gcx assistant conversation list --source assistant --limit 25

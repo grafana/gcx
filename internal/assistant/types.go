@@ -233,12 +233,19 @@ type StreamResult struct {
 	TaskID            string
 	ContextID         string
 	Completed         bool
+	InputRequired     bool
 	TimedOut          bool
 	Failed            bool
 	Canceled          bool
 	ErrorMessage      string
 	Response          string
 	ErrorEventEmitted bool
+	Cause             error
+}
+
+// AuthFailed distinguishes permission failures after streaming has started.
+func (r StreamResult) AuthFailed() bool {
+	return isAssistantStatus(r.Cause, http.StatusUnauthorized) || isAssistantStatus(r.Cause, http.StatusForbidden)
 }
 
 // TokenRefresher is called before each API request to ensure the token is fresh.
