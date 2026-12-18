@@ -1,19 +1,17 @@
 package onboard
 
 import (
-	"bufio"
 	"context"
-	"fmt"
 	"io"
 	"net/http"
 	"os"
-	"strings"
 	"sync"
 	"time"
 
 	cmdconfig "github.com/grafana/gcx/cmd/gcx/config"
 	"github.com/grafana/gcx/internal/agent"
 	dsclient "github.com/grafana/gcx/internal/datasources"
+	"github.com/grafana/gcx/internal/datasources/onboard/flow"
 	"github.com/grafana/gcx/internal/datasources/onboard/gcp"
 	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/spf13/cobra"
@@ -89,25 +87,12 @@ stderr; stdout holds one result document.`,
 	return cmd
 }
 
-// newConfirm returns the gate between the printed plan and the first change.
-// The plan is applied only when yes is set or an interactive person answers
-// "y". Without a terminal, or in agent mode, it never prompts and never
-// applies, so an agent cannot apply a plan without explicit confirmation.
+// newConfirm adapts the shared confirmation gate to gcp.Deps.Confirm. The gate
+// sits between the printed plan and the first change: it applies only with
+// --yes or an interactive "y", never in agent mode or without a terminal.
 func newConfirm(yes bool, interactive func() bool, in io.Reader, out io.Writer) func(gcp.Plan) (bool, error) {
-	return func(gcp.Plan) (bool, error) {
-		if yes {
-			return true, nil
-		}
-		if !interactive() {
-			return false, nil
-		}
-		fmt.Fprint(out, "\nApply this plan? (y/n): ")
-		line, err := bufio.NewReader(in).ReadString('\n')
-		if err != nil && line == "" {
-			return false, nil
-		}
-		return strings.EqualFold(strings.TrimSpace(line), "y"), nil
-	}
+	gate := flow.NewConfirm(yes, interactive, in, out)
+	return func(gcp.Plan) (bool, error) { return gate() }
 }
 
 // lazyGrafana connects to Grafana on first use, so a dry run or an unconfirmed

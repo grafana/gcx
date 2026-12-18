@@ -6,7 +6,8 @@ import (
 	"fmt"
 	"regexp"
 	"sort"
-	"strings"
+
+	"github.com/grafana/gcx/internal/datasources/onboard/flow"
 )
 
 // PlanVersion is the version of the plan file format.
@@ -163,10 +164,8 @@ func (p Plan) Marshal() ([]byte, error) {
 // a plan written by a newer gcx is not silently half-applied.
 func ParsePlan(data []byte) (Plan, error) {
 	var p Plan
-	dec := json.NewDecoder(strings.NewReader(string(data)))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&p); err != nil {
-		return Plan{}, fmt.Errorf("reading plan: %w", err)
+	if err := flow.DecodeStrict(data, &p); err != nil {
+		return Plan{}, err
 	}
 	if err := p.Validate(); err != nil {
 		return Plan{}, err
