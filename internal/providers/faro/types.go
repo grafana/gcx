@@ -31,6 +31,10 @@ type FaroApp struct {
 	CORSOrigins           []CORSOrigin      `json:"corsOrigins,omitempty"`
 	ExtraLogLabels        map[string]string `json:"extraLogLabels,omitempty"`
 	Settings              *FaroAppSettings  `json:"settings,omitempty"`
+	// datasource is the read-only query backend reported by the Faro API
+	// ("loki" or "pinot"). It stays unexported so FaroApp manifests and writes
+	// never expose or send it.
+	datasource string
 }
 
 // GetResourceName returns the composite slug name for this Faro app (e.g. "my-web-app-42").
@@ -59,6 +63,8 @@ type faroAppAPI struct {
 	ExtraLogLabels        []LogLabel   `json:"extraLogLabels,omitempty"`
 	// The API stores settings as string pairs, e.g. "geolocation.enabled": "1".
 	Settings map[string]string `json:"settings,omitempty"`
+	// Datasource is read-only on create and general update ("loki" or "pinot").
+	Datasource string `json:"datasource,omitempty"`
 }
 
 // LogLabel represents a key-value log label for the API.
@@ -223,5 +229,6 @@ func fromAPI(api faroAppAPI) FaroApp {
 		CORSOrigins:           api.CORSOrigins,
 		ExtraLogLabels:        labels,
 		Settings:              settingsFromAPI(api.Settings),
+		datasource:            api.Datasource,
 	}
 }
