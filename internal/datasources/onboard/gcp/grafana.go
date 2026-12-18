@@ -1,10 +1,11 @@
 package gcp
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+
+	"github.com/grafana/gcx/internal/datasources/onboard/flow"
 )
 
 // Grafana datasource plugin types.
@@ -13,31 +14,13 @@ const (
 	TypeBigQuery   = "grafana-bigquery-datasource"
 )
 
-// Grafana is the part of the Grafana datasource API that onboarding uses. The
-// command layer implements it with gcx's datasource client.
-type Grafana interface {
-	List(ctx context.Context) ([]ExistingDatasource, error)
-	Create(ctx context.Context, spec DatasourceSpec) (uid string, err error)
-	Health(ctx context.Context, uid string) (status, message string, err error)
-}
-
-// ExistingDatasource is a datasource already in Grafana. ClientEmail is the
-// service account it authenticates as, when it is a Google Cloud datasource.
-type ExistingDatasource struct {
-	UID         string
-	Name        string
-	Type        string
-	ClientEmail string
-}
-
-// DatasourceSpec describes a datasource to create. Secure holds credentials and
-// must never be printed.
-type DatasourceSpec struct {
-	Name     string
-	Type     string
-	JSONData map[string]any
-	Secure   map[string]string
-}
+// Grafana, ExistingDatasource and DatasourceSpec are the cloud-neutral Grafana
+// datasource types.
+type (
+	Grafana            = flow.Grafana
+	ExistingDatasource = flow.ExistingDatasource
+	DatasourceSpec     = flow.DatasourceSpec
+)
 
 func pluginType(service string) string {
 	if service == ServiceBigQuery {
@@ -88,16 +71,14 @@ func specFor(service, project string, credentials []byte) (DatasourceSpec, error
 
 func findExisting(existing []ExistingDatasource, service, email string) (ExistingDatasource, bool) {
 	for _, e := range existing {
-		if e.Type == pluginType(service) && e.ClientEmail == email {
+		if e.Type == pluginType(service) && e.Identity == email {
 			return e, true
 		}
 	}
 	return ExistingDatasource{}, false
 }
 
-func healthy(status string) bool {
-	return status == "OK" || status == "ok" || status == "Ok"
-}
+func healthy(status string) bool { return flow.Healthy(status) }
 
 func describe(r DatasourceResult) string {
 	return fmt.Sprintf("%s (%s)", r.Name, r.Health)
