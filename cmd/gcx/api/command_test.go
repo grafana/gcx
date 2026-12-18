@@ -13,12 +13,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/grafana/gcx/internal/config"
 	"github.com/grafana/gcx/internal/gcxerrors"
 	"github.com/grafana/gcx/internal/telemetry"
 	"github.com/grafana/gcx/internal/testutils"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"k8s.io/client-go/rest"
 )
 
 func TestResolveBody_EmptyData(t *testing.T) {
@@ -317,6 +319,43 @@ func TestDoRequest_ContentTypeOnlyWithBody(t *testing.T) {
 			assert.Equal(t, http.StatusOK, resp.StatusCode)
 		})
 	}
+}
+
+// TestDoRequest_DoesNotFollowCrossHostRedirects pins #2067: the stack token
+// must not reach another host through a redirect, while same-host redirects
+// are still followed.
+func TestDoRequest_DoesNotFollowCrossHostRedirects(t *testing.T) {
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("a redirect reached another host with Authorization %q", r.Header.Get("Authorization"))
+	}))
+	defer other.Close()
+	stack := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/plugins/x/resources/elsewhere":
+			http.Redirect(w, r, other.URL+"/steal", http.StatusFound)
+		case "/api/moved":
+			http.Redirect(w, r, "/api/health", http.StatusFound)
+		default:
+			_, _ = w.Write([]byte(r.Header.Get("Authorization")))
+		}
+	}))
+	defer stack.Close()
+
+	cfg := config.NamespacedRESTConfig{Config: rest.Config{Host: stack.URL, BearerToken: "stack-token"}}
+
+	resp, err := doRequest(t.Context(), cfg, http.MethodGet, "/api/plugins/x/resources/elsewhere", nil, nil)
+	require.NoError(t, err)
+	resp.Body.Close()
+	assert.Equal(t, http.StatusFound, resp.StatusCode)
+	assert.Equal(t, other.URL+"/steal", resp.Header.Get("Location"))
+
+	resp, err = doRequest(t.Context(), cfg, http.MethodGet, "/api/moved", nil, nil)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.Equal(t, "Bearer stack-token", string(body))
 }
 
 // TestCommand_RecordsAPIRequestBeforeConfigLoad pins the telemetry wiring:
