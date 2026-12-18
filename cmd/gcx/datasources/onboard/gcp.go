@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"strings"
@@ -66,17 +67,8 @@ stderr; stdout holds one result document.`,
 			if err := opts.IO.Validate(); err != nil {
 				return err
 			}
-			confirm := func(gcp.Plan) (bool, error) {
-				if opts.Yes {
-					return true, nil
-				}
-				if agent.IsAgentMode() || !term.IsTerminal(int(os.Stdin.Fd())) {
-					return false, nil
-				}
-				fmt.Fprint(cmd.ErrOrStderr(), "\nApply this plan? (y/n): ")
-				line, _ := bufio.NewReader(cmd.InOrStdin()).ReadString('\n')
-				return strings.EqualFold(strings.TrimSpace(line), "y"), nil
-			}
+			interactive := func() bool { return !agent.IsAgentMode() && term.IsTerminal(int(os.Stdin.Fd())) }
+			confirm := newConfirm(opts.Yes, interactive, cmd.InOrStdin(), cmd.ErrOrStderr())
 
 			summary, err := gcp.Run(cmd.Context(), gcp.Options{DryRun: opts.DryRun}, gcp.Deps{
 				Runner:  gcp.ExecRunner{},
@@ -95,6 +87,27 @@ stderr; stdout holds one result document.`,
 	configOpts.BindFlags(cmd.Flags())
 	opts.setup(cmd.Flags())
 	return cmd
+}
+
+// newConfirm returns the gate between the printed plan and the first change.
+// The plan is applied only when yes is set or an interactive person answers
+// "y". Without a terminal, or in agent mode, it never prompts and never
+// applies, so an agent cannot apply a plan without explicit confirmation.
+func newConfirm(yes bool, interactive func() bool, in io.Reader, out io.Writer) func(gcp.Plan) (bool, error) {
+	return func(gcp.Plan) (bool, error) {
+		if yes {
+			return true, nil
+		}
+		if !interactive() {
+			return false, nil
+		}
+		fmt.Fprint(out, "\nApply this plan? (y/n): ")
+		line, err := bufio.NewReader(in).ReadString('\n')
+		if err != nil && line == "" {
+			return false, nil
+		}
+		return strings.EqualFold(strings.TrimSpace(line), "y"), nil
+	}
 }
 
 // lazyGrafana connects to Grafana on first use, so a dry run or an unconfirmed
