@@ -80,6 +80,7 @@ canonical portable skill bundle.
 | `manage-dashboards` | Operate existing dashboards: list, search, pull, push, validate, promote, restore, delete, and snapshot |
 | `grafana-pages` | Build live, shareable Grafana Pages (reports, views, slideshows) as React projects instead of artifacts: SDK, bindings, bridge, build, snapshot, publish |
 | `investigate-alert` | Investigate why a Grafana alert is firing and what it impacts |
+| `fix-alert-quality` | Bring alert rules into compliance with the org's alert rule quality policy: list Findings, fix what Grafana owns, ask for values it cannot infer, and report code-managed rules as Fix at source |
 | `oncall-triage` | Triage active Grafana OnCall alert groups: list, inspect, acknowledge, silence, resolve |
 | `debug-with-grafana` | Investigate with metrics, logs, and traces; use baseline candidates and trace diff to localize request regressions |
 | `error-tracking` | (Experimental) Move an app from Sentry to Grafana Error Tracking, then browse, investigate, fix, and triage its errors |

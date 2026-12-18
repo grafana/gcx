@@ -24,14 +24,18 @@ type driftAllowance struct {
 }
 
 // intentionalReferences lists mentions of removed gcx commands that skills
-// reference deliberately as historical context. These are permanent
-// allowances, not drift. The file is the repo-relative path reported by the
-// drift test, so an allowance is scoped to one skill tree.
+// reference deliberately as historical context, plus temporary entries for
+// commands that have not landed yet. These are allowances, not drift. The
+// file is the repo-relative path reported by the drift test, so an allowance
+// is scoped to one skill tree.
 func intentionalReferences() []driftAllowance {
 	return []driftAllowance{
-		// documents the removed `irm oncall alerts` commands and points
-		// readers at `alert-groups list-alerts` instead
+		// Documents the removed `irm oncall alerts` commands and points
+		// readers at `alert-groups list-alerts` instead.
 		{"claude-plugin/skills/oncall-triage/SKILL.md", "unknown command `gcx irm oncall alerts`"},
+		// The skill describes `gcx alert quality list` before the command
+		// lands, so remove this allowance with the command's own change.
+		{"claude-plugin/skills/fix-alert-quality/SKILL.md", "unknown command `gcx alert quality`"},
 	}
 }
 
