@@ -365,7 +365,7 @@ selector, or label selectors the app cannot represent fall back to Explore.
 			}
 
 			now := time.Now()
-			start, end, _, err := opts.shared.ParseTimes(now)
+			start, end, err := opts.shared.ParseTimeRange(now)
 			if err != nil {
 				return err
 			}

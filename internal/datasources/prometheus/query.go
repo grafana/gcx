@@ -190,6 +190,7 @@ Explore URL).`,
 
 	cmdio.RegisterCSV(&shared.IO)
 	shared.Setup(cmd.Flags(), true)
+	shared.SetupStepFlag(cmd.Flags())
 	shared.SetupErrorOnEmptyFlag(cmd.Flags())
 	shared.SetupInstantFlag(cmd.Flags())
 	cmd.Flags().StringVarP(&datasource, "datasource", "d", "", "Datasource UID (required unless datasources.prometheus is configured)")

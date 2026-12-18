@@ -2,9 +2,12 @@ package influxdb_test
 
 import (
 	"context"
+	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/grafana/gcx/internal/config"
 	"github.com/grafana/gcx/internal/query/influxdb"
@@ -694,4 +697,29 @@ func TestBuildQueryModel(t *testing.T) {
 		assert.Equal(t, true, q["rawQuery"])
 		assert.Equal(t, "table", q["resultFormat"])
 	}
+}
+
+func TestQuery_StepForwardsIntervalMs(t *testing.T) {
+	capture := func(t *testing.T, req influxdb.QueryRequest) map[string]any {
+		t.Helper()
+		var body []byte
+		client := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+			body, _ = io.ReadAll(r.Body)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"results":{"A":{"frames":[],"status":200}}}`))
+		})
+		_, err := client.Query(context.Background(), "influx-uid", req)
+		require.NoError(t, err)
+		var parsed struct {
+			Queries []map[string]any `json:"queries"`
+		}
+		require.NoError(t, json.Unmarshal(body, &parsed))
+		require.Len(t, parsed.Queries, 1)
+		return parsed.Queries[0]
+	}
+	q := capture(t, influxdb.QueryRequest{Query: "SELECT 1", Mode: influxdb.ModeInfluxQL, Step: 5 * time.Minute})
+	assert.EqualValues(t, 300000, q["intervalMs"])
+	q = capture(t, influxdb.QueryRequest{Query: "SELECT 1", Mode: influxdb.ModeInfluxQL})
+	_, ok := q["intervalMs"]
+	assert.False(t, ok, "intervalMs must be omitted when step is unset")
 }

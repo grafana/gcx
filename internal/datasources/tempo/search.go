@@ -93,7 +93,7 @@ the Exceptions tab instead of the trace list. The view requires
 			}
 
 			now := time.Now()
-			start, end, _, err := shared.ParseTimes(now)
+			start, end, err := shared.ParseTimeRange(now)
 			if err != nil {
 				return err
 			}

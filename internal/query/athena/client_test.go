@@ -2,6 +2,8 @@ package athena_test
 
 import (
 	"context"
+	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -188,4 +190,30 @@ func TestResource(t *testing.T) {
 	data, err := c.Resource(context.Background(), "test-uid", "/catalogs", map[string]string{})
 	require.NoError(t, err)
 	assert.Equal(t, `["AwsDataCatalog","IcebergCatalog"]`, string(data))
+}
+
+func TestQuery_IntervalMs(t *testing.T) {
+	capture := func(t *testing.T, req athena.QueryRequest) map[string]any {
+		t.Helper()
+		var body []byte
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			body, _ = io.ReadAll(r.Body)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"results":{"A":{"frames":[{"schema":{"fields":[{"name":"v","type":"number"}]},"data":{"values":[[1]]}}],"status":200}}}`))
+		}))
+		defer server.Close()
+		_, err := newTestClient(t, server.URL).Query(context.Background(), "athena-uid", req)
+		require.NoError(t, err)
+		var parsed struct {
+			Queries []map[string]any `json:"queries"`
+		}
+		require.NoError(t, json.Unmarshal(body, &parsed))
+		require.Len(t, parsed.Queries, 1)
+		return parsed.Queries[0]
+	}
+	q := capture(t, athena.QueryRequest{RawSQL: "SELECT 1", IntervalMs: 300000})
+	assert.EqualValues(t, 300000, q["intervalMs"])
+	q = capture(t, athena.QueryRequest{RawSQL: "SELECT 1"})
+	_, ok := q["intervalMs"]
+	assert.False(t, ok, "intervalMs must be omitted when step is unset")
 }

@@ -38,6 +38,7 @@ type queryOpts struct {
 func (opts *queryOpts) setup(flags *pflag.FlagSet) {
 	cmdio.RegisterCSV(&opts.IO)
 	opts.Setup(flags, false)
+	opts.SetupStepFlag(flags)
 	flags.StringVarP(&opts.Datasource, "datasource", "d", "", "Datasource UID (required unless datasources.elasticsearch is configured)")
 	flags.StringVar(&opts.Mode, "mode", modeDocuments, fmt.Sprintf("Search mode: %q (raw documents) or %q (newest-first, plugin-internal fields omitted)", modeDocuments, modeLogs))
 	flags.IntVar(&opts.Limit, "limit", defaultLimit, fmt.Sprintf("Max documents to return (%d-%d)", 1, maxLimit))
