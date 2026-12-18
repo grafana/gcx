@@ -47,7 +47,7 @@ func FormatPlan(p Plan, skipped []string) string {
 	for _, a := range p.Accounts {
 		fmt.Fprintf(&b, "%s\n", a.Project)
 		fmt.Fprintf(&b, "  service account  %s\n", a.Email())
-		var roles []string
+		roles := make([]string, 0, len(a.Grants))
 		for _, g := range a.Grants {
 			roles = append(roles, strings.TrimPrefix(g.Role, "roles/"))
 		}
