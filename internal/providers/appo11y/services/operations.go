@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 
 	"github.com/grafana/gcx/internal/agent"
@@ -206,16 +207,10 @@ func runOperations(loader *providers.ConfigLoader, opts *operationsOpts) func(*c
 			emitNoDataHint(cmd.ErrOrStderr(), namespace, name)
 		}
 
-		truncated := false
-		if opts.Limit > 0 && len(response.Items) > opts.Limit {
-			response.Items = response.Items[:opts.Limit]
-			truncated = true
-		}
-		if truncated {
-			emitOperationsLimitHint(cmd.ErrOrStderr(), opts.Limit)
-		}
+		response.Items, response.ListMeta = cmdio.TruncateCompleteList(response.Items, opts.Limit)
+		response.ListMeta = cmdio.AttachListMeta(response.ListMeta, os.Args)
 
-		if err := opts.IO.Encode(cmd.OutOrStdout(), response); err != nil {
+		if err := opts.IO.EncodeListPage(cmd.OutOrStdout(), cmd.ErrOrStderr(), response, response.ListMeta); err != nil {
 			return err
 		}
 		if notFound {
@@ -337,15 +332,6 @@ func fetchOperations(ctx context.Context, client *prometheus.Client, datasourceU
 		GroupBy:     groupBy,
 		Items:       items,
 	}, nil
-}
-
-// emitOperationsLimitHint mirrors the truncation hint pattern from
-// `services list`: a runnable command pointing at a doubled limit
-// (TTY) or the structured envelope (agent mode).
-func emitOperationsLimitHint(stderr io.Writer, limit int) {
-	cmdio.EmitHint(stderr,
-		fmt.Sprintf("showing top %d operations by time share", limit),
-		fmt.Sprintf("gcx appo11y services list-operations <service> --limit %d", limit*2))
 }
 
 type operationsTableCodec struct {
