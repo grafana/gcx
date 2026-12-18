@@ -99,6 +99,10 @@ type, direction or scope value that does not exist matches nothing, and a
 property a node lacks, or a list index past the end such as nodes(p)[4] on a
 shorter path, returns null. Neither is an error.
 
+Datastores. A datastore may be a Service that CONTROLS a Database node, or a
+Service with no Database node whose service_type names its engine (for
+example redis). Check both before ruling a node out.
+
 Insights. The graph holds entities, their properties and relationships, not
 health: no row carries insights (Saturation, Anomaly, Amend, Failure, Error).
 An entity's active insights come from 'gcx kg entities list --type <type>
