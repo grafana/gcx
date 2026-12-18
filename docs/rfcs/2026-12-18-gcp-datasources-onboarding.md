@@ -120,7 +120,7 @@ Each phase ships on its own, with tests, behind an experimental `datasources onb
 4. **Apply and agent gate.** Idempotent steps through the Google Cloud APIs: enable APIs, create the account, grant roles, create a key. The agent gate sits between the printed plan and the first change. Without confirmation, gcx prints the plan, changes nothing and exits 5; in agent mode it refuses and names `--force`.
 5. **Verify and datasources.** Per-key reach check, matching by type and account email, create or update through the Grafana API, health check, and the next-steps report.
 6. **Grouping.** Group projects into shared accounts, choose the lowest grant node, show each grant's reach, and add `--key-file` for bring your own key.
-7. **Hardening.** Agent annotations and token-cost hints, help text and examples, user documentation, and an end-to-end test against a fake Google Cloud server if gcx gains a way to point at another API address.
+7. **Hardening.** Agent annotations, token-cost hints, help text, examples and the user guide (`docs/sources/guides/onboard-cloud-datasources.md`) are done. Still to do: more failure handling, and an end-to-end test against a fake Google Cloud server if gcx gains a way to point at another API address.
 
 ## Drawbacks
 
