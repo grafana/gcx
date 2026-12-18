@@ -1,6 +1,7 @@
 package onboard
 
 import (
+	"fmt"
 	"os"
 
 	"github.com/grafana/gcx/internal/agent"
@@ -21,9 +22,31 @@ type gateFlags struct {
 func (g *gateFlags) bind(flags *pflag.FlagSet) {
 	flags.BoolVar(&g.Yes, "yes", false, "Apply the plan without asking for confirmation")
 	flags.IntVar(&g.MaxAccounts, "max-accounts", flow.DefaultLargePlanThreshold,
-		"Plans that create more accounts than this need a second confirmation by number (0 turns it off)")
+		"Plans that create more accounts than this need a second confirmation by number. Without a terminal it can only lower the default, not raise it")
 	flags.IntVar(&g.ConfirmCount, "confirm-count", 0,
 		"Acknowledge a plan above --max-accounts by giving the exact number of accounts it creates")
+}
+
+// validate rejects values that would switch the second confirmation off.
+func (g *gateFlags) validate() error {
+	if g.MaxAccounts < 1 {
+		return fmt.Errorf("--max-accounts must be at least 1, got %d", g.MaxAccounts)
+	}
+	if g.ConfirmCount < 0 {
+		return fmt.Errorf("--confirm-count must not be negative, got %d", g.ConfirmCount)
+	}
+	return nil
+}
+
+// threshold is the limit the gate enforces. Without a terminal, which includes
+// every agent, the flag can lower the default but never raise it, so an
+// automated run cannot widen its own limit; it acknowledges a large plan by
+// number with --confirm-count instead.
+func (g *gateFlags) threshold(interactive bool) int {
+	if !interactive && g.MaxAccounts > flow.DefaultLargePlanThreshold {
+		return flow.DefaultLargePlanThreshold
+	}
+	return g.MaxAccounts
 }
 
 // gate returns the approval gate between a printed plan and the first change.
@@ -35,7 +58,7 @@ func (g *gateFlags) gate(cmd *cobra.Command) flow.Gate {
 		Interactive:  isInteractive,
 		In:           cmd.InOrStdin(),
 		Out:          cmd.ErrOrStderr(),
-		Threshold:    g.MaxAccounts,
+		Threshold:    g.threshold(isInteractive()),
 		ConfirmCount: g.ConfirmCount,
 	}
 }

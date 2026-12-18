@@ -60,6 +60,9 @@ stderr; stdout holds one result document.`,
 			if err := opts.IO.Validate(); err != nil {
 				return err
 			}
+			if err := opts.Gate.validate(); err != nil {
+				return err
+			}
 
 			summary, err := gcp.Run(cmd.Context(), gcp.Options{DryRun: opts.DryRun}, gcp.Deps{
 				Runner:  gcp.ExecRunner{},
