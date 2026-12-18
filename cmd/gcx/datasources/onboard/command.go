@@ -20,5 +20,6 @@ func Command() *cobra.Command {
 		},
 	}
 	cmd.AddCommand(gcpCmd())
+	cmd.AddCommand(azureCmd())
 	return cmd
 }

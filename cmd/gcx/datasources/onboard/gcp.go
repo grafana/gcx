@@ -3,7 +3,6 @@ package onboard
 import (
 	"context"
 	"net/http"
-	"os"
 	"time"
 
 	cmdconfig "github.com/grafana/gcx/cmd/gcx/config"
@@ -13,7 +12,6 @@ import (
 	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
-	"golang.org/x/term"
 )
 
 type gcpOpts struct {
@@ -62,8 +60,7 @@ stderr; stdout holds one result document.`,
 			if err := opts.IO.Validate(); err != nil {
 				return err
 			}
-			interactive := func() bool { return !agent.IsAgentMode() && term.IsTerminal(int(os.Stdin.Fd())) }
-			gate := flow.NewConfirm(opts.Yes, interactive, cmd.InOrStdin(), cmd.ErrOrStderr())
+			gate := newGate(cmd, opts.Yes)
 			confirm := func(gcp.Plan) (bool, error) { return gate() }
 
 			summary, err := gcp.Run(cmd.Context(), gcp.Options{DryRun: opts.DryRun}, gcp.Deps{
