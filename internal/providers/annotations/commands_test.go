@@ -132,7 +132,8 @@ func TestListCommand_TagsAndLimit(t *testing.T) {
 
 	q := rs.request.URL.Query()
 	assert.ElementsMatch(t, []string{"deploy", "prod"}, q["tags"])
-	assert.Equal(t, "25", q.Get("limit"))
+	// One extra row is requested to detect truncation.
+	assert.Equal(t, "26", q.Get("limit"))
 }
 
 func TestListTableCodec_Truncation(t *testing.T) {
