@@ -1,58 +1,55 @@
 package onboard
 
 import (
-	"bytes"
-	"strings"
 	"testing"
 
-	"github.com/grafana/gcx/internal/agent"
-	"github.com/spf13/cobra"
+	"github.com/grafana/gcx/internal/datasources/onboard/flow"
 	"github.com/spf13/pflag"
 )
 
-//nolint:paralleltest // t.Setenv changes the process environment, which the confirmation rules read.
-func TestConfirmApply(t *testing.T) {
+func TestGateFlagsValidate(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
-		name       string
-		force      bool
-		agentMode  bool
-		autoApply  string
-		input      string
-		want       bool
-		wantErr    string
-		wantPrompt bool
+		name    string
+		flags   gateFlags
+		wantErr bool
 	}{
-		{name: "force proceeds without a prompt", force: true, want: true},
-		{name: "force proceeds in agent mode", force: true, agentMode: true, want: true},
-		{name: "agent mode without force is refused", agentMode: true, wantErr: "--force"},
-		{name: "auto-approval proceeds in agent mode", agentMode: true, autoApply: "true", want: true},
-		{name: "a person answers y", input: "y\n", want: true, wantPrompt: true},
-		{name: "a person answers n", input: "n\n", want: false, wantPrompt: true},
-		{name: "a blank answer declines", input: "\n", want: false, wantPrompt: true},
-		{name: "closed input is an error naming --force", input: "", wantErr: "--force", wantPrompt: true},
+		{name: "defaults", flags: gateFlags{MaxAccounts: flow.DefaultLargePlanThreshold}},
+		{name: "zero would switch the second confirmation off", flags: gateFlags{MaxAccounts: 0}, wantErr: true},
+		{name: "negative limit", flags: gateFlags{MaxAccounts: -1}, wantErr: true},
+		{name: "negative count", flags: gateFlags{MaxAccounts: 10, ConfirmCount: -3}, wantErr: true},
+		{name: "a lower limit is fine", flags: gateFlags{MaxAccounts: 1}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			agent.SetFlag(tt.agentMode)
-			t.Cleanup(agent.ResetForTesting)
-			t.Setenv("GCX_AUTO_APPROVE", tt.autoApply)
-			var errOut bytes.Buffer
-			cmd := &cobra.Command{}
-			cmd.SetIn(strings.NewReader(tt.input))
-			cmd.SetErr(&errOut)
-			got, err := confirmApply(cmd, tt.force)
-			if tt.wantErr != "" {
-				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
-					t.Fatalf("error = %v, want containing %q", err, tt.wantErr)
-				}
-			} else if err != nil {
-				t.Fatal(err)
+			t.Parallel()
+			if err := tt.flags.Validate(); (err != nil) != tt.wantErr {
+				t.Errorf("validate() = %v, wantErr %v", err, tt.wantErr)
 			}
-			if got != tt.want {
-				t.Errorf("confirm = %v, want %v", got, tt.want)
-			}
-			if prompted := strings.Contains(errOut.String(), "[y/N]"); prompted != tt.wantPrompt {
-				t.Errorf("prompted = %v, want %v (stderr %q)", prompted, tt.wantPrompt, errOut.String())
+		})
+	}
+}
+
+func TestGateFlagsThreshold(t *testing.T) {
+	t.Parallel()
+	d := flow.DefaultLargePlanThreshold
+	tests := []struct {
+		name        string
+		max         int
+		interactive bool
+		want        int
+	}{
+		{name: "default stays", max: d, want: d},
+		{name: "a person may raise the limit", max: 100, interactive: true, want: 100},
+		{name: "without a terminal the limit cannot be raised", max: 100000, want: d},
+		{name: "without a terminal it can be lowered", max: 2, want: 2},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := gateFlags{MaxAccounts: tt.max}
+			if got := f.threshold(tt.interactive); got != tt.want {
+				t.Errorf("threshold = %d, want %d", got, tt.want)
 			}
 		})
 	}

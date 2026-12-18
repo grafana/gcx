@@ -38,7 +38,7 @@ The first milestone is deliberately simpler than the full design below. It is th
 - **Direct API.** gcx creates the datasources through the Grafana API. It does not write manifest files.
 - **Same syntax.** The command matches the existing `gcx datasources onboard` syntax and health-checks each datasource it creates.
 
-Account design (grouping, lowest grant node, reach) and the plan file for administrator handoff come after this milestone. The plan model keeps the fields for them, so milestone 1 does not block them. Whether this feature lives in gcx core or as an extension is undecided, so the onboarding logic stays in a package with no dependency on the command layer.
+Account design (grouping, lowest grant node, reach) and the plan file for administrator handoff come after this milestone. The plan model keeps the fields for them, so milestone 1 does not block them. The feature lives in gcx core (decided 2026-12-18). The onboarding logic still stays in packages with no dependency on the command layer, so it stays testable and could be moved later.
 
 ## User experience
 
@@ -56,7 +56,7 @@ gcx datasources onboard gcp --force        # skip the confirmation
 gcx datasources onboard gcp --key-file K   # bring your own key
 ```
 
-Confirmation follows the safety guide: `--force` or `GCX_AUTO_APPROVE` proceed, agent mode without them is refused with an error naming `--force`, closed input is an error, and otherwise a person is asked `[y/N]`. A declined plan exits 5, a failed rights check exits 3 and a partial failure exits 4 (see the error guide). If a needed right is missing, gcx writes the plan and prints the commands an administrator must run. Bring your own key is for CI and for accounts an administrator prepared: gcx verifies what the key reaches, compares it with the plan if there is one, and continues from there.
+Without a terminal, gcx prints the plan, changes nothing and reports that no confirmation is available. If a needed right is missing, gcx writes the plan and prints the commands an administrator must run. Bring your own key is for CI and for accounts an administrator prepared: gcx verifies what the key reaches, compares it with the plan if there is one, and continues from there.
 
 The command finishes with a next-steps report. An empty report means onboarding is done.
 
@@ -122,11 +122,23 @@ Each phase ships on its own, with tests, behind an experimental `datasources onb
 6. **Grouping.** Group projects into shared accounts, choose the lowest grant node, show each grant's reach, and add `--key-file` for bring your own key.
 7. **Hardening.** Agent annotations and token-cost hints, help text and examples, user documentation, and an end-to-end test against a fake Google Cloud server if gcx gains a way to point at another API address.
 
+## Decisions and additions
+
+- **Core.** The feature lives in gcx core, not in a skill or extension.
+- **Approval gate.** The gate between the printed plan and the first change is a shared `flow.Gate`. It follows the safety guide's destructive-operation rules (`--force` or `GCX_AUTO_APPROVE` proceed, agent mode without them is refused, otherwise a `[y/N]` prompt) and returns an `Approval` that the apply code requires, including immediately before a service account key or client secret is created, so credentials cannot be created without a confirmation. In agent mode gcx never prompts: it applies only with `--force` or auto-approval. A declined plan exits 5, a failed preflight exits 3, and a partial failure exits 4 after the result is written.
+- **Second confirmation for large plans.** A plan that creates more accounts than `--max-accounts` (default 10, an arbitrary starting point) needs the exact account count, typed by a person or given as `--confirm-count`. `--max-accounts` must be at least 1 and, without a terminal, cannot be raised above the default. `--confirm-count` is an acknowledgement by number, not a barrier against someone who controls the command line.
+- **Azure.** `gcx datasources onboard azure` follows the same stages with one app registration and one Azure Monitor datasource per subscription. The role is Monitoring Reader on each resource group by default; a role on a whole subscription is valid only with the explicit `--subscription-scope` opt-in, which the plan records and prints a warning for. Credentials are client secrets that expire after 180 days; rotation is not managed.
+- **Shared code.** Runner, preflight report, approval gate, redaction, rollback stack and Grafana datasource types live in `internal/datasources/onboard/flow` and are used by both clouds.
+- **Conformance with DESIGN.md and ARCHITECTURE.md.** Confirmation uses `--force` (never `--yes`) and the shared bypass rules; a declined plan exits 5, a failed preflight 3, a partial failure 4. HTTP goes through `httputils` with retries off for these writes. Known deviations: the command paths `datasources onboard gcp` and `datasources onboard azure` end in a cloud name, not a canonical verb, so they are listed in `non_canonical_command_operations.json`; the confirmation is a custom prompt rather than `ConfirmDestructive` because it adds the large-plan count (it reuses `CheckDestructiveBypass` and `Prompt`).
+- **Deferred.** `--key-file` (bring your own key) and grouping projects under shared accounts remain phase 6, after milestone 1.
+- **Still open.** Keyless authentication (impersonation or workload identity federation); checking the datasource settings for both clouds against running Grafana and live tenants.
+
 ## Drawbacks
 
 - The guided path is longer than a script that creates one account and one key, and needs the person to hold broad enough rights to discover.
 - The plan file adds a format to maintain and keep stable.
 - A downloaded key remains a long-lived credential until a keyless path exists.
+- Azure client secrets expire after 180 days and gcx does not rotate them. An expired secret makes the datasource fail authentication (`AADSTS7000222`) until the person replaces it. gcx reports the expiry date at creation; re-running onboarding leaves an existing datasource unchanged, so replacing the secret is manual (new secret in Azure and Grafana, or delete and recreate). Rotation and expiry reports remain future work.
 
 ## Rationale and alternatives
 
@@ -145,9 +157,6 @@ Each phase ships on its own, with tests, behind an experimental `datasources onb
 Design decisions:
 
 - In milestone 1, is a resource a project? This RFC reads "one account per resource" as one per project.
-- Where exactly does the agent gate sit, and does it also guard key creation? Both cloud workflows should place it the same way.
-- Should the plan carry a count above which gcx asks for a second confirmation, since discovering everything can mean hundreds of accounts and keys?
-- Should this live in gcx core or as an extension? Undecided; the onboarding logic is kept free of command-layer dependencies so either works.
 - Can Grafana's Google Cloud datasources authenticate without a long-lived key, and should gcx prefer that where available? Resolve by checking the datasource authentication options.
 - May the person also ask for an owner-only copy of the key on disk?
 - Who may apply a plan an administrator received, and should the plan record who wrote it and when?
