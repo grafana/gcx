@@ -62,10 +62,10 @@ func TestRuleDefinition_MinIdleSeconds(t *testing.T) {
 	t.Run("conversation rule includes min_idle_seconds", func(t *testing.T) {
 		rule := eval.RuleDefinition{
 			RuleID:         "online.conversation.report_compiler.response_quality",
-			Enabled:        true,
+			Enabled:        new(true),
 			Selector:       "conversation",
 			MinIdleSeconds: &idle,
-			SampleRate:     1.0,
+			SampleRate:     new(1.0),
 			EvaluatorIDs:   []string{"custom.response_quality.v1"},
 		}
 
@@ -82,9 +82,9 @@ func TestRuleDefinition_MinIdleSeconds(t *testing.T) {
 	t.Run("generation rule omits min_idle_seconds", func(t *testing.T) {
 		rule := eval.RuleDefinition{
 			RuleID:       "rule-1",
-			Enabled:      true,
+			Enabled:      new(true),
 			Selector:     "user_visible_turn",
-			SampleRate:   1.0,
+			SampleRate:   new(1.0),
 			EvaluatorIDs: []string{"eval-1"},
 		}
 
@@ -95,19 +95,21 @@ func TestRuleDefinition_MinIdleSeconds(t *testing.T) {
 }
 
 // TestRuleDefinition_OptionalFieldsOmittedWhenUnset verifies that a rule file
-// without execution_mode or filterable_tag_keys sends neither, so create keeps
-// the server defaults and update leaves the stored values unchanged.
+// without enabled, sample_rate, execution_mode or filterable_tag_keys sends
+// none of them, so create keeps the server defaults and update leaves the
+// stored values unchanged.
 func TestRuleDefinition_OptionalFieldsOmittedWhenUnset(t *testing.T) {
 	rule := eval.RuleDefinition{
 		RuleID:       "rule-1",
-		Enabled:      true,
 		Selector:     "user_visible_turn",
-		SampleRate:   1.0,
 		EvaluatorIDs: []string{"eval-1"},
+		Actions:      &[]eval.RuleAction{{Condition: eval.RuleActionCondition{Kind: "all_evaluators_fail"}}},
 	}
 
 	body, err := json.Marshal(rule)
 	require.NoError(t, err)
+	assert.NotContains(t, string(body), "enabled")
+	assert.NotContains(t, string(body), "sample_rate")
 	assert.NotContains(t, string(body), "execution_mode")
 	assert.NotContains(t, string(body), "filterable_tag_keys")
 }

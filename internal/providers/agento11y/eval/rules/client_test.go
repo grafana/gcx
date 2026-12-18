@@ -48,8 +48,8 @@ func TestClient_List(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		writeJSON(w, map[string]any{
 			"items": []eval.RuleDefinition{
-				{RuleID: "rule-1", Enabled: true, Selector: "user_visible_turn", SampleRate: 1.0, EvaluatorIDs: []string{"eval-1"}},
-				{RuleID: "rule-2", Enabled: false, Selector: "all_assistant_generations", SampleRate: 0.5, EvaluatorIDs: []string{"eval-2"}},
+				{RuleID: "rule-1", Enabled: new(true), Selector: "user_visible_turn", SampleRate: new(1.0), EvaluatorIDs: []string{"eval-1"}},
+				{RuleID: "rule-2", Enabled: new(false), Selector: "all_assistant_generations", SampleRate: new(0.5), EvaluatorIDs: []string{"eval-2"}},
 			},
 		})
 	}))
@@ -58,10 +58,10 @@ func TestClient_List(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, items, 2)
 	assert.Equal(t, "rule-1", items[0].RuleID)
-	assert.True(t, items[0].Enabled)
+	assert.Equal(t, new(true), items[0].Enabled)
 	assert.Equal(t, []string{"eval-1"}, items[0].EvaluatorIDs)
 	assert.Equal(t, "rule-2", items[1].RuleID)
-	assert.False(t, items[1].Enabled)
+	assert.Equal(t, new(false), items[1].Enabled)
 }
 
 func TestClient_Get(t *testing.T) {
@@ -72,9 +72,9 @@ func TestClient_Get(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		writeJSON(w, eval.RuleDefinition{
 			RuleID:       "rule-1",
-			Enabled:      true,
+			Enabled:      new(true),
 			Selector:     "user_visible_turn",
-			SampleRate:   1.0,
+			SampleRate:   new(1.0),
 			EvaluatorIDs: []string{"eval-1", "eval-2"},
 		})
 	}))
@@ -115,23 +115,23 @@ func TestClient_Create(t *testing.T) {
 		w.WriteHeader(http.StatusCreated)
 		writeJSON(w, eval.RuleDefinition{
 			RuleID:       "new-rule",
-			Enabled:      true,
+			Enabled:      new(true),
 			Selector:     "user_visible_turn",
-			SampleRate:   1.0,
+			SampleRate:   new(1.0),
 			EvaluatorIDs: []string{"eval-1"},
 		})
 	}))
 
 	created, err := client.Create(context.Background(), &eval.RuleDefinition{
 		RuleID:       "new-rule",
-		Enabled:      true,
+		Enabled:      new(true),
 		Selector:     "user_visible_turn",
-		SampleRate:   1.0,
+		SampleRate:   new(1.0),
 		EvaluatorIDs: []string{"eval-1"},
 	})
 	require.NoError(t, err)
 	assert.Equal(t, "new-rule", created.RuleID)
-	assert.True(t, created.Enabled)
+	assert.Equal(t, new(true), created.Enabled)
 }
 
 func TestClient_Create_ConversationRule(t *testing.T) {
@@ -160,10 +160,10 @@ func TestClient_Create_ConversationRule(t *testing.T) {
 
 	created, err := client.Create(context.Background(), &eval.RuleDefinition{
 		RuleID:         "online.conversation.report_compiler.response_quality",
-		Enabled:        true,
+		Enabled:        new(true),
 		Selector:       "conversation",
 		MinIdleSeconds: &idle,
-		SampleRate:     1.0,
+		SampleRate:     new(1.0),
 		EvaluatorIDs:   []string{"custom.response_quality.v1"},
 	})
 	require.NoError(t, err)
@@ -208,9 +208,9 @@ func TestClient_ExecutionModeAndFilterableTagKeysRoundTrip(t *testing.T) {
 
 	rule := &eval.RuleDefinition{
 		RuleID:            "gated_quality",
-		Enabled:           true,
+		Enabled:           new(true),
 		Selector:          "user_visible_turn",
-		SampleRate:        1.0,
+		SampleRate:        new(1.0),
 		EvaluatorIDs:      []string{"cheap_gate", "quality_judge"},
 		ExecutionMode:     "sequential",
 		FilterableTagKeys: []string{"environment", "team"},
@@ -253,21 +253,21 @@ func TestClient_Update(t *testing.T) {
 
 		var def eval.RuleDefinition
 		assert.NoError(t, json.Unmarshal(raw, &def))
-		assert.InDelta(t, 0.5, def.SampleRate, 0.001)
+		assert.Equal(t, new(0.5), def.SampleRate)
 
 		writeJSON(w, eval.RuleDefinition{
 			RuleID:     "rule-1",
-			SampleRate: 0.5,
+			SampleRate: new(0.5),
 		})
 	}))
 
 	updated, err := client.Update(context.Background(), "rule-1", &eval.RuleDefinition{
 		RuleID:     "rule-1",
-		SampleRate: 0.5,
+		SampleRate: new(0.5),
 	})
 	require.NoError(t, err)
 	assert.Equal(t, "rule-1", updated.RuleID)
-	assert.InDelta(t, 0.5, updated.SampleRate, 0.001)
+	assert.Equal(t, new(0.5), updated.SampleRate)
 }
 
 // TestClient_UpdateFilterableTagKeys pins how a rule file's
@@ -309,6 +309,53 @@ func TestClient_UpdateFilterableTagKeys(t *testing.T) {
 	}
 }
 
+// TestClient_EnabledAndSampleRateBodies pins how a rule file's enabled and
+// sample_rate reach the create and update bodies. Omitted fields must not be
+// sent, so create gets the server defaults and update keeps the stored values,
+// while explicit false and 0 must be sent.
+func TestClient_EnabledAndSampleRateBodies(t *testing.T) {
+	tests := []struct {
+		name     string
+		file     string
+		wantSent bool
+		enabled  any
+		rate     any
+	}{
+		{name: "omitted", file: "rule_id: r1\nselector: user_visible_turn\nevaluator_ids: [e1]\n"},
+		{name: "explicit false and 0", file: "rule_id: r1\nselector: user_visible_turn\nevaluator_ids: [e1]\nenabled: false\nsample_rate: 0\n", wantSent: true, enabled: false, rate: 0.0},
+		{name: "explicit true and 0.5", file: `{"rule_id":"r1","selector":"user_visible_turn","evaluator_ids":["e1"],"enabled":true,"sample_rate":0.5}`, wantSent: true, enabled: true, rate: 0.5},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			bodies := map[string]map[string]any{}
+			client := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var body map[string]any
+				assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+				bodies[r.Method] = body
+				writeJSON(w, eval.RuleDefinition{RuleID: "r1"})
+			}))
+
+			rule, err := rules.ReadRuleFile("-", strings.NewReader(tt.file))
+			require.NoError(t, err)
+			_, err = client.Create(t.Context(), rule)
+			require.NoError(t, err)
+			_, err = client.Update(t.Context(), "r1", rule)
+			require.NoError(t, err)
+
+			for _, method := range []string{http.MethodPost, http.MethodPatch} {
+				body := bodies[method]
+				require.NotNil(t, body, method)
+				enabled, enabledSent := body["enabled"]
+				rate, rateSent := body["sample_rate"]
+				assert.Equal(t, tt.wantSent, enabledSent, method)
+				assert.Equal(t, tt.wantSent, rateSent, method)
+				assert.Equal(t, tt.enabled, enabled, method)
+				assert.Equal(t, tt.rate, rate, method)
+			}
+		})
+	}
+}
+
 func TestClient_Delete(t *testing.T) {
 	client := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, http.MethodDelete, r.Method)
@@ -326,7 +373,7 @@ func TestClient_RuleActions(t *testing.T) {
 		switch r.Method {
 		case http.MethodGet:
 			if strings.HasSuffix(r.URL.Path, "/actions") {
-				writeJSON(w, map[string]any{"items": []eval.RuleAction{{ActionID: "ra-1", RuleID: "rule-1", Enabled: true, Condition: eval.RuleActionCondition{Kind: "all_evaluators_pass"}, ActionConfig: eval.RuleActionConfig{Kind: "add_to_collection", CollectionIDs: []string{"coll-1"}}}}})
+				writeJSON(w, map[string]any{"items": []eval.RuleAction{{ActionID: "ra-1", RuleID: "rule-1", Enabled: new(true), Condition: eval.RuleActionCondition{Kind: "all_evaluators_pass"}, ActionConfig: eval.RuleActionConfig{Kind: "add_to_collection", CollectionIDs: []string{"coll-1"}}}}})
 			} else {
 				writeJSON(w, eval.RuleAction{ActionID: "ra-1", RuleID: "rule-1"})
 			}
@@ -350,12 +397,12 @@ func TestClient_RuleActions(t *testing.T) {
 	actions, err := client.ListActions(context.Background(), "rule-1")
 	require.NoError(t, err)
 	require.Len(t, actions, 1)
-	created, err := client.CreateAction(context.Background(), "rule-1", &eval.RuleAction{Condition: eval.RuleActionCondition{Kind: "all_evaluators_pass"}, ActionConfig: eval.RuleActionConfig{Kind: "add_to_collection", CollectionIDs: []string{"coll-1"}}, Enabled: true})
+	created, err := client.CreateAction(context.Background(), "rule-1", &eval.RuleAction{Condition: eval.RuleActionCondition{Kind: "all_evaluators_pass"}, ActionConfig: eval.RuleActionConfig{Kind: "add_to_collection", CollectionIDs: []string{"coll-1"}}, Enabled: new(true)})
 	require.NoError(t, err)
 	assert.Equal(t, "ra-1", created.ActionID)
 	_, err = client.GetAction(context.Background(), "rule-1", "ra-1")
 	require.NoError(t, err)
-	_, err = client.UpdateAction(context.Background(), "rule-1", &eval.RuleAction{ActionID: "ra-1", Condition: eval.RuleActionCondition{Kind: "all_evaluators_fail"}, ActionConfig: eval.RuleActionConfig{Kind: "add_to_collection", CollectionIDs: []string{"coll-1"}}, Enabled: false})
+	_, err = client.UpdateAction(context.Background(), "rule-1", &eval.RuleAction{ActionID: "ra-1", Condition: eval.RuleActionCondition{Kind: "all_evaluators_fail"}, ActionConfig: eval.RuleActionConfig{Kind: "add_to_collection", CollectionIDs: []string{"coll-1"}}, Enabled: new(false)})
 	require.NoError(t, err)
 	require.NoError(t, client.DeleteAction(context.Background(), "rule-1", "ra-1"))
 }
