@@ -143,6 +143,69 @@ func TestResolveDatasource(t *testing.T) {
 		assert.Contains(t, err.Error(), "traces-a (tempo-1)")
 		assert.Contains(t, err.Error(), "traces-b (tempo-2)")
 	})
+
+	t.Run("prefers the provisioned Knowledge Graph UID over the canonical name", func(t *testing.T) {
+		restCfg := testDatasourceRESTConfig(t, []map[string]any{
+			{"uid": "kg-named", "name": "grafanacloud-ops-knowledgegraph", "type": "grafana-knowledgegraph-datasource"},
+			{"uid": "grafanacloud-knowledgegraph", "name": "kg", "type": "grafana-knowledgegraph-datasource"},
+		})
+
+		resolved, err := dsquery.ResolveDatasource(context.Background(), "", &config.Context{
+			StackEntry: &config.StackConfig{Slug: "ops"},
+		}, restCfg, "knowledgegraph")
+		require.NoError(t, err)
+		assert.Equal(t, "grafanacloud-knowledgegraph", resolved.UID, "the UID the Asserts app UI routes through")
+	})
+
+	t.Run("picks the provisioned Knowledge Graph datasource among several without a stack slug", func(t *testing.T) {
+		restCfg := testDatasourceRESTConfig(t, []map[string]any{
+			{"uid": "kg-other", "name": "other-stack-kg", "type": "grafana-knowledgegraph-datasource"},
+			{"uid": "grafanacloud-knowledgegraph", "name": "kg", "type": "grafana-knowledgegraph-datasource"},
+		})
+
+		resolved, err := dsquery.ResolveDatasource(context.Background(), "", nil, restCfg, "knowledgegraph")
+		require.NoError(t, err)
+		assert.Equal(t, "grafanacloud-knowledgegraph", resolved.UID)
+		assert.True(t, resolved.Persist)
+	})
+}
+
+func TestDiscoverDatasource_Exclude(t *testing.T) {
+	restCfg := testDatasourceRESTConfig(t, []map[string]any{
+		{"uid": "grafanacloud-knowledgegraph", "name": "kg", "type": "grafana-knowledgegraph-datasource"},
+		{"uid": "kg-named", "name": "grafanacloud-ops-knowledgegraph", "type": "grafana-knowledgegraph-datasource"},
+		{"uid": "kg-other", "name": "other", "type": "grafana-knowledgegraph-datasource"},
+	})
+	cfgCtx := &config.Context{StackEntry: &config.StackConfig{Slug: "ops"}}
+
+	resolved, err := dsquery.DiscoverDatasource(context.Background(), cfgCtx, restCfg, "knowledgegraph")
+	require.NoError(t, err)
+	assert.Equal(t, "grafanacloud-knowledgegraph", resolved.UID)
+
+	resolved, err = dsquery.DiscoverDatasource(context.Background(), cfgCtx, restCfg, "knowledgegraph", "grafanacloud-knowledgegraph")
+	require.NoError(t, err)
+	assert.Equal(t, "kg-named", resolved.UID, "the canonical datasource is next once the provisioned one is excluded")
+
+	_, err = dsquery.DiscoverDatasource(context.Background(), cfgCtx, restCfg, "knowledgegraph", "grafanacloud-knowledgegraph", "kg-named", "kg-other")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "no knowledgegraph datasource found")
+}
+
+func TestDiscoverDatasource_ExcludeNeverLeavesAnInferredSingleMatch(t *testing.T) {
+	restCfg := testDatasourceRESTConfig(t, []map[string]any{
+		{"uid": "grafanacloud-knowledgegraph", "name": "kg", "type": "grafana-knowledgegraph-datasource"},
+		{"uid": "kg-other-stack", "name": "other-stack-kg", "type": "grafana-knowledgegraph-datasource"},
+	})
+	for name, cfgCtx := range map[string]*config.Context{
+		"without a stack slug":           nil,
+		"without a canonical datasource": {StackEntry: &config.StackConfig{Slug: "ops"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := dsquery.DiscoverDatasource(context.Background(), cfgCtx, restCfg, "knowledgegraph", "grafanacloud-knowledgegraph")
+			require.Error(t, err, "the other datasource may read another stack")
+			assert.Contains(t, err.Error(), "multiple knowledgegraph datasources found")
+		})
+	}
 }
 
 func TestResolveDatasource_TypePopulated(t *testing.T) {

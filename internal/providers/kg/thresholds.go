@@ -62,7 +62,7 @@ Rule kind so it cannot be mistaken for, or pushed as, a prom-rules document).`,
 			if err != nil {
 				return err
 			}
-			client, err := NewClient(cfg)
+			client, err := NewClient(ctx, loader, cfg)
 			if err != nil {
 				return err
 			}
@@ -105,7 +105,7 @@ request and resource categories exist in v1.`,
 			if err != nil {
 				return err
 			}
-			client, err := NewClient(cfg)
+			client, err := NewClient(ctx, loader, cfg)
 			if err != nil {
 				return err
 			}
