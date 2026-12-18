@@ -94,6 +94,11 @@ func Run(ctx context.Context, opts Options, d Deps) (Summary, error) {
 	if len(plan.Accounts) == 0 {
 		return Summary{}, errors.New("no usable projects are visible to this account")
 	}
+	// The plan is printed into commands and sent to Google Cloud, so check it
+	// even though BuildPlan only produces valid plans.
+	if err := plan.Validate(); err != nil {
+		return Summary{}, fmt.Errorf("the generated plan is invalid: %w", err)
+	}
 	fmt.Fprint(d.Out, FormatPlan(plan, skipped))
 
 	report, err := Preflight(ctx, d.Runner, api, plan)
