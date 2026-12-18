@@ -106,13 +106,15 @@ Two channels — **both are required**, they carry different data:
   `gcx agento11y` commands).
 - **`OTEL_*`** → OTel traces/metrics (`gen_ai.client.*` latency/token/cost) that feed the
   **Performance** view. This is the #1-gap channel: leaving it unconfigured sends spans/metrics to
-  the no-op and they vanish **silently, with no error** — and gcx cannot see this channel, so it
-  looks fine from `generations get` while Performance stays empty. Do not treat it as optional.
+  the no-op and they vanish **silently, with no error**. The `gcx agento11y` commands do not read
+  this channel, so it looks fine from `generations get` while Performance stays empty. Verify it
+  with `gcx metrics query` and `gcx traces get` against the plugin's Prometheus and Tempo
+  datasources (SKILL.md Step 5, Channel B). Do not treat it as optional.
 
 The same `glc_…` token covers both channels.
 
 ```
-# Generation ingest (conversations/generations; verified by gcx).
+# Generation ingest (conversations/generations; verified with gcx agento11y).
 # PROTOCOL/AUTH_MODE below govern THIS channel only — the AGENTO11Y_ENDPOINT
 # API, NOT the OTLP gateway. The OTel channel's transport/auth is set entirely
 # by the OTEL_* vars and is unaffected by AGENTO11Y_PROTOCOL.
@@ -122,7 +124,8 @@ AGENTO11Y_AUTH_MODE=basic
 AGENTO11Y_AUTH_TENANT_ID=<your-instance-id>
 AGENTO11Y_AUTH_TOKEN=<glc_... token>
 
-# OTel traces/metrics (Performance view). Separate endpoint (the OTLP gateway),
+# OTel traces/metrics (Performance view; verified with gcx metrics query and
+# gcx traces get). Separate endpoint (the OTLP gateway),
 # separate auth — configured only via these OTEL_* vars.
 OTEL_EXPORTER_OTLP_ENDPOINT=<from the stack OTLP tile — see below>
 OTEL_EXPORTER_OTLP_HEADERS=Authorization=Basic <base64 of "<otlp-instance-id>:<glc_... token>">
