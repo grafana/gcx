@@ -292,6 +292,8 @@ type releaseRepo struct {
 	dir    string
 	server *httptest.Server
 	files  map[string][]byte
+	// base prefixes artifact URLs in the manifest; it defaults to server's URL.
+	base string
 }
 
 func newReleaseRepo(t *testing.T) *releaseRepo {
@@ -314,6 +316,7 @@ func newReleaseRepo(t *testing.T) *releaseRepo {
 		_, _ = w.Write(data)
 	}))
 	t.Cleanup(r.server.Close)
+	r.base = r.server.URL
 	r.git("init", "--quiet")
 	return r
 }
@@ -372,7 +375,7 @@ platforms:
   - os: %s
     arch: %s
     url: %s%s
-%s%s`, strings.TrimPrefix(version, "v"), runtime.GOOS, runtime.GOARCH, r.server.URL, path, checksum, bin))
+%s%s`, strings.TrimPrefix(version, "v"), runtime.GOOS, runtime.GOARCH, r.base, path, checksum, bin))
 	r.git("add", ".")
 	r.git("commit", "--quiet", "-m", version)
 	r.git("tag", version)
@@ -529,6 +532,102 @@ func TestGitInstallWithoutChecksum(t *testing.T) {
 	ext, err := store.Install(t.Context(), repo.url())
 	require.NoError(t, err)
 	assertRuns(t, ext)
+}
+
+// githubServer stands in for github.com, api.github.com and GitHub's asset
+// host, serving data as a private release asset of example/hello.
+func githubServer(t *testing.T, data []byte) *http.Client {
+	t.Helper()
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		auth := r.Header.Get("Authorization")
+		switch r.Host + r.URL.Path {
+		case "api.github.com/repos/example/hello/releases/tags/v0.1.0":
+			switch auth {
+			case "Bearer test-token":
+			case "Bearer expired-token":
+				http.Error(w, "Bad credentials", http.StatusUnauthorized)
+				return
+			default:
+				http.NotFound(w, r)
+				return
+			}
+			_, _ = io.WriteString(w, `{"assets":[{"name":"hello.tar.gz","url":"https://api.github.com/repos/example/hello/releases/assets/1"}]}`)
+		case "api.github.com/repos/example/hello/releases/assets/1":
+			if auth != "Bearer test-token" || r.Header.Get("Accept") != "application/octet-stream" {
+				http.NotFound(w, r)
+				return
+			}
+			http.Redirect(w, r, "https://assets.example.com/signed", http.StatusFound)
+		case "assets.example.com/signed":
+			if auth != "" {
+				http.Error(w, "token sent to the asset host", http.StatusBadRequest)
+				return
+			}
+			_, _ = w.Write(data)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	client := srv.Client()
+	inner := client.Transport
+	client.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		req = req.Clone(req.Context())
+		req.Host = req.URL.Host
+		req.URL.Host = srv.Listener.Addr().String()
+		return inner.RoundTrip(req)
+	})
+	return client
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+func TestGitInstallPrivateGitHubRelease(t *testing.T) {
+	tests := []struct {
+		name, token, err string
+		is               error
+	}{
+		{name: "with token", token: "test-token"},
+		{name: "without token", err: "example/hello may be private", is: extensions.ErrNoGitHubToken},
+		{name: "token without access", token: "other-token", err: "find release v0.1.0 of example/hello: 404 Not Found", is: extensions.ErrDownload},
+		{name: "rejected token", token: "expired-token", err: "401 Unauthorized", is: extensions.ErrGitHubAuth},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo := newReleaseRepo(t)
+			repo.base = "https://github.com/example/hello/releases/download"
+			repo.releaseArtifact("v0.1.0", "hello.tar.gz", tarGz(t, archiveBin), archiveBin, "")
+			t.Setenv("GH_TOKEN", tt.token)
+			t.Setenv("GITHUB_TOKEN", "")
+			store := newStore(t)
+			store.HTTPClient = githubServer(t, tarGz(t, archiveBin))
+
+			ext, err := store.Install(t.Context(), repo.url())
+			if tt.err != "" {
+				require.ErrorIs(t, err, extensions.ErrDownload)
+				require.ErrorIs(t, err, tt.is)
+				require.ErrorContains(t, err, tt.err)
+				return
+			}
+			require.NoError(t, err)
+			assertRuns(t, ext)
+		})
+	}
+}
+
+func TestGitInstallReportsMissingArtifact(t *testing.T) {
+	repo := newReleaseRepo(t)
+	repo.release("v0.1.0", "")
+	delete(repo.files, "/v0.1.0/hello.tar.gz")
+	store := newStore(t)
+	store.HTTPClient = repo.server.Client()
+
+	_, err := store.Install(t.Context(), repo.url())
+	require.ErrorIs(t, err, extensions.ErrDownload)
+	require.ErrorContains(t, err, "/v0.1.0/hello.tar.gz: 404 Not Found")
+	assert.NotContains(t, err.Error(), "credentials", "a missing artifact is not an auth problem")
 }
 
 func TestGitInstallRequiresReleaseTag(t *testing.T) {
