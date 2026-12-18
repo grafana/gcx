@@ -20,7 +20,7 @@ Explicit requests change framing: `--json list`/`?` emits one path per line, `--
 
 ### Preserve the result across renderings
 
-`output.Options` supplies `json`, `yaml`, and `agents` unless restricted. JSON and YAML serialize the domain response directly without adding an envelope.
+`output.Options` supplies `json`, `yaml`, and `agents` unless restricted. JSON and YAML serialize the domain response directly without adding an envelope. The one exception is the [`gcx.list` envelope](#disclose-bounded-lists-with-list_meta), which a list command writes for `json`, `yaml` and `agents` while table, wide, text and CSV keep rendering the command's own value.
 
 ```go
 outOpts := &output.Options{}
@@ -110,8 +110,8 @@ budget. Set `preview_truncated` when that budget omits entries or object keys.
 Use `null` when no entry fits. A preview is never a complete domain result.
 
 List counts and item previews follow the shared field-selection shapes.
-Dynamic maps need valid `list_meta` to opt in. Other maps use object-key
-previews. Eligible document receipts include the field-selection hint described
+A `gcx.list` page counts its `items`. Dynamic maps need valid `list_meta`
+(deprecated) to opt in. Other maps use object-key previews. Eligible document receipts include the field-selection hint described
 above. JSONL receipts suggest a narrower jq result. These additive fields
 retain schema version `1`.
 
@@ -141,19 +141,57 @@ remains valid. Paths that enter an array warn and direct the caller to `--jq`.
 
 ### Disclose bounded lists with `list_meta`
 
-List commands must never truncate silently. Attach `list_meta` only on partial pages (`omitempty`, never `null` on complete sets); changing a released bare array to an envelope requires an explicit compatibility decision (until then, emit the stderr hint only).
+> The heading keeps its old name so existing links to `#disclose-bounded-lists-with-list_meta` still work. New and reshaped list commands use the `gcx.list` envelope. `list_meta` is deprecated.
 
-```go
-ListMeta *output.ListMeta `json:"list_meta,omitempty" yaml:"list_meta,omitempty"`
+List commands must never truncate silently. A list command writes this envelope for `json`, `yaml` and `agents` ([RFC](../rfcs/2026-10-30-list-output-envelope.md)):
+
+```json
+{"type": "gcx.list", "schema_version": "1", "metadata": {...}, "items": [...]}
 ```
 
-- **Flag binding:** for uncapped sources, use `opts.IO.BindListLimit(flags, &opts.Limit, "<subject>", defaultLimit)` (`0` means all). For capped sources, disclose the cap in flag help and set `ListMeta.Cap` at runtime.
-- **Constructors ([`listmeta.go`](../../internal/output/listmeta.go)):**
-  - Complete set in hand → `TruncateCompleteList(items, limit)` (observed `total`)
-  - API reports more pages → `PagedListMeta(returned, limit, serverHasMore, safetyCap)`
-  - Paginated without a more-pages signal → fetch `limit+1`, then `TruncatePagedList(items, limit)`
-- **Finalization:** call `AttachListMeta(meta, os.Args)` before encoding (sets `continue` with filters preserved) and `EmitListTruncationHint(cmd.ErrOrStderr(), meta)` after encoding. Never guess `total` or make an extra request solely to count.
-- **Projection/discovery:** field selection reattaches `list_meta`; discovery hides `list_meta.*`. Dynamic maps opt in only by carrying the `list_meta` key.
+`metadata` is always present with the same keys, so a caller reads truncation, limit, count and filter state from one place. `null` means unknown or not applicable; there are no sentinel values.
+
+| Key | Meaning |
+| --- | --- |
+| `truncated` | Items matching the request were left out. |
+| `limits.requested` | The effective limit (after the command's defaults), or `null` when unbounded. |
+| `limits.hardcap` | A gcx safety cap, set only when that cap, not `--limit`, was the bound. |
+| `counts.returned` | The number of units in this page. The command states the unit in its help; it need not be `len(items)`. |
+| `counts.total` | The size of the complete set **after the command's filters**, set only when the command observed it. Never estimated, never an unfiltered count. |
+| `filters.applied` | The effective filters keyed by flag name with dashes, including defaults that narrow the list. `{}` when none. |
+| `filters.available` | The flags that narrow this list. `[]` when none. |
+| `next` | A runnable command that retrieves more, or `null`. |
+| `warnings` | Diagnostics about the result, always present (`[]`). |
+| `context` | Request data the command echoes back, such as a positional argument or resolved window. `{}` when none. |
+
+Adding a key to `metadata` stays within version `1`; readers ignore keys they don't know. Items are always objects: wrap a list of scalars with `output.NamedItem`.
+
+Use the helpers in [`listpage.go`](../../internal/output/listpage.go):
+
+```go
+items, result := output.CompleteList(all, opts.Limit) // or OverFetchedList, PagedList, TruncatedList
+page := output.NewListPage(items, result, cmd.Flags(), output.ListOptions{FilterFlags: []string{"filter", "schema"}})
+if err := output.EncodeList(&opts.IO, cmd.OutOrStdout(), page, display); err != nil { return err }
+opts.IO.EmitListPageHint(cmd.ErrOrStderr(), page.Metadata, output.ListOptions{})
+```
+
+- **Flag binding:** for uncapped sources, use `opts.IO.BindListLimit(flags, &opts.Limit, "<subject>", defaultLimit)` (`0` means all). Resolve the effective limit before calling a constructor; a capped source discloses its cap in flag help.
+- **Constructors:**
+  - Complete set in hand → `CompleteList(items, limit)` (observed total)
+  - API reports more pages → `PagedList(returned, limit, serverHasMore, safetyCap)`
+  - Paginated without a more-pages signal → fetch `limit+1`, then `OverFetchedList(items, limit)`
+  - Cut with no limit flag and no continuation → `TruncatedList(returned, cap)`
+  - A total learned after the fetch → `result.WithTotal(n)`
+- **Filters:** `FilterFlags` names the flags that narrow the list; a name that isn't a flag of the command panics, so a typo fails in the first test. `applied` lists the ones the caller set. Pass default-active filters and positional arguments through `ListOptions.Applied`. Sort, order and scope flags (`--sort`, `--datasource`, `--region`) are not filters; they stay in `next`, which is derived from the real argv with any `--limit` replaced.
+- **Display:** `EncodeList` writes the envelope for `json`, `yaml` and `agents`. Every other format gets the `display` value, which is whatever the command passed to `Encode` before (a wrapper type its table or CSV codec needs); `nil` means the items. The YAML envelope is written as `type`, `schema_version`, `metadata`, `items`. A command that registers its own `json` or `yaml` codec must keep that order (`output.IsListPage` detects a page).
+- **Hint:** `EmitListPageHint` derives the stderr hint from `metadata` only, so the hint and the payload can't disagree. Agent mode emits the JSONL hint with `next` as its `command`. A command that cannot use the generic wording sets `ListOptions.Hint`.
+- **Projection, discovery and spill:** `--json a,b` selects fields inside each item and keeps `type`, `schema_version` and `metadata`; `--jq` sees the whole envelope; discovery never lists `metadata.*`; an agent spill counts the items.
+- **Shipped shapes:** a released bare array keeps its shape (DESIGN.md). Emit the hint only, with `NewListMetadata` and `EmitListPageHint`. Moving a released command to the envelope is a breaking change and needs a maintainer-approved waiver in its PR.
+- **Reports:** a result that is a report rather than a list (several bounded sections, or a bound that isn't the items) stays outside `gcx.list` and carries its own `truncated` field.
+
+#### Deprecated: `list_meta`
+
+Commands that already emit `list_meta` (a sibling key attached by `TruncateCompleteList`, `TruncatePagedList`, `PagedListMeta`, `AttachListMeta` and `EmitListTruncationHint`) keep working until the migration moves them and deletes it. Don't add new uses: a ratchet test (`cmd/gcx/root/listmeta_ratchet_test.go`) fails when a file's references rise.
 
 ### Export CSV without losing source values
 

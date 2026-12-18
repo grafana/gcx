@@ -513,6 +513,12 @@ func sampleFromObject(m map[string]any, value any) map[string]any {
 		if fields := reflectSliceFieldByKey(reflect.TypeOf(value), env.ListItemsKey()); len(fields) > 0 {
 			return nullFieldMap(fields)
 		}
+		// A gcx.list page with no rows and an item type that can't be
+		// reflected has no item fields to discover. Sampling the envelope
+		// would list type, schema_version and metadata.*.
+		if IsListPage(value) {
+			return map[string]any{}
+		}
 	}
 	// If the object has an "items" array, use the first element.
 	if raw, ok := m["items"]; ok {
