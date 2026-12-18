@@ -20,7 +20,7 @@ func validPlan() gcp.Plan {
 			},
 		}},
 		Datasources: []gcp.Datasource{
-			{Service: gcp.ServiceMonitoring, Account: "grafana-reader", DefaultProject: "example-obs-prod"},
+			{Service: gcp.ServiceMonitoring, Account: "grafana-reader@example-obs-prod.iam.gserviceaccount.com", DefaultProject: "example-obs-prod"},
 		},
 	}
 }

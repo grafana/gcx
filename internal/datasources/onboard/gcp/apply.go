@@ -1,0 +1,122 @@
+package gcp
+
+import (
+	"context"
+	"fmt"
+)
+
+// Status of one project after apply.
+const (
+	ProjectCreated = "created"
+	ProjectExists  = "exists"
+	ProjectFailed  = "failed"
+)
+
+// DatasourceResult is one datasource created in a project.
+type DatasourceResult struct {
+	Name   string `json:"name"`
+	UID    string `json:"uid"`
+	Health string `json:"health"`
+}
+
+// ProjectResult is the outcome for one project.
+type ProjectResult struct {
+	Project     string             `json:"project"`
+	Status      string             `json:"status"`
+	Datasources []DatasourceResult `json:"datasources,omitempty"`
+	// Step names the step that failed, and Err why. Err never holds credentials.
+	Step     string `json:"step,omitempty"`
+	Err      string `json:"error,omitempty"`
+	NextStep string `json:"nextStep,omitempty"`
+}
+
+// Result is the outcome of applying a plan.
+type Result struct {
+	Projects []ProjectResult `json:"projects"`
+}
+
+// Failed counts the projects that did not finish.
+func (r Result) Failed() int {
+	n := 0
+	for _, p := range r.Projects {
+		if p.Status == ProjectFailed {
+			n++
+		}
+	}
+	return n
+}
+
+var requiredAPIs = []string{"monitoring.googleapis.com", "bigquery.googleapis.com"}
+
+// Apply carries out the plan one project at a time. A failure in one project is
+// recorded and does not stop the others. Re-running is safe: a project whose
+// datasources already exist is left alone, so no new key is created for it.
+func Apply(ctx context.Context, api *API, gf Grafana, p Plan, existing []ExistingDatasource) Result {
+	var res Result
+	for _, a := range p.Accounts {
+		res.Projects = append(res.Projects, applyProject(ctx, api, gf, p, a, existing))
+	}
+	return res
+}
+
+func applyProject(ctx context.Context, api *API, gf Grafana, p Plan, a Account, existing []ExistingDatasource) ProjectResult {
+	out := ProjectResult{Project: a.Project}
+	fail := func(step string, err error, next string) ProjectResult {
+		out.Status, out.Step, out.Err, out.NextStep = ProjectFailed, step, err.Error(), next
+		return out
+	}
+
+	var missing []Datasource
+	for _, d := range p.Datasources {
+		if d.Account != a.Email() {
+			continue
+		}
+		if _, ok := findExisting(existing, d.Service, a.Email()); !ok {
+			missing = append(missing, d)
+		}
+	}
+	if len(missing) == 0 {
+		out.Status = ProjectExists
+		return out
+	}
+
+	if err := api.EnableServices(ctx, a.Project, requiredAPIs); err != nil {
+		return fail("enable APIs", err, fmt.Sprintf("Enable monitoring.googleapis.com and bigquery.googleapis.com in %s, or ask an administrator to", a.Project))
+	}
+	if _, err := api.CreateServiceAccount(ctx, a.Project, a.Name, "Grafana"); err != nil {
+		return fail("create service account", err, fmt.Sprintf("Grant iam.serviceAccounts.create on %s, or ask an administrator to create %s", a.Project, a.Email()))
+	}
+	member := "serviceAccount:" + a.Email()
+	for _, g := range a.Grants {
+		if err := api.AddBinding(ctx, g.Scope.ID, g.Role, member); err != nil {
+			return fail("grant "+g.Role, err, fmt.Sprintf("Grant %s to %s on %s, or ask an administrator to", g.Role, a.Email(), g.Scope.ID))
+		}
+	}
+	creds, err := api.CreateKey(ctx, a.Project, a.Email())
+	if err != nil {
+		return fail("create key", err, fmt.Sprintf("Check that the organization policy iam.disableServiceAccountKeyCreation allows keys in %s", a.Project))
+	}
+
+	for _, d := range missing {
+		spec, err := specFor(d.Service, d.DefaultProject, creds)
+		if err != nil {
+			return fail("build datasource", err, "")
+		}
+		uid, err := gf.Create(ctx, spec)
+		if err != nil {
+			return fail("create datasource "+spec.Name, err, "Check your Grafana connection and permissions with gcx config check")
+		}
+		status, msg, herr := gf.Health(ctx, uid)
+		r := DatasourceResult{Name: spec.Name, UID: uid, Health: status}
+		switch {
+		case herr != nil:
+			r.Health = "error"
+			out.NextStep = fmt.Sprintf("Health check failed for %s: %v", spec.Name, herr)
+		case !healthy(status):
+			out.NextStep = fmt.Sprintf("%s is not healthy: %s", spec.Name, msg)
+		}
+		out.Datasources = append(out.Datasources, r)
+	}
+	out.Status = ProjectCreated
+	return out
+}

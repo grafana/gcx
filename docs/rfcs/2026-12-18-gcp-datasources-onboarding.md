@@ -112,7 +112,7 @@ Preflight stops before the first change. Apply steps are idempotent, so a failed
 
 ## Implementation plan
 
-Each phase ships on its own, with tests, behind an experimental `datasources onboard gcp` command as the [command naming guide](../design/command-naming.md#mark-experimental-commands-before-release) requires. Phases 1 to 5 deliver milestone 1; phase 6 and later are the fuller design.
+Each phase ships on its own, with tests, behind an experimental `datasources onboard gcp` command as the [command naming guide](../design/command-naming.md#mark-experimental-commands-before-release) requires. Phases 1 to 5 deliver milestone 1; phase 6 and later are the fuller design. A first happy path through phases 1 to 5 exists: it discovers every visible project, prints the plan, checks rights, asks for confirmation and applies it, creating one account and a Monitoring and a BigQuery datasource per project. It needs hardening before release: more failure handling, tests against real projects, and the validation listed under unresolved questions.
 
 1. **Plan model and preflight.** Done in the first slice: the plan type, the gcloud runner seam, the rights checks and the administrator commands. Still to do: the `datasources onboard gcp` command, plan printing as text or JSON, `--dry-run`, and the billing-project line for each datasource.
 2. **Discovery of everything.** List every project the person can see through the Resource Manager API, which APIs are enabled in each, and existing Grafana datasources. No filtering. The real `PermissionTester` lands here.
@@ -155,6 +155,8 @@ Design decisions:
 
 Technical validation:
 
+- The Grafana datasource settings used for JSON key authentication (plugin types, `authenticationType`, `clientEmail`, `tokenUri`, `defaultProject` and the private key field) for Cloud Monitoring and BigQuery. They are set from knowledge of the plugins and are not yet verified against a running Grafana.
+- Re-running creates a new key only for projects whose datasources are missing; confirm that this is the right rule for a project whose key was revoked.
 - The exact IAM role required to grant on a folder or organization.
 - The nesting limit for folders and the limits on projects per grant, from the Google Cloud documentation.
 

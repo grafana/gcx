@@ -91,7 +91,7 @@ func (a Account) Email() string {
 type Datasource struct {
 	// Service is ServiceMonitoring or ServiceBigQuery.
 	Service string `json:"service"`
-	// Account is the Name of the account whose key the datasource uses.
+	// Account is the Email of the account whose key the datasource uses.
 	Account string `json:"account"`
 	// DefaultProject is where queries run and are billed.
 	DefaultProject string `json:"defaultProject"`
@@ -124,10 +124,10 @@ func (p Plan) Validate() error {
 		if !projectIDPattern.MatchString(a.Project) {
 			return fmt.Errorf("account %q: invalid project ID %q", a.Name, a.Project)
 		}
-		if names[a.Name] {
-			return fmt.Errorf("duplicate account name %q", a.Name)
+		if names[a.Email()] {
+			return fmt.Errorf("duplicate account %q", a.Email())
 		}
-		names[a.Name] = true
+		names[a.Email()] = true
 		for _, g := range a.Grants {
 			if !isKnownRole(g.Role) {
 				return fmt.Errorf("account %q: unknown role %q", a.Name, g.Role)
