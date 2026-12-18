@@ -22,6 +22,15 @@ import (
 	"k8s.io/client-go/rest"
 )
 
+// testListEnvelope is the gcx.list envelope the list commands write for json,
+// yaml and agents output.
+type testListEnvelope[T any] struct {
+	Type          string             `json:"type" yaml:"type"`
+	SchemaVersion string             `json:"schema_version" yaml:"schema_version"`
+	Metadata      cmdio.ListMetadata `json:"metadata" yaml:"metadata"`
+	Items         []T                `json:"items" yaml:"items"`
+}
+
 type testLoader struct {
 	host  string
 	calls int
@@ -135,12 +144,13 @@ func TestCommands(t *testing.T) {
 			}
 			require.ElementsMatch(t, tt.wantPaths, paths)
 			if tt.command == "list" {
-				var result listResult
+				var result testListEnvelope[User]
 				require.NoError(t, json.Unmarshal(stdout.Bytes(), &result))
-				require.Len(t, result.Users, 1)
-				require.NotNil(t, result.ListMeta)
-				require.Equal(t, 1, result.ListMeta.Returned)
-				require.Equal(t, 2, *result.ListMeta.Total)
+				require.Equal(t, "gcx.list", result.Type)
+				require.Len(t, result.Items, 1)
+				require.True(t, result.Metadata.Truncated)
+				require.Equal(t, 1, result.Metadata.Counts.Returned)
+				require.Equal(t, 2, *result.Metadata.Counts.Total)
 				require.Contains(t, stderr.String(), "limit")
 				return
 			}
@@ -241,11 +251,15 @@ func TestListResponses(t *testing.T) {
 				return
 			}
 			require.NoError(t, err)
-			var result listResult
+			var result testListEnvelope[User]
 			require.NoError(t, json.Unmarshal(stdout.Bytes(), &result))
-			require.NotNil(t, result.Users)
-			require.Empty(t, result.Users)
-			require.Nil(t, result.ListMeta)
+			require.Contains(t, stdout.String(), `"items": []`)
+			require.NotNil(t, result.Items)
+			require.Empty(t, result.Items)
+			require.False(t, result.Metadata.Truncated)
+			require.Equal(t, 0, result.Metadata.Counts.Returned)
+			require.NotNil(t, result.Metadata.Counts.Total)
+			require.Equal(t, 0, *result.Metadata.Counts.Total)
 		})
 	}
 }
@@ -287,12 +301,10 @@ func TestUserResponseFields(t *testing.T) {
 			if tt.get {
 				require.NoError(t, yaml.Unmarshal(stdout.Bytes(), &actual))
 			} else {
-				var result struct {
-					Users []map[string]any `yaml:"users"`
-				}
+				var result testListEnvelope[map[string]any]
 				require.NoError(t, yaml.Unmarshal(stdout.Bytes(), &result))
-				require.Len(t, result.Users, 1)
-				actual = result.Users[0]
+				require.Len(t, result.Items, 1)
+				actual = result.Items[0]
 			}
 			require.Equal(t, expected, actual)
 		})
@@ -375,26 +387,29 @@ func TestListMetadataFormats(t *testing.T) {
 				cmd.SetOut(&stdout)
 				cmd.SetErr(&stderr)
 				require.NoError(t, cmd.Execute())
-				var result struct {
-					Users    []map[string]any `yaml:"users"`
-					ListMeta *cmdio.ListMeta  `yaml:"list_meta"`
-				}
+				var result testListEnvelope[map[string]any]
 				require.NoError(t, yaml.Unmarshal(stdout.Bytes(), &result))
+				require.Equal(t, "gcx.list", result.Type)
+				require.Equal(t, "1", result.SchemaVersion)
 				if limit == 1 {
-					require.Len(t, result.Users, 1)
-					require.NotNil(t, result.ListMeta)
-					require.True(t, result.ListMeta.Truncated)
-					require.Equal(t, 1, result.ListMeta.Returned)
-					require.NotNil(t, result.ListMeta.Total)
-					require.Equal(t, 2, *result.ListMeta.Total)
-					require.Equal(t, "gcx org users list --limit 0", result.ListMeta.Continue)
+					require.Len(t, result.Items, 1)
+					require.True(t, result.Metadata.Truncated)
+					require.Equal(t, 1, result.Metadata.Counts.Returned)
+					require.NotNil(t, result.Metadata.Counts.Total)
+					require.Equal(t, 2, *result.Metadata.Counts.Total)
+					require.NotNil(t, result.Metadata.Limits.Requested)
+					require.Equal(t, 1, *result.Metadata.Limits.Requested)
+					require.NotNil(t, result.Metadata.Next)
+					require.Equal(t, "gcx org users list --limit 0", *result.Metadata.Next)
 				} else {
-					require.Len(t, result.Users, 2)
-					require.Nil(t, result.ListMeta)
+					require.Len(t, result.Items, 2)
+					require.False(t, result.Metadata.Truncated)
+					require.Nil(t, result.Metadata.Next)
+					require.Equal(t, 2, *result.Metadata.Counts.Total)
 				}
-				require.Equal(t, "alice", result.Users[0]["login"])
+				require.Equal(t, "alice", result.Items[0]["login"])
 				if format.selected {
-					require.Len(t, result.Users[0], 1)
+					require.Len(t, result.Items[0], 1)
 				}
 			})
 		}

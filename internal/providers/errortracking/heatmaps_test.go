@@ -253,7 +253,9 @@ func TestHeatmapsReport(t *testing.T) {
 				assert.Equal(t, "hint: "+windowHint+": gcx error-tracking heatmaps report 3 --day "+today+"\n", f.stderr.String())
 			}},
 		{name: "an empty window as JSON still hints", setup: with(reportEmpty), args: []string{"heatmaps", "report", "3", "-o", "json"},
-			calls: []string{route}, query: window, json: reportEmpty, stderr: windowHint},
+			calls: []string{route}, query: window,
+			json:   `{"bucket":"1d","from":"2026-11-11T00:00:00Z","to":"2026-11-18T00:00:00Z","cells":[],"truncated":false}`,
+			stderr: windowHint},
 		{name: "an empty window in agent mode hints as JSON", setup: func(f *fakeET) {
 			with(reportEmpty)(f)
 			agent.SetFlag(true)
@@ -268,22 +270,22 @@ func TestHeatmapsReport(t *testing.T) {
 				t.Helper()
 				assert.Equal(t, "hint: No events on 2026-11-16. Counts can lag a minute or two behind new events\n", f.stderr.String())
 			}},
-		{name: "50 values are cut at the API cap, in list_meta and in a hint", setup: func(f *fakeET) {
+		{name: "50 values are cut at the API cap, in the payload and in a hint", setup: func(f *fakeET) {
 			cells := make([]string, 0, 50)
 			for i := range 50 {
 				cells = append(cells, fmt.Sprintf(`{"bucket":"2026-11-16T00:00:00Z","value":"v%d","eventCount":1}`, i))
 			}
 			f.reply(route, 200, `{"bucket":"1d","from":"2026-11-03T00:00:00Z","to":"2026-11-17T00:00:00Z","cells":[`+strings.Join(cells, ",")+`]}`)
-		}, args: []string{"heatmaps", "report", "3", "-o", "json", "--jq", ".list_meta"},
-			calls: []string{route}, query: window, json: `{"truncated":true,"returned":50,"cap":50}`, stderr: "hint: The API keeps only the 50 custom field values with the most events; with that many, some may not be shown"},
-		{name: "49 values carry no list_meta", setup: func(f *fakeET) {
+		}, args: []string{"heatmaps", "report", "3", "-o", "json", "--jq", "{truncated, type, metadata}"},
+			calls: []string{route}, query: window, json: `{"truncated":true,"type":null,"metadata":null}`, stderr: "hint: The API keeps only the 50 custom field values with the most events; with that many, some may not be shown"},
+		{name: "49 values are not truncated", setup: func(f *fakeET) {
 			cells := make([]string, 0, 49)
 			for i := range 49 {
 				cells = append(cells, fmt.Sprintf(`{"bucket":"2026-11-16T00:00:00Z","value":"v%d","eventCount":1}`, i))
 			}
 			f.reply(route, 200, `{"bucket":"1d","from":"2026-11-03T00:00:00Z","to":"2026-11-17T00:00:00Z","cells":[`+strings.Join(cells, ",")+`]}`)
-		}, args: []string{"heatmaps", "report", "3", "-o", "json", "--jq", ".list_meta"},
-			calls: []string{route}, query: window, json: `null`, check: func(t *testing.T, _ string, _ error, _ []etCall) {
+		}, args: []string{"heatmaps", "report", "3", "-o", "json", "--jq", "{truncated, type, metadata}"},
+			calls: []string{route}, query: window, json: `{"truncated":false,"type":null,"metadata":null}`, check: func(t *testing.T, _ string, _ error, _ []etCall) {
 				t.Helper()
 				assert.Empty(t, f.stderr.String())
 			}},

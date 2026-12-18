@@ -42,7 +42,7 @@ func TestEmptyListsSayWhy(t *testing.T) {
 			calls:  []string{"GET heatmaps/3/data/breakdown"},
 			stderr: `hint: No events with value "eu" from 2026-11-16 00:00Z to 2026-11-17 00:00Z; the values with events: gcx error-tracking heatmaps report 3`},
 		{name: "JSON keeps stdout one empty list", args: []string{"releases", "list", "--project", "314", "-o", "json"},
-			calls: []string{"GET projects/314/releases"}, json: `{"items":[]}`, stderr: "No releases in project 314"},
+			calls: []string{"GET projects/314/releases"}, items: `[]`, stderr: "No releases in project 314"},
 		{name: "agent mode gets a hint line", setup: asAgent, args: []string{"heatmaps", "list"}, calls: []string{"GET heatmaps"},
 			stderr: `{"class":"hint","summary":"No heatmaps yet; create one"`,
 			check: func(t *testing.T, _ string, _ error, _ []etCall) {

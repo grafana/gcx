@@ -64,8 +64,10 @@ type heatmapReport struct {
 	From   string            `json:"from"`
 	To     string            `json:"to"`
 	Cells  list[heatmapCell] `json:"cells"`
-
-	ListMeta *cmdio.ListMeta `json:"list_meta,omitempty"`
+	// Truncated is true when the API returned as many distinct values as it
+	// keeps, so some may be missing. The report is not a gcx.list envelope: the
+	// bound counts values, not cells, so list counts would mislead.
+	Truncated bool `json:"truncated"`
 }
 
 type heatmapBreakdownProject struct {
@@ -244,7 +246,7 @@ their IDs and when each heatmap was created and updated.`,
 			for i, h := range heatmaps {
 				items[i] = wrap(c, "Heatmap", h)
 			}
-			if err := encodeList(cmd, c, &opts.IO, items, nil); err != nil {
+			if err := encodeItems(cmd, &opts.IO, items); err != nil {
 				return err
 			}
 			if len(items) == 0 && !opts.IO.JSONDiscovery {
@@ -824,9 +826,10 @@ func newHeatmapsReportCommand(loader *providers.ConfigLoader) *cobra.Command {
 custom field, per UTC day over its window (ending yesterday), or per hour of
 one day with --day. Tables have one row per value, most events first, a
 column per bucket and a TOTAL, and JSON keeps the API's shape (bucket, from,
-to, cells, plus list_meta when 50 values came back). The API keeps only the 50
-values with the most events, so list_meta.returned counts values, not cells,
-and "(no fields)" ("" in JSON) counts events without custom fields.`,
+to, cells, plus truncated). The API keeps only the 50 values with the most
+events, and truncated is true when 50 values came back, so some may be missing;
+the bound counts values, not cells. The report is not a gcx.list envelope.
+"(no fields)" ("" in JSON) counts events without custom fields.`,
 		Example: `  # The daily grid over the heatmap's window.
   gcx error-tracking heatmaps report 3
 
@@ -858,7 +861,7 @@ and "(no fields)" ("" in JSON) counts events without custom fields.`,
 			for _, cell := range r.Cells {
 				values[cell.Value] = true
 			}
-			r.ListMeta = cmdio.PagedListMeta(len(values), 0, len(values) >= maxHeatmapValues, maxHeatmapValues)
+			r.Truncated = len(values) >= maxHeatmapValues
 			if err := opts.IO.Encode(cmd.OutOrStdout(), r); err != nil {
 				return err
 			}
@@ -869,7 +872,7 @@ and "(no fields)" ("" in JSON) counts events without custom fields.`,
 				opts.emptyHint(cmd.ErrOrStderr(), id, r)
 				return nil
 			}
-			if r.ListMeta != nil {
+			if r.Truncated {
 				say(cmd.ErrOrStderr(), fmt.Sprintf("The API keeps only the %d custom field values with the most events; with that many, some may not be shown", maxHeatmapValues), "")
 			}
 			return nil
