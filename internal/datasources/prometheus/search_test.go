@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -909,8 +910,14 @@ func TestSearchMetricNamesCmd_ExposesHasMoreInMetadata(t *testing.T) {
 	assert.Equal(t, 1, env.Metadata.Counts.Returned)
 	assert.Nil(t, env.Metadata.Counts.Total, "a has_more page never knows its total")
 	require.NotNil(t, env.Metadata.Next)
-	assert.Contains(t, *env.Metadata.Next, "--limit 2")
-	assert.Contains(t, stderr.String(), "--limit 2")
+	// Under `go test` on Windows os.Args[0] is not shell-safe, so the command
+	// is rendered PowerShell-quoted.
+	wantLimit := "--limit 2"
+	if runtime.GOOS == "windows" {
+		wantLimit = "'--limit' '2'"
+	}
+	assert.Contains(t, *env.Metadata.Next, wantLimit)
+	assert.Contains(t, stderr.String(), wantLimit)
 }
 
 // assertUncontinuableTruncation checks a page that is truncated with no
