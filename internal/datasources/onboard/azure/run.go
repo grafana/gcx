@@ -143,7 +143,10 @@ func Run(ctx context.Context, opts Options, d Deps) (Summary, error) {
 func cliToken(ctx context.Context, run flow.Runner, resource string) (string, error) {
 	out, err := run.Run(ctx, "az", "account", "get-access-token", "--resource", resource, "--query", "accessToken", "-o", "tsv")
 	token := strings.TrimSpace(string(out))
-	if err != nil || token == "" {
+	if err != nil {
+		return "", fmt.Errorf("could not get an access token (%w): run az login", err)
+	}
+	if token == "" {
 		return "", errors.New("could not get an access token: run az login")
 	}
 	return token, nil
