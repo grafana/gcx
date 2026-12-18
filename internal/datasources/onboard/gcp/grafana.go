@@ -66,8 +66,12 @@ func specFor(service, project string, credentials []byte) (DatasourceSpec, error
 	if c.ClientEmail == "" || c.PrivateKey == "" {
 		return DatasourceSpec{}, errors.New("the key file has no client email or private key")
 	}
+	// The datasource sends a signed assertion to this endpoint, so only Google's
+	// is accepted, whatever the key file says.
 	if c.TokenURI == "" {
-		c.TokenURI = "https://oauth2.googleapis.com/token"
+		c.TokenURI = googleOAuthEndpoint
+	} else if c.TokenURI != googleOAuthEndpoint {
+		return DatasourceSpec{}, errors.New("the key file names an unexpected token endpoint")
 	}
 	return DatasourceSpec{
 		Name: datasourceName(service, project),
