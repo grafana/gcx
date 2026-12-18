@@ -15,6 +15,7 @@ import (
 const (
 	requestDumpMessage  = "http request dump"
 	responseDumpMessage = "http response dump"
+	omittedBodyNote     = "[body omitted: it carries secrets]"
 )
 
 // RequestResponseLoggingRoundTripper logs full HTTP request and response bodies at Debug level
@@ -39,16 +40,21 @@ func (rt RequestResponseLoggingRoundTripper) RoundTrip(req *http.Request) (*http
 	// DumpRequestOut serializes the outgoing request in HTTP/1.1 form. It adds
 	// transport headers such as Content-Length and Accept-Encoding. The framing
 	// can differ when the transport uses HTTP/2.
-	reqStr, err := httputil.DumpRequestOut(logRequest, true)
+	// A request marked WithSecretRequestBody is dumped without its body.
+	withBody := !secretRequestBody(req.Context())
+	reqStr, err := httputil.DumpRequestOut(logRequest, withBody)
 	if logRequest != req {
 		// DumpRequestOut replaces the body it consumes. Carry that replacement
 		// back to the wire request when logging required a URL-safe clone.
 		req.Body = logRequest.Body
 	}
-	if err != nil {
+	switch {
+	case err != nil:
 		logger.Debug("cannot dump http request", "error", secrets.Error(req.Context(), req.URL, err))
-	} else {
+	case withBody:
 		logger.Debug(requestDumpMessage + "\n" + string(reqStr))
+	default:
+		logger.Debug(requestDumpMessage + "\n" + string(reqStr) + omittedBodyNote)
 	}
 
 	resp, err := transport.RoundTrip(req)
