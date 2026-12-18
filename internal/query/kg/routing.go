@@ -27,6 +27,13 @@ import (
 // stay on the app plugin proxy.
 const appProxyPrefix = PluginResourcePath + "/asserts/"
 
+// routedPrefix is the part of appProxyPrefix that is routed through the
+// datasource: the api-server upstream, which the probe checks. kg-quality/
+// stays on the app plugin proxy: datasource plugin versions v1.21 to v1.27
+// forward it to the api-server upstream, which on a multi-tenant stack can
+// answer for another tenant, and the probe cannot tell.
+const routedPrefix = "api-server/"
+
 // probePath is the datasource resource the client reads to confirm the
 // datasource forwards app traffic. Plugin versions before v1.19.0 list the
 // datasource but answer 404 on every forwarded path.
@@ -37,9 +44,9 @@ const probePath = "api-server/v1/stack/status"
 // skipped, not waited for.
 const defaultProbeTimeout = 3 * time.Second
 
-// maxRoutingAttempts is how many routing attempts may end in a transient
-// failure (a 5xx, timeout or transport error) before the client settles on
-// the app plugin proxy.
+// maxRoutingAttempts is how many routing attempts run when each ends in a
+// transient failure (a 5xx, timeout or transport error). They all run before
+// the first routed request, so every request a client sends takes one route.
 const maxRoutingAttempts = 2
 
 // ProvisionedDatasourceUID is the UID Grafana Cloud provisions the Knowledge
@@ -123,9 +130,10 @@ func WithRouting(ctx context.Context, loader RouteLoader) (Option, error) {
 			return ""
 		}
 		c.router.discover = func(ctx context.Context) (string, probeResult) {
-			// The configured UID was already tried; the context still
-			// supplies the stack slug for the canonical datasource name.
-			resolved, err := dsquery.ResolveDatasource(ctx, "", currentContext(ctx), c.cfg, datasourceKind)
+			// The configured UID was already tried and the provisioned one
+			// probed; the context still supplies the stack slug for the
+			// canonical datasource name.
+			resolved, err := dsquery.DiscoverDatasource(ctx, currentContext(ctx), c.cfg, datasourceKind, ProvisionedDatasourceUID)
 			if err != nil {
 				logging.FromContext(ctx).Debug("kg: no Knowledge Graph datasource discovered", slog.String("error", err.Error()))
 				return "", discoveryFailure(err)
@@ -139,16 +147,16 @@ func WithRouting(ctx context.Context, loader RouteLoader) (Option, error) {
 // Knowledge Graph datasource or the Asserts app plugin proxy.
 type router struct {
 	// configured returns the configured datasource UID, or "". discover
-	// returns a discovered one, or "" with the reason none was found. Both
-	// nil means the client never routes through a datasource.
+	// returns a discovered one other than ProvisionedDatasourceUID, or ""
+	// with the reason none was found. Both nil means the client never
+	// routes through a datasource.
 	configured func(ctx context.Context) string
 	discover   func(ctx context.Context) (string, probeResult)
 
 	probeTimeout time.Duration
 
-	mu       sync.Mutex
-	done     bool
-	failures int
+	mu   sync.Mutex
+	done bool
 	// dsBase is "/api/datasources/uid/<uid>/resources/", or empty when
 	// traffic stays on the app plugin proxy. err is set instead when the
 	// configured datasource failed its probe.
@@ -167,7 +175,7 @@ const (
 
 // URL returns the absolute URL for an app plugin proxy path. When the client
 // routes through a Knowledge Graph datasource that passed its probe, a path
-// under the proxy's asserts/ subtree is rewritten to the datasource's resource
+// under the proxy's asserts/api-server/ subtree is rewritten to the datasource's resource
 // endpoint, the same rewrite the Asserts app UI applies:
 //
 //	/api/plugins/grafana-asserts-app/resources/asserts/api-server/v1/search
@@ -186,7 +194,7 @@ func (c *Client) URL(ctx context.Context, path string) (string, error) {
 
 func (c *Client) route(ctx context.Context, path string) (string, error) {
 	rest, ok := strings.CutPrefix(path, appProxyPrefix)
-	if !ok || (c.router.configured == nil && c.router.discover == nil) {
+	if !ok || !strings.HasPrefix(rest, routedPrefix) || (c.router.configured == nil && c.router.discover == nil) {
 		return path, nil
 	}
 	base, err := c.datasourceBase(ctx)
@@ -199,39 +207,50 @@ func (c *Client) route(ctx context.Context, path string) (string, error) {
 	return base + rest, nil
 }
 
-// datasourceBase finds a usable datasource on first use and keeps the answer
-// for the client's lifetime. Two outcomes are not kept, so a later request
-// tries again: the caller's context ending during the attempt, and a
-// transient failure before maxRoutingAttempts is reached. A configured
-// datasource that fails gives an error, never the app plugin proxy.
+// datasourceBase decides the route on first use, before any routed request
+// is sent, and keeps it for the client's lifetime, so one command never splits
+// its requests across two routes. A transient failure is retried at once, up
+// to maxRoutingAttempts. Only the caller's context ending leaves the route
+// undecided: the request fails with the context's error and a later request
+// decides afresh. A configured datasource that fails gives an error, never the
+// app plugin proxy.
 func (c *Client) datasourceBase(ctx context.Context) (string, error) {
 	c.router.mu.Lock()
 	defer c.router.mu.Unlock()
 	if c.router.done {
 		return c.router.dsBase, c.router.err
 	}
+	var (
+		base          string
+		result        probeResult
+		configuredUID string
+	)
+	for range maxRoutingAttempts {
+		base, result, configuredUID = c.routingAttempt(ctx)
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		if result != probeTransient {
+			break
+		}
+	}
+	var err error
+	if configuredUID != "" && result != probeOK {
+		err = configuredDatasourceError(configuredUID, result)
+	}
+	c.router.done, c.router.dsBase, c.router.err = true, base, err
+	return base, err
+}
+
+// routingAttempt runs findDatasource once within the probe timeout.
+func (c *Client) routingAttempt(ctx context.Context) (string, probeResult, string) {
 	timeout := c.router.probeTimeout
 	if timeout <= 0 {
 		timeout = defaultProbeTimeout
 	}
 	attemptCtx, cancel := context.WithTimeout(retry.WithoutRetries(ctx), timeout)
 	defer cancel()
-	base, result, configuredUID := c.findDatasource(attemptCtx)
-	if err := ctx.Err(); err != nil {
-		return "", err
-	}
-	var err error
-	if configuredUID != "" && result != probeOK {
-		err = configuredDatasourceError(configuredUID, result)
-	}
-	if result == probeTransient {
-		c.router.failures++
-		if c.router.failures < maxRoutingAttempts {
-			return "", err
-		}
-	}
-	c.router.done, c.router.dsBase, c.router.err = true, base, err
-	return base, err
+	return c.findDatasource(attemptCtx)
 }
 
 // findDatasource probes the candidates in WithRouting's order and returns the
@@ -253,7 +272,7 @@ func (c *Client) findDatasource(ctx context.Context) (string, probeResult, strin
 		return base, result, ""
 	}
 	uid, found := c.router.discover(ctx)
-	if uid == "" || uid == ProvisionedDatasourceUID {
+	if uid == "" {
 		if found == probeTransient {
 			result = probeTransient
 		}

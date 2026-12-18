@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -90,6 +91,14 @@ func ResolveDatasource(ctx context.Context, flagValue string, cfgCtx *config.Con
 	stackSlug := configuredCloudStack(cfgCtx)
 
 	return discoverDatasourceUID(ctx, restCfg, kind, stackSlug)
+}
+
+// DiscoverDatasource finds a datasource of kind by listing datasources, as
+// ResolveDatasource does when neither a flag nor the context config names
+// one. Datasources whose UID is in exclude are left out before choosing, so a
+// caller that already ruled one out gets the next choice.
+func DiscoverDatasource(ctx context.Context, cfgCtx *config.Context, restCfg config.NamespacedRESTConfig, kind string, exclude ...string) (DatasourceResolution, error) {
+	return discoverDatasourceUID(ctx, restCfg, kind, configuredCloudStack(cfgCtx), exclude...)
 }
 
 // ResolveAndSaveDatasource resolves a datasource UID and best-effort persists it
@@ -242,7 +251,7 @@ func GetDatasourceType(ctx context.Context, cfg config.NamespacedRESTConfig, uid
 	return ds.Type, nil
 }
 
-func discoverDatasourceUID(ctx context.Context, restCfg config.NamespacedRESTConfig, kind, stackSlug string) (DatasourceResolution, error) {
+func discoverDatasourceUID(ctx context.Context, restCfg config.NamespacedRESTConfig, kind, stackSlug string, exclude ...string) (DatasourceResolution, error) {
 	dsClient, err := datasources.NewClient(restCfg)
 	if err != nil {
 		return DatasourceResolution{}, fmt.Errorf("could not auto-discover %s datasource: failed to create datasource client: %w; use -d flag or set contexts.<name>.datasources.%s in config", kind, err, kind)
@@ -253,7 +262,9 @@ func discoverDatasourceUID(ctx context.Context, restCfg config.NamespacedRESTCon
 		return DatasourceResolution{}, fmt.Errorf("could not auto-discover %s datasource: %w; use -d flag or set contexts.<name>.datasources.%s in config", kind, err, kind)
 	}
 
-	matches := matchingDatasources(allDatasources, kind)
+	matches := slices.DeleteFunc(matchingDatasources(allDatasources, kind), func(ds *datasources.Datasource) bool {
+		return slices.Contains(exclude, ds.UID)
+	})
 	switch len(matches) {
 	case 0:
 		return DatasourceResolution{}, fmt.Errorf("no %s datasource found in Grafana: use -d flag or set contexts.<name>.datasources.%s in config", kind, kind)

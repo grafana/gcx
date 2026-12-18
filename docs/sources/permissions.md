@@ -311,13 +311,13 @@ To learn more about roles and permissions for Instrumentation, refer to [Role-ba
 When the stack has a Knowledge Graph datasource, `gcx kg` sends its requests through that datasource instead of calling the plugin directly.
 `gcx` tries these datasources in order and uses the first one that answers a check:
 
-1. The datasource UID set in `contexts.<name>.datasources.knowledgegraph`. When it's set, `gcx` tries no other datasource. Every `gcx kg` request except entity and relationship writes goes to the stack that datasource reads, including writes to rules, thresholds, suppressions and notifications.
+1. The datasource UID set in `contexts.<name>.datasources.knowledgegraph`. When it's set, `gcx` tries no other datasource. `gcx` never sets this key itself. Every routed `gcx kg` request goes to the stack that datasource reads, including writes to rules, thresholds, suppressions and notifications.
 1. The datasource with UID `grafanacloud-knowledgegraph`, which Grafana Cloud provisions.
-1. The only Knowledge Graph datasource you can see, or the one named `grafanacloud-<stack>-knowledgegraph`. Finding these lists datasources, which needs `datasources:read`.
+1. The only other Knowledge Graph datasource you can see, or the one named `grafanacloud-<stack>-knowledgegraph`. Finding these lists datasources, which needs `datasources:read`.
 
-`gcx` runs the check the first time a command needs it, and once more if that check fails with a server error or times out.
+`gcx` runs the check before a command's first request, and once more right away if that check fails with a server error or times out. Every request the command sends then takes the same route.
 If no datasource answers, `gcx` calls the plugin directly. A datasource set in `datasources.knowledgegraph` is the exception: when it doesn't answer, the command fails instead, because the plugin might serve a different stack.
-Entity and relationship writes always call the plugin directly.
+Entity and relationship writes, and data quality requests (`gcx kg quality`), always call the plugin directly.
 Run the command with `-vvv` to see which route `gcx` used.
 
 Through the datasource, reads need the `Query` permission on it (`datasources:query`) instead of plugin access.

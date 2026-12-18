@@ -170,6 +170,27 @@ func TestResolveDatasource(t *testing.T) {
 	})
 }
 
+func TestDiscoverDatasource_Exclude(t *testing.T) {
+	restCfg := testDatasourceRESTConfig(t, []map[string]any{
+		{"uid": "grafanacloud-knowledgegraph", "name": "kg", "type": "grafana-knowledgegraph-datasource"},
+		{"uid": "kg-named", "name": "grafanacloud-ops-knowledgegraph", "type": "grafana-knowledgegraph-datasource"},
+		{"uid": "kg-other", "name": "other", "type": "grafana-knowledgegraph-datasource"},
+	})
+	cfgCtx := &config.Context{StackEntry: &config.StackConfig{Slug: "ops"}}
+
+	resolved, err := dsquery.DiscoverDatasource(context.Background(), cfgCtx, restCfg, "knowledgegraph")
+	require.NoError(t, err)
+	assert.Equal(t, "grafanacloud-knowledgegraph", resolved.UID)
+
+	resolved, err = dsquery.DiscoverDatasource(context.Background(), cfgCtx, restCfg, "knowledgegraph", "grafanacloud-knowledgegraph")
+	require.NoError(t, err)
+	assert.Equal(t, "kg-named", resolved.UID, "the canonical datasource is next once the provisioned one is excluded")
+
+	_, err = dsquery.DiscoverDatasource(context.Background(), cfgCtx, restCfg, "knowledgegraph", "grafanacloud-knowledgegraph", "kg-named", "kg-other")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "no knowledgegraph datasource found")
+}
+
 func TestResolveDatasource_TypePopulated(t *testing.T) {
 	t.Run("single match populates Type", func(t *testing.T) {
 		restCfg := testDatasourceRESTConfig(t, []map[string]any{

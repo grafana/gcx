@@ -79,8 +79,12 @@ func (s *routeRecordingServer) recorded() []string {
 	return append([]string(nil), s.paths...)
 }
 
-// exercisedCalls is the number of requests exerciseClient makes.
-const exercisedCalls = 7
+// exercisedCalls is the number of requests exerciseClient makes; routedCalls
+// is how many of them go through the datasource: all but kg-quality.
+const (
+	exercisedCalls = 7
+	routedCalls    = exercisedCalls - 1
+)
 
 // exerciseClient calls client methods that each build their URL a different
 // way: GetJSON, PostJSON, DoYAML with a query string, validateConfig,
@@ -106,13 +110,15 @@ func TestNewClient_RoutesThroughDatasource(t *testing.T) {
 	exerciseClient(t.Context(), c)
 	_ = c.DeleteEntity(t.Context(), "", "Service", "checkout", nil)
 
-	var routed, probes, lists, writeAPI int
+	var routed, probes, lists, writeAPI, quality int
 	for _, p := range server.recorded() {
 		switch {
 		case p == "GET /api/datasources":
 			lists++
 		case strings.Contains(p, pluginProxy+"apis/kg.grafana.com/"):
 			writeAPI++
+		case strings.Contains(p, pluginProxy+"asserts/kg-quality/"):
+			quality++
 		case strings.Contains(p, pluginProxy):
 			t.Errorf("request bypassed the datasource: %s", p)
 		case strings.HasSuffix(p, "/api/datasources/uid/kg-1/resources/api-server/v1/stack/status") && probes == 0:
@@ -124,7 +130,8 @@ func TestNewClient_RoutesThroughDatasource(t *testing.T) {
 	assert.Equal(t, 1, lists, "one datasource lookup per client")
 	assert.Equal(t, 1, probes, "one probe per client")
 	assert.Equal(t, 1, writeAPI, "the KG Write API stays on the plugin proxy")
-	assert.Equal(t, exercisedCalls, routed, "every exercised call is routed: %v", server.recorded())
+	assert.Equal(t, 1, quality, "kg-quality stays on the plugin proxy")
+	assert.Equal(t, routedCalls, routed, "every other exercised call is routed: %v", server.recorded())
 }
 
 func TestNewClient_ProbeFailureUsesPluginProxy(t *testing.T) {
