@@ -15,7 +15,7 @@ import (
 
 func TestExplicitGrafanaAuthMethodControlsRESTTransport(t *testing.T) {
 	server := "https://grafana.example.invalid"
-	proxy := "https://assistant.example.invalid"
+	proxy := "https://assistant.grafana.net"
 	tests := map[string]struct {
 		grafana GrafanaConfigFixture
 		assert  func(*testing.T, config.NamespacedRESTConfig)
@@ -130,7 +130,7 @@ type GrafanaConfigFixture struct {
 
 func TestLegacyGrafanaAuthPrecedenceAndTLSCompatibility(t *testing.T) {
 	server := "https://grafana.example.invalid"
-	proxy := "https://assistant.example.invalid"
+	proxy := "https://assistant.grafana.net"
 	tests := map[string]struct {
 		grafana    config.GrafanaConfig
 		wantMethod string
@@ -240,7 +240,7 @@ func TestInvalidOrIncompleteExplicitGrafanaAuthFailsBeforeNetwork(t *testing.T) 
 		},
 		"OAuth without token material": {
 			AuthMethod:    "oauth",
-			ProxyEndpoint: "https://assistant.example.invalid",
+			ProxyEndpoint: "https://assistant.grafana.net",
 			APIToken:      "must-not-fall-back",
 		},
 		"mTLS without private key": {
@@ -265,7 +265,7 @@ func TestInvalidOrIncompleteExplicitGrafanaAuthFailsBeforeNetwork(t *testing.T) 
 func TestLegacyPartialOAuthDoesNotFallThroughToToken(t *testing.T) {
 	tests := map[string]config.GrafanaConfig{
 		"proxy only": {
-			ProxyEndpoint: "https://assistant.example.invalid",
+			ProxyEndpoint: "https://assistant.grafana.net",
 			APIToken:      "must-not-fall-back",
 		},
 		"access token without proxy": {
