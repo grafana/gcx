@@ -18,6 +18,7 @@ import (
 	"github.com/grafana/gcx/internal/agent"
 	"github.com/grafana/gcx/internal/config"
 	"github.com/grafana/gcx/internal/extensions/extensionpb"
+	"github.com/grafana/gcx/internal/httputils"
 	"github.com/grafana/gcx/internal/telemetry"
 	"github.com/grafana/grafana-app-sdk/logging"
 	"github.com/hashicorp/go-hclog"
@@ -289,15 +290,7 @@ func (h *hostServer) stack() (*http.Client, string, error) {
 	}
 	// The transport adds the token on every hop, so a redirect to another
 	// host goes back to the extension rather than being followed.
-	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
-		if req.URL.Scheme != via[0].URL.Scheme || req.URL.Host != via[0].URL.Host {
-			return http.ErrUseLastResponse
-		}
-		if len(via) >= 10 {
-			return errors.New("stopped after 10 redirects")
-		}
-		return nil
-	}
+	client.CheckRedirect = httputils.FollowSameOriginRedirects
 	h.client, h.base = client, cfg.Host
 	return h.client, h.base, nil
 }
