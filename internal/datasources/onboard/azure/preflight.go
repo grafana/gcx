@@ -3,6 +3,7 @@ package azure
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"sort"
@@ -45,27 +46,35 @@ type accountResult struct {
 	check   flow.Check
 }
 
-// accountCheck confirms an Azure CLI sign-in in the plan's tenant.
-func accountCheck(ctx context.Context, run flow.Runner, tenant string) accountResult {
+// activeAccount reads the tenant and user of the Azure CLI's active sign-in.
+func activeAccount(ctx context.Context, run flow.Runner) (string, string, error) {
 	out, err := run.Run(ctx, "az", "account", "show", "--query", "{tenant:tenantId,user:user.name}", "-o", "json")
 	if err != nil {
-		return accountResult{check: flow.Check{ID: CheckAccount, Status: flow.StatusFail,
-			Detail: "the Azure CLI is missing or not signed in", Fix: "Install the Azure CLI and run: az login"}}
+		return "", "", err
 	}
 	var acct struct {
 		Tenant string `json:"tenant"`
 		User   string `json:"user"`
 	}
-	if json.Unmarshal(out, &acct) != nil || acct.Tenant == "" {
-		return accountResult{check: flow.Check{ID: CheckAccount, Status: flow.StatusFail,
-			Detail: "could not read the active Azure account", Fix: "Run: az login"}}
+	if err := json.Unmarshal(out, &acct); err != nil || acct.Tenant == "" {
+		return "", "", errors.New("could not read the active Azure account")
 	}
-	if !strings.EqualFold(acct.Tenant, tenant) {
-		return accountResult{account: acct.User, check: flow.Check{ID: CheckAccount, Status: flow.StatusFail,
+	return strings.ToLower(acct.Tenant), acct.User, nil
+}
+
+// accountCheck confirms an Azure CLI sign-in in the plan's tenant.
+func accountCheck(ctx context.Context, run flow.Runner, tenant string) accountResult {
+	active, user, err := activeAccount(ctx, run)
+	if err != nil {
+		return accountResult{check: flow.Check{ID: CheckAccount, Status: flow.StatusFail,
+			Detail: "the Azure CLI is missing, not signed in, or its account could not be read", Fix: "Install the Azure CLI and run: az login"}}
+	}
+	if active != tenant {
+		return accountResult{account: user, check: flow.Check{ID: CheckAccount, Status: flow.StatusFail,
 			Detail: "the active account is signed in to a different tenant than the plan",
 			Fix:    "Run: az login --tenant " + flow.ShellQuote(tenant)}}
 	}
-	return accountResult{account: acct.User, check: flow.Check{ID: CheckAccount, Status: flow.StatusOK}}
+	return accountResult{account: user, check: flow.Check{ID: CheckAccount, Status: flow.StatusOK}}
 }
 
 // permissionsCheck tests that the person may assign roles on every scope the
