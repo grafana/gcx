@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -188,14 +189,15 @@ func TestReviewsCreate_UnknownGenerationKeepsBackendMessage(t *testing.T) {
 func TestListScores_Envelope(t *testing.T) {
 	const csvBody = "conversation_id,value\nc1,4\nc2,5\nc3,3\n"
 	tests := []struct {
-		name       string
-		args       []string
-		backendCut bool
-		wantIDs    []string
-		wantMeta   map[string]any // metadata keys, dotted for nested
-		wantStderr string
-		wantWarn   bool
-		wantNext   string // substring of metadata.next; empty means null
+		name        string
+		args        []string
+		backendCut  bool
+		wantIDs     []string
+		wantMeta    map[string]any // metadata keys, dotted for nested
+		wantStderr  string
+		wantWarn    bool
+		wantNext    string // substring of metadata.next; empty means null
+		wantNextWin string // the same substring PowerShell-quoted, as rendered under `go test` on Windows
 	}{
 		{
 			name: "complete", wantIDs: []string{"c1", "c2", "c3"},
@@ -219,12 +221,12 @@ func TestListScores_Envelope(t *testing.T) {
 		{
 			name: "limit trims a complete export", args: []string{"--limit", "2"}, wantIDs: []string{"c1", "c2"},
 			wantMeta: map[string]any{"truncated": true, "counts.returned": 2.0, "counts.total": 3.0, "limits.requested": 2.0, "limits.hardcap": nil},
-			wantNext: "--limit 0",
+			wantNext: "--limit 0", wantNextWin: "'--limit' '0'",
 		},
 		{
 			name: "limit under a backend cap leaves the total unknown", args: []string{"--limit", "2"}, backendCut: true, wantIDs: []string{"c1", "c2"},
 			wantMeta:   map[string]any{"truncated": true, "counts.returned": 2.0, "counts.total": nil, "limits.requested": 2.0, "limits.hardcap": nil},
-			wantStderr: "truncated by the backend row cap", wantWarn: true, wantNext: "--limit 4",
+			wantStderr: "truncated by the backend row cap", wantWarn: true, wantNext: "--limit 4", wantNextWin: "'--limit' '4'",
 		},
 	}
 	for _, tt := range tests {
@@ -295,7 +297,11 @@ func TestListScores_Envelope(t *testing.T) {
 				assert.Nil(t, got.Metadata.Next)
 			} else {
 				require.NotNil(t, got.Metadata.Next)
-				assert.Contains(t, *got.Metadata.Next, tt.wantNext)
+				wantNext := tt.wantNext
+				if runtime.GOOS == "windows" {
+					wantNext = tt.wantNextWin
+				}
+				assert.Contains(t, *got.Metadata.Next, wantNext)
 			}
 			if tt.backendCut {
 				assert.Nil(t, got.Metadata.Counts.Total, "total must stay unknown when the backend cut the export")

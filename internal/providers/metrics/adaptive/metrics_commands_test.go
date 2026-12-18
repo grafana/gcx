@@ -3,6 +3,7 @@ package metrics_test
 import (
 	"encoding/json"
 	"fmt"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -57,6 +58,17 @@ func metricRecommendation() fakeRec {
 		UsagesInQueries:    2,
 		UsagesInDashboards: 3,
 	}
+}
+
+// assertNextLimit4 asserts the continuation carries --limit 4. Under `go test`
+// on Windows os.Args[0] is not shell-safe, so the command is PowerShell-quoted.
+func assertNextLimit4(t *testing.T, next string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		assert.Contains(t, next, "'--limit' '4'")
+		return
+	}
+	assert.Contains(t, next, "--limit 4")
 }
 
 func TestMetricsList(t *testing.T) {
@@ -186,7 +198,7 @@ func TestMetricsList(t *testing.T) {
 			require.NotNil(t, got.Metadata.Limits.Requested)
 			assert.Equal(t, 2, *got.Metadata.Limits.Requested)
 			require.NotNil(t, got.Metadata.Next)
-			assert.Contains(t, *got.Metadata.Next, "--limit 4")
+			assertNextLimit4(t, *got.Metadata.Next)
 			assert.Equal(t, []string{"--action"}, got.Metadata.Filters.Available)
 			assert.Contains(t, res.stderr, "showing first 2")
 			assert.Contains(t, res.stderr, "2 metric(s)")

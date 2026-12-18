@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -236,7 +237,12 @@ func TestListCmd_LimitTruncatesWithMetadataAndHint(t *testing.T) {
 	require.NotNil(t, resp.Metadata.Limits.Requested)
 	assert.Equal(t, 2, *resp.Metadata.Limits.Requested)
 	require.NotNil(t, resp.Metadata.Next)
-	assert.Contains(t, *resp.Metadata.Next, "--limit 0")
+	// On Windows `go test` renders the command PowerShell-quoted.
+	wantLimit := "--limit 0"
+	if runtime.GOOS == "windows" {
+		wantLimit = "'--limit' '0'"
+	}
+	assert.Contains(t, *resp.Metadata.Next, wantLimit)
 	assert.Contains(t, stderr, "showing first 2 of 5")
 
 	_, resp, stderr, err = runListCmd(t, names, "--limit", "0")

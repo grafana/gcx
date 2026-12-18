@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -406,7 +407,12 @@ func TestNewListRuleScoresCommand_TruncationWarning(t *testing.T) {
 	assert.Empty(t, got.Metadata.Filters.Applied, "--limit is not a filter")
 	assert.Equal(t, []string{"--agent-name", "--evaluator-id", "--from", "--max-value", "--min-value", "--model", "--passed", "--provider", "--score-value", "--to"}, got.Metadata.Filters.Available)
 	require.NotNil(t, got.Metadata.Next)
-	assert.Contains(t, *got.Metadata.Next, "--limit 4")
+	// On Windows `go test` renders the command PowerShell-quoted.
+	wantLimit := "--limit 4"
+	if runtime.GOOS == "windows" {
+		wantLimit = "'--limit' '4'"
+	}
+	assert.Contains(t, *got.Metadata.Next, wantLimit)
 }
 
 func TestNewListRuleScoresCommand_EnvelopeFiltersAndYAMLOrder(t *testing.T) {
