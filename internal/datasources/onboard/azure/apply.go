@@ -90,18 +90,21 @@ func (e Env) lifetime() time.Duration {
 	return DefaultSecretLifetime
 }
 
+// errNotApproved is the error for an apply that was not approved.
+var errNotApproved = errors.New("the plan was not approved")
+
 // Apply carries out the plan one account at a time. A failure in one account is
 // rolled back and recorded, and does not stop the others. Re-running is safe: a
 // subscription that already has an Azure Monitor datasource is left alone.
-func Apply(ctx context.Context, env Env, p Plan, existing []flow.ExistingDatasource) Result {
+func Apply(ctx context.Context, approval flow.Approval, env Env, p Plan, existing []flow.ExistingDatasource) Result {
 	var res Result
 	for _, a := range p.Accounts {
-		res.Accounts = append(res.Accounts, applyAccount(ctx, env, p, a, existing))
+		res.Accounts = append(res.Accounts, applyAccount(ctx, approval, env, p, a, existing))
 	}
 	return res
 }
 
-func applyAccount(ctx context.Context, env Env, p Plan, a Account, existing []flow.ExistingDatasource) AccountResult {
+func applyAccount(ctx context.Context, approval flow.Approval, env Env, p Plan, a Account, existing []flow.ExistingDatasource) AccountResult {
 	out := AccountResult{Subscription: a.Subscription, Name: a.Name}
 	if hasDatasource(existing, a.Subscription) {
 		out.Status = AccountExists
@@ -117,6 +120,9 @@ func applyAccount(ctx context.Context, env Env, p Plan, a Account, existing []fl
 		return out
 	}
 
+	if !approval.Granted() {
+		return fail("approval", errNotApproved, approval.Reason())
+	}
 	app, err := env.API.CreateApplication(ctx, a.Name)
 	if err != nil {
 		return fail("create app registration", err, "Ask an administrator to create the app registration, or to run the commands in the plan")
@@ -131,6 +137,11 @@ func applyAccount(ctx context.Context, env Env, p Plan, a Account, existing []fl
 		return fail(err.step, err.err, err.next)
 	}
 
+	// Credentials are the most sensitive thing created, so the approval is
+	// checked again right before them.
+	if !approval.Granted() {
+		return fail("approval", errNotApproved, approval.Reason())
+	}
 	expiry := env.now().Add(env.lifetime())
 	secret, err := env.API.AddSecret(ctx, app.ObjectID, expiry)
 	if err != nil {

@@ -17,13 +17,13 @@ import (
 type azureOpts struct {
 	IO                cmdio.Options
 	DryRun            bool
-	Yes               bool
+	Gate              gateFlags
 	SubscriptionScope bool
 }
 
 func (o *azureOpts) setup(flags *pflag.FlagSet) {
 	flags.BoolVar(&o.DryRun, "dry-run", false, "Print the plan and check your rights, then stop without changing anything")
-	flags.BoolVar(&o.Yes, "yes", false, "Apply the plan without asking for confirmation")
+	o.Gate.bind(flags)
 	flags.BoolVar(&o.SubscriptionScope, "subscription-scope", false, "Grant the role on each whole subscription instead of on its resource groups (wider access)")
 	o.IO.DefaultFormat("json")
 	o.IO.BindFlags(flags)
@@ -65,13 +65,12 @@ one result document.`,
 			if err := opts.IO.Validate(); err != nil {
 				return err
 			}
-			gate := flow.NewConfirm(opts.Yes, isInteractive, cmd.InOrStdin(), cmd.ErrOrStderr())
 			summary, err := azure.Run(cmd.Context(), azure.Options{DryRun: opts.DryRun, SubscriptionScope: opts.SubscriptionScope}, azure.Deps{
 				Runner:  flow.ExecRunner{},
 				HTTP:    &http.Client{Timeout: 60 * time.Second},
 				Grafana: &lazyGrafana{load: func(ctx context.Context) (flow.Grafana, error) { return newGrafana(ctx, configOpts, azure.IdentityKey) }},
 				Out:     cmd.ErrOrStderr(),
-				Confirm: func(azure.Plan) (bool, error) { return gate() },
+				Approve: opts.Gate.gate(cmd).Approve,
 			})
 			if err != nil {
 				return err

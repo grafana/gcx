@@ -48,7 +48,7 @@ func newRunDeps(t *testing.T, f *fakeTenant, g *stubGrafana, confirm bool) (azur
 	runner.outputs["az account get-access-token --resource https://graph.microsoft.com"] = "graph-token\n"
 	return azure.Deps{
 		Runner: runner, HTTP: srv.Client(), Grafana: g, Out: out,
-		Confirm: func(azure.Plan) (bool, error) { return confirm, nil },
+		Approve: flow.Gate{Yes: confirm, In: strings.NewReader(""), Out: out}.Approve,
 		Tokens:  stubTokens{},
 		URLs:    &azure.URLs{ARM: srv.URL, Graph: srv.URL, Login: srv.URL},
 		NoWait:  true,
@@ -206,3 +206,37 @@ func TestRunNeedsAnAzureSignIn(t *testing.T) {
 }
 
 var errNotSignedIn = errors.New("not signed in")
+
+func TestRunLargePlanNeedsTheExactCount(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name      string
+		gate      flow.Gate
+		wantApply bool
+	}{
+		{name: "yes alone is not enough above the threshold", gate: flow.Gate{Yes: true, Threshold: 1}},
+		{name: "a wrong count does not approve", gate: flow.Gate{Yes: true, Threshold: 1, ConfirmCount: 1}},
+		{name: "the exact count approves", gate: flow.Gate{Yes: true, Threshold: 1, ConfirmCount: 2}, wantApply: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f, g := tenantWithOneSubscription(), &stubGrafana{}
+			f.subscriptions[1]["tenantId"] = tenantID // two subscriptions in the signed-in tenant
+			deps, out := newRunDeps(t, f, g, true)
+			gate := tt.gate
+			gate.In, gate.Out = strings.NewReader(""), out
+			deps.Approve = gate.Approve
+			sum, err := azure.Run(context.Background(), azure.Options{}, deps)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if (sum.Outcome == flow.OutcomeApplied) != tt.wantApply {
+				t.Fatalf("outcome %s, want applied=%v\n%s", sum.Outcome, tt.wantApply, out)
+			}
+			if !tt.wantApply && (f.assigned != 0 || len(g.created) != 0 || !strings.Contains(out.String(), "--confirm-count 2")) {
+				t.Errorf("a declined large plan must change nothing and say how to proceed:\n%s", out)
+			}
+		})
+	}
+}

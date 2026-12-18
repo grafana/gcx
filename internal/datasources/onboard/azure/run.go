@@ -38,14 +38,15 @@ type Options struct {
 	SubscriptionScope bool
 }
 
-// Deps are the services Run needs. Confirm is the gate between the printed plan
-// and the first change; it returns false to stop without changing anything.
+// Deps are the services Run needs.
 type Deps struct {
 	Runner  flow.Runner
 	HTTP    *http.Client
 	Grafana flow.Grafana
 	Out     io.Writer
-	Confirm func(plan Plan) (bool, error)
+	// Approve is the gate between the printed plan and the first change. It is
+	// given the number of accounts the plan creates.
+	Approve func(accounts int) (flow.Approval, error)
 	// Tokens verifies a new app registration. It defaults to the real login
 	// endpoint.
 	Tokens ClientTokenSource
@@ -116,12 +117,12 @@ func Run(ctx context.Context, opts Options, d Deps) (Summary, error) {
 		fmt.Fprintln(d.Out, "\nDry run: nothing was changed.")
 		return Summary{Outcome: flow.OutcomeDryRun, Plan: plan, Skipped: skipped, Preflight: report}, nil
 	}
-	ok, err := d.Confirm(plan)
+	approval, err := d.Approve(len(plan.Accounts))
 	if err != nil {
 		return Summary{}, err
 	}
-	if !ok {
-		fmt.Fprintln(d.Out, "\nNothing was changed. Review the plan, then run again with --yes to apply it.")
+	if !approval.Granted() {
+		fmt.Fprintf(d.Out, "\nNothing was changed. %s.\n", capitalizeFirst(approval.Reason()))
 		return Summary{Outcome: flow.OutcomeDeclined, Plan: plan, Skipped: skipped, Preflight: report}, nil
 	}
 
@@ -133,7 +134,7 @@ func Run(ctx context.Context, opts Options, d Deps) (Summary, error) {
 	if tokens == nil {
 		tokens = ClientCredentialsSource{HTTP: d.HTTP, LoginURL: api.URLs.Login}
 	}
-	res := Apply(ctx, Env{API: api, Tokens: tokens, Grafana: d.Grafana}, plan, existing)
+	res := Apply(ctx, approval, Env{API: api, Tokens: tokens, Grafana: d.Grafana}, plan, existing)
 	fmt.Fprint(d.Out, FormatResult(res))
 	return Summary{Outcome: flow.OutcomeApplied, Plan: plan, Skipped: skipped, Preflight: report, Result: res}, nil
 }
@@ -169,4 +170,11 @@ func discover(ctx context.Context, api *API, tenant string, opts Options) ([]Sub
 		subs = append(subs, s)
 	}
 	return subs, nil
+}
+
+func capitalizeFirst(s string) string {
+	if s == "" {
+		return "Review the plan, then run again with --yes to apply it"
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
 }
