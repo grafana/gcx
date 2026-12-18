@@ -14,6 +14,7 @@ import (
 // reaching this function is pre-validated by ValidateIdentifier, which
 // already rejects them.
 func EscapeSQLString(s string) string {
+	s = strings.ReplaceAll(s, `\`, `\\`)
 	return strings.ReplaceAll(s, "'", "''")
 }
 

@@ -3,14 +3,12 @@ package postgres
 import (
 	"errors"
 	"fmt"
-	"io"
 
 	"github.com/grafana/gcx/internal/agent"
 	dsquery "github.com/grafana/gcx/internal/datasources/query"
 	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/grafana/gcx/internal/providers"
 	"github.com/grafana/gcx/internal/query/postgres"
-	querysql "github.com/grafana/gcx/internal/query/sql"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 )
@@ -22,6 +20,8 @@ type listTablesOpts struct {
 	IO         cmdio.Options
 	Datasource string
 	Schema     string
+	Filter     string
+	Limit      int
 }
 
 func (opts *listTablesOpts) setup(flags *pflag.FlagSet) {
@@ -30,6 +30,8 @@ func (opts *listTablesOpts) setup(flags *pflag.FlagSet) {
 	opts.IO.BindFlags(flags)
 	flags.StringVarP(&opts.Datasource, "datasource", "d", "", "Datasource UID (required unless datasources.postgres is configured)")
 	flags.StringVar(&opts.Schema, "schema", "", "Filter tables to this schema (exact match, case-sensitive)")
+	flags.StringVar(&opts.Filter, "filter", "", "Only list tables whose name contains this text (case-insensitive)")
+	opts.IO.BindListLimit(flags, &opts.Limit, "tables", listTablesRowCap)
 }
 
 func (opts *listTablesOpts) Validate() error {
@@ -39,24 +41,19 @@ func (opts *listTablesOpts) Validate() error {
 // buildListTablesSQL builds the information_schema query for list-tables,
 // optionally filtered to schema. It requests rowCap+1 rows so the caller can
 // detect and warn on truncation rather than reporting a capped result as complete.
-func buildListTablesSQL(schema string, rowCap int) string {
+func buildListTablesSQL(schema, filter string, limit int) string {
 	sql := "SELECT table_schema AS schema, table_name AS name, table_type AS type FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog', 'information_schema')"
 	if schema != "" {
 		sql += fmt.Sprintf(" AND table_schema = '%s'", postgres.EscapeSQLString(schema))
 	}
-	sql += fmt.Sprintf(" ORDER BY table_schema, table_name LIMIT %d", rowCap+1)
-	return sql
-}
-
-// warnIfTruncated drops rows beyond rowCap (fetched via the rowCap+1 request
-// in buildListTablesSQL) and warns on warnw that more tables matched, so a
-// capped result never reads as the complete inventory.
-func warnIfTruncated(warnw io.Writer, resp *querysql.QueryResponse, rowCap int) {
-	if len(resp.Rows) <= rowCap {
-		return
+	if clause := metadataFilterClause("table_name", filter); clause != "" {
+		sql += " AND " + clause
 	}
-	resp.Rows = resp.Rows[:rowCap]
-	cmdio.Warning(warnw, "showing the first %d tables; more tables match — use --schema to narrow the results", rowCap)
+	sql += " ORDER BY table_schema, table_name"
+	if limit > 0 {
+		sql += fmt.Sprintf(" LIMIT %d", limit+1)
+	}
+	return sql
 }
 
 // ListTablesCmd returns the `list-tables` subcommand for a PostgreSQL datasource parent.
@@ -104,7 +101,7 @@ case-sensitive.`,
 				return err
 			}
 
-			sql := buildListTablesSQL(opts.Schema, listTablesRowCap)
+			sql := buildListTablesSQL(opts.Schema, opts.Filter, opts.Limit)
 
 			client, err := postgres.NewClient(cfg)
 			if err != nil {
@@ -116,7 +113,7 @@ case-sensitive.`,
 				return fmt.Errorf("query failed: %w", err)
 			}
 
-			warnIfTruncated(cmd.ErrOrStderr(), resp, listTablesRowCap)
+			warnIfMetadataTruncated(cmd.ErrOrStderr(), resp, "tables", opts.Limit)
 
 			return opts.IO.Encode(cmd.OutOrStdout(), resp)
 		},
@@ -124,7 +121,7 @@ case-sensitive.`,
 
 	cmd.Annotations = map[string]string{
 		agent.AnnotationTokenCost: "small",
-		agent.AnnotationLLMHint:   `gcx datasources postgres list-tables -d UID`,
+		agent.AnnotationLLMHint:   `gcx datasources postgres list-tables --filter SUBSTRING -d UID`,
 	}
 
 	opts.setup(cmd.Flags())
