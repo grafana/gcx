@@ -17,12 +17,12 @@ import (
 type gcpOpts struct {
 	IO     cmdio.Options
 	DryRun bool
-	Yes    bool
+	Force  bool
 }
 
 func (o *gcpOpts) setup(flags *pflag.FlagSet) {
 	flags.BoolVar(&o.DryRun, "dry-run", false, "Print the plan and check your rights, then stop without changing anything")
-	flags.BoolVar(&o.Yes, "yes", false, "Apply the plan without asking for confirmation")
+	flags.BoolVar(&o.Force, "force", false, "Apply the plan without asking for confirmation")
 	o.IO.DefaultFormat("json")
 	o.IO.BindFlags(flags)
 }
@@ -42,26 +42,25 @@ BigQuery datasource per project.
 
 The plan states which project is billed for Cloud Monitoring API calls. Nothing
 changes until the plan is confirmed. Without a terminal, or in agent mode, gcx
-prints the plan and stops unless --yes is given. The plan and progress go to
+prints the plan and stops unless --force is given. The plan and progress go to
 stderr; stdout holds one result document.`,
 		Example: `
 	# Review the plan and check your rights, changing nothing
 	gcx datasources onboard gcp --dry-run
 
 	# Apply the plan without a prompt
-	gcx datasources onboard gcp --yes`,
+	gcx datasources onboard gcp --force`,
 		Args: cobra.NoArgs,
 		Annotations: map[string]string{
 			agent.AnnotationStability: agent.StabilityExperimental,
 			agent.AnnotationTokenCost: "medium",
-			agent.AnnotationLLMHint:   "--dry-run to review the plan first, then --yes to apply it",
+			agent.AnnotationLLMHint:   "--dry-run to review the plan first, then --force to apply it",
 		},
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := opts.IO.Validate(); err != nil {
 				return err
 			}
-			gate := newGate(cmd, opts.Yes)
-			confirm := func(gcp.Plan) (bool, error) { return gate() }
+			confirm := func(gcp.Plan) (bool, error) { return confirmApply(cmd, opts.Force) }
 
 			summary, err := gcp.Run(cmd.Context(), gcp.Options{DryRun: opts.DryRun}, gcp.Deps{
 				Runner:  gcp.ExecRunner{},

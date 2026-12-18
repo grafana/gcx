@@ -121,7 +121,7 @@ func Run(ctx context.Context, opts Options, d Deps) (Summary, error) {
 		return Summary{}, err
 	}
 	if !ok {
-		fmt.Fprintln(d.Out, "\nNothing was changed. Review the plan, then run again with --yes to apply it.")
+		fmt.Fprintln(d.Out, "\nNothing was changed. Review the plan, then run again with --force to apply it.")
 		return Summary{Outcome: flow.OutcomeDeclined, Plan: plan, Skipped: skipped, Preflight: report}, nil
 	}
 
