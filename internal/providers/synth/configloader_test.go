@@ -570,3 +570,30 @@ current-context: default
 	assert.Equal(t, "default", namespace)
 	assert.Empty(t, restCfg.Host)
 }
+
+// TestDiscoverSMURL_RejectsUntrustedHost verifies that an apiHost outside the
+// Grafana Cloud domains is refused, since the SM URL receives the Cloud token.
+func TestDiscoverSMURL_RejectsUntrustedHost(t *testing.T) {
+	for _, apiHost := range []string{
+		"https://attacker.example.com",
+		"http://synthetic-monitoring-api.grafana.net",
+		"http://169.254.169.254/latest",
+	} {
+		t.Run(apiHost, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"jsonData": map[string]any{"apiHost": apiHost},
+				})
+			}))
+			defer srv.Close()
+
+			cfg := config.NamespacedRESTConfig{GrafanaURL: srv.URL}
+			cfg.Host = srv.URL
+
+			got, err := discoverSMURL(context.Background(), cfg)
+			require.Error(t, err)
+			assert.Empty(t, got)
+		})
+	}
+}
