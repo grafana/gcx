@@ -4,7 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -35,9 +39,13 @@ func (r ExecRunner) Run(ctx context.Context, name string, args ...string) ([]byt
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...)
+	// Cloud CLIs do not need gcx's working directory, and a process that
+	// outlives its parent must not keep the person's current directory in use.
+	cmd.Dir = workDir()
 	// A wrapper script can leave a child that still holds the output pipe after
 	// it is killed; do not wait for it forever.
 	cmd.WaitDelay = time.Second
+	cmd.Cancel = func() error { return killTree(ctx, cmd) }
 	out, err := cmd.Output()
 	if err != nil {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
@@ -55,4 +63,28 @@ func FirstLine(b []byte) string {
 		s = s[:i]
 	}
 	return strings.TrimSpace(s)
+}
+
+// workDir is the directory cloud CLIs run in: the root of the current volume.
+func workDir() string {
+	wd, err := os.Getwd()
+	if err != nil {
+		return string(os.PathSeparator)
+	}
+	if vol := filepath.VolumeName(wd); vol != "" {
+		return vol + string(os.PathSeparator)
+	}
+	return string(os.PathSeparator)
+}
+
+// killTree stops the command. On Windows the Azure CLI is a batch wrapper
+// around a Python child, and killing only the wrapper leaves the child running,
+// so the whole tree is stopped.
+func killTree(ctx context.Context, cmd *exec.Cmd) error {
+	if runtime.GOOS == "windows" {
+		kctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		_ = exec.CommandContext(kctx, "taskkill", "/T", "/F", "/PID", strconv.Itoa(cmd.Process.Pid)).Run() //nolint:gosec // the argument is our child's process ID
+	}
+	return cmd.Process.Kill()
 }
