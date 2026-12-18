@@ -72,6 +72,25 @@ Both commands verify, as the new identity, that it can reach what the datasource
 
 By default, Azure roles are assigned on resource groups, not on the whole subscription. To assign the role on each whole subscription, pass `--subscription-scope`. The printed plan then warns that the role covers every resource in the subscription. Choose it only when resource-group access is not workable for you.
 
-## Rotation and cleanup
+## Azure client secret expiry
 
-gcx does not rotate credentials. It reports the date an Azure client secret stops working. To remove an onboarded identity, delete the service account or app registration and its datasource.
+{{< admonition type="warning" >}}
+The client secret that `onboard azure` creates expires 180 days after creation. gcx does not rotate it, and nothing reminds you. When it expires, the datasource stops working until you replace the secret.
+{{< /admonition >}}
+
+- **What you see when it expires.** Queries and the datasource health check fail authentication. Azure reports an error such as `AADSTS7000222: The provided client secret keys for app '...' are expired`.
+- **Find the expiry date.** gcx prints it when it creates the datasource (`client secret expires YYYY-MM-DD`) and includes it as `secretExpires` in the JSON result. Later, find the app's client ID in the datasource settings (`clientId`) and list its secrets with the Azure CLI:
+
+  ```shell
+  az ad app credential list --id <client-id> --query "[].endDateTime" -o tsv
+  ```
+
+- **Replace the secret.** Running `gcx datasources onboard azure` again does not rotate it: a subscription that already has an Azure Monitor datasource is left unchanged. Do one of the following:
+  - Create a new secret with the Azure CLI (`az ad app credential reset --id <client-id> --append`), then paste it into the datasource's client secret field in Grafana. Remove the expired secret afterwards. Paste the secret's value, not its ID: using the ID fails with `AADSTS7000215` (invalid client secret).
+  - Delete the datasource and the `gcx-grafana-...` app registration, then run `gcx datasources onboard azure` again to create new ones.
+
+Plan a reminder before the date. Google Cloud service account keys created by `onboard gcp` do not expire by default, but they stay valid until you delete them.
+
+## Cleanup
+
+gcx does not rotate credentials. To remove an onboarded identity, delete the service account or app registration and its datasource.

@@ -137,6 +137,7 @@ Each phase ships on its own, with tests, behind an experimental `datasources onb
 - The guided path is longer than a script that creates one account and one key, and needs the person to hold broad enough rights to discover.
 - The plan file adds a format to maintain and keep stable.
 - A downloaded key remains a long-lived credential until a keyless path exists.
+- Azure client secrets expire after 180 days and gcx does not rotate them. An expired secret makes the datasource fail authentication (`AADSTS7000222`) until the person replaces it. gcx reports the expiry date at creation; re-running onboarding leaves an existing datasource unchanged, so replacing the secret is manual (new secret in Azure and Grafana, or delete and recreate). Rotation and expiry reports remain future work.
 
 ## Rationale and alternatives
 
