@@ -2,14 +2,13 @@ package onboard
 
 import (
 	"context"
-	"io"
-	"net/http"
-	"time"
+	"errors"
 
 	cmdconfig "github.com/grafana/gcx/cmd/gcx/config"
 	"github.com/grafana/gcx/internal/agent"
 	"github.com/grafana/gcx/internal/datasources/onboard/flow"
 	"github.com/grafana/gcx/internal/datasources/onboard/gcp"
+	"github.com/grafana/gcx/internal/gcxerrors"
 	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -18,14 +17,19 @@ import (
 type gcpOpts struct {
 	IO     cmdio.Options
 	DryRun bool
-	Yes    bool
+	Force  bool
 }
 
 func (o *gcpOpts) setup(flags *pflag.FlagSet) {
 	flags.BoolVar(&o.DryRun, "dry-run", false, "Print the plan and check your rights, then stop without changing anything")
-	flags.BoolVar(&o.Yes, "yes", false, "Apply the plan without asking for confirmation")
+	flags.BoolVar(&o.Force, "force", false, "Apply the plan without asking for confirmation")
 	o.IO.DefaultFormat("json")
 	o.IO.BindFlags(flags)
+}
+
+// Validate checks the flags before anything runs.
+func (o *gcpOpts) Validate() error {
+	return o.IO.Validate()
 }
 
 func gcpCmd() *cobra.Command {
@@ -43,49 +47,50 @@ BigQuery datasource per project.
 
 The plan states which project is billed for Cloud Monitoring API calls. Nothing
 changes until the plan is confirmed. Without a terminal, or in agent mode, gcx
-prints the plan and stops unless --yes is given. The plan and progress go to
+prints the plan and stops unless --force is given. The plan and progress go to
 stderr; stdout holds one result document.`,
 		Example: `
 	# Review the plan and check your rights, changing nothing
 	gcx datasources onboard gcp --dry-run
 
 	# Apply the plan without a prompt
-	gcx datasources onboard gcp --yes`,
+	gcx datasources onboard gcp --force`,
 		Args: cobra.NoArgs,
 		Annotations: map[string]string{
 			agent.AnnotationStability: agent.StabilityExperimental,
 			agent.AnnotationTokenCost: "medium",
-			agent.AnnotationLLMHint:   "--dry-run to review the plan first, then --yes to apply it",
+			agent.AnnotationLLMHint:   "--dry-run to review the plan first, then --force to apply it",
 		},
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := opts.IO.Validate(); err != nil {
-				return err
+			if err := opts.Validate(); err != nil {
+				return gcxerrors.NewCommandUsageError(cmd, "", err)
 			}
-			confirm := newConfirm(opts.Yes, isInteractive, cmd.InOrStdin(), cmd.ErrOrStderr())
+			confirm := func(gcp.Plan) (bool, error) { return confirmApply(cmd, opts.Force) }
 
 			summary, err := gcp.Run(cmd.Context(), gcp.Options{DryRun: opts.DryRun}, gcp.Deps{
 				Runner:  gcp.ExecRunner{},
-				HTTP:    &http.Client{Timeout: 60 * time.Second},
+				HTTP:    cloudClient(cmd.Context()),
 				Grafana: &lazyGrafana{load: func(ctx context.Context) (flow.Grafana, error) { return newGrafana(ctx, configOpts, "clientEmail") }},
 				Out:     cmd.ErrOrStderr(),
 				Confirm: confirm,
 			})
-			if err != nil {
+			var pre *gcp.PreflightError
+			switch {
+			case errors.As(err, &pre):
+				return preflightFailure(pre.Report)
+			case err != nil:
+				return err
+			case summary.Outcome == flow.OutcomeDeclined:
+				return cancelledError("the plan was not confirmed")
+			}
+			if err := opts.IO.Encode(cmd.OutOrStdout(), summary); err != nil {
 				return err
 			}
-			return opts.IO.Encode(cmd.OutOrStdout(), summary)
+			return resultStatus(summary.Result.Failed(), len(summary.Result.Projects))
 		},
 	}
 
 	configOpts.BindFlags(cmd.Flags())
 	opts.setup(cmd.Flags())
 	return cmd
-}
-
-// newConfirm adapts the shared confirmation gate to gcp.Deps.Confirm. The gate
-// sits between the printed plan and the first change: it applies only with
-// --yes or an interactive "y", never in agent mode or without a terminal.
-func newConfirm(yes bool, interactive func() bool, in io.Reader, out io.Writer) func(gcp.Plan) (bool, error) {
-	gate := flow.NewConfirm(yes, interactive, in, out)
-	return func(gcp.Plan) (bool, error) { return gate() }
 }

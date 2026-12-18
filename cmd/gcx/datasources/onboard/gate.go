@@ -1,21 +1,14 @@
 package onboard
 
 import (
-	"os"
-
-	"github.com/grafana/gcx/internal/agent"
-	"github.com/grafana/gcx/internal/datasources/onboard/flow"
+	"github.com/grafana/gcx/internal/providers"
 	"github.com/spf13/cobra"
-	"golang.org/x/term"
 )
 
-// newGate returns the confirmation gate between a printed plan and the first
-// change. It applies only with --yes or an interactive "y": never in agent
-// mode, and never without a terminal.
-func newGate(cmd *cobra.Command, yes bool) func() (bool, error) {
-	return flow.NewConfirm(yes, isInteractive, cmd.InOrStdin(), cmd.ErrOrStderr())
+// confirmApply is the gate between a printed plan and the first change. It
+// follows the shared destructive-operation rules: --force or GCX_AUTO_APPROVE
+// proceed, agent mode without them is refused with an error naming --force,
+// closed input is an error, and otherwise a person is asked [y/N].
+func confirmApply(cmd *cobra.Command, force bool) (bool, error) {
+	return providers.ConfirmDestructive(cmd.InOrStdin(), cmd.ErrOrStderr(), force, "Apply this plan?")
 }
-
-// isInteractive reports whether a person can answer a prompt: a terminal on
-// stdin and not agent mode.
-func isInteractive() bool { return !agent.IsAgentMode() && term.IsTerminal(int(os.Stdin.Fd())) }
