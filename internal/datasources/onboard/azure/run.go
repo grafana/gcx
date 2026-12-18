@@ -179,7 +179,7 @@ func discover(ctx context.Context, api *API, tenant string, opts Options) ([]Sub
 
 func capitalizeFirst(s string) string {
 	if s == "" {
-		return "Review the plan, then run again with --yes to apply it"
+		return "Review the plan, then run again with --force to apply it"
 	}
 	return strings.ToUpper(s[:1]) + s[1:]
 }
