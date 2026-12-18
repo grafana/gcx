@@ -497,7 +497,11 @@ func (c *Client) ValidatePromRules(ctx context.Context, yamlContent string, skip
 // response: nil on 2xx, a *ConfigValidationError on 422 (per-field errors), or a
 // generic *APIError otherwise. kind names the config family for error messages.
 func (c *Client) validateConfig(ctx context.Context, path, contentType string, body []byte, kind string) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.URL(ctx, path), bytes.NewReader(body))
+	u, err := c.URL(ctx, path)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(body))
 	if err != nil {
 		return fmt.Errorf("kg: create request: %w", err)
 	}
@@ -594,7 +598,11 @@ func (c *Client) GetRelabelRules(ctx context.Context, t RelabelRuleType) (map[st
 		return nil, fmt.Errorf("kg: invalid relabel rule type %q", t)
 	}
 	path := v2RelabelRulesPath + "/" + string(t)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.URL(ctx, path), nil)
+	u, err := c.URL(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return nil, fmt.Errorf("kg: create request: %w", err)
 	}

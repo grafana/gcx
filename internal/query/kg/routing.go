@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/grafana/gcx/internal/config"
+	"github.com/grafana/gcx/internal/datasources"
 	dsquery "github.com/grafana/gcx/internal/datasources/query"
 	"github.com/grafana/gcx/internal/gcxerrors"
 	"github.com/grafana/gcx/internal/retry"
@@ -81,7 +83,9 @@ type Option func(*Client)
 //     Graph datasource, or the stack's canonical one.
 //
 // Each candidate must answer a probe. When none does, requests use the app
-// plugin proxy.
+// plugin proxy, except when the datasource is configured: then requests that
+// would have used it fail, since the configured datasource may read another
+// stack and the plugin proxy would send them to this one.
 func WithRouting(ctx context.Context, loader RouteLoader) (Option, error) {
 	providerCfg, _, err := loader.LoadProviderConfig(ctx, "kg")
 	if err != nil {
@@ -118,15 +122,15 @@ func WithRouting(ctx context.Context, loader RouteLoader) (Option, error) {
 			}
 			return ""
 		}
-		c.router.discover = func(ctx context.Context) string {
+		c.router.discover = func(ctx context.Context) (string, probeResult) {
 			// The configured UID was already tried; the context still
 			// supplies the stack slug for the canonical datasource name.
 			resolved, err := dsquery.ResolveDatasource(ctx, "", currentContext(ctx), c.cfg, datasourceKind)
 			if err != nil {
 				logging.FromContext(ctx).Debug("kg: no Knowledge Graph datasource discovered", slog.String("error", err.Error()))
-				return ""
+				return "", discoveryFailure(err)
 			}
-			return resolved.UID
+			return resolved.UID, probeOK
 		}
 	}, nil
 }
@@ -135,10 +139,10 @@ func WithRouting(ctx context.Context, loader RouteLoader) (Option, error) {
 // Knowledge Graph datasource or the Asserts app plugin proxy.
 type router struct {
 	// configured returns the configured datasource UID, or "". discover
-	// returns a discovered one, or "". Both nil means the client never
-	// routes through a datasource.
+	// returns a discovered one, or "" with the reason none was found. Both
+	// nil means the client never routes through a datasource.
 	configured func(ctx context.Context) string
-	discover   func(ctx context.Context) string
+	discover   func(ctx context.Context) (string, probeResult)
 
 	probeTimeout time.Duration
 
@@ -146,8 +150,10 @@ type router struct {
 	done     bool
 	failures int
 	// dsBase is "/api/datasources/uid/<uid>/resources/", or empty when
-	// traffic stays on the app plugin proxy.
+	// traffic stays on the app plugin proxy. err is set instead when the
+	// configured datasource failed its probe.
 	dsBase string
+	err    error
 }
 
 // probeResult is the outcome of probing one datasource.
@@ -168,32 +174,41 @@ const (
 //	→ /api/datasources/uid/<uid>/resources/api-server/v1/search
 //
 // Every other path, and every path when no datasource is usable, is used
-// unchanged.
-func (c *Client) URL(ctx context.Context, path string) string {
-	return c.host + c.route(ctx, path)
+// unchanged. The error is set when a configured datasource failed its probe and
+// the path would have gone through it.
+func (c *Client) URL(ctx context.Context, path string) (string, error) {
+	routed, err := c.route(ctx, path)
+	if err != nil {
+		return "", err
+	}
+	return c.host + routed, nil
 }
 
-func (c *Client) route(ctx context.Context, path string) string {
+func (c *Client) route(ctx context.Context, path string) (string, error) {
 	rest, ok := strings.CutPrefix(path, appProxyPrefix)
 	if !ok || (c.router.configured == nil && c.router.discover == nil) {
-		return path
+		return path, nil
 	}
-	base := c.datasourceBase(ctx)
+	base, err := c.datasourceBase(ctx)
+	if err != nil {
+		return "", err
+	}
 	if base == "" {
-		return path
+		return path, nil
 	}
-	return base + rest
+	return base + rest, nil
 }
 
 // datasourceBase finds a usable datasource on first use and keeps the answer
 // for the client's lifetime. Two outcomes are not kept, so a later request
 // tries again: the caller's context ending during the attempt, and a
-// transient failure before maxRoutingAttempts is reached.
-func (c *Client) datasourceBase(ctx context.Context) string {
+// transient failure before maxRoutingAttempts is reached. A configured
+// datasource that fails gives an error, never the app plugin proxy.
+func (c *Client) datasourceBase(ctx context.Context) (string, error) {
 	c.router.mu.Lock()
 	defer c.router.mu.Unlock()
 	if c.router.done {
-		return c.router.dsBase
+		return c.router.dsBase, c.router.err
 	}
 	timeout := c.router.probeTimeout
 	if timeout <= 0 {
@@ -201,45 +216,89 @@ func (c *Client) datasourceBase(ctx context.Context) string {
 	}
 	attemptCtx, cancel := context.WithTimeout(retry.WithoutRetries(ctx), timeout)
 	defer cancel()
-	base, result := c.findDatasource(attemptCtx)
-	if ctx.Err() != nil {
-		return ""
+	base, result, configuredUID := c.findDatasource(attemptCtx)
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	var err error
+	if configuredUID != "" && result != probeOK {
+		err = configuredDatasourceError(configuredUID, result)
 	}
 	if result == probeTransient {
 		c.router.failures++
 		if c.router.failures < maxRoutingAttempts {
-			return ""
+			return "", err
 		}
 	}
-	c.router.done, c.router.dsBase = true, base
-	return base
+	c.router.done, c.router.dsBase, c.router.err = true, base, err
+	return base, err
 }
 
 // findDatasource probes the candidates in WithRouting's order and returns the
 // first one that answers. The result is probeTransient when any candidate
-// failed transiently and none answered.
-func (c *Client) findDatasource(ctx context.Context) (string, probeResult) {
+// failed transiently and none answered. configuredUID is the configured
+// datasource when there is one, which is then the only candidate.
+func (c *Client) findDatasource(ctx context.Context) (string, probeResult, string) {
 	if c.router.configured != nil {
 		if uid := c.router.configured(ctx); uid != "" {
-			return c.probeDatasource(ctx, uid)
+			base, result := c.probeDatasource(ctx, uid)
+			return base, result, uid
 		}
 	}
 	if c.router.discover == nil {
-		return "", probeRejected
+		return "", probeRejected, ""
 	}
 	base, result := c.probeDatasource(ctx, ProvisionedDatasourceUID)
 	if result == probeOK {
-		return base, result
+		return base, result, ""
 	}
-	uid := c.router.discover(ctx)
+	uid, found := c.router.discover(ctx)
 	if uid == "" || uid == ProvisionedDatasourceUID {
-		return "", result
+		if found == probeTransient {
+			result = probeTransient
+		}
+		return "", result, ""
 	}
 	base, discovered := c.probeDatasource(ctx, uid)
 	if discovered != probeOK && result == probeTransient {
-		return "", probeTransient
+		return "", probeTransient, ""
 	}
-	return base, discovered
+	return base, discovered, ""
+}
+
+// discoveryFailure classifies a datasource lookup error: a server error,
+// timeout or transport error is transient; anything else, such as no or
+// several matching datasources, is final.
+func discoveryFailure(err error) probeResult {
+	if apiErr, ok := errors.AsType[*datasources.APIError](err); ok {
+		if apiErr.StatusCode >= 500 {
+			return probeTransient
+		}
+		return probeRejected
+	}
+	if _, ok := errors.AsType[net.Error](err); ok || errors.Is(err, context.DeadlineExceeded) {
+		return probeTransient
+	}
+	return probeRejected
+}
+
+// configuredDatasourceError explains why requests fail when the configured
+// Knowledge Graph datasource does not answer its probe.
+func configuredDatasourceError(uid string, result probeResult) error {
+	reason := "rejected the check (a 4xx status): it may not be a Knowledge Graph datasource, or its plugin may be older than v1.19.0"
+	if result == probeTransient {
+		reason = "did not answer the check (a server error or timeout)"
+	}
+	return &gcxerrors.DetailedError{
+		Summary: gcxerrors.SummaryInvalidConfiguration,
+		Details: fmt.Sprintf("the Knowledge Graph datasource %q set in datasources.knowledgegraph %s; gcx does not fall back to the app plugin, which may serve another stack", uid, reason),
+		Suggestions: []string{
+			"Retry the command if the datasource was briefly unavailable",
+			"Run with -vvv to see the check's status",
+			"Set another datasource: gcx config set contexts.<name>.datasources.knowledgegraph <uid>",
+			"Always use the Knowledge Graph app plugin: gcx config set stacks.<name>.providers.kg.route plugin",
+		},
+	}
 }
 
 // probeDatasource returns the datasource resource base when the datasource

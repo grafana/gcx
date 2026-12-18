@@ -58,7 +58,11 @@ func GetEntity[T any](ctx context.Context, c *Client, entityType, name string, s
 		q.Set("domain", domain)
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.URL(ctx, entityLookupPath)+"?"+q.Encode(), nil)
+	u, err := c.URL(ctx, entityLookupPath)
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u+"?"+q.Encode(), nil)
 	if err != nil {
 		return nil, fmt.Errorf("kg: create request: %w", err)
 	}

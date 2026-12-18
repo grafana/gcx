@@ -52,10 +52,13 @@ the reason the datasource reports.
 Datasource. A stack can have several Knowledge Graph datasources, some reading
 another stack's graph. Pick one with -d. Without it, gcx uses
 datasources.knowledgegraph from the context config, the only Knowledge Graph
-datasource, or the stack's grafanacloud-<stack>-knowledgegraph (saved to the
-context config for later runs), and fails listing the choices otherwise.
-'kg graph query' always reads the stack's own graph, so find entities and
-query KPIs on the same stack.`,
+datasource, the provisioned grafanacloud-knowledgegraph, or the stack's
+grafanacloud-<stack>-knowledgegraph (saved to the context config for later
+runs), and fails listing the choices otherwise. Other kg commands, such as
+'kg graph query', take no -d: they read the datasource set in
+datasources.knowledgegraph, or try grafanacloud-knowledgegraph first. To find
+entities and query KPIs on the same graph, set datasources.knowledgegraph
+instead of passing -d.`,
 	}
 	cmd.AddCommand(newKPIListCommand(loader), newKPIQueryCommand(loader))
 	agent.MarkExperimental(cmd)

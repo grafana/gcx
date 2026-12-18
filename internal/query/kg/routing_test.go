@@ -136,6 +136,14 @@ const (
 	noKG        = `[{"uid":"prom","name":"prom","type":"prometheus"}]`
 )
 
+// urlOf returns the routed URL for path and fails the test on a routing error.
+func urlOf(t *testing.T, c *kg.Client, ctx context.Context, path string) string {
+	t.Helper()
+	u, err := c.URL(ctx, path)
+	require.NoError(t, err)
+	return u
+}
+
 func TestClient_URL_Rewrite(t *testing.T) {
 	s := newRoutingServer(t, map[string]int{"kg-1": http.StatusOK}, "")
 	c := clientFor(t, s, kg.WithDatasource("kg-1"))
@@ -149,7 +157,7 @@ func TestClient_URL_Rewrite(t *testing.T) {
 		{writeAPIPath, writeAPIPath},
 		{"/api/datasources", "/api/datasources"},
 	} {
-		assert.Equal(t, s.URL+tt.want, c.URL(ctx, tt.path), tt.path)
+		assert.Equal(t, s.URL+tt.want, urlOf(t, c, ctx, tt.path), tt.path)
 	}
 	assert.Equal(t, 1, s.probeCount("kg-1"), "the datasource is probed once per client")
 }
@@ -180,12 +188,6 @@ func TestWithRouting_Candidates(t *testing.T) {
 			loader: fakeRouteLoader{datasources: map[string]string{"knowledgegraph": "kg-1"}},
 			probe:  map[string]int{"kg-1": http.StatusOK, provisioned: http.StatusOK},
 			want:   dsSearch("kg-1"),
-		},
-		{
-			name:   "configured datasource that fails its probe keeps the plugin proxy",
-			loader: fakeRouteLoader{datasources: map[string]string{"knowledgegraph": "prom"}},
-			probe:  map[string]int{provisioned: http.StatusOK},
-			want:   searchPath,
 		},
 		{
 			name:      "no Knowledge Graph datasource keeps the plugin proxy",
@@ -220,8 +222,8 @@ func TestWithRouting_Candidates(t *testing.T) {
 			}
 			s := newRoutingServer(t, tt.probe, tt.list)
 			c := clientFor(t, s, routing(t, tt.loader))
-			assert.Equal(t, s.URL+tt.want, c.URL(context.Background(), searchPath))
-			assert.Equal(t, s.URL+tt.want, c.URL(context.Background(), searchPath))
+			assert.Equal(t, s.URL+tt.want, urlOf(t, c, context.Background(), searchPath))
+			assert.Equal(t, s.URL+tt.want, urlOf(t, c, context.Background(), searchPath))
 			assert.Equal(t, tt.wantLists, s.lists.Load())
 		})
 	}
@@ -231,7 +233,7 @@ func TestWithRouting_ForbiddenListKeepsPluginProxy(t *testing.T) {
 	s := newRoutingServer(t, map[string]int{}, oneKG)
 	s.listStatus = http.StatusForbidden
 	c := clientFor(t, s, routing(t, fakeRouteLoader{}))
-	assert.Equal(t, s.URL+searchPath, c.URL(context.Background(), searchPath))
+	assert.Equal(t, s.URL+searchPath, urlOf(t, c, context.Background(), searchPath))
 	assert.Equal(t, int32(1), s.lists.Load(), "a forbidden list is neither retried nor repeated")
 }
 
@@ -248,9 +250,9 @@ func TestClient_URL_RejectedProbeIsFinal(t *testing.T) {
 	for _, status := range []int{http.StatusNotFound, http.StatusForbidden} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
 			s := newRoutingServer(t, map[string]int{"kg-1": status}, "")
-			c := clientFor(t, s, kg.WithDatasource("kg-1"))
+			c := clientFor(t, s, kg.WithDiscoveredDatasource("kg-1"))
 			for range 3 {
-				assert.Equal(t, s.URL+searchPath, c.URL(context.Background(), searchPath))
+				assert.Equal(t, s.URL+searchPath, urlOf(t, c, context.Background(), searchPath))
 			}
 			assert.Equal(t, 1, s.probeCount("kg-1"))
 		})
@@ -261,12 +263,12 @@ func TestClient_URL_TransientProbeFailureIsRetriedOnce(t *testing.T) {
 	for _, status := range []int{http.StatusBadGateway, http.StatusServiceUnavailable} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
 			s := newRoutingServer(t, map[string]int{"kg-1": status}, "")
-			c := clientFor(t, s, kg.WithDatasource("kg-1"))
-			assert.Equal(t, s.URL+searchPath, c.URL(context.Background(), searchPath))
+			c := clientFor(t, s, kg.WithDiscoveredDatasource("kg-1"))
+			assert.Equal(t, s.URL+searchPath, urlOf(t, c, context.Background(), searchPath))
 			assert.Equal(t, 1, s.probeCount("kg-1"), "the retry transport must not replay the probe")
 
 			s.setProbe("kg-1", http.StatusOK)
-			assert.Equal(t, s.URL+dsSearch("kg-1"), c.URL(context.Background(), searchPath), "the next request tries again")
+			assert.Equal(t, s.URL+dsSearch("kg-1"), urlOf(t, c, context.Background(), searchPath), "the next request tries again")
 			assert.Equal(t, 2, s.probeCount("kg-1"))
 		})
 	}
@@ -274,9 +276,9 @@ func TestClient_URL_TransientProbeFailureIsRetriedOnce(t *testing.T) {
 
 func TestClient_URL_TransientProbeFailureSettles(t *testing.T) {
 	s := newRoutingServer(t, map[string]int{"kg-1": http.StatusBadGateway}, "")
-	c := clientFor(t, s, kg.WithDatasource("kg-1"))
+	c := clientFor(t, s, kg.WithDiscoveredDatasource("kg-1"))
 	for range 5 {
-		assert.Equal(t, s.URL+searchPath, c.URL(context.Background(), searchPath))
+		assert.Equal(t, s.URL+searchPath, urlOf(t, c, context.Background(), searchPath))
 	}
 	assert.Equal(t, 2, s.probeCount("kg-1"), "the client settles on the plugin proxy after two attempts")
 }
@@ -284,21 +286,21 @@ func TestClient_URL_TransientProbeFailureSettles(t *testing.T) {
 func TestClient_URL_ProbeTimeout(t *testing.T) {
 	s := newRoutingServer(t, map[string]int{"kg-1": http.StatusOK}, "")
 	s.delay = 200 * time.Millisecond
-	c := clientFor(t, s, kg.WithDatasource("kg-1"), kg.WithProbeTimeout(20*time.Millisecond))
-	assert.Equal(t, s.URL+searchPath, c.URL(context.Background(), searchPath), "a slow datasource is skipped")
+	c := clientFor(t, s, kg.WithDiscoveredDatasource("kg-1"), kg.WithProbeTimeout(20*time.Millisecond))
+	assert.Equal(t, s.URL+searchPath, urlOf(t, c, context.Background(), searchPath), "a slow datasource is skipped")
 }
 
 func TestClient_URL_WithoutRoutingNeverProbes(t *testing.T) {
 	s := newRoutingServer(t, map[string]int{provisioned: http.StatusOK}, "")
 	c := clientFor(t, s)
-	assert.Equal(t, s.URL+searchPath, c.URL(context.Background(), searchPath))
+	assert.Equal(t, s.URL+searchPath, urlOf(t, c, context.Background(), searchPath))
 	assert.Zero(t, s.probeCount(provisioned))
 }
 
 func TestClient_URL_WriteAPINeverResolves(t *testing.T) {
 	s := newRoutingServer(t, map[string]int{provisioned: http.StatusOK}, oneKG)
 	c := clientFor(t, s, routing(t, fakeRouteLoader{}))
-	assert.Equal(t, s.URL+writeAPIPath, c.URL(context.Background(), writeAPIPath))
+	assert.Equal(t, s.URL+writeAPIPath, urlOf(t, c, context.Background(), writeAPIPath))
 	assert.Zero(t, s.lists.Load())
 	assert.Zero(t, s.probeCount(provisioned))
 }
@@ -309,7 +311,7 @@ func TestClient_URL_ConcurrentFirstUse(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 16 {
 		wg.Go(func() {
-			assert.Equal(t, s.URL+dsSearch("kg-1"), c.URL(context.Background(), searchPath))
+			assert.Equal(t, s.URL+dsSearch("kg-1"), urlOf(t, c, context.Background(), searchPath))
 		})
 	}
 	wg.Wait()
@@ -321,6 +323,56 @@ func TestClient_URL_CancelledAttemptIsRetriedLater(t *testing.T) {
 	c := clientFor(t, s, kg.WithDatasource("kg-1"))
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	assert.Equal(t, s.URL+searchPath, c.URL(ctx, searchPath), "a cancelled caller gets the plugin proxy")
-	assert.Equal(t, s.URL+dsSearch("kg-1"), c.URL(context.Background(), searchPath), "and the next request probes again")
+	_, err := c.URL(ctx, searchPath)
+	require.ErrorIs(t, err, context.Canceled, "a cancelled caller gets its context's error")
+	assert.Equal(t, s.URL+dsSearch("kg-1"), urlOf(t, c, context.Background(), searchPath), "and the next request probes again")
+}
+
+func TestClient_URL_ConfiguredDatasourceNeverFallsBack(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		status int
+		want   string
+	}{
+		{"rejected", http.StatusNotFound, "rejected the check"},
+		{"server error", http.StatusServiceUnavailable, "did not answer the check"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s := newRoutingServer(t, map[string]int{"kg-1": tt.status, provisioned: http.StatusOK}, oneKG)
+			c := clientFor(t, s, routing(t, fakeRouteLoader{datasources: map[string]string{"knowledgegraph": "kg-1"}}))
+			for range 3 {
+				_, err := c.URL(context.Background(), searchPath)
+				var detailed *gcxerrors.DetailedError
+				require.ErrorAs(t, err, &detailed)
+				assert.Equal(t, gcxerrors.SummaryInvalidConfiguration, detailed.Summary)
+				assert.Contains(t, detailed.Details, `"kg-1"`)
+				assert.Contains(t, detailed.Details, tt.want)
+			}
+			assert.Zero(t, s.probeCount(provisioned), "no other datasource is tried")
+			assert.Zero(t, s.lists.Load())
+			assert.Equal(t, s.URL+writeAPIPath, urlOf(t, c, context.Background(), writeAPIPath), "paths outside the datasource route are unaffected")
+		})
+	}
+}
+
+func TestClient_URL_ConfiguredDatasourceTransientFailureIsRetriedOnce(t *testing.T) {
+	s := newRoutingServer(t, map[string]int{"kg-1": http.StatusBadGateway}, "")
+	c := clientFor(t, s, kg.WithDatasource("kg-1"))
+	_, err := c.URL(context.Background(), searchPath)
+	require.Error(t, err)
+
+	s.setProbe("kg-1", http.StatusOK)
+	assert.Equal(t, s.URL+dsSearch("kg-1"), urlOf(t, c, context.Background(), searchPath), "the next request tries again")
+}
+
+func TestWithRouting_TransientListFailureIsRetriedOnce(t *testing.T) {
+	s := newRoutingServer(t, map[string]int{"kg-1": http.StatusOK}, oneKG)
+	s.listStatus = http.StatusBadGateway
+	c := clientFor(t, s, routing(t, fakeRouteLoader{}))
+	assert.Equal(t, s.URL+searchPath, urlOf(t, c, context.Background(), searchPath))
+	assert.Equal(t, int32(1), s.lists.Load(), "the retry transport must not replay the list")
+
+	s.listStatus = http.StatusOK
+	assert.Equal(t, s.URL+dsSearch("kg-1"), urlOf(t, c, context.Background(), searchPath), "the next request lists again")
+	assert.Equal(t, int32(2), s.lists.Load())
 }
