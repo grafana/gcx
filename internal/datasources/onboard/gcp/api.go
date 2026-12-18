@@ -13,6 +13,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/grafana/gcx/internal/datasources/onboard/flow"
 )
 
 // URLs are the Google Cloud API base URLs. Tests point them at a fake server.
@@ -85,7 +87,7 @@ func (a *API) do(ctx context.Context, method, base, path string, in, out any) er
 		return err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		msg := string(data)
+		msg := flow.Redact(string(data))
 		if len(msg) > 300 {
 			msg = msg[:300]
 		}
