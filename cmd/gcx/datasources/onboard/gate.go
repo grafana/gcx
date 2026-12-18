@@ -2,11 +2,14 @@ package onboard
 
 import (
 	"bufio"
+	"context"
 	"fmt"
+	"net/http"
 	"os"
 
 	"github.com/grafana/gcx/internal/agent"
 	"github.com/grafana/gcx/internal/datasources/onboard/flow"
+	"github.com/grafana/gcx/internal/httputils"
 	"github.com/grafana/gcx/internal/providers"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -73,3 +76,11 @@ func (g *gateFlags) gate(cmd *cobra.Command) flow.Gate {
 // isInteractive reports whether a person can answer a prompt: a terminal on
 // stdin and not agent mode.
 func isInteractive() bool { return !agent.IsAgentMode() && term.IsTerminal(int(os.Stdin.Fd())) }
+
+// cloudClient returns the HTTP client for cloud provider APIs. It goes through
+// the shared transport chain, but retries are off so an ambiguous failure of a
+// write cannot create a second account or credential, and payload dumps are off
+// because the requests carry credentials.
+func cloudClient(ctx context.Context) *http.Client {
+	return httputils.NewClient(ctx, httputils.ClientOpts{DisableRetry: true, OmitPayloadDump: true})
+}
