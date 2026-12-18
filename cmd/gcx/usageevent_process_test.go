@@ -88,6 +88,46 @@ func helperArgs() []string {
 	return append(args, "--config", os.Getenv(usageEventConfigEnv))
 }
 
+// A local preparation must not send a usage event, including on the parse-error
+// and help paths that run without PersistentPreRun. Keep a sibling control so
+// a disabled collector or global opt-out cannot make this test pass.
+func TestPrepareSourcemapsStaysOffline(t *testing.T) {
+	var requests atomic.Int32
+	sink := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { requests.Add(1); w.WriteHeader(http.StatusOK) }))
+	t.Cleanup(sink.Close)
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "app.js"), []byte("function pay(){}"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "app.js.map"), []byte(`{"version":3,"sources":[],"mappings":""}`), 0o600))
+	defaults := []string{"GCX_TELEMETRY=", "DO_NOT_TRACK=", "GCX_NO_UPDATE_NOTIFIER="}
+	for _, tc := range []struct {
+		name     string
+		args     []string
+		exit     int
+		requests int32
+	}{
+		{"canonical", []string{"error-tracking", "sourcemaps", "prepare", dir}, 0, 0},
+		{"alias", []string{"et", "sourcemaps", "prepare", dir}, 0, 0},
+		{"missing path", []string{"et", "sourcemaps", "prepare"}, 2, 0},
+		{"unknown flag", []string{"et", "sourcemaps", "prepare", "--invalid"}, 2, 0},
+		{"help", []string{"et", "sourcemaps", "prepare", "--help"}, 0, 0},
+		{"sibling still sends telemetry", []string{"et", "sourcemaps", "upsert", "--help"}, 0, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			requests.Store(0)
+			h := startUsageEventHelperEnv(t, sink.URL, sink.URL, defaults, tc.args...)
+			err := h.cmd.Wait()
+			if tc.exit == 0 {
+				require.NoError(t, err, "%s", h.stderr.String())
+			} else {
+				var exitErr *exec.ExitError
+				require.ErrorAs(t, err, &exitErr)
+				require.Equal(t, tc.exit, exitErr.ExitCode())
+			}
+			require.Equal(t, tc.requests, requests.Load())
+		})
+	}
+}
+
 // TestCanceledInvocationIsReportedAndSecondSignalTerminates proves both halves
 // of the cancellation contract against a real process: the first Ctrl-C reports
 // the invocation as canceled — exit code 5, a real duration, error_kind present
