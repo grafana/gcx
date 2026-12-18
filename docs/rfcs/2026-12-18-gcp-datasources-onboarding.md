@@ -155,7 +155,7 @@ Design decisions:
 
 Technical validation:
 
-- The Grafana datasource settings used for JSON key authentication (plugin types, `authenticationType`, `clientEmail`, `tokenUri`, `defaultProject` and the private key field) for Cloud Monitoring and BigQuery. They are set from knowledge of the plugins and are not yet verified against a running Grafana.
+- The Grafana datasource settings used for JSON key authentication for Cloud Monitoring (`stackdriver`) and BigQuery (`grafana-bigquery-datasource`): `authenticationType: jwt`, `clientEmail`, `tokenUri`, `defaultProject` in `jsonData`, and `privateKey` in `secureJsonData`. Checked against the BigQuery plugin's settings model and schema (`pkg/bigquery/types`, `pkg/schema/settings.gen.json`) and the Cloud Monitoring provisioning documentation in grafana/grafana. Still not checked against a running Grafana.
 - Re-running creates a new key only for projects whose datasources are missing; confirm that this is the right rule for a project whose key was revoked.
 - The exact IAM role required to grant on a folder or organization.
 - The nesting limit for folders and the limits on projects per grant, from the Google Cloud documentation.
