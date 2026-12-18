@@ -82,6 +82,9 @@ type RefreshTransport struct {
 	// adopted and the network refresh is skipped.
 	Reload TokenReloader
 
+	proxyOnce sync.Once
+	proxyURL  *url.URL
+
 	mu       sync.Mutex
 	inflight *refreshFlight
 	pending  *pendingRefresh
@@ -110,8 +113,32 @@ type pendingRefresh struct {
 }
 
 func (t *RefreshTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	// Provider requests may carry their own BasicAuth credentials.
-	if req.Header.Get("Authorization") != "" {
+	authorization := req.Header.Get("Authorization")
+	t.mu.Lock()
+	ownBearer := t.Token != "" && authorization == "Bearer "+t.Token
+	t.mu.Unlock()
+	// A redirect from the proxy can carry a bearer this transport held before
+	// a refresh, here or in another process, so any bearer on such a hop is
+	// treated as ours.
+	if !ownBearer && strings.HasPrefix(authorization, "Bearer ") && req.Response != nil {
+		ownBearer = t.redirectedFromProxy(req)
+	}
+
+	// Provider requests may carry their own BasicAuth or bearer credentials.
+	if authorization != "" && !ownBearer {
+		return t.base().RoundTrip(req)
+	}
+
+	// Go keeps Authorization on redirects to subdomains and across schemes and
+	// ports, so callers that set this transport's bearer themselves need the
+	// same origin check as injected requests.
+	if t.ProxyEndpoint != "" {
+		if proxy := t.proxy(); proxy == nil || !SameOrigin(req.URL, proxy) {
+			return nil, errors.New("oauth request destination differs from configured proxy endpoint")
+		}
+	}
+
+	if ownBearer {
 		return t.base().RoundTrip(req)
 	}
 
@@ -550,4 +577,44 @@ type RefreshResult struct {
 func ProxyRefresh(ctx context.Context, proxyEndpoint, refreshTok string) (RefreshResult, error) {
 	t := &RefreshTransport{ProxyEndpoint: proxyEndpoint}
 	return t.doProxyRefresh(ctx, refreshTok)
+}
+
+// proxy returns the parsed ProxyEndpoint, or nil if it doesn't parse.
+func (t *RefreshTransport) proxy() *url.URL {
+	t.proxyOnce.Do(func() {
+		t.proxyURL, _ = url.Parse(t.ProxyEndpoint)
+	})
+	return t.proxyURL
+}
+
+// redirectedFromProxy reports whether req is a redirect hop in a chain that
+// started at the proxy endpoint.
+func (t *RefreshTransport) redirectedFromProxy(req *http.Request) bool {
+	first := req
+	for first.Response != nil && first.Response.Request != nil {
+		first = first.Response.Request
+	}
+	proxy := t.proxy()
+	return first != req && t.ProxyEndpoint != "" && proxy != nil && SameOrigin(first.URL, proxy)
+}
+
+// SameOrigin reports whether a and b share scheme, host and port, treating an
+// omitted port as the scheme's default.
+func SameOrigin(a, b *url.URL) bool {
+	return strings.EqualFold(a.Scheme, b.Scheme) &&
+		strings.EqualFold(a.Hostname(), b.Hostname()) &&
+		effectivePort(a) == effectivePort(b)
+}
+
+func effectivePort(u *url.URL) string {
+	if port := u.Port(); port != "" {
+		return port
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "https":
+		return "443"
+	case "http":
+		return "80"
+	}
+	return ""
 }

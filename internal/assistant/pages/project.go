@@ -46,12 +46,19 @@ type Link struct {
 	// PendingCandidate is a build a push made but could not yet make the
 	// draft's version; the next push finishes it.
 	PendingCandidate string `json:"pendingCandidate,omitempty"`
+	// MergePending marks a draft a merge of the page's newer version left
+	// with conflict markers or a build that failed: publishing waits until a
+	// push builds the draft again.
+	MergePending bool `json:"mergePending,omitempty"`
 	// Files maps each synced path to the SHA-256 of what was synced.
 	// An empty digest records a write that may be incomplete on the server.
 	Files map[string]string `json:"files"`
 	// Publication is the published page this directory updates, once there
 	// is one: the page pulled, or the page publish made.
 	Publication *Publication `json:"publication,omitempty"`
+	// Runtime is RuntimeHTML for an HTML Page, whose pushes save without a
+	// build; empty for a React page, which the stack's sandbox builds.
+	Runtime string `json:"runtime,omitempty"`
 	// Copies are the directory's page on other stacks, by Grafana URL. The
 	// first push with another stack's context makes a draft there, and later
 	// pushes keep it in step with the directory.
@@ -91,6 +98,10 @@ func copied(name string) bool {
 // stylePackID is the form of a style pack's id.
 var stylePackID = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 
+// IsStylePackID reports whether id has a style pack's form, such as keynote or
+// grafana-native. Whether the stack has the pack is the Assistant's to say.
+func IsStylePackID(id string) bool { return stylePackID.MatchString(id) }
+
 // customStylePack is the directory, such as packages/pages-sdk/styles/arena/,
 // of the style pack pages.design.json declares when the page made it itself:
 // the SDK's styles/index.json, which lists the packs the template ships,
@@ -100,7 +111,7 @@ func customStylePack(root *os.Root) string {
 	var design struct {
 		Style string `json:"style"`
 	}
-	data, err := root.ReadFile("pages.design.json")
+	data, err := root.ReadFile(designFile)
 	if err != nil || json.Unmarshal(data, &design) != nil || !stylePackID.MatchString(design.Style) {
 		return ""
 	}
@@ -121,6 +132,15 @@ func customStylePack(root *os.Root) string {
 		return ""
 	}
 	return styles + design.Style + "/"
+}
+
+// savedPath reports whether a path relative to the directory is saved with
+// its page, by the page's kind.
+func (l *Link) savedPath(rel string) bool {
+	if l.Runtime == RuntimeHTML {
+		return htmlSavedPath(rel)
+	}
+	return SavedPath(rel)
 }
 
 // HasDraft reports whether the directory has a draft on the stack yet.
@@ -332,8 +352,13 @@ func Changes(dir string, link *Link) (Diff, error) {
 		if name == LinkFile {
 			return nil
 		}
-		if !SavedPath(name) {
+		if !link.savedPath(name) {
 			diff.Ignored = append(diff.Ignored, name)
+			return nil
+		}
+		// The Assistant writes an HTML Page's page.json; a push never sends it.
+		if link.Runtime == RuntimeHTML && name == htmlManifest {
+			present[name] = true
 			return nil
 		}
 		if link.isCopy && !copied(name) && (pack == "" || !strings.HasPrefix(name, pack)) {
@@ -350,8 +375,13 @@ func Changes(dir string, link *Link) (Diff, error) {
 		if link.Files[name] == digest(data) {
 			return nil
 		}
-		if !utf8.Valid(data) || slices.Contains(data, 0) {
-			return fmt.Errorf("%s cannot be pushed: gcx writes UTF-8 text files without NUL bytes. Use an SVG or text format", name)
+		switch {
+		case isImage(name):
+			if len(data) > maxImageBytes {
+				return fmt.Errorf("%s cannot be pushed: gcx writes images of at most %d KiB. Shrink it", name, maxImageBytes>>10)
+			}
+		case !utf8.Valid(data) || slices.Contains(data, 0):
+			return fmt.Errorf("%s cannot be pushed: gcx writes UTF-8 text files without NUL bytes, and PNG, JPEG, GIF, WebP and AVIF images. Use an SVG or one of those formats", name)
 		}
 		diff.Changed = append(diff.Changed, Change{Path: name, Content: data})
 		return nil
@@ -374,7 +404,7 @@ func Changes(dir string, link *Link) (Diff, error) {
 // which can name a pack under packages/, then the entry points.
 func writeRank(name string) int {
 	switch name {
-	case "pages.design.json":
+	case designFile:
 		return 3
 	case "src/App.tsx":
 		return 4

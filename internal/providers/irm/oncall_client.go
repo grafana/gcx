@@ -49,6 +49,7 @@ const (
 	resolutionNotesPath      = "resolution_notes/"
 	shiftSwapsPath           = "shift_swaps/"
 	directPagingPath         = "direct_paging"
+	pluginSyncPath           = "plugin/sync"
 )
 
 var _ OnCallAPI = (*OnCallClient)(nil)
@@ -1040,4 +1041,21 @@ func (c *OnCallClient) TakeShiftSwap(ctx context.Context, id string, input TakeS
 
 func (c *OnCallClient) CreateDirectPaging(ctx context.Context, input DirectPagingInput) (*DirectPagingResult, error) {
 	return createResource[DirectPagingInput, DirectPagingResult](ctx, c, directPagingPath, input, "direct paging")
+}
+
+// --- Plugin ---
+
+// SyncPlugin sends a background refresh request for Grafana users and teams.
+// A 2xx response reports request success. IRM can still have an older copy.
+func (c *OnCallClient) SyncPlugin(ctx context.Context) error {
+	resp, err := c.DoRequest(ctx, http.MethodPost, pluginSyncPath, nil)
+	if err != nil {
+		return fmt.Errorf("irm: sync plugin: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		return providers.HandleErrorResponse(resp)
+	}
+	return nil
 }

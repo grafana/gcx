@@ -1,6 +1,7 @@
 package k6
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -22,6 +23,7 @@ import (
 	"github.com/grafana/gcx/internal/terminal"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+	"gopkg.in/yaml.v3"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
@@ -2100,11 +2102,17 @@ Virtual User Hours (VUh). See ` + docs.PerformanceTestingInvoice + `.`,
 				return err
 			}
 
-			manifests := testrunK8sManifests(opts.Namespace, opts.TokenSecret, test.Name, script, opts.Parallelism, opts.ProjectID, opts.EmitSecret)
+			manifests, err := testrunK8sManifests(opts.Namespace, opts.TokenSecret, test.Name, script, opts.Parallelism, opts.ProjectID, opts.EmitSecret)
+			if err != nil {
+				return err
+			}
 			fmt.Fprint(cmd.OutOrStdout(), manifests)
 
 			if opts.Apply {
-				applyManifests := testrunK8sManifests(opts.Namespace, opts.TokenSecret, test.Name, script, opts.Parallelism, opts.ProjectID, false)
+				applyManifests, err := testrunK8sManifests(opts.Namespace, opts.TokenSecret, test.Name, script, opts.Parallelism, opts.ProjectID, false)
+				if err != nil {
+					return err
+				}
 				kubectl := exec.CommandContext(ctx, "kubectl", "apply", "-f", "-")
 				kubectl.Stdin = strings.NewReader(applyManifests)
 				kubectl.Stdout = cmd.ErrOrStderr()
@@ -2289,56 +2297,104 @@ func injectCloudOptions(script string, projectID int, name string) string {
 	return script + fmt.Sprintf("\n\nexport const options = {\n%s};\n", cloudBlock)
 }
 
-// testrunK8sManifests generates Kubernetes YAML for a k6 TestRun and its script ConfigMap.
-func testrunK8sManifests(namespace, secretName, testName, script string, parallelism, projectID int, emitSecret bool) string {
-	k8sName := slugifyK8sName(testName)
-	script = injectCloudOptions(script, projectID, testName)
-	var indented strings.Builder
-	for line := range strings.SplitSeq(script, "\n") {
-		indented.WriteString("    ")
-		indented.WriteString(line)
-		indented.WriteString("\n")
+// serviceAccountPlaceholder stands in for the token in an emitted Secret stub.
+const serviceAccountPlaceholder = "<YOUR_GRAFANA_STACK_SERVICE_ACCOUNT_TOKEN>"
+
+// scriptNode encodes a script as a string. yaml.v3's literal block style drops
+// a leading line break and can't express a first line that starts with a tab,
+// so those scripts are double-quoted instead.
+func scriptNode(script string) *yaml.Node {
+	node := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: script}
+	if strings.HasPrefix(script, "\n") || strings.HasPrefix(script, "\t") {
+		node.Style = yaml.DoubleQuotedStyle
 	}
-	var result strings.Builder
+	return node
+}
+
+// testrunK8sManifests generates Kubernetes YAML for a k6 TestRun and its script ConfigMap.
+func testrunK8sManifests(namespace, secretName, testName, script string, parallelism, projectID int, emitSecret bool) (string, error) {
+	k8sName := slugifyK8sName(testName)
+	// Encode every document rather than templating it: values like "123" or
+	// "null" must stay strings, and YAML parsers also break lines on \r,
+	// U+0085, U+2028 and U+2029, so templated script content could end the
+	// block early and add keys to the ConfigMap. CRLF endings are normalised
+	// so ordinary scripts keep the readable block style.
+	script = strings.ReplaceAll(script, "\r\n", "\n")
+	type metadata struct {
+		Name        string            `yaml:"name"`
+		Namespace   string            `yaml:"namespace"`
+		Annotations map[string]string `yaml:"annotations,omitempty"`
+	}
+	type configMapRef struct {
+		Name string `yaml:"name"`
+		File string `yaml:"file"`
+	}
+	type testRunScript struct {
+		ConfigMap configMapRef `yaml:"configMap"`
+	}
+	type testRunSpec struct {
+		Parallelism int           `yaml:"parallelism"`
+		Script      testRunScript `yaml:"script"`
+		Arguments   string        `yaml:"arguments"`
+		Token       string        `yaml:"token"`
+	}
+	annotations := map[string]string{"k6.io/test-name": testName}
+	docs := []any{
+		struct {
+			APIVersion string                `yaml:"apiVersion"`
+			Kind       string                `yaml:"kind"`
+			Metadata   metadata              `yaml:"metadata"`
+			Data       map[string]*yaml.Node `yaml:"data"`
+		}{
+			APIVersion: "v1",
+			Kind:       "ConfigMap",
+			Metadata:   metadata{Name: k8sName + "-script", Namespace: namespace, Annotations: annotations},
+			Data:       map[string]*yaml.Node{"test.js": scriptNode(injectCloudOptions(script, projectID, testName))},
+		},
+		struct {
+			APIVersion string      `yaml:"apiVersion"`
+			Kind       string      `yaml:"kind"`
+			Metadata   metadata    `yaml:"metadata"`
+			Spec       testRunSpec `yaml:"spec"`
+		}{
+			APIVersion: "k6.io/v1alpha1",
+			Kind:       "TestRun",
+			Metadata:   metadata{Name: k8sName, Namespace: namespace, Annotations: annotations},
+			Spec: testRunSpec{
+				Parallelism: parallelism,
+				Script:      testRunScript{ConfigMap: configMapRef{Name: k8sName + "-script", File: "test.js"}},
+				Arguments:   "--out cloud",
+				Token:       secretName,
+			},
+		},
+	}
+	var result bytes.Buffer
 	if emitSecret {
-		fmt.Fprintf(&result, `---
-apiVersion: v1
-kind: Secret
-metadata:
-  name: %s
-  namespace: %s
-stringData:
-  token: "<YOUR_GRAFANA_STACK_SERVICE_ACCOUNT_TOKEN>"
-`, secretName, namespace)
+		docs = append([]any{struct {
+			APIVersion string            `yaml:"apiVersion"`
+			Kind       string            `yaml:"kind"`
+			Metadata   metadata          `yaml:"metadata"`
+			StringData map[string]string `yaml:"stringData"`
+		}{
+			APIVersion: "v1",
+			Kind:       "Secret",
+			Metadata:   metadata{Name: secretName, Namespace: namespace},
+			StringData: map[string]string{"token": serviceAccountPlaceholder},
+		}}, docs...)
 	} else {
 		fmt.Fprintf(&result, "# NOTE: ensure Secret %q exists in namespace %q with key \"token\"\n", secretName, namespace)
 	}
-	fmt.Fprintf(&result, `---
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: %s-script
-  namespace: %s
-  annotations:
-    k6.io/test-name: %q
-data:
-  test.js: |
-%s---
-apiVersion: k6.io/v1alpha1
-kind: TestRun
-metadata:
-  name: %s
-  namespace: %s
-  annotations:
-    k6.io/test-name: %q
-spec:
-  parallelism: %d
-  script:
-    configMap:
-      name: %s-script
-      file: test.js
-  arguments: --out cloud
-  token: %s
-`, k8sName, namespace, testName, indented.String(), k8sName, namespace, testName, parallelism, k8sName, secretName)
-	return result.String()
+	for _, doc := range docs {
+		result.WriteString("---\n")
+		enc := yaml.NewEncoder(&result)
+		enc.SetIndent(2)
+		err := enc.Encode(doc)
+		if err == nil {
+			err = enc.Close()
+		}
+		if err != nil {
+			return "", fmt.Errorf("encoding k6 manifests: %w", err)
+		}
+	}
+	return result.String(), nil
 }

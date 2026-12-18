@@ -3,8 +3,9 @@ name: grafana-pages
 description: >-
   Builds Grafana Pages with gcx: live, shareable web pages (reports, dashboard
   views, incident summaries, slideshows, small apps) written as a React and
-  TypeScript project that a Grafana Cloud stack builds and hosts, with queries
-  that run as each viewer. Use instead of an artifact, a standalone HTML file
+  TypeScript project that a Grafana Cloud stack builds and hosts, or as plain
+  HTML, CSS and JavaScript saved without a build, with queries that run as
+  each viewer. Use instead of an artifact, a standalone HTML file
   or a local web server whenever the user wants something to look at, share
   or present and a Grafana Cloud context is available, and to change an
   existing Grafana Page. Explains the project layout, the @grafana/pages SDK,
@@ -42,6 +43,32 @@ artifact or something that works offline, or the content must not leave the
 conversation. Don't run `gcx login` or switch contexts to make a Page possible;
 ask the user.
 
+## HTML Pages: an artifact without a build
+
+For a page plain web code can draw, such as a report, an incident summary, an
+explainer or a small interactive app, start an HTML Page with `--runtime html`. It is
+an `index.html` with any scripts, styles and data files it loads. The stack
+saves it without a sandbox or a build, so each push takes a second, and it
+keeps everything else a Page has: live queries as the viewer, native panels,
+the theme, versions, snapshots and publishing.
+
+```bash
+gcx pages drafts create --title "Checkout incident" --runtime html --dir ./checkout-incident
+```
+
+Add `--style <id>`, such as `--style keynote`, when the request names a style
+pack, as for a React page: gcx declares it in `pages.design.json`.
+
+Write `index.html` (and `pages.bindings.json` for named queries), push,
+snapshot and publish as below. A push that would break the page, such as a
+script syntax error or a file `index.html` names but the page doesn't have,
+saves nothing and fails with each problem's file and line. Read
+[references/html.md](references/html.md) for `window.grafana`,
+`<grafana-panel>`, style packs and the default styles before you write one. Make a React
+page instead when it needs packages from `package.json`, Grafana's React
+components or many views, or when `create` says the stack doesn't offer HTML
+Pages yet.
+
 ## Hard rules
 
 - **Write a page, don't describe one.** Done means a pushed build compiles and
@@ -49,7 +76,8 @@ ask the user.
 - **Only discovered data.** Find datasource UIDs, metrics and labels with gcx
   before you bind a query; never invent one.
 - **Every live value comes from a named binding** in `pages.bindings.json`, read
-  with `useQuery('name')`, on an element with `data-page-sources='["name"]'`.
+  with `useQuery('name')` (`grafana.subscribe('name', …)` in an HTML Page), on
+  an element with `data-page-sources='["name"]'`.
   Read [references/data.md](references/data.md) before writing a query.
 - **Loading is not zero.** Until a query's `state` is `'done'`, show a loading
   state, never `0` or "No data".
@@ -92,7 +120,9 @@ the page with `gcx pages catalog list --section mine`), styles, SDK and images
 included. The first `push` from that directory builds a draft from the page,
 and publishing the draft makes your changes the page's next version.
 `gcx pages drafts pull --dir <dir>` refreshes a directory whose draft changed in
-Grafana. A pulled page leaves out its saved `AGENTS.md`, skills and SDK
+Grafana. To continue a draft started in Grafana, pull its link instead of a
+page: its conversation's `.../workspace/<ID>` or the draft's
+`.../pages/new/<ID>?page=<PAGE_ID>`. Never write `.gcx-page.json` by hand. A pulled page leaves out its saved `AGENTS.md`, skills and SDK
 Markdown docs, listed under `omitted`. Without permission to create pages, or
 with a service account, `pull` writes only the text a reader sees and lists
 the rest under `omitted`. Don't copy a page with
@@ -214,12 +244,13 @@ bridge's messages and the limits.
 | `pages.design.json` | Optional style pack, such as `{"style":"keynote"}` |
 | `src/App.tsx`, `src/` | The page and its modules |
 | `src/assets/`, `assets/`, `public/` | Imported files: images as data URLs, CSV and Markdown as strings, JSON as data |
+| `src/pages.ready.json` | Streaming Pages only (`"runtime": "streaming"` in `page.json`, starting at `src/App.js`): the modules that are complete. `push` marks each module it sends; don't edit it |
 
 Only `page.json`, `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`,
 `tsconfig.json`, `pages.bindings.json`, `pages.design.json`,
 `pages.packages-lock.yaml`, `AGENTS.md`, `src/`, `packages/`, `public/`,
 `assets/` and `.agents/skills/` are saved with a page. gcx pushes UTF-8 text files without NUL bytes, splitting large files
-automatically; use SVG for new images. Retry an interrupted push to resend
+automatically, and PNG, JPEG, GIF, WebP and AVIF images up to 1400 KiB each. Retry an interrupted push to resend
 the incomplete file.
 
 ```tsx
@@ -270,9 +301,14 @@ their controls when `usePageContext().presentationExport` is true.
 | `has N unpushed change(s)` | `pull --dir` would overwrite local edits | Push first, or pass `--force` to discard them |
 | `not the draft's version yet` | A push built the page but stopped before making the build its version | Run `push` again, then publish |
 | `gcx.partial_result` from `list` (exit 4) | Grafana could not list the pages shared in folders | Retry; the other pages are complete |
-| `is at version N, and this draft was pulled at version M` | Someone published since you pulled | Pull into a new directory, reapply, push, publish |
+| `is at version N, and this draft was pulled at version M; push your changes` | Someone published since you pulled, and you have unpushed changes | Push, then publish again: publish merges their version into the draft and the directory |
+| `you and the newer version changed the same lines in …` | Publish merged a newer version and both changed the same lines | Resolve every `<<<<<<<` … `>>>>>>>` block in the files it names (keep what the page should have, remove all marker lines), push, publish again; tell the user what you kept |
+| `this stack's Grafana Assistant can't merge` | The stack predates merging | Pull into a new directory, reapply, push, publish |
 | `need a user identity` (401) | Publishing with a service account | Ask the user to publish, or to run `gcx login` |
 | `cannot be pushed: gcx writes UTF-8 text files` | A binary file, invalid UTF-8, or NUL bytes | Use SVG or UTF-8 text without NUL bytes, or drop it |
+| `cannot be pushed: gcx writes images of at most 1400 KiB` | An image too large for one write | Shrink it: smaller dimensions, or JPEG or WebP |
+| `can't take image files yet` | The stack's Assistant predates image writes | Use SVG, or attach the image in the page's Assistant chat in Grafana |
+| `streaming Pages don't bundle image, CSV or JSON imports` | A streaming Page imported an asset | Export the data from a `.js` module, or use a `data:` URL; a pushed image can't be imported there |
 | `has no copy on X yet` | Snapshot or publish on a stack the page wasn't copied to | Push with that `--context` first, which copies the page there |
 | `this directory follows its page on X` | `pull --dir` with a stack that holds a copy | Pull with the page's own stack, then push to the copy |
 

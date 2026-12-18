@@ -99,6 +99,7 @@ func ErrorToDetailedError(err error) *gcxerrors.DetailedError {
 		convertSMConfigErrors,                       // Synthetic Monitoring config errors
 		convertCloudConfigErrors,                    // Cloud config / fleet / setup errors
 		convertStacksErrors,                         // Stacks management GCOM errors
+		convertAccessPolicyErrors,                   // Access policy GCOM errors
 		convertFleetHTTPErrors,                      // Fleet Management HTTP errors; 404 splits resource from endpoint
 		convertInstrumentationErrors,                // Instrumentation RMW conflict errors
 		convertInstrumentationMutualExclusiveErrors, // setup: mutually exclusive flag pairs
@@ -141,6 +142,7 @@ func convertUsageErrors(err error) (*gcxerrors.DetailedError, bool) {
 		Summary:     gcxerrors.SummaryInvalidCommandUsage,
 		Details:     details,
 		Suggestions: usageErr.Suggestions,
+		Corrections: usageErr.Corrections,
 		ExitCode:    new(gcxerrors.ExitUsageError),
 	}, true
 }

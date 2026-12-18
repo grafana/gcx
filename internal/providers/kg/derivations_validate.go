@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	utiljson "k8s.io/apimachinery/pkg/util/json"
 )
 
 // Client-side checks for KgRelationDerivation manifests.
@@ -99,6 +100,51 @@ func (i derivationImport) localName() string {
 type derivationMatchPair struct {
 	FromProperty string `json:"fromProperty"`
 	ToProperty   string `json:"toProperty"`
+	// MatchIfBothMissing has three states (kg-atlas ADR-0031). True: two
+	// entities that both lack the property match. False: a missing value
+	// never matches. Nil: the legacy null rule applies.
+	MatchIfBothMissing *bool `json:"matchIfBothMissing,omitempty"`
+}
+
+// isLegacyNullKey reports whether p is a property of the legacy null rule: a
+// pair without matchIfBothMissing matches two missing values only when both
+// of its properties are env, site or namespace (kg-atlas ADR-0031).
+func isLegacyNullKey(p string) bool {
+	switch p {
+	case "env", "site", "namespace":
+		return true
+	}
+	return false
+}
+
+// isScopeKey reports whether p is a Knowledge Graph scope key
+// (KGScope.SCOPE_KEYS in asserts-adi). A pair of two scope keys needs no
+// strict pair.
+func isScopeKey(p string) bool {
+	switch p {
+	case "env", "site", "namespace", "deployment_environment_name", "service_namespace", "cluster", "k8s_namespace", "account":
+		return true
+	}
+	return false
+}
+
+// matchesBothMissing reports whether p matches two entities that both lack
+// its properties.
+func (p derivationMatchPair) matchesBothMissing() bool {
+	if p.MatchIfBothMissing != nil {
+		return *p.MatchIfBothMissing
+	}
+	return isLegacyNullKey(p.FromProperty) && isLegacyNullKey(p.ToProperty)
+}
+
+// isScopeKeyPair reports whether both properties of p are scope keys.
+func (p derivationMatchPair) isScopeKeyPair() bool {
+	return isScopeKey(p.FromProperty) && isScopeKey(p.ToProperty)
+}
+
+// setsMatchIfBothMissing reports whether p sets matchIfBothMissing: true.
+func (p derivationMatchPair) setsMatchIfBothMissing() bool {
+	return p.MatchIfBothMissing != nil && *p.MatchIfBothMissing
 }
 
 type derivationSpec struct {
@@ -384,6 +430,31 @@ func (c *derivationChecker) checkMatch() {
 			seenFrom[pair.FromProperty] = true
 		}
 	}
+	c.checkStrictPair()
+}
+
+// checkStrictPair mirrors the kg-atlas rule under "Strict pairs" (ADR-0031).
+// If a pair that is not a scope-key pair sets matchIfBothMissing: true, at
+// least one pair must be strict: a missing value on it never matches.
+// Without a strict pair, all the entities that lack every match property join
+// each other.
+func (c *derivationChecker) checkStrictPair() {
+	first := -1
+	for i, pair := range c.spec.Match {
+		if !pair.matchesBothMissing() {
+			return // a strict pair
+		}
+		if first < 0 && pair.setsMatchIfBothMissing() && !pair.isScopeKeyPair() {
+			first = i
+		}
+	}
+	if first < 0 {
+		return
+	}
+	pair := c.spec.Match[first]
+	c.errorf(fmt.Sprintf("spec.match[%d].matchIfBothMissing", first), pair.FromProperty+"="+pair.ToProperty,
+		"is true on a pair that is not a scope-key pair, and no pair is strict; the derivation would join all entities that lack every match property. "+
+			"Make a pair that identifies the entity, such as name, strict: add it without matchIfBothMissing, or set matchIfBothMissing: false on it")
 }
 
 // checkAgainstSchemas runs the cross-resource checks: imports loaded and
@@ -400,12 +471,23 @@ func (c *derivationChecker) checkAgainstSchemas(schemas *derivationSchemas) {
 	for i, pair := range c.spec.Match {
 		field := fmt.Sprintf("spec.match[%d]", i)
 		if fromProps != nil && pair.FromProperty != "" && !fromProps[pair.FromProperty] {
-			c.warnf(field+".fromProperty", pair.FromProperty, "%s declares no property %s (declared: %s); entities without it are never linked", c.spec.From, pair.FromProperty, sortedKeys(fromProps))
+			c.warnf(field+".fromProperty", pair.FromProperty, "%s declares no property %s (declared: %s); %s", c.spec.From, pair.FromProperty, sortedKeys(fromProps), missingEffect(pair, pair.ToProperty))
 		}
 		if toProps != nil && pair.ToProperty != "" && !toProps[pair.ToProperty] {
-			c.warnf(field+".toProperty", pair.ToProperty, "%s declares no property %s (declared: %s); entities without it are never linked", c.spec.To, pair.ToProperty, sortedKeys(toProps))
+			c.warnf(field+".toProperty", pair.ToProperty, "%s declares no property %s (declared: %s); %s", c.spec.To, pair.ToProperty, sortedKeys(toProps), missingEffect(pair, pair.FromProperty))
 		}
 	}
+}
+
+// missingEffect says what occurs to an entity that lacks a property of pair.
+// If the pair matches two missing values (matchIfBothMissing: true, or the
+// legacy null rule), such an entity still links to an entity that also lacks
+// the property on the other side.
+func missingEffect(pair derivationMatchPair, other string) string {
+	if pair.matchesBothMissing() {
+		return "entities without it link only to entities without " + other
+	}
+	return "entities without it are never linked"
 }
 
 // checkImportsLoaded reports imports the stack has not loaded at their
@@ -514,7 +596,9 @@ func decodeDerivationSpec(obj *unstructured.Unstructured) (derivationSpec, error
 		return derivationSpec{}, err
 	}
 	var spec derivationSpec
-	if err := json.Unmarshal(data, &spec); err != nil {
+	// Case-sensitive, as the API server reads it: a key such as
+	// matchifbothmissing must not count as matchIfBothMissing.
+	if err := utiljson.Unmarshal(data, &spec); err != nil {
 		return derivationSpec{}, fmt.Errorf("does not match the KgRelationDerivation spec: %w", err)
 	}
 	return spec, nil

@@ -2,9 +2,12 @@ package pages_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -75,9 +78,29 @@ type fakeAssistant struct {
 	// that predates them refuses the unknown property.
 	oneFilePerWrite bool
 	refusedWrites   int
+	// merged answers merge-latest; nil answers it as an Assistant without the route.
+	merged map[string]any
+	// noImages refuses a base64 file with 422, as an Assistant that predates
+	// them refuses the unknown property.
+	noImages bool
 	// notes is the draft's presenter notes; noteWrites records each bulk PUT.
 	notes      map[string]string
 	noteWrites []map[string]string
+	// runtime is the draft's runtime: html once an HTML page was created.
+	runtime string
+	// htmlSaves lists each HTML save's written and deleted paths.
+	htmlSaves [][]string
+	// htmlDisabled answers the HTML routes as a stack with HTML Pages off.
+	htmlDisabled bool
+	// editOf and editBase are the publication the draft edits and the
+	// revision it started from; history is that publication's versions.
+	editOf, editBase string
+	history          []pages.Version
+	// extraPages are more pages of the conversation, after the draft.
+	extraPages []any
+	// ownPublication is the caller's publication of the draft page itself,
+	// which the catalog lists by sourcePageId; nil when it was never published.
+	ownPublication *pages.Entry
 }
 
 const (
@@ -120,7 +143,7 @@ func (f *fakeAssistant) respond(w http.ResponseWriter, data any) {
 }
 
 func (f *fakeAssistant) page(candidate string, buildError string) map[string]any {
-	return map[string]any{"id": pageID, "chatId": chatID, "title": "Checkout health", "releaseId": f.release, "candidateId": candidate, "error": buildError, "projectPath": project}
+	return map[string]any{"id": pageID, "chatId": chatID, "title": "Checkout health", "releaseId": f.release, "candidateId": candidate, "error": buildError, "projectPath": project, "runtime": f.runtime, "editOfId": f.editOf, "editBaseRevisionId": f.editBase}
 }
 
 // build is what the sandbox reports after a change to the project.
@@ -162,6 +185,15 @@ func (f *fakeAssistant) serve(w http.ResponseWriter, r *http.Request) {
 		f.archive(w, body)
 	case r.Method == http.MethodPost && path == "/chats/"+chatID+"/sandbox/commands":
 		f.workspace(w, body)
+	case f.htmlDisabled && strings.HasSuffix(path, "/html"):
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"name":"NOT_FOUND","message":"HTML Pages not found: disabled"}`))
+	case r.Method == http.MethodPost && path == "/chats/"+chatID+"/pages/html":
+		f.files = map[string][]byte{"/workspace/pages/" + project + "/page.json": []byte(`{"apiVersion":"grafana.ai/v0alpha1","kind":"Page","metadata":{"name":"Checkout health","uid":"` + pageID + `"},"spec":{"runtime":"html"}}`)}
+		f.runtime = "html"
+		f.saveHTML(w, body["files"], nil)
+	case r.Method == http.MethodPatch && path == draft+"/html":
+		f.saveHTML(w, body["write"], body["delete"])
 	case r.Method == http.MethodPost && path == draft+"/accept":
 		if f.acceptFailures > 0 {
 			f.acceptFailures--
@@ -177,7 +209,7 @@ func (f *fakeAssistant) serve(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodGet && path == draft+"/releases/"+f.release:
 		f.respond(w, map[string]any{"bundle": map[string]any{"version": 1, "javascript": "document.body.append('built')", "css": "body{color:red}", "bindings": map[string]any{}}})
 	case r.Method == http.MethodGet && path == "/chats/"+chatID+"/pages":
-		f.respond(w, map[string]any{"pages": []any{f.page(f.candidate, "")}})
+		f.respond(w, map[string]any{"pages": append([]any{f.page(f.candidate, "")}, f.extraPages...)})
 	case r.Method == http.MethodPost && path == draft+"/screenshot":
 		f.respond(w, map[string]any{"releaseId": f.release, "image": "data:image/png;base64," + base64.StdEncoding.EncodeToString([]byte("\x89PNG"))})
 	case path == draft+"/speaker-notes" && r.Method == http.MethodGet:
@@ -194,6 +226,14 @@ func (f *fakeAssistant) serve(w http.ResponseWriter, r *http.Request) {
 		f.respond(w, map[string]any{"notes": f.notes})
 	case r.Method == http.MethodGet && path == "/page-catalog/pub-1":
 		f.respond(w, map[string]any{"page": f.catalog})
+	case r.Method == http.MethodGet && path == "/page-catalog" && r.URL.Query().Get("sourcePageId") == pageID:
+		listed := []pages.Entry{}
+		if f.ownPublication != nil {
+			listed = append(listed, *f.ownPublication)
+		}
+		f.respond(w, map[string]any{"pages": listed})
+	case r.Method == http.MethodGet && path == "/page-catalog/pub-1/history":
+		f.respond(w, map[string]any{"versions": f.history})
 	case r.Method == http.MethodGet && path == "/page-catalog/pub-1/source":
 		f.download(w, r)
 	case r.Method == http.MethodGet && path == "/page-catalog/pub-1/content" && r.URL.Query().Get("speakerNotes") == "true":
@@ -206,6 +246,15 @@ func (f *fakeAssistant) serve(w http.ResponseWriter, r *http.Request) {
 			"pages.bindings.json": "{}\n",
 			"src/App.tsx":         "export const App = () => null;\n",
 		}, "omittedFiles": []string{"assets/logo.png"}})
+	case r.Method == http.MethodPost && path == "/page-catalog/pub-1/merge-latest":
+		if f.merged == nil {
+			// An Assistant that predates merges has no route.
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		assert.Equal(f.t, map[string]any{"chatId": chatID, "pageId": pageID, "includeFiles": true}, body)
+		f.candidate = "merged-release"
+		f.respond(w, f.merged)
 	case r.Method == http.MethodPost && path == "/page-catalog/pub-1/edit":
 		f.edit(w)
 	case r.Method == http.MethodPost && path == "/page-catalog":
@@ -220,6 +269,48 @@ func (f *fakeAssistant) serve(w http.ResponseWriter, r *http.Request) {
 		f.t.Errorf("unexpected request %s %s", r.Method, path)
 		w.WriteHeader(http.StatusNotFound)
 	}
+}
+
+// saveHTML saves an HTML page's files as the Assistant does without a
+// sandbox: a file holding BROKEN is refused with 400, as a syntax error is,
+// and nothing is saved.
+func (f *fakeAssistant) saveHTML(w http.ResponseWriter, writes, deletes any) {
+	files := maps.Clone(f.files)
+	if files == nil {
+		files = map[string][]byte{}
+	}
+	var saved []string
+	for _, item := range list(writes) {
+		file := object(item)
+		content := []byte(str(file["content"]))
+		if file["encoding"] == "base64" {
+			decoded, err := base64.StdEncoding.DecodeString(str(file["content"]))
+			require.NoError(f.t, err)
+			content = decoded
+		}
+		if strings.Contains(string(content), "BROKEN") {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"name":"BAD_REQUEST","message":"invalid Pages request: the page was not saved. Fix these problems and save it again:
+` + str(file["path"]) + `:1:1: syntax error: unexpected BROKEN"}`))
+			return
+		}
+		files["/workspace/pages/"+project+"/"+str(file["path"])] = content
+		saved = append(saved, str(file["path"]))
+	}
+	for _, name := range list(deletes) {
+		delete(files, "/workspace/pages/"+project+"/"+str(name))
+		saved = append(saved, "-"+str(name))
+	}
+	f.files = files
+	f.htmlSaves = append(f.htmlSaves, saved)
+	f.builds++
+	f.candidate = fmt.Sprintf("44444444-4444-4444-4444-%012d", f.builds)
+	f.respond(w, map[string]any{"page": f.page(f.candidate, "")})
+}
+
+func list(value any) []any {
+	items, _ := value.([]any)
+	return items
 }
 
 // source sends the files of the draft's current release.
@@ -305,8 +396,13 @@ func (f *fakeAssistant) workspace(w http.ResponseWriter, body map[string]any) {
 	case body["file"] != nil:
 		encoded, err := json.Marshal(body)
 		require.NoError(f.t, err)
-		if len(encoded) > 128<<10 {
-			f.t.Errorf("sandbox operation exceeds 128 KiB: %d bytes", len(encoded))
+		// Every Assistant that takes base64 files takes 2 MiB operations.
+		limit := 128 << 10
+		if strings.Contains(string(encoded), `"encoding":"base64"`) {
+			limit = 2 << 20
+		}
+		if len(encoded) > limit {
+			f.t.Errorf("sandbox operation exceeds %d KiB: %d bytes", limit>>10, len(encoded))
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
@@ -339,6 +435,16 @@ func (f *fakeAssistant) workspace(w http.ResponseWriter, body map[string]any) {
 				name := str(write["path"])
 				names = append(names, strings.TrimPrefix(name, "/workspace/pages/"+project+"/"))
 				f.files[name] = []byte(str(write["content"]))
+				if write["encoding"] != nil {
+					if f.noImages {
+						http.Error(w, `{"title":"Unprocessable Entity","status":422,"detail":"validation failed","errors":[{"message":"unexpected property","location":"body.file.files[0].encoding"}]}`, http.StatusUnprocessableEntity)
+						return
+					}
+					assert.Equal(f.t, "base64", write["encoding"])
+					data, err := base64.StdEncoding.DecodeString(str(write["content"]))
+					require.NoError(f.t, err)
+					f.files[name] = data
+				}
 				guidanceOnly = guidanceOnly && strings.HasSuffix(name, "/AGENTS.md")
 			}
 			f.writes = append(f.writes, names...)
@@ -636,6 +742,113 @@ func TestPullOnlyReadsThePublishedPage(t *testing.T) {
 	assert.Equal(t, "https://example.grafana.net/a/grafana-assistant-app/pages/pub-1", result.URL, "with no draft, the URL is the published page, not a draft link")
 }
 
+// A draft started in Grafana pulls by its link, so push and publish continue
+// it: publish merges the versions published since it started.
+func TestPullOfAConversationDraftContinuesIt(t *testing.T) {
+	f, client := newFake(t)
+	f.release, f.editOf, f.editBase = "release-1", "pub-1", "revision-2"
+	f.files = map[string][]byte{"/workspace/pages/" + project + "/src/App.tsx": []byte("export const App = () => 'mine';\n")}
+	f.catalog.RevisionID = "revision-3"
+	f.history = []pages.Version{{Version: 3, RevisionID: "revision-3"}, {Version: 2, RevisionID: "revision-2"}}
+	dir := filepath.Join(t.TempDir(), "draft")
+
+	local, err := client.Pull(context.Background(), dir, "https://example.grafana.net/a/grafana-assistant-app/workspace/"+chatID)
+	require.NoError(t, err)
+	assert.Equal(t, chatID, local.ChatID)
+	assert.Equal(t, pageID, local.PageID)
+	assert.Equal(t, &pages.Publication{ID: "pub-1", Version: 2}, local.Publication, "the version the draft started from, so publish merges version 3 first")
+	assert.Equal(t, []string{"GET /chats/" + chatID + "/pages", "GET /page-catalog/pub-1", "GET /page-catalog/pub-1/history", "GET /chats/" + chatID + "/pages/" + pageID + "/releases/release-1/source"}, f.requests, "pull only reads")
+	got, err := os.ReadFile(filepath.Join(dir, "src/App.tsx"))
+	require.NoError(t, err)
+	assert.Equal(t, "export const App = () => 'mine';\n", string(got))
+	link := mustLink(t, dir)
+	assert.True(t, link.HasDraft())
+	assert.Equal(t, project, link.Project)
+
+	f.extraPages = []any{map[string]any{"id": "other-page", "chatId": chatID, "title": "Notes"}}
+	_, err = client.Pull(context.Background(), filepath.Join(t.TempDir(), "two"), "https://example.grafana.net/a/grafana-assistant-app/workspace/"+chatID)
+	require.ErrorContains(t, err, "has 2 pages: "+pageID+" (Checkout health), other-page (Notes); name one with ?page=ID")
+	local, err = client.Pull(context.Background(), filepath.Join(t.TempDir(), "named"), "https://example.grafana.net/a/grafana-assistant-app/pages/new/"+chatID+"?page="+pageID)
+	require.NoError(t, err, "the builder link push prints names the page")
+	assert.Equal(t, pageID, local.PageID)
+}
+
+// A draft that edits no publication saves to the caller's publication of the
+// page itself, which the catalog finds by the page; an older one has an ID of
+// its own. With none, publishing makes a new page.
+func TestPullOfAConversationDraftFindsItsOwnPublication(t *testing.T) {
+	f, client := newFake(t)
+	f.release, f.editBase = "release-1", "revision-3"
+	f.catalog.RevisionID, f.catalog.SourcePageID = "revision-3", pageID
+	f.ownPublication = &f.catalog
+	link := "https://example.grafana.net/a/grafana-assistant-app/workspace/" + chatID
+
+	local, err := client.Pull(context.Background(), filepath.Join(t.TempDir(), "published"), link)
+	require.NoError(t, err)
+	assert.Equal(t, &pages.Publication{ID: "pub-1", Version: 3}, local.Publication, "found by the page, not assumed to share its ID")
+	assert.Contains(t, f.requests, "GET /page-catalog")
+
+	// With no base, the draft's own build names the version it started from:
+	// one it published before someone else published another,
+	f.editBase = ""
+	f.history = []pages.Version{{Version: 3, RevisionID: "revision-3"}, {Version: 2, RevisionID: "release-1"}}
+	local, err = client.Pull(context.Background(), filepath.Join(t.TempDir(), "own-build"), link)
+	require.NoError(t, err)
+	assert.Equal(t, &pages.Publication{ID: "pub-1", Version: 2}, local.Publication, "the version the draft's own build was published as")
+	// or the newest one, when its build is what's published.
+	f.catalog.RevisionID = "release-1"
+	local, err = client.Pull(context.Background(), filepath.Join(t.TempDir(), "current"), link)
+	require.NoError(t, err)
+	assert.Equal(t, &pages.Publication{ID: "pub-1", Version: 3}, local.Publication)
+
+	other := f.catalog
+	other.SourcePageID = ""
+	f.ownPublication = &other
+	_, err = client.Pull(context.Background(), filepath.Join(t.TempDir(), "other"), link)
+	require.ErrorContains(t, err, "published from another page", "an Assistant that ignores the filter lists another page, which publish would replace")
+
+	f.ownPublication = nil
+	local, err = client.Pull(context.Background(), filepath.Join(t.TempDir(), "new"), link)
+	require.NoError(t, err)
+	assert.Nil(t, local.Publication, "publishing a page never published makes a new one")
+	assert.Nil(t, mustLink(t, local.Dir).Publication)
+}
+
+// A streaming Page shows a module only once its manifest names that content,
+// so push marks each module it sends ready, and drops the ones it deletes.
+func TestPushMarksAStreamingPagesModulesReady(t *testing.T) {
+	f, client := newFake(t)
+	dir := filepath.Join(t.TempDir(), "page")
+	_, err := client.Pull(context.Background(), dir, "pub-1")
+	require.NoError(t, err)
+	write(t, dir, "page.json", `{"apiVersion":"grafana.ai/v0alpha1","kind":"Page","metadata":{"name":"Checkout health","uid":"pub-uid"},"spec":{"runtime":"streaming"}}`)
+	app, extra := "export default function App() { return 'faster'; }\n", "export const extra = 1;\n"
+	write(t, dir, "src/App.tsx", app)
+	write(t, dir, "src/Extra.js", extra)
+	ready := "/workspace/pages/" + project + "/" + "src/pages.ready.json"
+
+	result, err := client.Push(context.Background(), dir, mustLink(t, dir))
+	require.NoError(t, err)
+	assert.Contains(t, result.Written, "src/pages.ready.json")
+	assert.JSONEq(t, `{"version":1,"files":{"src/App.tsx":"`+sha(app)+`","src/Extra.js":"`+sha(extra)+`"}}`, string(f.files[ready]))
+
+	require.NoError(t, os.Remove(filepath.Join(dir, "src/Extra.js")))
+	result, err = client.Push(context.Background(), dir, mustLink(t, dir))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"src/Extra.js"}, result.Deleted)
+	assert.JSONEq(t, `{"version":1,"files":{"src/App.tsx":"`+sha(app)+`"}}`, string(f.files[ready]), "a deleted module is no longer marked")
+
+	write(t, dir, "src/pages.ready.json", "<<<<<<< your changes\n")
+	_, err = client.Push(context.Background(), dir, mustLink(t, dir))
+	require.NoError(t, err, "an unreadable manifest doesn't stop pushes")
+	assert.JSONEq(t, `{"version":1,"files":{"src/App.tsx":"`+sha(app)+`"}}`, string(f.files[ready]), "it marks every module again")
+}
+
+func sha(text string) string {
+	sum := sha256.Sum256([]byte(text))
+	return hex.EncodeToString(sum[:])
+}
+
 func TestPushRefusesAnImportFormatManifestBeforeMakingADraft(t *testing.T) {
 	f, client := newFake(t)
 	dir := filepath.Join(t.TempDir(), "page")
@@ -752,20 +965,22 @@ func TestPushToAnotherStackCopiesThePage(t *testing.T) {
 	other := staging.client("https://staging.grafana.net")
 	pulled := len(prod.requests)
 
+	write(t, dir, "assets/font.woff2", "wOF2\x00")
 	_, err = other.Push(context.Background(), dir, mustLink(t, dir))
-	require.ErrorContains(t, err, "assets/logo.png cannot be pushed")
+	require.ErrorContains(t, err, "assets/font.woff2 cannot be pushed")
 	assert.Empty(t, staging.requests, "a file gcx cannot write fails before the copy is made")
 
-	require.NoError(t, os.Remove(filepath.Join(dir, "assets/logo.png")))
+	require.NoError(t, os.Remove(filepath.Join(dir, "assets/font.woff2")))
 	result, err := other.Push(context.Background(), dir, mustLink(t, dir))
 	require.NoError(t, err)
 	assert.Equal(t, pages.StatusBuilt, result.Status)
 	assert.True(t, result.DraftCreated)
 	assert.True(t, result.Copied, "the draft is the page's copy on another stack")
 	assert.Equal(t, "https://staging.grafana.net/a/grafana-assistant-app/pages/new/"+chatID+"?page="+pageID, result.URL)
-	assert.Equal(t, []string{"page.json", "src/App.css"}, result.Written, "the files that differ from the template")
+	assert.ElementsMatch(t, []string{"assets/logo.png", "page.json", "src/App.css"}, result.Written, "the files that differ from the template")
 	assert.Equal(t, []string{"src/main.tsx"}, result.Deleted, "the template's files the page doesn't have")
 	root := "/workspace/pages/" + project + "/"
+	assert.Equal(t, []byte("\x89PNG\x00"), staging.files[root+"assets/logo.png"], "an image is copied byte for byte")
 	assert.Equal(t, []byte("# Pages SDK\n"), staging.files[root+"packages/pages-sdk/README.md"], "the copy keeps its stack's SDK")
 	assert.NotContains(t, staging.files, root+"packages/pages-sdk/src/index.ts")
 	assert.JSONEq(t, `{"apiVersion":"grafana.ai/v0alpha1","kind":"Page","metadata":{"name":"Checkout health","uid":"`+pageID+`"}}`, string(staging.files[root+"page.json"]))
@@ -971,7 +1186,7 @@ func TestListReportsDegradedBatches(t *testing.T) {
 	assert.Empty(t, batch.Pages)
 }
 
-func TestPublishRefusesAStaleDraft(t *testing.T) {
+func TestPublishMergesANewerVersion(t *testing.T) {
 	f, client := newFake(t)
 	dir := filepath.Join(t.TempDir(), "page")
 	_, err := client.Pull(context.Background(), dir, "pub-1")
@@ -981,9 +1196,55 @@ func TestPublishRefusesAStaleDraft(t *testing.T) {
 	require.NoError(t, err)
 	f.catalog.Version = 5
 
+	t.Run("an Assistant that can't merge refuses as before", func(t *testing.T) {
+		_, err := client.PublishDraft(context.Background(), dir, mustLink(t, dir), pages.Metadata{}, nil)
+		require.ErrorContains(t, err, "is at version 5, and this draft was pulled at version 3; this stack's Grafana Assistant can't merge")
+		assert.Nil(t, f.publish)
+	})
+
+	t.Run("unpushed changes are pushed first", func(t *testing.T) {
+		write(t, dir, "src/App.tsx", "export const App = () => 'unpushed';\n")
+		defer write(t, dir, "src/App.tsx", "export const App = () => 'faster';\n")
+		_, err := client.PublishDraft(context.Background(), dir, mustLink(t, dir), pages.Metadata{}, nil)
+		require.ErrorContains(t, err, "push your changes with gcx pages drafts push")
+	})
+
+	f.merged = map[string]any{"status": "merged", "rebuilt": true, "version": 5, "page": f.page("merged-release", ""), "files": []any{
+		map[string]any{"path": "src/App.tsx", "outcome": "combined", "content": "export const App = () => 'faster and theirs';\n"},
+		map[string]any{"path": "src/logo.png", "outcome": "added", "content": base64.StdEncoding.EncodeToString([]byte("\x89PNG\x00")), "encoding": "base64"},
+	}}
 	_, err = client.PublishDraft(context.Background(), dir, mustLink(t, dir), pages.Metadata{}, nil)
-	require.ErrorContains(t, err, "is at version 5, and this draft was pulled at version 3")
-	assert.Nil(t, f.publish)
+	require.NoError(t, err)
+	assert.Equal(t, "merged-release", f.publish["releaseId"], "the merged build is published")
+	assert.EqualValues(t, 5, f.publish["version"])
+	assert.Equal(t, "export const App = () => 'faster and theirs';\n", read(t, dir, "src/App.tsx"), "the directory holds the merge")
+	assert.Equal(t, "\x89PNG\x00", read(t, dir, "src/logo.png"))
+	diff, err := pages.Changes(dir, mustLink(t, dir))
+	require.NoError(t, err)
+	assert.True(t, diff.Empty(), "the merged files are recorded as synced")
+
+	t.Run("lines both changed stop the publish", func(t *testing.T) {
+		f.catalog.Version, f.publish = 7, nil
+		f.merged = map[string]any{"status": "conflicts", "rebuilt": true, "version": 7, "page": f.page("", "src/App.tsx(1,1): error TS1185: Merge conflict marker encountered."), "files": []any{
+			map[string]any{"path": "src/App.tsx", "outcome": "conflict", "conflicts": 1, "content": "<<<<<<< your changes\nmine\n||||||| version you started from\nbase\n=======\ntheirs\n>>>>>>> latest saved version\n"},
+		}}
+		_, err := client.PublishDraft(context.Background(), dir, mustLink(t, dir), pages.Metadata{}, nil)
+		require.ErrorIs(t, err, pages.ErrMergeConflicts)
+		assert.Contains(t, read(t, dir, "src/App.tsx"), "<<<<<<< your changes")
+		assert.Nil(t, f.publish)
+
+		// Publishing again straight away would send the build from before the merge.
+		_, err = client.PublishDraft(context.Background(), dir, mustLink(t, dir), pages.Metadata{}, nil)
+		require.ErrorIs(t, err, pages.ErrMergeConflicts)
+		assert.Nil(t, f.publish)
+
+		write(t, dir, "src/App.tsx", "export const App = () => 'mine and theirs';\n")
+		_, err = client.Push(context.Background(), dir, mustLink(t, dir))
+		require.NoError(t, err)
+		_, err = client.PublishDraft(context.Background(), dir, mustLink(t, dir), pages.Metadata{}, nil)
+		require.NoError(t, err, "a push that builds the resolved files lets it publish")
+		assert.EqualValues(t, 7, f.publish["version"])
+	})
 }
 
 func TestFirstPublishCreatesAPublication(t *testing.T) {
@@ -1057,6 +1318,13 @@ func write(t *testing.T, dir, name, content string) {
 	t.Helper()
 	require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600))
+}
+
+func read(t *testing.T, dir, name string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(dir, name))
+	require.NoError(t, err)
+	return string(data)
 }
 
 func mustLink(t *testing.T, dir string) *pages.Link {

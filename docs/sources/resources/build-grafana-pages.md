@@ -174,6 +174,14 @@ gcx pages drafts pull --dir ./checkout-health-copy
 
 This fails while the directory has changes you haven't pushed. Push them first, or add `--force` to discard them.
 
+To keep working locally on a draft you started in Grafana, pull it by its link: its conversation's link, such as `https://<stack>/a/grafana-assistant-app/workspace/<ID>`, or the draft's own link, which ends in `pages/new/<ID>?page=<PAGE_ID>`:
+
+```shell
+gcx pages drafts pull "<DRAFT_LINK>" --dir ./checkout-health-draft
+```
+
+Push and publish then continue that draft. If someone published the page since the draft started, publishing merges their version into it first. When a conversation has more than one page, add `?page=<PAGE_ID>` to its link.
+
 `gcx resources pull` also downloads published pages as `Page` objects, but those hold only a page's catalog details: its title, description, category, and tags. To copy or change a page, use `gcx pages drafts pull` and `gcx pages drafts push`, not `gcx resources push`.
 
 ## Publish the page
@@ -187,6 +195,8 @@ gcx pages drafts publish --dir ./checkout-health --folder <FOLDER_UID> --categor
 Everyone who can view the folder can open the page. To publish without a folder, use `--unlisted`. Only you can open an unlisted page, unless you add `--link-sharing` to let anyone in your organization with the link open it.
 
 `publish` uses the draft's last successful build, not your local files. If the directory has changes you haven't pushed, `publish` warns you and publishes the earlier build, so push first.
+
+If someone published a newer version of the page since your draft started, `publish` first merges it into your draft and into your directory, so neither version's changes are lost, and then publishes the merged build. Push your changes before you publish: `publish` won't merge into a directory with unpushed changes. Where you both changed the same lines, `publish` stops and lists the files, which hold both versions between `<<<<<<<` and `>>>>>>>` markers. Resolve them, push, and publish again. The stack must run a Grafana Assistant that can merge versions; otherwise pull the page into a new directory, reapply your changes, push, and publish.
 
 A page you pulled, or published before, keeps its folder and sharing, and earlier versions stay in its history. To change its folder or sharing, change them in Grafana, then publish without `--folder`, `--unlisted`, or `--link-sharing`.
 
@@ -222,7 +232,7 @@ To keep the stacks in sync, edit the directory, then push and publish with each 
 
 Data source UIDs are copied as they are. Check that each `datasourceUid` in `pages.bindings.json`, and any UID in the page's code, points to the intended data source on the other stack. If the data sources have the same UIDs on both stacks, the page needs no changes.
 
-gcx writes text files only, so it can't copy a page with images such as PNG files. Use SVG instead.
+gcx writes text files and PNG, JPEG, GIF, WebP and AVIF images of at most 1,400 KiB each. It can't copy a page with other binary files.
 
 ## Write a deck's presenter notes
 
@@ -260,7 +270,8 @@ The `grafana-pages` agent skill explains the page project, the SDK, query bindin
 
 The following limits apply:
 
-- `push` uploads UTF-8 text files without NUL bytes and splits large files automatically. If an upload is interrupted, run `push` again to resend the incomplete file. The draft keeps its previous version until the completed upload builds.
-- Use SVG for images you add, and for images in a page you copy to another stack.
+- `push` uploads UTF-8 text files without NUL bytes, splitting large files automatically, and PNG, JPEG, GIF, WebP and AVIF images. If an upload is interrupted, run `push` again to resend the incomplete file. The draft keeps its previous version until the completed upload builds.
+- Keep each image you add under 1,400 KiB. Use SVG on a stack whose Grafana Assistant can't take image files yet.
+- Some stacks create streaming Pages, whose `page.json` has `"runtime": "streaming"` and which start at `src/App.js`. A streaming Page shows each module once `src/pages.ready.json` marks it complete. `push` marks every module it uploads, so don't edit that file. A streaming Page can't import images, CSV or JSON: export the data from a `.js` module, or use a `data:` URL.
 - Pages build with the packages in the project's `package.json`. gcx can't install others.
 - A page runs in an isolated frame without network access. Its data comes from its queries, which run as each viewer.

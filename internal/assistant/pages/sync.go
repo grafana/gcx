@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"regexp"
 	"strings"
@@ -242,6 +243,15 @@ func (c *Client) startCopy(ctx context.Context, dir string, root *Link) (*Link, 
 	return link, nil
 }
 
+// sourceRuntime is the runtime of a page's source: the Assistant's report,
+// or, from a stack that reports none, what its files show.
+func sourceRuntime(reported string, source *Source) string {
+	if reported == RuntimeHTML || (source != nil && isHTMLSource(source.Files)) {
+		return RuntimeHTML
+	}
+	return ""
+}
+
 // Pull writes a published page's whole project into dir, which must be
 // missing or empty; an empty dir is a folder named after the page. It only
 // reads. The first push makes a draft from the page, and publishing it makes
@@ -251,6 +261,9 @@ func (c *Client) Pull(ctx context.Context, dir, ref string) (*LocalPage, error) 
 		if err := checkEmpty(dir); err != nil {
 			return nil, err
 		}
+	}
+	if chat, page, ok := draftRef(ref); ok {
+		return c.pullDraft(ctx, dir, chat, page)
 	}
 	published, err := c.published(ctx, ref)
 	if err != nil {
@@ -264,6 +277,152 @@ func (c *Client) Pull(ctx context.Context, dir, ref string) (*LocalPage, error) 
 	}
 	return c.writePublished(dir, published)
 }
+
+// draftRef returns the conversation, and the page when it names one, in a
+// link to a conversation's draft: the Pages builder's .../pages/new/CHAT?page=PAGE,
+// as push prints it, or a conversation's .../workspace/CHAT or
+// .../conversations/CHAT. Its bool is false for anything else.
+func draftRef(ref string) (string, string, bool) {
+	u, err := url.Parse(ref)
+	if err != nil || u.Host == "" {
+		return "", "", false
+	}
+	_, after, found := strings.Cut(u.Path, "/a/grafana-assistant-app/")
+	if !found {
+		return "", "", false
+	}
+	parts := strings.Split(strings.Trim(after, "/"), "/")
+	switch {
+	case len(parts) == 3 && parts[0] == "pages" && parts[1] == "new" && parts[2] != "":
+		return parts[2], u.Query().Get("page"), true
+	case len(parts) == 2 && (parts[0] == "workspace" || parts[0] == "conversations") && parts[1] != "":
+		return parts[1], u.Query().Get("page"), true
+	}
+	return "", "", false
+}
+
+// pullDraft writes the draft pageID of conversation chatID, or its only page,
+// into dir, which must be missing or empty; an empty dir is a folder named
+// after the page. Push and publish then continue that draft, as from a
+// directory pull made.
+func (c *Client) pullDraft(ctx context.Context, dir, chatID, pageID string) (*LocalPage, error) {
+	drafts, err := c.Pages(ctx, chatID)
+	if err != nil {
+		return nil, err
+	}
+	page, err := pickDraft(drafts, chatID, pageID)
+	if err != nil {
+		return nil, err
+	}
+	if dir == "" {
+		dir = Slug(page.Title)
+		if err := checkEmpty(dir); err != nil {
+			return nil, err
+		}
+	}
+	page.ChatID = chatID
+	publication, err := c.draftPublication(ctx, page)
+	if errors.Is(err, errNeverPublished) {
+		return c.mirror(ctx, dir, page, nil)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return c.mirror(ctx, dir, page, publication)
+}
+
+// pickDraft is the page pageID of a conversation's pages, or with no pageID
+// its only one.
+func pickDraft(drafts []Page, chatID, pageID string) (Page, error) {
+	if pageID == "" && len(drafts) == 1 {
+		return drafts[0], nil
+	}
+	names := make([]string, 0, len(drafts))
+	for _, page := range drafts {
+		if page.ID == pageID {
+			return page, nil
+		}
+		names = append(names, page.ID+" ("+page.Title+")")
+	}
+	switch {
+	case len(drafts) == 0:
+		return Page{}, fmt.Errorf("conversation %s has no pages", chatID)
+	case pageID != "":
+		return Page{}, fmt.Errorf("conversation %s has no page %s; its pages are %s", chatID, pageID, strings.Join(names, ", "))
+	}
+	return Page{}, fmt.Errorf("conversation %s has %d pages: %s; name one with ?page=ID in the link", chatID, len(drafts), strings.Join(names, ", "))
+}
+
+// errNeverPublished is a draft whose page was never published, so publishing
+// it makes a new page.
+var errNeverPublished = errors.New("the page was never published")
+
+// draftPublication is the publication page's draft saves to, with the
+// version it started from, or errNeverPublished. That is the newest version
+// the draft itself published or its base names, as the Assistant decides when
+// it merges: the draft's own build or its editBaseRevisionId. The history
+// doesn't say which page built a version, so a draft changed since it last
+// published, with no base, can get an older version, or 0 when the history
+// doesn't show one; publishing then merges first, which changes nothing when
+// the draft already has the newest version.
+func (c *Client) draftPublication(ctx context.Context, page Page) (*Publication, error) {
+	current, err := c.publicationOf(ctx, page)
+	if err != nil {
+		return nil, err
+	}
+	publication := &Publication{ID: current.ID}
+	startedFrom := func(revision string) bool {
+		return revision != "" && (revision == page.ReleaseID || revision == page.EditBaseRevisionID)
+	}
+	if startedFrom(current.RevisionID) {
+		publication.Version = current.Version
+		return publication, nil
+	}
+	before := 0
+	for range maxHistoryBatches {
+		batch, err := c.History(ctx, current.ID, before)
+		if err != nil {
+			return nil, err
+		}
+		for _, version := range batch.Versions {
+			if startedFrom(version.RevisionID) {
+				publication.Version = version.Version
+				return publication, nil
+			}
+		}
+		if batch.NextBefore == 0 {
+			break
+		}
+		before = batch.NextBefore
+	}
+	return publication, nil
+}
+
+// publicationOf is the publication page saves to: the one it edits, or the
+// caller's publication of the page itself, found as the publish dialog finds
+// it. That publication's ID is the page's own only for pages published since
+// publications shared their draft's row.
+func (c *Client) publicationOf(ctx context.Context, page Page) (*Entry, error) {
+	if page.EditOfID != "" {
+		return c.Get(ctx, page.EditOfID)
+	}
+	batch, err := c.List(ctx, ListOptions{SourcePageID: page.ID, Limit: 1})
+	if err != nil {
+		return nil, err
+	}
+	if len(batch.Pages) == 0 {
+		return nil, errNeverPublished
+	}
+	// Linking another page's publication would publish this draft over it.
+	if entry := batch.Pages[0]; entry.SourcePageID != page.ID {
+		return nil, fmt.Errorf("the catalog answered the lookup of page %s's publication with %s (%s), which was published from another page; this stack's Grafana Assistant may be too old to find it, so pull the published page by its link instead", page.ID, entry.ID, entry.Title)
+	}
+	return &batch.Pages[0], nil
+}
+
+// maxHistoryBatches bounds how far back draftPublication looks for the
+// version a draft started from.
+const maxHistoryBatches = 5
 
 // published downloads a published page's whole project. When the Assistant
 // won't, because it predates the download or the caller can't create pages,
@@ -291,6 +450,7 @@ func (c *Client) writePublished(dir string, published *PublishedSource) (*LocalP
 	link, err := WriteProject(dir, Link{
 		Grafana: c.host, Title: published.Page.Title,
 		Publication: &Publication{ID: published.Page.ID, Version: published.Page.Version},
+		Runtime:     sourceRuntime("", &published.Source),
 	}, &published.Source)
 	if err != nil {
 		return nil, err
@@ -395,7 +555,7 @@ func (c *Client) mirror(ctx context.Context, dir string, page Page, publication 
 	}
 	link, err := WriteProject(dir, Link{
 		Grafana: c.host, ChatID: page.ChatID, PageID: page.ID, Project: page.ProjectPath,
-		Title: page.Title, ReleaseID: page.ReleaseID, Publication: publication,
+		Title: page.Title, ReleaseID: page.ReleaseID, Publication: publication, Runtime: sourceRuntime(page.Runtime, source),
 	}, source)
 	if err != nil {
 		return nil, err
@@ -455,7 +615,12 @@ func (c *Client) Push(ctx context.Context, dir string, root *Link) (*PushResult,
 	link, madeCopy := root.on(c.host), false
 	if link == nil {
 		var err error
-		if link, err = c.startCopy(ctx, dir, root); err != nil {
+		if root.Runtime == RuntimeHTML {
+			link, err = c.startHTMLCopy(ctx, dir, root)
+		} else {
+			link, err = c.startCopy(ctx, dir, root)
+		}
+		if err != nil {
 			return nil, err
 		}
 		if err := save(); err != nil {
@@ -463,7 +628,7 @@ func (c *Client) Push(ctx context.Context, dir string, root *Link) (*PushResult,
 		}
 		madeCopy = true
 	}
-	diff, err := Changes(dir, link)
+	diff, err := pushChanges(dir, link)
 	if err != nil {
 		return nil, err
 	}
@@ -472,6 +637,11 @@ func (c *Client) Push(ctx context.Context, dir string, root *Link) (*PushResult,
 	}
 	out := &PushResult{Status: StatusUnchanged, URL: c.DraftURL(link.ChatID, link.PageID), ReleaseID: link.ReleaseID, Written: []string{}, Deleted: []string{}, Ignored: diff.Ignored, DraftCreated: madeCopy, Copied: madeCopy}
 	if diff.Empty() {
+		if madeCopy && link.Runtime == RuntimeHTML {
+			// The copy was saved from the directory's files.
+			out.Status = StatusBuilt
+			return out, save()
+		}
 		if link.PendingCandidate == "" {
 			c.pointAtPublishedPage(out, link)
 			return out, nil
@@ -492,6 +662,9 @@ func (c *Client) Push(ctx context.Context, dir string, root *Link) (*PushResult,
 			return nil, err
 		}
 		out.URL, out.DraftCreated = c.DraftURL(link.ChatID, link.PageID), true
+	}
+	if link.Runtime == RuntimeHTML {
+		return c.pushHTML(ctx, dir, root, link, diff, out)
 	}
 	last, err := c.writeAll(ctx, dir, root, link, diff.Changed, out)
 	if err != nil {
@@ -525,7 +698,8 @@ func (c *Client) Push(ctx context.Context, dir string, root *Link) (*PushResult,
 		if err != nil {
 			return nil, errors.Join(err, save())
 		}
-		link.ReleaseID, link.PendingCandidate = accepted.ReleaseID, ""
+		// A build of the pushed files resolves what a merge left.
+		link.ReleaseID, link.PendingCandidate, link.MergePending = accepted.ReleaseID, "", false
 		out.Status = StatusBuilt
 	default:
 		out.Status = StatusSaved
@@ -575,8 +749,8 @@ func (c *Client) writeGroup(ctx context.Context, dir string, root, link *Link, g
 // writeChanges prepares files for the draft and persists the write intent
 // before uploading: even a new file may be left partially written. An empty
 // digest makes the next push rewrite it, or delete it if removed locally.
-// One change is written as WriteFile writes it, in chunks when it is large;
-// several are written whole in one operation. A written file's digest is
+// One text change is written as WriteFile writes it, in chunks when it is
+// large; several, or images, are written whole in one operation. A written file's digest is
 // recorded once the operation runs.
 func (c *Client) writeChanges(ctx context.Context, dir string, root, link *Link, changes []Change) (*WorkspaceResult, error) {
 	contents := make([][]byte, len(changes))
@@ -595,7 +769,7 @@ func (c *Client) writeChanges(ctx context.Context, dir string, root, link *Link,
 	}
 	var result *WorkspaceResult
 	var err error
-	if len(changes) == 1 {
+	if len(changes) == 1 && !isImage(changes[0].Path) {
 		result, err = c.WriteFile(ctx, link.ChatID, link.Project, changes[0].Path, contents[0])
 	} else {
 		files := make([]WriteRequest, len(changes))
@@ -603,6 +777,9 @@ func (c *Client) writeChanges(ctx context.Context, dir string, root, link *Link,
 			files[i] = WriteRequest{Path: change.Path, Content: contents[i]}
 		}
 		result, err = c.WriteFiles(ctx, link.ChatID, link.Project, files)
+		if errors.Is(err, errImagesUnsupported) {
+			return nil, fmt.Errorf("%s cannot be pushed: %w", writeName(changes), err)
+		}
 	}
 	if err != nil || result.ExitCode != 0 {
 		return result, err
@@ -679,7 +856,9 @@ func (c *Client) Snapshot(ctx context.Context, root *Link, opts ScreenshotOption
 
 // PublishDraft publishes the draft's version: as the next version of its
 // publication when it has one, with that publication's details unless meta
-// overrides them, or else as a new page with meta.
+// overrides them, or else as a new page with meta. When the publication was
+// published again since the draft started, it first merges that version into
+// the draft and dir (see mergeNewer).
 func (c *Client) PublishDraft(ctx context.Context, dir string, root *Link, meta Metadata, sharing *Sharing) (*Entry, error) {
 	link, err := c.Stack(root)
 	if err != nil {
@@ -691,6 +870,9 @@ func (c *Client) PublishDraft(ctx context.Context, dir string, root *Link, meta 
 	if link.PendingCandidate != "" {
 		return nil, fmt.Errorf("the last push built a version that is not the draft's version yet; run gcx pages drafts push --dir %s to finish it, then publish", dir)
 	}
+	if link.MergePending {
+		return nil, fmt.Errorf("%w: the newer version merged into this draft left conflict markers or a build that failed; resolve them in %s, push, and publish again", ErrMergeConflicts, dir)
+	}
 	req := PublishRequest{PageID: link.PageID, ReleaseID: link.ReleaseID, Metadata: meta, Sharing: sharing}
 	if link.Publication != nil {
 		current, err := c.Get(ctx, link.Publication.ID)
@@ -698,7 +880,12 @@ func (c *Client) PublishDraft(ctx context.Context, dir string, root *Link, meta 
 			return nil, err
 		}
 		if current.Version != link.Publication.Version {
-			return nil, fmt.Errorf("page %s is at version %d, and this draft was pulled at version %d; pull it into a new directory, reapply your changes, push and publish", current.Title, current.Version, link.Publication.Version)
+			// Someone published since the draft started: publishing it as it is
+			// would discard their version, so it takes their changes first.
+			if err := c.mergeNewer(ctx, dir, root, link, current); err != nil {
+				return nil, err
+			}
+			req.ReleaseID = link.ReleaseID
 		}
 		req.ID, req.Version = current.ID, current.Version
 		req.Metadata = mergeMetadata(*current, meta)

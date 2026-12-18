@@ -321,6 +321,82 @@ func TestFSWriter_RefusesReadOnlyTarget(t *testing.T) {
 	require.Equal(t, "original", string(got))
 }
 
+// A link inside the root is replaced with a file carrying its target's mode.
+func TestFSWriter_InRootSymlinkKeepsTargetMode(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no Unix permission bits")
+	}
+	for _, mode := range []os.FileMode{0600, 0400} {
+		t.Run(mode.String(), func(t *testing.T) {
+			root := t.TempDir()
+			target := filepath.Join(root, "target.yaml")
+			require.NoError(t, os.WriteFile(target, []byte("original"), 0600))
+			require.NoError(t, os.Chmod(target, mode))
+			t.Cleanup(func() { _ = os.Chmod(target, 0600) })
+			link := filepath.Join(root, "res.yaml")
+			require.NoError(t, os.Symlink("target.yaml", link))
+			writer := local.FSWriter{Path: root, Encoder: format.NewYAMLCodec(), StopOnError: true, Namer: namedAs("res.yaml")}
+			err := writer.Write(t.Context(), singleResource())
+			if mode == 0400 {
+				require.ErrorIs(t, err, fs.ErrPermission)
+				return
+			}
+			require.NoError(t, err)
+			info, err := os.Lstat(link)
+			require.NoError(t, err)
+			require.True(t, info.Mode().IsRegular())
+			require.Equal(t, mode, info.Mode().Perm())
+		})
+	}
+}
+
+func TestReplaceFile_ReplacesHardLink(t *testing.T) {
+	dir := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "dash.json")
+	require.NoError(t, os.WriteFile(outside, []byte("original"), 0600))
+	path := filepath.Join(dir, "dash.json")
+	require.NoError(t, os.Link(outside, path))
+	require.NoError(t, local.ReplaceFile(path, func(w io.Writer) error {
+		_, err := io.WriteString(w, "saved")
+		return err
+	}))
+	got, err := os.ReadFile(outside)
+	require.NoError(t, err)
+	require.Equal(t, "original", string(got))
+	got, err = os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, "saved", string(got))
+}
+
+func TestReplaceFile_FollowsSymlink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no Unix permission bits")
+	}
+	target := filepath.Join(t.TempDir(), "dash.json")
+	require.NoError(t, os.WriteFile(target, []byte("original"), 0600))
+	link := filepath.Join(t.TempDir(), "dash.json")
+	require.NoError(t, os.Symlink(target, link))
+	require.NoError(t, local.ReplaceFile(link, func(w io.Writer) error {
+		_, err := io.WriteString(w, "saved")
+		return err
+	}))
+	info, err := os.Lstat(link)
+	require.NoError(t, err)
+	require.Equal(t, os.ModeSymlink, info.Mode().Type())
+	got, err := os.ReadFile(target)
+	require.NoError(t, err)
+	require.Equal(t, "saved", string(got))
+	info, err = os.Stat(target)
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0600), info.Mode().Perm())
+}
+
+func TestReplaceFile_ErrorNamesPath(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "dash.json")
+	err := local.ReplaceFile(path, func(io.Writer) error { return errors.New("encode failed") })
+	require.ErrorContains(t, err, path)
+}
+
 func TestFSWriter_LongNames(t *testing.T) {
 	root := t.TempDir()
 	name := strings.Repeat("a", 240) + ".yaml"

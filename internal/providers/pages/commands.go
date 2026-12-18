@@ -517,23 +517,31 @@ func renderVersions(w io.Writer, value any) error {
 }
 
 type createOpts struct {
-	IO    cmdio.Options
-	Title string
-	Dir   string
-	Style string
+	IO      cmdio.Options
+	Title   string
+	Dir     string
+	Style   string
+	Runtime string
 }
 
 func (o *createOpts) setup(flags *pflag.FlagSet) {
 	bindIO(&o.IO, flags, renderCreated)
 	flags.StringVar(&o.Title, "title", "", "The page's title (required)")
 	flags.StringVar(&o.Dir, "dir", "", "Directory to write the page's project into; must be new or empty. Default: a folder named after the title")
-	flags.StringVar(&o.Style, "style", "", "A style pack from the SDK, such as keynote, newsroom or grafana-native")
+	flags.StringVar(&o.Style, "style", "", "A style pack, such as keynote, newsroom or grafana-native; an HTML Page declares it in pages.design.json")
+	flags.StringVar(&o.Runtime, "runtime", clientpages.RuntimeReact, "react for a React and TypeScript project the stack builds, or html for an HTML Page: plain HTML, CSS and JavaScript in index.html, saved without a sandbox or a build")
 }
 
 func (o *createOpts) Validate() error {
 	o.Title = strings.TrimSpace(o.Title)
 	if o.Title == "" || len([]rune(o.Title)) > 256 {
 		return errors.New("--title is required and must be at most 256 characters; try --title \"Checkout health\"")
+	}
+	if o.Runtime != clientpages.RuntimeReact && o.Runtime != clientpages.RuntimeHTML {
+		return fmt.Errorf("--runtime must be react or html, got %q", o.Runtime)
+	}
+	if o.Style != "" && !clientpages.IsStylePackID(o.Style) {
+		return fmt.Errorf("--style %q is no style pack id; use one such as keynote or newsroom", o.Style)
 	}
 	return o.IO.Validate()
 }
@@ -549,10 +557,18 @@ pages.bindings.json, src/, and the Pages SDK with its docs under
 packages/pages-sdk/) into a local directory. Edit the files, then push.
 When the draft can't start, gcx archives its new conversation.
 
+With --runtime html, the draft is an HTML Page instead: plain HTML, CSS and
+JavaScript in index.html and the files it loads, which the stack saves
+without a sandbox or a build. gcx writes index.html and page.json, and
+with --style pages.design.json, which applies the style pack's fonts,
+palettes and element kit; push saves the page in a second.
+
 The draft is private to you until you publish it. No Assistant turn runs.`,
 		Args: cobra.NoArgs,
 		Example: `  gcx pages drafts create --title "Checkout health"
-  gcx pages drafts create --title "Q3 review" --dir ./q3-review --style keynote`,
+  gcx pages drafts create --title "Q3 review" --dir ./q3-review --style keynote
+  gcx pages drafts create --title "Incident summary" --runtime html
+  gcx pages drafts create --title "Launch review" --runtime html --style keynote`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := opts.Validate(); err != nil {
 				return usageError(cmd, err)
@@ -565,7 +581,15 @@ The draft is private to you until you publish it. No Assistant turn runs.`,
 			if dir == "" {
 				dir = clientpages.Slug(opts.Title)
 			}
-			draft, err := client.Create(cmd.Context(), dir, opts.Title, opts.Style)
+			var draft *clientpages.LocalPage
+			if opts.Runtime == clientpages.RuntimeHTML {
+				draft, err = client.CreateHTML(cmd.Context(), dir, opts.Title, opts.Style)
+				if errors.Is(err, clientpages.ErrNoHTMLPages) {
+					return fmt.Errorf("%w. Use --runtime react to create a React page", err)
+				}
+			} else {
+				draft, err = client.Create(cmd.Context(), dir, opts.Title, opts.Style)
+			}
 			if err != nil {
 				return err
 			}
@@ -648,7 +672,7 @@ func newPullCommand(loader *providers.ConfigLoader) *cobra.Command {
 	opts := &pullOpts{}
 	cmd := &cobra.Command{
 		Use:   "pull [PAGE]",
-		Short: "Pull a Grafana Page's source into a local directory.",
+		Short: "Pull a Grafana Page's source, or a draft's, into a local directory.",
 		Long: `With PAGE (an ID or link), write a published page's whole project into a
 new directory: page.json, pages.bindings.json, src/ with its styles, the SDK
 under packages/ and the page's assets. Saved agent guidance stays on the
@@ -658,12 +682,18 @@ text as a reader sees it and lists what it left out. The first push from the
 directory builds a draft from the page, and publishing that draft makes your
 changes the page's next version.
 
+With the link of a draft started in Grafana (its conversation's
+.../workspace/ID, or the draft's .../pages/new/ID?page=PAGE_ID), write that
+draft into a new directory instead, so push and publish continue it. A
+conversation with several pages needs ?page= in its link.
+
 Without PAGE, download the directory's page into it again, for changes made
 in Grafana, such as by Grafana Assistant: its draft's current version, or the
 published version while it has no draft. It downloads from the page's own
 stack only, not from copies a push made on other stacks.`,
 		Args: cobra.MaximumNArgs(1),
 		Example: `  gcx pages drafts pull checkout-health-0a1b2c3d4e5f --dir ./checkout-health
+  gcx pages drafts pull https://example.grafana.net/a/grafana-assistant-app/workspace/0a1b2c3d-0000-4000-8000-000000000000 --dir ./checkout-health-draft
   gcx pages drafts pull --dir ./checkout-health`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := opts.Validate(len(args) == 1); err != nil {
@@ -735,8 +765,10 @@ Later pushes with that context keep the copy in step with the directory, and
 publish with that context publishes it on that stack. A copy keeps its
 stack's SDK and agent guidance. Datasource UIDs are copied as they are, so
 check that each UID in pages.bindings.json names the intended datasource on
-that stack. gcx writes text files only, so a page with images can't be
-copied.`,
+that stack.
+
+gcx writes UTF-8 text files and PNG, JPEG, GIF, WebP and AVIF images of at
+most 1400 KiB. Other binary files can't be pushed.`,
 		Args: cobra.NoArgs,
 		Example: `  gcx pages drafts push --dir ./checkout-health
   gcx pages drafts push -o json

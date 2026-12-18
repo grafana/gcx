@@ -12,7 +12,7 @@ Every list command's structured output (`-o json`, `-o yaml`, `-o agents`) becom
 
 `metadata` is always present and always has the same keys, so an agent reads the truncation, limit, count and filter state of any list from one place, without knowing which command produced it and without reading stderr. `items` is always an array of objects. Table, wide and text output do not change.
 
-The envelope replaces the `list_meta` sibling key described in the output guide's [bounded lists](../design/output.md#disclose-bounded-lists-with-list_meta) section. New list commands adopt it once the shared helpers land. Shipped commands move in two kinds of breaking change: the PostgreSQL, MySQL, MSSQL and ClickHouse discovery commands when they gain `--filter` and `--limit`, and one later migration of every command that emits `list_meta`, which then removes `list_meta`. Each of these changes waives the [design rule](../../DESIGN.md#choose-the-result-and-its-protocol) that previously shipped shapes stay intact, and needs maintainer approval in its own PR.
+The envelope replaces the `list_meta` sibling key described in the output guide's [bounded lists](../design/output.md#disclose-bounded-lists-with-list_meta) section. New list commands adopt it once the shared helpers land. Shipped commands move in two kinds of breaking change: the PostgreSQL, MySQL, MSSQL and ClickHouse discovery commands when they gain `--filter` and `--limit`, and a later migration of every command that emits `list_meta`, delivered as a stack of PRs by area, the last of which removes `list_meta`. Each of these changes waives the [design rule](../../DESIGN.md#choose-the-result-and-its-protocol) that previously shipped shapes stay intact, and needs maintainer approval in its own PR.
 
 ## Motivation
 
@@ -132,7 +132,11 @@ hint: showing first 500; more results are available. Narrow with --filter or --s
 
 A list of scalars (Athena and BigQuery discovery, `metrics list-names`) wraps each value as `{"name": <value>}`, so `.items[].name` works there too.
 
-No other top-level keys are allowed. Information a command used to put beside its items (for example Prometheus search `warnings`) moves into `metadata` (see [Unresolved questions](#unresolved-questions)).
+No other top-level keys are allowed. Information a command used to put beside its items moves into `metadata`: diagnostics (for example Prometheus search `warnings`) into `metadata.warnings`, and data that describes the request rather than the list (the seed trace of `tempo baseline`, the `pageId` of `pages list-versions`, a resolved time window) into `metadata.context`. Both are described under [`metadata`](#metadata).
+
+Commands whose result is a report rather than a list stay outside `gcx.list`: `tempo exceptions`, error-tracking `releases status` and error-tracking `heatmaps report`. Their bound is not the items (traces sampled, values per section), so `counts` and `truncated` would mislead. Each keeps its own in-payload `truncated` field and its stderr hint.
+
+The PostgreSQL, MySQL and MSSQL discovery commands return `{columns, rows}` with positional rows today. In the envelope each item is a row object keyed by column name, and `metadata.context.columns` carries the column names and types.
 
 `type` and `schema_version` are the discriminators the [design rules](../../DESIGN.md#choose-the-result-and-its-protocol) require of every new gcx-owned envelope, and follow the `gcx.<name>` / `"1"` convention of `gcx.mutation`, `gcx.artifact_receipt` and `gcx.spill_reference`. One `type` covers all lists: consumers dispatch on the shape, and what an item is follows from the command they ran.
 
@@ -147,11 +151,13 @@ Every key is always present. `null` means unknown or not applicable. There are n
 | `truncated` | bool | `true` when items matching the request were left out. |
 | `limits.requested` | int or null | The effective `--limit`. `null` when unbounded (`--limit 0`). |
 | `limits.hardcap` | int or null | A gcx safety cap that bounded the fetch, set only when that cap, not `--limit`, was the bound. |
-| `counts.returned` | int | Number of items in `items`. |
-| `counts.total` | int or null | Size of the complete set, only when actually observed. Never estimated. |
-| `filters.applied` | object | Filter flags the user set, keyed by flag name with dashes (`--schema`), with their values. `{}` when none. |
+| `counts.returned` | int | Number of units in this page. Usually the length of `items`; a command whose bound counts something else (traces sampled, values) states its unit in its help and reports that. |
+| `counts.total` | int or null | Size of the complete set after the command's filters, only when actually observed. Never estimated. |
+| `filters.applied` | object | The effective filters, keyed by flag name with dashes (`--schema`): those the user set, plus defaults that narrow the list (for example a default `--status`). Values follow the flag's type: a string, number or bool, an array for a repeated flag, an object for a map flag. `{}` when none. |
 | `filters.available` | array of strings | Flags that narrow this list, with dashes, spelled as in `applied`. `[]` when the command has none. |
-| `next` | string or null | A runnable command that retrieves more. `null` when not truncated, or when `hardcap` was the bound. |
+| `next` | string or null | A runnable command that retrieves more. `null` when not truncated, or by default when `hardcap` was the bound (see the population rules for the one exception). |
+| `warnings` | array of strings | Diagnostics about the result, such as a backend that reported a partial answer. Always present; `[]` when none. |
+| `context` | object | Request data the command echoes back. `{}` when none. |
 
 `metadata` is a superset of today's `list_meta`:
 
@@ -167,38 +173,36 @@ Every key is always present. `null` means unknown or not applicable. There are n
 The population rules carry over from `list_meta`, plus one rule for complete pages, which `list_meta` never described because it was omitted there:
 
 - **`total` is observed, never guessed.** When `truncated` is `false`, `counts.total` equals `counts.returned` for every source: the command saw the whole set. On a truncated page, a fully fetched source reports the total, and a paginated or over-fetched source reports `null`.
-- **`next` is derived from the real invocation.** It is built from the process argv with any prior `--limit` removed, so the user's filters survive. With a known total it suggests `--limit 0`; with an unknown total it suggests double the number returned; on a hardcap page it is `null`, because no `--limit` can beat the cap.
-- **`hardcap` wins over `requested`.** When the cap was the bound, the page is truncated, `next` is `null`, and the hint tells the reader to narrow with filters.
-- **`filters` comes from the command's declared filter flags.** A command names its filter flags once; `applied` lists those the user changed and `available` lists all of them. Non-filter flags (output, datasource, context) never appear.
+- **`next` is derived from the real invocation.** It is built from the process argv with any prior `--limit` removed, so the user's filters survive. With a known total it suggests `--limit 0`; with an unknown total it suggests double the number returned; on a hardcap page it is `null`, because no `--limit` can beat the cap. The one exception is a command whose own continuation is runnable despite the cap (for example k6 project limits, where `--limit <total>` works up to the API's maximum). It may supply `next` explicitly, and the hint then names it.
+- **`hardcap` wins over `requested`.** When the cap was the bound, the page is truncated, `next` is `null` unless the command supplied its own as described above, and the hint tells the reader to narrow with filters.
+- **`filters` comes from the command's declared filter flags.** A command names its filter flags once; `available` lists all of them. `applied` is the effective filters: the declared flags the user changed, plus defaults that narrow the list and positional arguments the command passes in. Non-filter flags (output, datasource, context, sort order, scope) never appear.
 
 ### Shared helpers
 
-The envelope is produced by one typed helper in `internal/output`, built on the existing `list_meta` constructors. The names below are provisional; the contract is the output, not the Go API:
+The envelope is produced by typed helpers in `internal/output` that sit beside the `list_meta` helpers and replace them in the migration. The Go API below is the shape the helpers have; the contract is the output, not the Go API:
 
 ```go
-page := cmdio.NewListPage(items, cmdio.ListState{
-    Limit:       opts.Limit,
-    Total:       total,          // *int; nil when unknown
-    Truncated:   truncated,
-    HardCap:     0,              // set only when a safety cap bound the fetch
+items, r := cmdio.OverFetchedList(rows, opts.Limit)
+page := cmdio.NewListPage(items, r, cmd.Flags(), cmdio.ListOptions{
     FilterFlags: []string{"filter", "schema"},
-}, cmd.Flags(), os.Args)
+})
 
-if err := opts.IO.EncodeList(cmd.OutOrStdout(), page); err != nil { ... }
-cmdio.EmitListTruncationHint(cmd.ErrOrStderr(), page.Metadata)
+if err := cmdio.EncodeList(&opts.IO, cmd.OutOrStdout(), page, resp); err != nil { ... }
+opts.IO.EmitListPageHint(cmd.ErrOrStderr(), page.Metadata, listOpts)
 ```
 
-The existing constructors keep their roles and return list state for the page instead of a `*ListMeta`:
+A constructor decides the page's state from the source's shape:
 
 | Source shape | Constructor | `total` when truncated |
 |---|---|---|
-| Fully fetched | `TruncateCompleteList(items, limit)` | observed |
-| Paginated, server reports more pages | `PagedListMeta(returned, limit, serverHasMore, safetyCap)` | `null` |
-| Paginated or SQL, no more-pages signal | request `limit+1`, then `TruncatePagedList(items, limit)` | `null` |
+| Fully fetched | `CompleteList(items, limit)` | observed |
+| Paginated, server reports more pages | `PagedList(returned, limit, serverHasMore, safetyCap)` | `null`, or observed via `WithTotal` |
+| Paginated or SQL, no more-pages signal | request `limit+1`, then `OverFetchedList(items, limit)` | `null` |
+| Cut short by the server, no limit can fetch more | `TruncatedList(returned, cap)` | `null` |
 
 On a complete page every constructor reports `total` equal to `returned`.
 
-`EncodeList` writes the envelope for `json`, `yaml` and `agents`, and passes the bare `items` to the command's other codecs (table, wide, text, csv), so human and CSV output are unchanged.
+`EncodeList` writes the envelope for `json`, `yaml` and `agents`. For the command's other codecs (table, wide, text, csv) it passes the value the command renders today, usually its existing result type, so human and CSV output are unchanged.
 
 The stderr hint is derived from `metadata` only, so the hint and the payload cannot disagree. It goes through the shared hint helper, as the `list_meta` hint does today, so agent mode gets the structured hint event with `next` as its command. When `filters.available` is non-empty the hint names those flags before suggesting `next`.
 
@@ -209,7 +213,7 @@ The page type implements the existing `output.ListEnvelope` interface with `List
 - `--json a,b` selects fields inside each item and keeps `type`, `schema_version` and `metadata` unchanged.
 - `--jq` runs on the whole envelope.
 - `--json list` / `--json ?` discovery samples the first item and never lists `metadata.*`, `type` or `schema_version`. An empty list falls back to the item type's fields.
-- An agent spill reference counts and previews `items`. Its `total_items` is the number of items written to the spill file, which equals `metadata.counts.returned`; the size of the complete set stays in `metadata.counts.total` inside the file.
+- An agent spill reference counts and previews `items`. Its `total_items` is the number of items written to the spill file, which usually equals `metadata.counts.returned` (they differ when the command counts another unit); the size of the complete set stays in `metadata.counts.total` inside the file.
 - The agent field-selection hint is unchanged.
 
 ### Transition from `list_meta`
@@ -225,9 +229,9 @@ flowchart LR
 1. **Design.** This RFC records the design. The output guide and contributor skills keep describing `list_meta` until the helpers exist.
 2. **Helpers.** The envelope helpers land beside the `list_meta` helpers, and the output guide's bounded-lists section is rewritten in the same change: new list commands, and list commands whose output shape changes for other reasons, must use the envelope, and `list_meta` is deprecated. Existing commands keep emitting `list_meta`; the helpers change itself breaks nothing.
 3. **First adopters.** The PostgreSQL, MySQL, MSSQL and ClickHouse discovery commands from grafana/gcx#1670 move from `{columns, rows}` or a bare array to the envelope when they gain `--filter` and `--limit`. Those commands shipped in v1 releases, so each of these changes is breaking: it needs the same waiver as the migration and is marked breaking (`!`).
-4. **Migration.** One change moves every remaining `list_meta` producer, BigQuery discovery and the bundled skills that document `list_meta`, then deletes `list_meta` support. Run `git grep ListMeta` for the current producers; Athena discovery, `datasources list`, `docs search`, `metrics list-names`, Prometheus search, `tempo baseline` and the OnCall alert-group list are among them. Producers added in the meantime, such as those in grafana/gcx#1411 and grafana/gcx#1995, join this set.
+4. **Migration.** A stack of PRs by area moves every remaining `list_meta` producer, BigQuery discovery and the bundled skills that document `list_meta`. Each PR is breaking and carries its own waiver. The last PR deletes `list_meta` support. With weekly releases each command still breaks once, whichever release carries its PR. Run `git grep ListMeta` for the current producers; Athena discovery, `datasources list`, `docs search`, `metrics list-names`, Prometheus search, `tempo baseline` and the OnCall alert-group list are among them. Producers added in the meantime, such as those in grafana/gcx#1411 and grafana/gcx#1995, join this set.
 
-This RFC becomes `accepted` when the migration lands.
+This RFC becomes `accepted` when the last migration PR lands.
 
 ### Compatibility
 
@@ -267,9 +271,7 @@ Every shipped command is different. The [design rules](../../DESIGN.md#choose-th
 
 ## Unresolved questions
 
-1. **Extra keys in existing producers.** Several `list_meta` producers return more than a list. The Prometheus `search-*` commands return `warnings` beside their results. `tempo baseline` returns the seed trace's profile (`seedTraceID`, `query`, span and service counts) beside its `candidates`, and `tempo exceptions` has a similar profile. `pages list` can report a degraded, partial result. Some error-tracking commands nest `list_meta` inside a larger report. Diagnostics such as warnings fit in `metadata` (for example `metadata.warnings`, always present as `[]`). Data that describes the request rather than the list has no obvious home there. Either `metadata` gains a command-specific `context` object, or such commands are single-object results that contain a list and stay outside `gcx.list`. Adding `metadata.warnings` or `metadata.context` later stays within version `1` (see [Envelope](#envelope)), so this can be settled when the migration change audits each producer.
-2. **`filters.applied` value types.** Repeated or map-valued filter flags (`--label k=v` given twice) need a representation. Proposal: the flag's parsed value (string, array or object). Resolve with the first command that has one.
-3. **Unit of counting.** Commands whose items nest (alert rule groups containing rules) must state what `counts` and `--limit` count. The migration change settles this per command.
+1. **Unit of counting.** Commands whose items nest (alert rule groups containing rules) must state what `counts` and `--limit` count. The migration PRs settle this per command and name the unit in the command's help.
 
 ## Future possibilities
 
