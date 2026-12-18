@@ -21,6 +21,7 @@ var selfHostedAreas = map[string]bool{
 	"gcx alert":       true,
 	"gcx annotations": true,
 	"gcx api":         true,
+	"gcx auth":        true,
 	"gcx commands":    true,
 	"gcx completion":  true,
 	"gcx config":      true,
