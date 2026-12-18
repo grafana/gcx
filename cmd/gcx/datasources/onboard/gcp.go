@@ -4,12 +4,10 @@ import (
 	"context"
 	"net/http"
 	"os"
-	"sync"
 	"time"
 
 	cmdconfig "github.com/grafana/gcx/cmd/gcx/config"
 	"github.com/grafana/gcx/internal/agent"
-	dsclient "github.com/grafana/gcx/internal/datasources"
 	"github.com/grafana/gcx/internal/datasources/onboard/flow"
 	"github.com/grafana/gcx/internal/datasources/onboard/gcp"
 	cmdio "github.com/grafana/gcx/internal/output"
@@ -71,7 +69,7 @@ stderr; stdout holds one result document.`,
 			summary, err := gcp.Run(cmd.Context(), gcp.Options{DryRun: opts.DryRun}, gcp.Deps{
 				Runner:  gcp.ExecRunner{},
 				HTTP:    &http.Client{Timeout: 60 * time.Second},
-				Grafana: &lazyGrafana{load: func(ctx context.Context) (gcp.Grafana, error) { return newGrafana(ctx, configOpts) }},
+				Grafana: &lazyGrafana{load: func(ctx context.Context) (flow.Grafana, error) { return newGrafana(ctx, configOpts, "clientEmail") }},
 				Out:     cmd.ErrOrStderr(),
 				Confirm: confirm,
 			})
@@ -85,94 +83,4 @@ stderr; stdout holds one result document.`,
 	configOpts.BindFlags(cmd.Flags())
 	opts.setup(cmd.Flags())
 	return cmd
-}
-
-// lazyGrafana connects to Grafana on first use, so a dry run or an unconfirmed
-// plan does not need Grafana configured.
-type lazyGrafana struct {
-	load func(context.Context) (gcp.Grafana, error)
-	once sync.Once
-	g    gcp.Grafana
-	err  error
-}
-
-func (l *lazyGrafana) get(ctx context.Context) (gcp.Grafana, error) {
-	l.once.Do(func() { l.g, l.err = l.load(ctx) })
-	return l.g, l.err
-}
-
-func (l *lazyGrafana) List(ctx context.Context) ([]gcp.ExistingDatasource, error) {
-	g, err := l.get(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return g.List(ctx)
-}
-
-func (l *lazyGrafana) Create(ctx context.Context, spec gcp.DatasourceSpec) (string, error) {
-	g, err := l.get(ctx)
-	if err != nil {
-		return "", err
-	}
-	return g.Create(ctx, spec)
-}
-
-func (l *lazyGrafana) Health(ctx context.Context, uid string) (string, string, error) {
-	g, err := l.get(ctx)
-	if err != nil {
-		return "", "", err
-	}
-	return g.Health(ctx, uid)
-}
-
-// grafanaAdapter adapts gcx's datasource transport to gcp.Grafana.
-type grafanaAdapter struct {
-	t dsclient.Transport
-}
-
-func newGrafana(ctx context.Context, configOpts *cmdconfig.Options) (gcp.Grafana, error) {
-	restCfg, err := configOpts.LoadGrafanaConfig(ctx)
-	if err != nil {
-		return nil, err
-	}
-	t, err := dsclient.NewTransport(restCfg)
-	if err != nil {
-		return nil, err
-	}
-	return grafanaAdapter{t: t}, nil
-}
-
-func (g grafanaAdapter) List(ctx context.Context) ([]gcp.ExistingDatasource, error) {
-	list, err := g.t.List(ctx)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]gcp.ExistingDatasource, 0, len(list))
-	for _, ds := range list {
-		email, _ := ds.JSONData["clientEmail"].(string)
-		out = append(out, gcp.ExistingDatasource{UID: ds.UID, Name: ds.Name, Type: ds.Type, ClientEmail: email})
-	}
-	return out, nil
-}
-
-func (g grafanaAdapter) Create(ctx context.Context, spec gcp.DatasourceSpec) (string, error) {
-	created, err := g.t.Create(ctx, &dsclient.Datasource{
-		Name:           spec.Name,
-		Type:           spec.Type,
-		Access:         "proxy",
-		JSONData:       spec.JSONData,
-		SecureJSONData: spec.Secure,
-	})
-	if err != nil {
-		return "", err
-	}
-	return created.UID, nil
-}
-
-func (g grafanaAdapter) Health(ctx context.Context, uid string) (string, string, error) {
-	r, err := g.t.Health(ctx, uid)
-	if err != nil {
-		return "", "", err
-	}
-	return r.Status, r.Message, nil
 }
