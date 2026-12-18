@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"strings"
+
+	"github.com/grafana/gcx/internal/datasources/onboard/flow"
 )
 
 // PreflightError is returned when a rights check failed. Nothing was changed.
@@ -84,7 +86,7 @@ func Run(ctx context.Context, opts Options, d Deps) (Summary, error) {
 		api.PollInterval = 0
 	}
 
-	account := strings.TrimSpace(firstLine(mustRun(ctx, d.Runner, "gcloud", "auth", "list", "--filter=status:ACTIVE", "--format=value(account)")))
+	account := strings.TrimSpace(flow.FirstLine(mustRun(ctx, d.Runner, "gcloud", "auth", "list", "--filter=status:ACTIVE", "--format=value(account)")))
 
 	projects, err := api.ListProjects(ctx)
 	if err != nil {

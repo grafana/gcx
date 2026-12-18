@@ -4,13 +4,13 @@ import (
 	"context"
 	"fmt"
 	"strings"
+
+	"github.com/grafana/gcx/internal/datasources/onboard/flow"
 )
 
-// Runner runs an external command and returns its standard output. It is the
-// seam that lets tests replace gcloud.
-type Runner interface {
-	Run(ctx context.Context, name string, args ...string) ([]byte, error)
-}
+// Runner runs gcloud and other external commands. It is the seam that lets
+// tests replace them.
+type Runner = flow.Runner
 
 // PermissionTester reports which of the given IAM permissions the signed-in
 // person holds on a scope. The Resource Manager testIamPermissions call
@@ -85,7 +85,7 @@ func Preflight(ctx context.Context, run Runner, perms PermissionTester, p Plan) 
 	add(Check{ID: CheckGcloud, Status: StatusOK})
 
 	out, err := run.Run(ctx, "gcloud", "auth", "list", "--filter=status:ACTIVE", "--format=value(account)")
-	account := firstLine(out)
+	account := flow.FirstLine(out)
 	if err != nil || account == "" {
 		add(Check{ID: CheckAccount, Status: StatusFail, Detail: "no active gcloud account",
 			Fix: "Run gcloud auth login"})
@@ -202,12 +202,4 @@ func keyPolicyCheck(ctx context.Context, run Runner, project string) Check {
 			Fix:    "Ask an organization policy administrator for an exception for project " + project}
 	}
 	return Check{ID: CheckKeyPolicy, Status: StatusOK}
-}
-
-func firstLine(b []byte) string {
-	s := strings.TrimSpace(string(b))
-	if i := strings.IndexByte(s, '\n'); i >= 0 {
-		s = s[:i]
-	}
-	return strings.TrimSpace(s)
 }
