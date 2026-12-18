@@ -266,9 +266,9 @@ func (a *API) RoleDefinitionID(ctx context.Context, subscription, role string) (
 	return resp.Value[0].ID, nil
 }
 
-// assignmentName derives a stable GUID for a role assignment, so assigning the
+// AssignmentName derives a stable GUID for a role assignment, so assigning the
 // same role to the same principal on the same scope twice is idempotent.
-func assignmentName(scope, roleDefinitionID, principalID string) string {
+func AssignmentName(scope, roleDefinitionID, principalID string) string {
 	sum := sha256.Sum256([]byte(scope + "|" + roleDefinitionID + "|" + principalID))
 	h := hex.EncodeToString(sum[:16])
 	return h[0:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:32]
@@ -284,7 +284,7 @@ func (a *API) AssignRole(ctx context.Context, scope Scope, roleDefinitionID, pri
 	if !guidPattern.MatchString(principalID) {
 		return fmt.Errorf("invalid principal ID %q", principalID)
 	}
-	name := assignmentName(scope.ID(), roleDefinitionID, principalID)
+	name := AssignmentName(scope.ID(), roleDefinitionID, principalID)
 	path := scope.ID() + "/providers/Microsoft.Authorization/roleAssignments/" + name + "?api-version=" + versionAuthorization
 	body := map[string]any{"properties": map[string]string{
 		"roleDefinitionId": roleDefinitionID, "principalId": principalID, "principalType": "ServicePrincipal",
@@ -308,6 +308,22 @@ func (a *API) AssignRole(ctx context.Context, scope Scope, roleDefinitionID, pri
 		if serr := a.sleep(ctx); serr != nil {
 			return serr
 		}
+	}
+	return err
+}
+
+// DeleteRoleAssignment removes an assignment made by AssignRole. An assignment
+// that is already gone is not an error.
+func (a *API) DeleteRoleAssignment(ctx context.Context, scope Scope, roleDefinitionID, principalID string) error {
+	if err := scope.validate(); err != nil {
+		return err
+	}
+	name := AssignmentName(scope.ID(), roleDefinitionID, principalID)
+	path := scope.ID() + "/providers/Microsoft.Authorization/roleAssignments/" + name + "?api-version=" + versionAuthorization
+	err := a.do(ctx, http.MethodDelete, a.URLs.ARM, a.ARMToken, path, nil, nil)
+	var apiErr *APIError
+	if errors.As(err, &apiErr) && apiErr.Status == http.StatusNotFound {
+		return nil
 	}
 	return err
 }

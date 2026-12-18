@@ -242,3 +242,28 @@ func TestAPIErrorsAreRedacted(t *testing.T) {
 		t.Errorf("error should keep the reason and drop the secret, got %v", err)
 	}
 }
+
+func TestDeleteRoleAssignmentUsesTheAssignedName(t *testing.T) {
+	t.Parallel()
+	scope := azure.Scope{Kind: azure.ScopeResourceGroup, Subscription: subA, ResourceGroup: "rg-prod"}
+	const roleDef = "/subscriptions/" + subA + "/providers/Microsoft.Authorization/roleDefinitions/role1"
+	var putPath, deletePath string
+	api := newAPI(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPut {
+			putPath = r.URL.Path
+			w.WriteHeader(http.StatusCreated)
+			return
+		}
+		deletePath = r.URL.Path
+		w.WriteHeader(http.StatusNotFound)
+	})
+	if err := api.AssignRole(context.Background(), scope, roleDef, principalID); err != nil {
+		t.Fatal(err)
+	}
+	if err := api.DeleteRoleAssignment(context.Background(), scope, roleDef, principalID); err != nil {
+		t.Errorf("an already removed assignment is not an error: %v", err)
+	}
+	if putPath == "" || putPath != deletePath {
+		t.Errorf("delete must target the assigned name: put %q delete %q", putPath, deletePath)
+	}
+}
