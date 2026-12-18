@@ -94,13 +94,13 @@ func applyProject(ctx context.Context, api *API, gf Grafana, p Plan, a Account, 
 			return fail("grant "+g.Role, err, fmt.Sprintf("Grant %s to %s on %s, or ask an administrator to", g.Role, a.Email(), g.Scope.ID))
 		}
 	}
-	creds, err := api.CreateKey(ctx, a.Project, a.Email())
+	key, err := api.CreateKey(ctx, a.Project, a.Email())
 	if err != nil {
 		return fail("create key", err, "Check that the organization policy iam.disableServiceAccountKeyCreation allows keys in "+a.Project)
 	}
 
 	for _, d := range missing {
-		spec, err := specFor(d.Service, d.DefaultProject, creds)
+		spec, err := specFor(d.Service, d.DefaultProject, key.Credentials)
 		if err != nil {
 			return fail("build datasource", err, "")
 		}

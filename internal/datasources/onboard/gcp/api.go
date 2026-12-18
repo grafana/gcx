@@ -10,6 +10,8 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
+	"strings"
 	"time"
 )
 
@@ -230,22 +232,48 @@ func (a *API) addBindingOnce(ctx context.Context, project, role, member string) 
 	return a.do(ctx, http.MethodPost, a.URLs.ResourceManager, base+":setIamPolicy", map[string]any{"policy": policy}, nil)
 }
 
-// CreateKey creates a JSON key for the account and returns the credentials
-// file contents. The caller must keep them out of logs and output.
-func (a *API) CreateKey(ctx context.Context, project, email string) ([]byte, error) {
+// Key is a service account key. Credentials holds the key file contents and
+// must be kept out of logs and output.
+type Key struct {
+	// Name is the key's resource name, used to revoke it.
+	Name        string
+	Credentials []byte
+}
+
+// keyNamePattern is the shape of a service account key resource name. It is
+// checked before the name is placed in a request path.
+var keyNamePattern = regexp.MustCompile(`^projects/[a-z0-9-]+/serviceAccounts/[A-Za-z0-9@._-]+/keys/[A-Za-z0-9_-]+$`)
+
+// CreateKey creates a JSON key for the account.
+func (a *API) CreateKey(ctx context.Context, project, email string) (Key, error) {
 	path := "/v1/projects/" + url.PathEscape(project) + "/serviceAccounts/" + url.PathEscape(email) + "/keys"
 	var resp struct {
+		Name           string `json:"name"`
 		PrivateKeyData string `json:"privateKeyData"`
 	}
 	body := map[string]string{"keyAlgorithm": "KEY_ALG_RSA_2048", "privateKeyType": "TYPE_GOOGLE_CREDENTIALS_FILE"}
 	if err := a.do(ctx, http.MethodPost, a.URLs.IAM, path, body, &resp); err != nil {
-		return nil, err
+		return Key{}, err
 	}
 	creds, err := base64.StdEncoding.DecodeString(resp.PrivateKeyData)
 	if err != nil || len(creds) == 0 {
-		return nil, errors.New("the key response held no credentials")
+		return Key{}, errors.New("the key response held no credentials")
 	}
-	return creds, nil
+	return Key{Name: resp.Name, Credentials: creds}, nil
+}
+
+// DeleteKey revokes a key created by CreateKey. A key that is already gone is
+// not an error.
+func (a *API) DeleteKey(ctx context.Context, name string) error {
+	if !keyNamePattern.MatchString(name) || strings.Contains(name, "..") {
+		return fmt.Errorf("refusing to delete a key with an unexpected name %q", name)
+	}
+	err := a.do(ctx, http.MethodDelete, a.URLs.IAM, "/v1/"+name, nil, nil)
+	var apiErr *APIError
+	if errors.As(err, &apiErr) && apiErr.Status == http.StatusNotFound {
+		return nil
+	}
+	return err
 }
 
 // TestPermissions implements PermissionTester through the Resource Manager
