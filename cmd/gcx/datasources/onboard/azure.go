@@ -10,6 +10,7 @@ import (
 	"github.com/grafana/gcx/internal/agent"
 	"github.com/grafana/gcx/internal/datasources/onboard/azure"
 	"github.com/grafana/gcx/internal/datasources/onboard/flow"
+	"github.com/grafana/gcx/internal/gcxerrors"
 	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -28,6 +29,11 @@ func (o *azureOpts) setup(flags *pflag.FlagSet) {
 	flags.BoolVar(&o.SubscriptionScope, "subscription-scope", false, "Grant the role on each whole subscription instead of on its resource groups (wider access)")
 	o.IO.DefaultFormat("json")
 	o.IO.BindFlags(flags)
+}
+
+// Validate checks the flags before anything runs.
+func (o *azureOpts) Validate() error {
+	return o.IO.Validate()
 }
 
 func azureCmd() *cobra.Command {
@@ -63,8 +69,8 @@ one result document.`,
 			agent.AnnotationLLMHint:   "--dry-run to review the plan first, then --force to apply it",
 		},
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := opts.IO.Validate(); err != nil {
-				return err
+			if err := opts.Validate(); err != nil {
+				return gcxerrors.NewCommandUsageError(cmd, "", err)
 			}
 			summary, err := azure.Run(cmd.Context(), azure.Options{DryRun: opts.DryRun, SubscriptionScope: opts.SubscriptionScope}, azure.Deps{
 				Runner:  flow.ExecRunner{},

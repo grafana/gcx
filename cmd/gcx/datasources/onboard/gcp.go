@@ -10,6 +10,7 @@ import (
 	"github.com/grafana/gcx/internal/agent"
 	"github.com/grafana/gcx/internal/datasources/onboard/flow"
 	"github.com/grafana/gcx/internal/datasources/onboard/gcp"
+	"github.com/grafana/gcx/internal/gcxerrors"
 	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -26,6 +27,11 @@ func (o *gcpOpts) setup(flags *pflag.FlagSet) {
 	flags.BoolVar(&o.Force, "force", false, "Apply the plan without asking for confirmation")
 	o.IO.DefaultFormat("json")
 	o.IO.BindFlags(flags)
+}
+
+// Validate checks the flags before anything runs.
+func (o *gcpOpts) Validate() error {
+	return o.IO.Validate()
 }
 
 func gcpCmd() *cobra.Command {
@@ -58,8 +64,8 @@ stderr; stdout holds one result document.`,
 			agent.AnnotationLLMHint:   "--dry-run to review the plan first, then --force to apply it",
 		},
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := opts.IO.Validate(); err != nil {
-				return err
+			if err := opts.Validate(); err != nil {
+				return gcxerrors.NewCommandUsageError(cmd, "", err)
 			}
 			confirm := func(gcp.Plan) (bool, error) { return confirmApply(cmd, opts.Force) }
 

@@ -7,6 +7,7 @@ import (
 
 	"github.com/grafana/gcx/internal/agent"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 )
 
 //nolint:paralleltest // t.Setenv changes the process environment, which the confirmation rules read.
@@ -55,4 +56,33 @@ func TestConfirmApply(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestOptsValidateRejectsAnUnknownOutputFormat(t *testing.T) {
+	t.Parallel()
+	for name, opts := range map[string]interface{ Validate() error }{
+		"gcp":   newTestGCPOpts("nonsense"),
+		"azure": newTestAzureOpts("nonsense"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if err := opts.Validate(); err == nil {
+				t.Error("an unknown output format must be rejected before anything runs")
+			}
+		})
+	}
+}
+
+func newTestGCPOpts(format string) *gcpOpts {
+	o := &gcpOpts{}
+	o.setup(pflag.NewFlagSet("t", pflag.ContinueOnError))
+	o.IO.OutputFormat = format
+	return o
+}
+
+func newTestAzureOpts(format string) *azureOpts {
+	o := &azureOpts{}
+	o.setup(pflag.NewFlagSet("t", pflag.ContinueOnError))
+	o.IO.OutputFormat = format
+	return o
 }
