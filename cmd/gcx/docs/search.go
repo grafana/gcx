@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	goio "io"
-	"os"
 	"strings"
 
 	"github.com/grafana/gcx/internal/format"
@@ -17,8 +16,8 @@ import (
 
 // defaultSearchLimit is the command default and the value used when --limit
 // is 0 or negative. grafanadocs.Search applies the same coercion, but search
-// resolves the bound itself so it can over-fetch by one and attach honest
-// list_meta (the library returns no total and treats <=0 as 5, so
+// resolves the bound itself so it can over-fetch by one and report honest
+// metadata (the library returns no total and treats <=0 as 5, so
 // BindListLimit's "0 means all" would be a lie).
 const defaultSearchLimit = 5
 
@@ -73,13 +72,10 @@ func toSearchEntries(entries []grafanadocs.Entry) []searchEntry {
 	return out
 }
 
-// searchResult is the single shape passed to every codec. JSON/YAML
-// serialize the envelope; the text codec extracts .Results to render rows.
-// list_meta is attached only when the page is truncated (over-fetch proved
-// more hits exist).
+// searchResult is the display value passed to the text codec, which extracts
+// .Results to render rows. JSON/YAML get the gcx.list envelope instead.
 type searchResult struct {
-	Results  []searchEntry   `json:"results"`
-	ListMeta *cmdio.ListMeta `json:"list_meta,omitempty" yaml:"list_meta,omitempty"`
+	Results []searchEntry `json:"results"`
 }
 
 func searchCommand(loader *indexLoader) *cobra.Command {
@@ -89,7 +85,8 @@ func searchCommand(loader *indexLoader) *cobra.Command {
 		Short: "Search Grafana documentation.",
 		Long: "Search the documentation index by keyword. Multiple words are joined into one " +
 			"phrase. Matching is case-insensitive; each word is scored independently, and " +
-			"entries matching more words rank higher. Returns matching pages ranked by relevance.",
+			"entries matching more words rank higher. Returns matching pages ranked by relevance. " +
+			"JSON and YAML output is a gcx.list envelope: hits are under .items and .metadata reports whether --limit cut the list.",
 		Example: `  # Search across all products
   gcx docs search "rate limiting"
 
@@ -123,18 +120,19 @@ func searchCommand(loader *indexLoader) *cobra.Command {
 				Product: opts.product,
 				Limit:   effectiveLimit + 1,
 			})
-			entries, meta := cmdio.TruncatePagedList(toSearchEntries(hits), effectiveLimit)
-			meta = cmdio.AttachListMeta(meta, os.Args)
+			entries, result := cmdio.OverFetchedList(toSearchEntries(hits), effectiveLimit)
+			listOpt := cmdio.ListOptions{
+				FilterFlags: []string{"product"},
+				Applied:     map[string]any{"query": opts.query},
+			}
+			page := cmdio.NewListPage(entries, result, cmd.Flags(), listOpt)
 			if len(entries) == 0 {
 				cmdio.EmitHint(cmd.ErrOrStderr(), emptySearchHint(opts.product), "")
 			}
-			if err := opts.IO.Encode(cmd.OutOrStdout(), &searchResult{
-				Results:  entries,
-				ListMeta: meta,
-			}); err != nil {
+			if err := cmdio.EncodeList(&opts.IO, cmd.OutOrStdout(), page, &searchResult{Results: entries}); err != nil {
 				return err
 			}
-			cmdio.EmitListTruncationHint(cmd.ErrOrStderr(), meta)
+			opts.IO.EmitListPageHint(cmd.ErrOrStderr(), page.Metadata, listOpt)
 			return nil
 		},
 	}

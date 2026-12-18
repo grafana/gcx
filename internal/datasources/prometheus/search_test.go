@@ -2,10 +2,12 @@ package prometheus_test
 
 import (
 	"bytes"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -679,8 +681,8 @@ func TestSearchCmds_EmptyResultIsEmptyArray(t *testing.T) {
 	root.SetArgs([]string{"search-label-names", "job", "-d", "prom-uid", "-o", "json"})
 	require.NoError(t, root.Execute())
 
-	assert.Contains(t, stdout.String(), `"results": []`)
-	assert.NotContains(t, stdout.String(), "null")
+	assert.Contains(t, stdout.String(), `"items": []`)
+	assert.NotContains(t, stdout.String(), `"items": null`)
 }
 
 func TestSearchLabelValuesCmd_NoTermAllowedWithMetric(t *testing.T) {
@@ -797,7 +799,7 @@ func TestSearchMetricNamesCmd_JSONKeysAreSnakeCase(t *testing.T) {
 	require.NoError(t, root.Execute())
 
 	out := stdout.String()
-	assert.Contains(t, out, `"results"`)
+	assert.Contains(t, out, `"items"`)
 	assert.Contains(t, out, `"name": "up"`)
 	assert.Contains(t, out, `"score": 0.95`)
 	assert.Contains(t, out, `"type": "gauge"`)
@@ -806,13 +808,54 @@ func TestSearchMetricNamesCmd_JSONKeysAreSnakeCase(t *testing.T) {
 	assert.NotContains(t, out, "Results")
 	assert.NotContains(t, out, "Name")
 	assert.NotContains(t, out, "Score")
-	assert.NotContains(t, out, `"warnings"`, "an absent warnings array must be omitted, not serialized as null")
-	assert.NotContains(t, out, "null")
+	assert.NotContains(t, out, `"results"`)
+	assert.NotContains(t, out, "list_meta")
+	assert.Contains(t, out, `"warnings": []`, "metadata.warnings is always present")
+	assert.NotContains(t, out, `"items": null`)
+
+	var env map[string]any
+	require.NoError(t, json.Unmarshal([]byte(out), &env))
+	assert.Equal(t, "gcx.list", env["type"])
+	assert.Equal(t, "1", env["schema_version"])
+	md, ok := env["metadata"].(map[string]any)
+	require.True(t, ok)
+	for _, k := range []string{"truncated", "limits", "counts", "filters", "next", "warnings", "context"} {
+		assert.Contains(t, md, k)
+	}
+	filters, ok := md["filters"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, map[string]any{
+		"--fuzz-alg":       "jarowinkler",
+		"--fuzz-threshold": float64(70),
+		"terms":            []any{"up"},
+	}, filters["applied"], "default-active fuzz flags and the positional terms are effective filters")
 }
 
-// TestSearchMetricNamesCmd_ExposesHasMoreAsListMeta proves a truncated
-// server response (has_more=true) surfaces as list_meta in the output.
-func TestSearchMetricNamesCmd_ExposesHasMoreAsListMeta(t *testing.T) {
+// TestSearchCmds_YAMLKeepsEnvelopeOrder proves the default yaml codec path
+// writes type, schema_version, metadata, items in that order.
+func TestSearchCmds_YAMLKeepsEnvelopeOrder(t *testing.T) {
+	ndjson := strings.Join([]string{
+		`{"results":[{"value":"prometheus"}]}`,
+		`{"status":"success","has_more":false,"warnings":["limit reached"]}`,
+	}, "\n") + "\n"
+	root, stdout, _ := newSearchTestRoot(t, ndjson)
+	root.SetArgs([]string{"search-label-values", "job", "-d", "prom-uid", "-o", "yaml"})
+	require.NoError(t, root.Execute())
+
+	out := stdout.String()
+	assert.IsIncreasing(t, []int{
+		strings.Index(out, "type: gcx.list"),
+		strings.Index(out, "\nschema_version:"),
+		strings.Index(out, "\nmetadata:"),
+		strings.Index(out, "\nitems:"),
+	})
+	assert.Contains(t, out, "- limit reached", "server warnings land in metadata.warnings")
+	assert.Contains(t, out, "label: job")
+}
+
+// TestSearchMetricNamesCmd_ExposesHasMoreInMetadata proves a truncated
+// server response (has_more=true) surfaces as metadata.truncated in the output.
+func TestSearchMetricNamesCmd_ExposesHasMoreInMetadata(t *testing.T) {
 	ndjson := strings.Join([]string{
 		`{"results":[{"name":"up"}]}`,
 		`{"status":"success","has_more":true}`,
@@ -841,10 +884,66 @@ func TestSearchMetricNamesCmd_ExposesHasMoreAsListMeta(t *testing.T) {
 
 	require.NoError(t, root.Execute())
 
-	assert.Contains(t, stdout.String(), `"list_meta"`)
-	assert.Contains(t, stdout.String(), `"truncated": true`)
+	assert.NotContains(t, stdout.String(), `"list_meta"`)
 	assert.NotContains(t, stdout.String(), `"HasMore"`)
 	assert.NotEmpty(t, stderr.String(), "expected a truncation hint on stderr")
+
+	var env struct {
+		Metadata struct {
+			Truncated bool `json:"truncated"`
+			Limits    struct {
+				Requested *int `json:"requested"`
+				HardCap   *int `json:"hardcap"`
+			} `json:"limits"`
+			Counts struct {
+				Returned int  `json:"returned"`
+				Total    *int `json:"total"`
+			} `json:"counts"`
+			Next *string `json:"next"`
+		} `json:"metadata"`
+	}
+	require.NoError(t, json.Unmarshal(stdout.Bytes(), &env))
+	assert.True(t, env.Metadata.Truncated)
+	require.NotNil(t, env.Metadata.Limits.Requested)
+	assert.Equal(t, 1, *env.Metadata.Limits.Requested)
+	assert.Nil(t, env.Metadata.Limits.HardCap)
+	assert.Equal(t, 1, env.Metadata.Counts.Returned)
+	assert.Nil(t, env.Metadata.Counts.Total, "a has_more page never knows its total")
+	require.NotNil(t, env.Metadata.Next)
+	// Under `go test` on Windows os.Args[0] is not shell-safe, so the command
+	// is rendered PowerShell-quoted.
+	wantLimit := "--limit 2"
+	if runtime.GOOS == "windows" {
+		wantLimit = "'--limit' '2'"
+	}
+	assert.Contains(t, *env.Metadata.Next, wantLimit)
+	assert.Contains(t, stderr.String(), wantLimit)
+}
+
+// assertUncontinuableTruncation checks a page that is truncated with no
+// continuation and no invented cap: hardcap and next are null, the count is
+// the real returned count.
+func assertUncontinuableTruncation(t *testing.T, stdout string, returned int, requested *int) {
+	t.Helper()
+	var env struct {
+		Metadata struct {
+			Truncated bool `json:"truncated"`
+			Limits    struct {
+				Requested *int `json:"requested"`
+				HardCap   *int `json:"hardcap"`
+			} `json:"limits"`
+			Counts struct {
+				Returned int `json:"returned"`
+			} `json:"counts"`
+			Next *string `json:"next"`
+		} `json:"metadata"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(stdout), &env))
+	assert.True(t, env.Metadata.Truncated)
+	assert.Equal(t, returned, env.Metadata.Counts.Returned)
+	assert.Nil(t, env.Metadata.Limits.HardCap, "never fake a cap")
+	assert.Equal(t, requested, env.Metadata.Limits.Requested, "requested is the --limit the user passed; null when unbounded")
+	assert.Nil(t, env.Metadata.Next)
 }
 
 // TestSearchMetricNamesCmd_LimitZeroTruncatedIsCapBoundedNotContinuable
@@ -883,10 +982,8 @@ func TestSearchMetricNamesCmd_LimitZeroTruncatedIsCapBoundedNotContinuable(t *te
 
 	require.NoError(t, root.Execute())
 
-	assert.Contains(t, stdout.String(), `"cap": 1`)
-	assert.NotContains(t, stdout.String(), `"continue"`)
-	assert.Contains(t, stderr.String(), "safety cap")
-	assert.Contains(t, stderr.String(), "Refine filters")
+	assertUncontinuableTruncation(t, stdout.String(), 1, nil)
+	assert.Contains(t, stderr.String(), "more results are available")
 	assert.NotContains(t, stderr.String(), "--limit", "a --limit 0 request that still got capped must not suggest any specific --limit value")
 }
 
@@ -925,16 +1022,14 @@ func TestSearchMetricNamesCmd_IncompleteStreamWithPositiveLimitIsCapBounded(t *t
 
 	require.NoError(t, root.Execute())
 
-	assert.Contains(t, stdout.String(), `"cap": 2`)
-	assert.NotContains(t, stdout.String(), `"continue"`)
-	assert.Contains(t, stderr.String(), "safety cap")
-	assert.Contains(t, stderr.String(), "Refine filters")
+	assertUncontinuableTruncation(t, stdout.String(), 2, new(5))
+	assert.Contains(t, stderr.String(), "more results are available")
 	assert.NotContains(t, stderr.String(), "--limit", "an incomplete stream must not suggest any specific --limit value, larger or smaller than the one already used")
 }
 
-// TestSearchMetricNamesCmd_CompleteResultSetHasNoListMeta proves a complete
-// result set (has_more=false) carries no list_meta and emits no stderr hint.
-func TestSearchMetricNamesCmd_CompleteResultSetHasNoListMeta(t *testing.T) {
+// TestSearchMetricNamesCmd_CompleteResultSetIsNotTruncated proves a complete
+// result set (has_more=false) is not truncated and emits no stderr hint.
+func TestSearchMetricNamesCmd_CompleteResultSetIsNotTruncated(t *testing.T) {
 	ndjson := strings.Join([]string{
 		`{"results":[{"name":"up"}]}`,
 		`{"status":"success","has_more":false}`,
@@ -964,6 +1059,7 @@ func TestSearchMetricNamesCmd_CompleteResultSetHasNoListMeta(t *testing.T) {
 	require.NoError(t, root.Execute())
 
 	assert.NotContains(t, stdout.String(), "list_meta")
+	assert.Contains(t, stdout.String(), `"truncated": false`)
 	assert.Empty(t, stderr.String())
 }
 
@@ -1025,4 +1121,38 @@ func TestSearchMetricNamesCmd_EmitsWarningsToStderr(t *testing.T) {
 			assert.Contains(t, stderr.String(), tc.wantWarning)
 		})
 	}
+}
+
+// TestSearchCmds_FuzzDefaultsAreFiltersOnlyWithATerm proves the default fuzzy
+// flags are reported as effective filters only when a search term exists for
+// them to act on.
+func TestSearchCmds_FuzzDefaultsAreFiltersOnlyWithATerm(t *testing.T) {
+	ndjson := strings.Join([]string{`{"results":[{"name":"job"}]}`, `{"status":"success","has_more":false}`}, "\n") + "\n"
+	type filters struct {
+		Metadata struct {
+			Filters struct {
+				Applied   map[string]any `json:"applied"`
+				Available []string       `json:"available"`
+			} `json:"filters"`
+		} `json:"metadata"`
+	}
+	run := func(args ...string) filters {
+		root, stdout, _ := newSearchTestRoot(t, ndjson)
+		root.SetArgs(append([]string{"search-label-names", "-d", "prom-uid", "-o", "json"}, args...))
+		require.NoError(t, root.Execute())
+		var f filters
+		require.NoError(t, json.Unmarshal(stdout.Bytes(), &f))
+		return f
+	}
+
+	withTerm := run("job")
+	assert.Equal(t, map[string]any{
+		"--fuzz-alg": "jarowinkler", "--fuzz-threshold": float64(70), "terms": []any{"job"},
+	}, withTerm.Metadata.Filters.Applied)
+	assert.Contains(t, withTerm.Metadata.Filters.Available, "--fuzz-alg")
+
+	noTerm := run("--metric", "up", "--fuzz-alg", "subsequence")
+	assert.Equal(t, map[string]any{"--metric": "up"}, noTerm.Metadata.Filters.Applied, "fuzz flags do nothing without a term")
+	assert.NotContains(t, noTerm.Metadata.Filters.Available, "--fuzz-alg")
+	assert.NotContains(t, noTerm.Metadata.Filters.Available, "--fuzz-threshold")
 }

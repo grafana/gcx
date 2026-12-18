@@ -11,8 +11,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	cmdio "github.com/grafana/gcx/internal/output"
 )
 
 const (
@@ -117,10 +115,11 @@ type ExceptionGroup struct {
 	URL string `json:"url,omitempty" yaml:"url,omitempty"`
 }
 
-// ExceptionsResult is the grouped exception sample. list_meta is set only when
-// Tempo returned as many traces as --limit. Truncated means that trace sample
-// was capped, not that exception groups were withheld. Returned counts the
-// groups in the sample. Continue raises --limit up to ExceptionsTraceLimit.
+// ExceptionsResult is the grouped exception sample. It is a report, not a
+// gcx.list envelope: the rows are groups aggregated from a sample of traces,
+// so the bound is traces, not rows. Truncated is true when Tempo returned as
+// many traces as --limit; it means the trace sample was capped, not that
+// exception groups were withheld.
 //
 // SpansOmitted counts matching spans Tempo left out of its span sets, so
 // occurrences are lower bounds. Raising --limit does not recover them.
@@ -131,8 +130,8 @@ type ExceptionsResult struct {
 	TracesSampled int              `json:"traces_sampled"`
 	SpansSampled  int              `json:"spans_sampled"`
 	SpansOmitted  int              `json:"spans_omitted"`
+	Truncated     bool             `json:"truncated"`
 	Exceptions    []ExceptionGroup `json:"exceptions"`
-	ListMeta      *cmdio.ListMeta  `json:"list_meta,omitempty" yaml:"list_meta,omitempty"`
 }
 
 // ListItemsKey preserves exception rows when --json selects item fields.
@@ -172,27 +171,15 @@ func AggregateExceptions(resp *SpanSearchResponse, query string, traceLimit int)
 		return result
 	}
 	result.TracesSampled = len(resp.Traces)
+	result.Truncated = ExceptionSampleTruncated(result.TracesSampled, traceLimit)
 	result.SpansSampled, result.SpansOmitted, result.Exceptions = groupExceptions(resp)
 	return result
 }
 
-// ExceptionListMeta reports a full trace sample. groups is the number of
-// exception rows. Continue, when set, is a larger trace --limit derived from
-// argv, capped at ExceptionsTraceLimit.
-func ExceptionListMeta(groups, tracesSampled, limit int, argv []string) *cmdio.ListMeta {
-	if limit <= 0 || tracesSampled < limit {
-		return nil
-	}
-	meta := &cmdio.ListMeta{
-		Truncated: true,
-		Returned:  groups,
-	}
-	if limit >= ExceptionsTraceLimit {
-		meta.Cap = ExceptionsTraceLimit
-		return meta
-	}
-	meta.Continue = cmdio.BuildListLimitCommand(argv, min(limit*2, ExceptionsTraceLimit))
-	return meta
+// ExceptionSampleTruncated reports a full trace sample: Tempo returned as many
+// traces as the limit, so more matching traces may exist.
+func ExceptionSampleTruncated(tracesSampled, limit int) bool {
+	return limit > 0 && tracesSampled >= limit
 }
 
 func applyAttrs(dst map[string]string, attrs []SpanAttribute) {

@@ -314,7 +314,10 @@ Locate the `uid` field for each datasource. Example output:
 
 ```json
 {
-  "datasources": [
+  "type": "gcx.list",
+  "schema_version": "1",
+  "metadata": { "truncated": false },
+  "items": [
     { "uid": "prometheus-uid-abc123", "name": "Prometheus", "type": "prometheus" },
     { "uid": "loki-uid-def456",       "name": "Loki",       "type": "loki"       }
   ]

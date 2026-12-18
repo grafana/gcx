@@ -1,45 +1,25 @@
 package tempo_test
 
 import (
-	"bytes"
+	"encoding/json"
 	"testing"
 
-	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/grafana/gcx/internal/query/tempo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-func TestBaselineResultJSONFieldSelectionTargetsCandidates(t *testing.T) {
-	zero, two := 0, 2
+// BaselineResult is only the display value of the table, wide and csv codecs;
+// json and yaml output is the gcx.list envelope, so the wrapper carries no
+// list metadata of its own.
+func TestBaselineResultCarriesNoListMetadata(t *testing.T) {
 	result := &tempo.BaselineResult{
-		SeedTraceID:      "seed",
-		SeedPartial:      true,
-		SeedSpanCount:    12,
-		SeedServiceCount: 3,
-		Query:            "{ }",
-		Candidates: []tempo.BaselineCandidate{
-			{TraceID: "candidate-a", RootServiceName: "checkout", ErrorCount: &zero},
-			{TraceID: "candidate-b", RootServiceName: "checkout", ErrorCount: &two},
-			{TraceID: "candidate-c", RootServiceName: "checkout"},
-		},
-		ListMeta: &cmdio.ListMeta{Truncated: true, Returned: 3},
+		SeedTraceID: "seed",
+		Candidates:  []tempo.BaselineCandidate{{TraceID: "candidate-a"}},
 	}
 
-	var out bytes.Buffer
-	require.NoError(t, cmdio.NewFieldSelectCodec([]string{"traceID", "errorCount"}).Encode(&out, result))
-
-	assert.JSONEq(t, `{
-		"seedTraceID": "seed",
-		"seedPartial": true,
-		"seedSpanCount": 12,
-		"seedServiceCount": 3,
-		"query": "{ }",
-		"candidates": [
-			{"traceID": "candidate-a", "errorCount": 0},
-			{"traceID": "candidate-b", "errorCount": 2},
-			{"traceID": "candidate-c", "errorCount": null}
-		],
-		"list_meta": {"truncated": true, "returned": 3}
-	}`, out.String())
+	payload, err := json.Marshal(result)
+	require.NoError(t, err)
+	assert.NotContains(t, string(payload), "list_meta")
+	assert.Contains(t, string(payload), `"candidates"`)
 }

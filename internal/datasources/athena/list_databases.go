@@ -50,8 +50,9 @@ func ListDatabasesCmd(loader *providers.ConfigLoader) *cobra.Command {
 --filter keeps only databases whose name contains the given text, matched literally
 and case-insensitively. The Athena resource API has no name filter, so the
 filter and --limit are applied by gcx after the full list is fetched. By
-default every match is returned; with --limit N at most N are, and a list_meta
-field (and a stderr hint) says when more matched.`,
+default every match is returned; with --limit N at most N are, and
+.metadata (and a stderr hint) says when more matched. JSON and YAML output is a
+gcx.list envelope whose .items are objects with a "name" field.`,
 		Example: `
   # List databases in the default catalog
   gcx datasources athena list-databases -d UID --catalog AwsDataCatalog
@@ -102,9 +103,9 @@ field (and a stderr hint) says when more matched.`,
 				return fmt.Errorf("failed to parse response: %w", err)
 			}
 
-			databases, meta := filterAndLimit(databases, opts.Filter, opts.Limit, os.Args)
+			databases, result := filterAndLimit(databases, opts.Filter, opts.Limit)
 
-			return encodeStringList(cmd.OutOrStdout(), cmd.ErrOrStderr(), opts.IO.Encode, databases, "DATABASE", meta)
+			return encodeStringList(cmd.OutOrStdout(), cmd.ErrOrStderr(), &opts.IO, cmd.Flags(), os.Args, databases, "DATABASE", result)
 		},
 	}
 
