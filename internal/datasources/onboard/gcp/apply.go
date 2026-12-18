@@ -46,7 +46,9 @@ func (r Result) Failed() int {
 	return n
 }
 
-var requiredAPIs = []string{"monitoring.googleapis.com", "bigquery.googleapis.com"}
+func requiredAPIs() []string {
+	return []string{"monitoring.googleapis.com", "bigquery.googleapis.com"}
+}
 
 // Apply carries out the plan one project at a time. A failure in one project is
 // recorded and does not stop the others. Re-running is safe: a project whose
@@ -80,7 +82,7 @@ func applyProject(ctx context.Context, api *API, gf Grafana, p Plan, a Account, 
 		return out
 	}
 
-	if err := api.EnableServices(ctx, a.Project, requiredAPIs); err != nil {
+	if err := api.EnableServices(ctx, a.Project, requiredAPIs()); err != nil {
 		return fail("enable APIs", err, fmt.Sprintf("Enable monitoring.googleapis.com and bigquery.googleapis.com in %s, or ask an administrator to", a.Project))
 	}
 	if _, err := api.CreateServiceAccount(ctx, a.Project, a.Name, "Grafana"); err != nil {
@@ -94,7 +96,7 @@ func applyProject(ctx context.Context, api *API, gf Grafana, p Plan, a Account, 
 	}
 	creds, err := api.CreateKey(ctx, a.Project, a.Email())
 	if err != nil {
-		return fail("create key", err, fmt.Sprintf("Check that the organization policy iam.disableServiceAccountKeyCreation allows keys in %s", a.Project))
+		return fail("create key", err, "Check that the organization policy iam.disableServiceAccountKeyCreation allows keys in "+a.Project)
 	}
 
 	for _, d := range missing {

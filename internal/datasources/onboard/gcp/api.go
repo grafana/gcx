@@ -188,7 +188,7 @@ func (a *API) CreateServiceAccount(ctx context.Context, project, accountID, disp
 // visible to IAM, so a rejected update is retried a few times.
 func (a *API) AddBinding(ctx context.Context, project, role, member string) error {
 	var err error
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		err = a.addBindingOnce(ctx, project, role, member)
 		var apiErr *APIError
 		if err == nil || !errors.As(err, &apiErr) || (apiErr.Status != http.StatusBadRequest && apiErr.Status != http.StatusNotFound) {

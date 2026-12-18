@@ -39,15 +39,15 @@ func (f *fakeGCP) handler(w http.ResponseWriter, r *http.Request) {
 		for _, p := range f.projects {
 			ps = append(ps, map[string]string{"projectId": p, "state": "ACTIVE"})
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"projects": ps})
+		writeJSON(w, map[string]any{"projects": ps})
 	case strings.HasSuffix(path, ":testIamPermissions"):
 		var in struct {
 			Permissions []string `json:"permissions"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&in)
-		_ = json.NewEncoder(w).Encode(map[string]any{"permissions": in.Permissions})
+		writeJSON(w, map[string]any{"permissions": in.Permissions})
 	case strings.HasSuffix(path, ":batchEnable"):
-		_ = json.NewEncoder(w).Encode(map[string]any{"name": "operations/op1", "done": true})
+		writeJSON(w, map[string]any{"name": "operations/op1", "done": true})
 	case strings.HasSuffix(path, "/serviceAccounts") && r.Method == http.MethodPost:
 		_, _ = w.Write([]byte(`{}`))
 	case strings.HasSuffix(path, ":getIamPolicy"):
@@ -56,7 +56,7 @@ func (f *fakeGCP) handler(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			p = map[string]any{"etag": "abc"}
 		}
-		_ = json.NewEncoder(w).Encode(p)
+		writeJSON(w, p)
 	case strings.HasSuffix(path, ":setIamPolicy"):
 		proj := strings.TrimSuffix(strings.TrimPrefix(path, "/v3/projects/"), ":setIamPolicy")
 		var in struct {
@@ -74,7 +74,7 @@ func (f *fakeGCP) handler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		key := `{"client_email":"gcx-grafana@x.iam.gserviceaccount.com","private_key":"-----PLACEHOLDER-----"}`
-		_ = json.NewEncoder(w).Encode(map[string]string{"privateKeyData": base64.StdEncoding.EncodeToString([]byte(key))})
+		writeJSON(w, map[string]string{"privateKeyData": base64.StdEncoding.EncodeToString([]byte(key))})
 	default:
 		http.NotFound(w, r)
 	}
@@ -284,8 +284,7 @@ func TestRunPreflightFailureStopsBeforeChanges(t *testing.T) {
 		return r
 	}()
 	_, err := gcp.Run(context.Background(), gcp.Options{}, deps)
-	var pe *gcp.PreflightError
-	if !errors.As(err, &pe) {
+	if _, ok := errors.AsType[*gcp.PreflightError](err); !ok {
 		t.Fatalf("expected a PreflightError, got %v", err)
 	}
 	if len(g.created) != 0 {
@@ -299,4 +298,12 @@ func TestRunPreflightFailureStopsBeforeChanges(t *testing.T) {
 	if !strings.Contains(out.String(), "gcloud iam service-accounts create gcx-grafana --project=example-proj-a") {
 		t.Errorf("expected the administrator commands:\n%s", out)
 	}
+}
+
+func writeJSON(w http.ResponseWriter, v any) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		panic(err)
+	}
+	_, _ = w.Write(b)
 }

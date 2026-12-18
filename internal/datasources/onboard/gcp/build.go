@@ -13,8 +13,9 @@ const DefaultAccountName = "gcx-grafana"
 // account in that project with its roles granted on that project, and one
 // datasource per service. Projects whose IDs cannot be used (such as
 // domain-scoped legacy IDs) are returned as skipped.
-func BuildPlan(writtenBy string, projects []string) (plan Plan, skipped []string) {
-	plan = Plan{Version: PlanVersion, WrittenBy: writtenBy}
+func BuildPlan(writtenBy string, projects []string) (Plan, []string) {
+	var skipped []string
+	plan := Plan{Version: PlanVersion, WrittenBy: writtenBy}
 	sorted := append([]string(nil), projects...)
 	sort.Strings(sorted)
 	for _, id := range sorted {
