@@ -29,7 +29,7 @@ copied file separately.
 
 ## Exec helper environment values
 
-The bearer token that an `auth-method: exec` helper returns is kept in memory and never stored. Values in `grafana.exec.env` are not migrated to or managed by the credential store. They stay in plaintext in the configuration file and are redacted only in `gcx config view`. Inherit secrets from the host environment, or fetch them inside the helper.
+The credential store doesn't manage `grafana.exec.env` values. Refer to [Limits and security notes](../authentication/#limits-and-security-notes).
 
 ## Plaintext fallback
 

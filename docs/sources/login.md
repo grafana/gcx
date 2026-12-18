@@ -188,7 +188,7 @@ These rules decide which credential `gcx` sends:
 - An explicit non-mTLS method doesn't present a stale client certificate.
 - `GRAFANA_PASSWORD` can rotate a Basic context's password but doesn't switch
   another explicit method to Basic.
-- `auth-method: exec` runs an external credential helper. It is never inferred and `gcx login` doesn't configure it: set it directly in the config file. Refer to [Exec credential helper](../authentication/#exec-credential-helper-auth-method-exec).
+- `auth-method: exec` runs an external credential helper. It's never inferred, and `gcx login` doesn't configure it. Set it directly in the configuration file. Refer to [Exec credential helper](../authentication/#exec-credential-helper-auth-method-exec).
 - Legacy contexts without `auth-method` retain the inference order of OAuth,
   service account token, Basic, then mTLS or anonymous. A partial or rejected
   higher-priority credential fails before any request instead of falling
