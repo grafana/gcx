@@ -2,7 +2,10 @@ package flow_test
 
 import (
 	"context"
+	"runtime"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/grafana/gcx/internal/datasources/onboard/flow"
 )
@@ -33,5 +36,20 @@ func TestExecRunnerErrorHidesOutput(t *testing.T) {
 	}
 	if got := err.Error(); got != "running sh: exit status 3" {
 		t.Errorf("error = %q", got)
+	}
+}
+
+func TestExecRunnerStopsACommandThatDoesNotAnswer(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("uses sh")
+	}
+	start := time.Now()
+	_, err := flow.ExecRunner{Timeout: 100 * time.Millisecond}.Run(context.Background(), "sh", "-c", "sleep 30")
+	if err == nil || !strings.Contains(err.Error(), "no answer within") {
+		t.Fatalf("expected a timeout error, got %v", err)
+	}
+	if time.Since(start) > 10*time.Second {
+		t.Errorf("the command was not stopped promptly: %s", time.Since(start))
 	}
 }
