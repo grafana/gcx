@@ -434,6 +434,143 @@ func TestApplyUpdateAcceptsMatchingIdentity(t *testing.T) {
 	assert.Equal(t, "user", desired.Scope)
 }
 
+func TestUpdateInputPDCNetwork(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		want *string
+	}{
+		{"unset", nil, nil},
+		{"set", []string{"--pdc-network", " net-1 "}, new("net-1")},
+		{"cleared", []string{"--clear-pdc-network"}, new("")},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			opts := &updateOpts{}
+			cmd := &cobra.Command{Use: "update"}
+			opts.setup(cmd.Flags())
+			require.NoError(t, cmd.Flags().Parse(tt.args))
+
+			input, err := opts.buildUpdateInput(cmd)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, input.PDCNetwork)
+		})
+	}
+}
+
+// TestRejectEmptyPDCNetwork covers a blank --pdc-network (usually an unset
+// variable) on create and update: it must be a usage error, not a silent
+// direct connection.
+func TestRejectEmptyPDCNetwork(t *testing.T) {
+	t.Run("create", func(t *testing.T) {
+		opts := &createOpts{}
+		cmd := &cobra.Command{Use: "create"}
+		opts.setup(cmd.Flags())
+		require.NoError(t, cmd.Flags().Parse([]string{"--name", "Docs", "--url", "https://mcp.example.com/mcp", "--pdc-network", " "}))
+		input, err := opts.buildInput()
+		require.NoError(t, err)
+
+		var usageErr *gcxerrors.UsageError
+		require.ErrorAs(t, rejectEmptyPDCNetwork(cmd, input, "hint"), &usageErr)
+		assert.Equal(t, "--pdc-network cannot be empty", usageErr.Message)
+		assert.Equal(t, "hint", usageErr.Suggestions[0])
+	})
+	t.Run("update", func(t *testing.T) {
+		opts := &updateOpts{}
+		cmd := &cobra.Command{Use: "update"}
+		opts.setup(cmd.Flags())
+		require.NoError(t, cmd.Flags().Parse([]string{"--pdc-network", ""}))
+
+		var usageErr *gcxerrors.UsageError
+		_, err := opts.buildUpdateInput(cmd)
+		require.ErrorAs(t, err, &usageErr)
+	})
+	t.Run("update with both flags", func(t *testing.T) {
+		opts := &updateOpts{}
+		cmd := &cobra.Command{Use: "update"}
+		opts.setup(cmd.Flags())
+		require.NoError(t, cmd.Flags().Parse([]string{"--pdc-network", "net-1", "--clear-pdc-network"}))
+
+		var usageErr *gcxerrors.UsageError
+		_, err := opts.buildUpdateInput(cmd)
+		require.ErrorAs(t, err, &usageErr)
+		assert.Equal(t, "--pdc-network and --clear-pdc-network cannot be used together", usageErr.Message)
+	})
+}
+
+func TestPDCNetworkMismatch(t *testing.T) {
+	server := func(network string) mcpserver.MCPServer {
+		m := mcpserver.MCPServer{Name: "Docs", Scope: "user", URL: "https://mcp.example.com/mcp"}
+		if network != "" {
+			m.Config = map[string]any{assistantmcp.ConfigKeyPDCNetwork: network}
+		}
+		return m
+	}
+	require.NoError(t, pdcNetworkMismatch(server("net-1"), server("net-1")))
+	require.NoError(t, pdcNetworkMismatch(server("net-1"), server("")))
+	require.ErrorContains(t, pdcNetworkMismatch(server(""), server("net-1")), "connects directly")
+	require.ErrorContains(t, pdcNetworkMismatch(server("net-2"), server("net-1")), `uses PDC network "net-2"`)
+	require.ErrorContains(t, pdcNetworkMismatch(server(""), server("net-1")), `update "Docs" --pdc-network net-1`)
+}
+
+func TestManifestFromInputSetsPDCNetwork(t *testing.T) {
+	m := manifestFromInput(assistantmcp.ServerInput{
+		Name: "Docs", URL: "https://mcp.example.com/mcp", PDCNetwork: new("net-1"),
+	})
+	assert.Equal(t, map[string]any{assistantmcp.ConfigKeyPDCNetwork: "net-1"}, m.Config)
+}
+
+// TestApplyUpdatePDCNetworkKeepsOtherConfig covers that --pdc-network merges
+// into the stored configuration: the backend replaces the whole configuration
+// object on update, so dropping keys here would wipe tool preferences.
+func TestApplyUpdatePDCNetworkKeepsOtherConfig(t *testing.T) {
+	prefs := map[string]any{"search": "disabled"}
+	tests := []struct {
+		name    string
+		current map[string]any
+		network *string
+		want    map[string]any
+	}{
+		{
+			name:    "unset preserves config",
+			current: map[string]any{"toolPreferences": prefs, assistantmcp.ConfigKeyPDCNetwork: "net-1"},
+			want:    map[string]any{"toolPreferences": prefs, assistantmcp.ConfigKeyPDCNetwork: "net-1"},
+		},
+		{
+			name:    "set merges",
+			current: map[string]any{"toolPreferences": prefs},
+			network: new("net-2"),
+			want:    map[string]any{"toolPreferences": prefs, assistantmcp.ConfigKeyPDCNetwork: "net-2"},
+		},
+		{
+			name:    "set on empty config",
+			network: new("net-2"),
+			want:    map[string]any{assistantmcp.ConfigKeyPDCNetwork: "net-2"},
+		},
+		{
+			name:    "empty clears",
+			current: map[string]any{"toolPreferences": prefs, assistantmcp.ConfigKeyPDCNetwork: "net-1"},
+			network: new(""),
+			want:    map[string]any{"toolPreferences": prefs, assistantmcp.ConfigKeyPDCNetwork: ""},
+		},
+		{
+			// An empty config would make the client keep the stored one.
+			name:    "clearing the only key keeps a non-empty config",
+			current: map[string]any{assistantmcp.ConfigKeyPDCNetwork: "net-1"},
+			network: new(""),
+			want:    map[string]any{assistantmcp.ConfigKeyPDCNetwork: ""},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			current := mcpserver.MCPServer{Name: "Docs", Scope: "user", URL: "https://mcp.example.com/mcp", Config: tt.current}
+			desired, err := applyUpdate(current, assistantmcp.ServerInput{PDCNetwork: tt.network})
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, desired.Config)
+		})
+	}
+}
+
 // TestResolveServerRefByIDNameAndAmbiguity covers the crud.List-backed
 // <id-or-name> resolution used by update/delete: exact ID match, display-name
 // match, and an ambiguous name (two servers sharing scope+name) erroring
