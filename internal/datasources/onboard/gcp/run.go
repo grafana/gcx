@@ -50,13 +50,13 @@ type Deps struct {
 }
 
 // Outcome says how a run ended.
-type Outcome string
+type Outcome = flow.Outcome
 
 // How a run can end.
 const (
-	OutcomeApplied  Outcome = "applied"
-	OutcomeDryRun   Outcome = "dry-run"
-	OutcomeDeclined Outcome = "declined"
+	OutcomeApplied  = flow.OutcomeApplied
+	OutcomeDryRun   = flow.OutcomeDryRun
+	OutcomeDeclined = flow.OutcomeDeclined
 )
 
 // Run is the milestone-1 happy path: discover every visible project, plan one

@@ -217,8 +217,8 @@ func TestRunSkipsAlreadyOnboardedProject(t *testing.T) {
 	f := &fakeGCP{projects: []string{"example-proj-a", "example-proj-b"}}
 	email := "gcx-grafana@example-proj-a.iam.gserviceaccount.com"
 	g := &fakeGrafana{existing: []gcp.ExistingDatasource{
-		{UID: "u1", Type: gcp.TypeMonitoring, ClientEmail: email},
-		{UID: "u2", Type: gcp.TypeBigQuery, ClientEmail: email},
+		{UID: "u1", Type: gcp.TypeMonitoring, Identity: email},
+		{UID: "u2", Type: gcp.TypeBigQuery, Identity: email},
 	}}
 	deps, out := newDeps(t, f, g, true)
 	sum, err := gcp.Run(context.Background(), gcp.Options{}, deps)
