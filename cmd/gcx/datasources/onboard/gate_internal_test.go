@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/grafana/gcx/internal/datasources/onboard/flow"
+	"github.com/spf13/pflag"
 )
 
 func TestGateFlagsValidate(t *testing.T) {
@@ -52,4 +53,33 @@ func TestGateFlagsThreshold(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestOptsValidateRejectsAnUnknownOutputFormat(t *testing.T) {
+	t.Parallel()
+	for name, opts := range map[string]interface{ Validate() error }{
+		"gcp":   newTestGCPOpts("nonsense"),
+		"azure": newTestAzureOpts("nonsense"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if err := opts.Validate(); err == nil {
+				t.Error("an unknown output format must be rejected before anything runs")
+			}
+		})
+	}
+}
+
+func newTestGCPOpts(format string) *gcpOpts {
+	o := &gcpOpts{}
+	o.setup(pflag.NewFlagSet("t", pflag.ContinueOnError))
+	o.IO.OutputFormat = format
+	return o
+}
+
+func newTestAzureOpts(format string) *azureOpts {
+	o := &azureOpts{}
+	o.setup(pflag.NewFlagSet("t", pflag.ContinueOnError))
+	o.IO.OutputFormat = format
+	return o
 }
