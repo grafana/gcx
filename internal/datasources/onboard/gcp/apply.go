@@ -102,11 +102,11 @@ func applyProject(ctx context.Context, api *API, gf Grafana, p Plan, a Account, 
 	for _, d := range missing {
 		spec, err := specFor(d.Service, d.DefaultProject, key.Credentials)
 		if err != nil {
-			return fail("build datasource", err, "")
+			return fail("build datasource", err, revokeUnused(ctx, api, key, out, ""))
 		}
 		uid, err := gf.Create(ctx, spec)
 		if err != nil {
-			return fail("create datasource "+spec.Name, err, "Check your Grafana connection and permissions with gcx config check")
+			return fail("create datasource "+spec.Name, err, revokeUnused(ctx, api, key, out, "Check your Grafana connection and permissions with gcx config check"))
 		}
 		status, msg, herr := gf.Health(ctx, uid)
 		r := DatasourceResult{Name: spec.Name, UID: uid, Health: status}
@@ -121,4 +121,22 @@ func applyProject(ctx context.Context, api *API, gf Grafana, p Plan, a Account, 
 	}
 	out.Status = ProjectCreated
 	return out
+}
+
+// revokeUnused deletes a key that no datasource uses, so a failed run does not
+// leave a long-lived credential behind. A key that a created datasource already
+// uses is kept. It returns the next step to show: base, plus a warning when the
+// key could not be revoked.
+func revokeUnused(ctx context.Context, api *API, key Key, out ProjectResult, base string) string {
+	if len(out.Datasources) > 0 {
+		return base
+	}
+	if err := api.DeleteKey(ctx, key.Name); err != nil {
+		warn := fmt.Sprintf("Revoke key %s manually: it was created but no datasource uses it", key.Name)
+		if base == "" {
+			return warn
+		}
+		return base + ". " + warn
+	}
+	return base
 }

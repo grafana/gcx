@@ -20,8 +20,10 @@ type fakeGCP struct {
 	mu       sync.Mutex
 	projects []string
 	denyKeys bool
-	calls    []string
-	policy   map[string]map[string]any
+	// deletedKeys holds the paths of revoked keys.
+	deletedKeys []string
+	calls       []string
+	policy      map[string]map[string]any
 }
 
 func (f *fakeGCP) handler(w http.ResponseWriter, r *http.Request) {
@@ -68,13 +70,19 @@ func (f *fakeGCP) handler(w http.ResponseWriter, r *http.Request) {
 		}
 		f.policy[proj] = in.Policy
 		_, _ = w.Write([]byte(`{}`))
+	case r.Method == http.MethodDelete && strings.Contains(path, "/keys/"):
+		f.deletedKeys = append(f.deletedKeys, path)
+		_, _ = w.Write([]byte(`{}`))
 	case strings.HasSuffix(path, "/keys"):
 		if f.denyKeys {
 			http.Error(w, "constraints/iam.disableServiceAccountKeyCreation", http.StatusForbidden)
 			return
 		}
 		key := `{"client_email":"gcx-grafana@x.iam.gserviceaccount.com","private_key":"-----PLACEHOLDER-----"}`
-		writeJSON(w, map[string]string{"privateKeyData": base64.StdEncoding.EncodeToString([]byte(key))})
+		writeJSON(w, map[string]string{
+			"name":           strings.TrimSuffix(strings.TrimPrefix(path, "/v1/"), "/keys") + "/keys/key1",
+			"privateKeyData": base64.StdEncoding.EncodeToString([]byte(key)),
+		})
 	default:
 		http.NotFound(w, r)
 	}
@@ -82,13 +90,20 @@ func (f *fakeGCP) handler(w http.ResponseWriter, r *http.Request) {
 
 type fakeGrafana struct {
 	existing []gcp.ExistingDatasource
-	created  []gcp.DatasourceSpec
-	health   string
+	// failCreateAt makes the Nth Create call (1-based) fail. Zero never fails.
+	failCreateAt int
+	createCalls  int
+	created      []gcp.DatasourceSpec
+	health       string
 }
 
 func (g *fakeGrafana) List(context.Context) ([]gcp.ExistingDatasource, error) { return g.existing, nil }
 
 func (g *fakeGrafana) Create(_ context.Context, s gcp.DatasourceSpec) (string, error) {
+	g.createCalls++
+	if g.createCalls == g.failCreateAt {
+		return "", errors.New("grafana unavailable")
+	}
 	g.created = append(g.created, s)
 	return "uid-" + s.Name, nil
 }
@@ -245,6 +260,43 @@ func TestRunKeyCreationBlockedIsReported(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "iam.disableServiceAccountKeyCreation") {
 		t.Errorf("next step should name the policy:\n%s", out)
+	}
+}
+
+func TestRunRevokesKeyWhenNoDatasourceCouldBeCreated(t *testing.T) {
+	t.Parallel()
+	f := &fakeGCP{projects: []string{"example-proj-a"}}
+	g := &fakeGrafana{failCreateAt: 1}
+	deps, out := newDeps(t, f, g, true)
+	sum, err := gcp.Run(context.Background(), gcp.Options{}, deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.Result.Failed() != 1 {
+		t.Fatalf("expected one failed project, got %+v", sum.Result.Projects)
+	}
+	if len(f.deletedKeys) != 1 || !strings.HasSuffix(f.deletedKeys[0], "/keys/key1") {
+		t.Errorf("the unused key should be revoked, deleted: %v", f.deletedKeys)
+	}
+	if strings.Contains(out.String(), "Revoke key") {
+		t.Errorf("a revoked key needs no manual step:\n%s", out)
+	}
+}
+
+func TestRunKeepsKeyUsedByAnExistingDatasource(t *testing.T) {
+	t.Parallel()
+	f := &fakeGCP{projects: []string{"example-proj-a"}}
+	g := &fakeGrafana{failCreateAt: 2}
+	deps, _ := newDeps(t, f, g, true)
+	sum, err := gcp.Run(context.Background(), gcp.Options{}, deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.Result.Failed() != 1 || len(g.created) != 1 {
+		t.Fatalf("expected one created datasource and one failed project, got %d, %+v", len(g.created), sum.Result.Projects)
+	}
+	if len(f.deletedKeys) != 0 {
+		t.Errorf("the key is in use and must be kept, deleted: %v", f.deletedKeys)
 	}
 }
 
