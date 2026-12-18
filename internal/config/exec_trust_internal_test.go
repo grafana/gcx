@@ -3,13 +3,16 @@ package config
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/grafana/gcx/internal/agent"
 	"github.com/stretchr/testify/assert"
@@ -205,7 +208,16 @@ func TestInternalExecHelperProcess(t *testing.T) {
 			_ = f.Close()
 		}
 	}
-	fmt.Fprint(os.Stdout, `{"apiVersion":"client.authentication.k8s.io/v1","kind":"ExecCredential","status":{"token":"internal-token"}}`)
+	if raw := os.Getenv("GCX_INTERNAL_EXEC_HELPER_SLEEP_MS"); raw != "" {
+		if ms, err := strconv.Atoi(raw); err == nil && ms > 0 {
+			time.Sleep(time.Duration(ms) * time.Millisecond)
+		}
+	}
+	tok := os.Getenv("GCX_INTERNAL_EXEC_HELPER_TOKEN")
+	if tok == "" {
+		tok = "internal-token"
+	}
+	fmt.Fprintf(os.Stdout, `{"apiVersion":"client.authentication.k8s.io/v1","kind":"ExecCredential","status":{"token":%q}}`, tok)
 	os.Exit(0)
 }
 
@@ -397,4 +409,149 @@ func TestExecStackWriteLoadRoundTripKeepsAllFieldsWithoutKeychain(t *testing.T) 
 	assert.Equal(t, want, loaded.Stacks["default"].Grafana.Exec)
 	assert.Empty(t, store.gets, "exec-only stacks must not probe the OS keychain")
 	assert.Empty(t, store.sets, "exec-only stacks must not write to the OS keychain")
+}
+
+func TestNewExecHTTPClientTimeoutExcludesExecHelper(t *testing.T) {
+	agentModeOff(t)
+	exe, err := os.Executable()
+	require.NoError(t, err)
+
+	var gotAuth string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		_, _ = w.Write([]byte("ok"))
+	}))
+	t.Cleanup(srv.Close)
+
+	execCfg := &ExecConfig{
+		Command: exe,
+		Args:    []string{"-test.run=^TestInternalExecHelperProcess$"},
+		Env: []ExecEnvVar{
+			{Name: "GCX_INTERNAL_EXEC_HELPER", Value: "1"},
+			{Name: "GCX_INTERNAL_EXEC_HELPER_TOKEN", Value: "slow-helper-token"},
+			{Name: "GCX_INTERNAL_EXEC_HELPER_SLEEP_MS", Value: "150"},
+		},
+		InteractiveMode: "Never",
+	}
+
+	client, err := newExecHTTPClient(context.Background(), srv.URL, nil, execCfg, false, 80*time.Millisecond)
+	require.NoError(t, err)
+
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, srv.URL+"/probe", nil)
+	require.NoError(t, err)
+	resp, err := client.Do(req)
+	require.NoError(t, err, "per-request HTTP timeout must not abort a slower exec helper")
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	assert.Equal(t, "ok", string(body))
+	assert.Equal(t, "Bearer slow-helper-token", gotAuth)
+}
+
+type ctxCheckedBody struct {
+	done    <-chan struct{}
+	errFn   func() error
+	payload []byte
+	read    bool
+	block   bool
+}
+
+func (b *ctxCheckedBody) Read(p []byte) (int, error) {
+	if b.block {
+		<-b.done
+		return 0, b.errFn()
+	}
+	if err := b.errFn(); err != nil {
+		return 0, err
+	}
+	if b.read {
+		return 0, io.EOF
+	}
+	b.read = true
+	return copy(p, b.payload), nil
+}
+
+func (b *ctxCheckedBody) Close() error { return nil }
+
+func TestPerRequestTimeoutTransportBoundsHeadersBodyAndCallerCancel(t *testing.T) {
+	t.Run("slow headers hit deadline", func(t *testing.T) {
+		rt := &perRequestTimeoutTransport{
+			timeout: 40 * time.Millisecond,
+			base: roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+				<-req.Context().Done()
+				return nil, req.Context().Err()
+			}),
+		}
+		req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "https://grafana.example.invalid/probe", nil)
+		require.NoError(t, err)
+		resp, err := rt.RoundTrip(req)
+		if resp != nil && resp.Body != nil {
+			_ = resp.Body.Close()
+		}
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+	})
+
+	t.Run("slow response body hits deadline", func(t *testing.T) {
+		rt := &perRequestTimeoutTransport{
+			timeout: 40 * time.Millisecond,
+			base: roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+				reqCtx := req.Context()
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Body:       &ctxCheckedBody{done: reqCtx.Done(), errFn: reqCtx.Err, block: true},
+				}, nil
+			}),
+		}
+		req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "https://grafana.example.invalid/probe", nil)
+		require.NoError(t, err)
+		resp, err := rt.RoundTrip(req)
+		require.NoError(t, err)
+		_, readErr := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		require.ErrorIs(t, readErr, context.DeadlineExceeded)
+	})
+
+	t.Run("fast response body succeeds and Close cancels timer", func(t *testing.T) {
+		var innerErr func() error
+		rt := &perRequestTimeoutTransport{
+			timeout: 2 * time.Second,
+			base: roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+				reqCtx := req.Context()
+				innerErr = reqCtx.Err
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Body:       &ctxCheckedBody{done: reqCtx.Done(), errFn: reqCtx.Err, payload: []byte("payload")},
+				}, nil
+			}),
+		}
+		req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "https://grafana.example.invalid/probe", nil)
+		require.NoError(t, err)
+		resp, err := rt.RoundTrip(req)
+		require.NoError(t, err)
+		assert.NoError(t, innerErr(), "context must remain active until response body is closed")
+		data, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		assert.Equal(t, "payload", string(data))
+		require.NoError(t, resp.Body.Close())
+		assert.ErrorIs(t, innerErr(), context.Canceled, "Close must cancel the per-request timeout context")
+	})
+
+	t.Run("caller cancellation propagates immediately", func(t *testing.T) {
+		callerCtx, cancel := context.WithCancel(context.Background())
+		rt := &perRequestTimeoutTransport{
+			timeout: 5 * time.Second,
+			base: roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+				cancel()
+				<-req.Context().Done()
+				return nil, req.Context().Err()
+			}),
+		}
+		req, err := http.NewRequestWithContext(callerCtx, http.MethodGet, "https://grafana.example.invalid/probe", nil)
+		require.NoError(t, err)
+		resp, err := rt.RoundTrip(req)
+		if resp != nil && resp.Body != nil {
+			_ = resp.Body.Close()
+		}
+		require.ErrorIs(t, err, context.Canceled)
+	})
 }

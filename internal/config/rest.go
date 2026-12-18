@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"slices"
@@ -635,15 +636,52 @@ func (c *Context) NewExecHTTPClient(ctx context.Context) (*http.Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("grafana TLS configuration: %w", err)
 	}
-	return newExecHTTPClient(ctx, c.Grafana.Server, selectedTLS, c.Grafana.Exec, true)
+	return newExecHTTPClient(ctx, c.Grafana.Server, selectedTLS, c.Grafana.Exec, true, 0)
+}
+
+// perRequestTimeoutTransport enforces a per-request timeout on the inner HTTP
+// round trip (headers and response body consumption) without bounding outer
+// wrappers such as client-go's exec credential helper.
+type perRequestTimeoutTransport struct {
+	base    http.RoundTripper
+	timeout time.Duration
+}
+
+func (t *perRequestTimeoutTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	reqCtx, cancel := context.WithTimeout(req.Context(), t.timeout)
+	resp, err := t.base.RoundTrip(req.Clone(reqCtx))
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	if resp == nil || resp.Body == nil {
+		cancel()
+		return resp, nil
+	}
+	resp.Body = &cancelOnCloseReadCloser{ReadCloser: resp.Body, cancel: cancel}
+	return resp, nil
+}
+
+type cancelOnCloseReadCloser struct {
+	io.ReadCloser
+
+	cancel context.CancelFunc
+}
+
+func (c *cancelOnCloseReadCloser) Close() error {
+	err := c.ReadCloser.Close()
+	c.cancel()
+	return err
 }
 
 // newExecHTTPClient builds an *http.Client through rest.HTTPClientFor that
 // authenticates every request to server with the exec credential command.
 // Client certificates are dropped because client-go skips exec auth when they
-// are present, and the token is never sent to another origin. Callers set
-// Timeout and CheckRedirect.
-func newExecHTTPClient(ctx context.Context, server string, selectedTLS *TLS, execCfg *ExecConfig, withRetry bool) (*http.Client, error) {
+// are present, and the token is never sent to another origin. When httpTimeout
+// is positive, it bounds only the inner HTTP round trip (including response
+// body consumption) so interactive exec helpers can complete before the HTTP
+// deadline begins.
+func newExecHTTPClient(ctx context.Context, server string, selectedTLS *TLS, execCfg *ExecConfig, withRetry bool, httpTimeout time.Duration) (*http.Client, error) {
 	if execCfg == nil {
 		return nil, errors.New("exec credential configuration is required")
 	}
@@ -674,6 +712,9 @@ func newExecHTTPClient(ctx context.Context, server string, selectedTLS *TLS, exe
 		rt = &httputils.LoggingRoundTripper{Base: rt}
 		if withRetry {
 			rt = &retry.Transport{Base: rt}
+		}
+		if httpTimeout > 0 {
+			rt = &perRequestTimeoutTransport{base: rt, timeout: httpTimeout}
 		}
 		return rt
 	}

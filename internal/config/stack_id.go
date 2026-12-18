@@ -369,13 +369,15 @@ func isHTTPSUpgrade(from, to *url.URL) bool {
 
 // newExecDiscoveryHTTPClient is the 5s no-retry discovery client for exec
 // auth. It builds the exec transport directly instead of going through
-// NewNamespacedRESTConfig, which would recurse into stack discovery.
+// NewNamespacedRESTConfig, which would recurse into stack discovery. The 5s
+// timeout is applied inside WrapTransport rather than Client.Timeout so
+// interactive exec helpers (for example, a browser SSO login) can finish
+// before the HTTP discovery deadline starts.
 func newExecDiscoveryHTTPClient(ctx context.Context, cfg GrafanaConfig) (*http.Client, error) {
-	client, err := newExecHTTPClient(ctx, cfg.Server, cfg.TLS, cfg.Exec, false)
+	client, err := newExecHTTPClient(ctx, cfg.Server, cfg.TLS, cfg.Exec, false, 5*time.Second)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", errExecAuth, err)
 	}
-	client.Timeout = 5 * time.Second
 	return client, nil
 }
 
