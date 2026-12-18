@@ -122,6 +122,7 @@ func TestTruncationHint(t *testing.T) {
 func TestEndsInLineComment(t *testing.T) {
 	bq := sql.LineCommentSyntax{Hash: true, Quotes: "'\"`", BackslashEscapes: true}
 	std := sql.LineCommentSyntax{Quotes: "'\""}
+	lf := sql.LineCommentSyntax{Quotes: "'\"", NewlineOnly: true}
 	tests := []struct {
 		name string
 		sql  string
@@ -132,6 +133,8 @@ func TestEndsInLineComment(t *testing.T) {
 		{"trailing dashes before CRLF", "SELECT 1 -- c\r\n", std, true},
 		{"comment on earlier line", "SELECT 1 -- c\nFROM t", std, false},
 		{"comment ended by bare CR", "SELECT 1 -- c\rFROM t", std, false},
+		{"bare CR stays in comment with NewlineOnly", "SELECT 1 -- c\rFROM t", lf, true},
+		{"comment ended by LF with NewlineOnly", "SELECT 1 -- c\r\nFROM t", lf, false},
 		{"dashes in literal", "SELECT 'a--b'", std, false},
 		{"doubled quote stays in literal", "SELECT 'it''s --'", std, false},
 		{"hash ignored without Hash", "SELECT 1 # c", std, false},
