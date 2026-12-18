@@ -35,17 +35,18 @@ type Options struct {
 	DryRun bool
 }
 
-// Deps are the services Run needs. Confirm is the gate between the printed plan
-// and the first change; it returns false to stop without changing anything.
+// Deps are the services Run needs.
 type Deps struct {
 	Runner  Runner
 	HTTP    *http.Client
 	Grafana Grafana
 	// Tokens turns a new key into an access token for verification. It defaults
 	// to JWTTokenSource.
-	Tokens  KeyTokenSource
-	Out     io.Writer
-	Confirm func(plan Plan) (bool, error)
+	Tokens KeyTokenSource
+	Out    io.Writer
+	// Approve is the gate between the printed plan and the first change. It is
+	// given the number of accounts the plan creates.
+	Approve func(accounts int) (flow.Approval, error)
 	// URLs overrides the Google Cloud endpoints in tests.
 	URLs *URLs
 	// NoWait removes the waits between polls and retries, for tests.
@@ -115,12 +116,12 @@ func Run(ctx context.Context, opts Options, d Deps) (Summary, error) {
 		fmt.Fprintln(d.Out, "\nDry run: nothing was changed.")
 		return sum(OutcomeDryRun, plan, skipped, report, Result{}), nil
 	}
-	ok, err := d.Confirm(plan)
+	approval, err := d.Approve(len(plan.Accounts))
 	if err != nil {
 		return Summary{}, err
 	}
-	if !ok {
-		fmt.Fprintln(d.Out, "\nNothing was changed. Review the plan, then run again with --yes to apply it.")
+	if !approval.Granted() {
+		fmt.Fprintf(d.Out, "\nNothing was changed. %s.\n", capitalizeFirst(approval.Reason()))
 		return sum(OutcomeDeclined, plan, skipped, report, Result{}), nil
 	}
 
@@ -132,7 +133,7 @@ func Run(ctx context.Context, opts Options, d Deps) (Summary, error) {
 	if tokens == nil {
 		tokens = JWTTokenSource{HTTP: d.HTTP}
 	}
-	res := Apply(ctx, api, tokens, d.Grafana, plan, existing)
+	res := Apply(ctx, approval, api, tokens, d.Grafana, plan, existing)
 	fmt.Fprint(d.Out, FormatResult(res))
 	return sum(OutcomeApplied, plan, skipped, report, res), nil
 }
@@ -177,4 +178,11 @@ func FormatResult(r Result) string {
 		}
 	}
 	return b.String()
+}
+
+func capitalizeFirst(s string) string {
+	if s == "" {
+		return "Review the plan, then run again with --yes to apply it"
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
 }

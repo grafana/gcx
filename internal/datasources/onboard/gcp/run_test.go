@@ -12,6 +12,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/grafana/gcx/internal/datasources/onboard/flow"
 	"github.com/grafana/gcx/internal/datasources/onboard/gcp"
 )
 
@@ -142,7 +143,7 @@ func newDeps(t *testing.T, f *fakeGCP, g *fakeGrafana, confirm bool) (gcp.Deps, 
 		Grafana: g,
 		Out:     out,
 		Tokens:  fixedToken("sa-token"),
-		Confirm: func(gcp.Plan) (bool, error) { return confirm, nil },
+		Approve: flow.Gate{Yes: confirm, In: strings.NewReader(""), Out: out}.Approve,
 		URLs:    &gcp.URLs{ResourceManager: srv.URL, ServiceUsage: srv.URL, IAM: srv.URL},
 		NoWait:  true,
 	}, out
@@ -429,5 +430,64 @@ func TestAPIErrorBodiesAreRedacted(t *testing.T) {
 	_, err := api.ListProjects(context.Background())
 	if err == nil || strings.Contains(err.Error(), "fake-private-value") || !strings.Contains(err.Error(), "bad") {
 		t.Errorf("error should keep the reason and drop the secret, got %v", err)
+	}
+}
+
+func TestApplyWithoutApprovalCreatesNothing(t *testing.T) {
+	t.Parallel()
+	f := &fakeGCP{projects: []string{"example-proj-a"}}
+	srv := httptest.NewServer(http.HandlerFunc(f.handler))
+	t.Cleanup(srv.Close)
+	api := gcp.NewAPI(srv.Client(), "test-token")
+	api.URLs = gcp.URLs{ResourceManager: srv.URL, ServiceUsage: srv.URL, IAM: srv.URL}
+	plan, _ := gcp.BuildPlan("person@example.com", []string{"example-proj-a"})
+
+	var zero flow.Approval // never asked: must not be enough to create anything
+	res := gcp.Apply(context.Background(), zero, api, fixedToken("sa-token"), &fakeGrafana{}, plan, nil)
+	if res.Failed() != 1 || res.Projects[0].Step != "approval" {
+		t.Fatalf("an unapproved apply must fail at the approval step: %+v", res.Projects)
+	}
+	for _, c := range f.calls {
+		if strings.Contains(c, "/keys") || strings.Contains(c, "serviceAccounts") || strings.Contains(c, ":batchEnable") || strings.Contains(c, "setIamPolicy") {
+			t.Errorf("no change or credential may be created without approval, saw %s", c)
+		}
+	}
+}
+
+func TestRunLargePlanNeedsTheExactCount(t *testing.T) {
+	t.Parallel()
+	projects := []string{"example-proj-a", "example-proj-b", "example-proj-c"}
+	tests := []struct {
+		name       string
+		gate       flow.Gate
+		wantOutput string
+		wantApply  bool
+	}{
+		{name: "yes alone is not enough above the threshold", gate: flow.Gate{Yes: true, Threshold: 2}, wantOutput: "--confirm-count 3"},
+		{name: "the exact count approves", gate: flow.Gate{Yes: true, Threshold: 2, ConfirmCount: 3}, wantApply: true},
+		{name: "a wrong count does not", gate: flow.Gate{Yes: true, Threshold: 2, ConfirmCount: 2}, wantOutput: "--confirm-count 3"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := &fakeGCP{projects: projects}
+			g := &fakeGrafana{}
+			deps, out := newDeps(t, f, g, true)
+			gate := tt.gate
+			gate.In, gate.Out = strings.NewReader(""), out
+			deps.Approve = gate.Approve
+			sum, err := gcp.Run(context.Background(), gcp.Options{}, deps)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if (sum.Outcome == gcp.OutcomeApplied) != tt.wantApply {
+				t.Fatalf("outcome %s, want applied=%v\n%s", sum.Outcome, tt.wantApply, out)
+			}
+			if !tt.wantApply {
+				if len(g.created) != 0 || !strings.Contains(out.String(), tt.wantOutput) || !strings.Contains(out.String(), "Nothing was changed") {
+					t.Errorf("a declined large plan must change nothing and say how to proceed:\n%s", out)
+				}
+			}
+		})
 	}
 }

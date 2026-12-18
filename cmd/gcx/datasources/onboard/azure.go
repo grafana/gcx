@@ -65,7 +65,7 @@ one result document.`,
 			if err := opts.IO.Validate(); err != nil {
 				return err
 			}
-			gate := newGate(cmd, opts.Yes)
+			gate := flow.NewConfirm(opts.Yes, isInteractive, cmd.InOrStdin(), cmd.ErrOrStderr())
 			summary, err := azure.Run(cmd.Context(), azure.Options{DryRun: opts.DryRun, SubscriptionScope: opts.SubscriptionScope}, azure.Deps{
 				Runner:  flow.ExecRunner{},
 				HTTP:    &http.Client{Timeout: 60 * time.Second},

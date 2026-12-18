@@ -2,7 +2,6 @@ package onboard
 
 import (
 	"context"
-	"io"
 	"net/http"
 	"time"
 
@@ -18,12 +17,12 @@ import (
 type gcpOpts struct {
 	IO     cmdio.Options
 	DryRun bool
-	Yes    bool
+	Gate   gateFlags
 }
 
 func (o *gcpOpts) setup(flags *pflag.FlagSet) {
 	flags.BoolVar(&o.DryRun, "dry-run", false, "Print the plan and check your rights, then stop without changing anything")
-	flags.BoolVar(&o.Yes, "yes", false, "Apply the plan without asking for confirmation")
+	o.Gate.bind(flags)
 	o.IO.DefaultFormat("json")
 	o.IO.BindFlags(flags)
 }
@@ -61,14 +60,13 @@ stderr; stdout holds one result document.`,
 			if err := opts.IO.Validate(); err != nil {
 				return err
 			}
-			confirm := newConfirm(opts.Yes, isInteractive, cmd.InOrStdin(), cmd.ErrOrStderr())
 
 			summary, err := gcp.Run(cmd.Context(), gcp.Options{DryRun: opts.DryRun}, gcp.Deps{
 				Runner:  gcp.ExecRunner{},
 				HTTP:    &http.Client{Timeout: 60 * time.Second},
 				Grafana: &lazyGrafana{load: func(ctx context.Context) (flow.Grafana, error) { return newGrafana(ctx, configOpts, "clientEmail") }},
 				Out:     cmd.ErrOrStderr(),
-				Confirm: confirm,
+				Approve: opts.Gate.gate(cmd).Approve,
 			})
 			if err != nil {
 				return err
@@ -80,12 +78,4 @@ stderr; stdout holds one result document.`,
 	configOpts.BindFlags(cmd.Flags())
 	opts.setup(cmd.Flags())
 	return cmd
-}
-
-// newConfirm adapts the shared confirmation gate to gcp.Deps.Confirm. The gate
-// sits between the printed plan and the first change: it applies only with
-// --yes or an interactive "y", never in agent mode or without a terminal.
-func newConfirm(yes bool, interactive func() bool, in io.Reader, out io.Writer) func(gcp.Plan) (bool, error) {
-	gate := flow.NewConfirm(yes, interactive, in, out)
-	return func(gcp.Plan) (bool, error) { return gate() }
 }
