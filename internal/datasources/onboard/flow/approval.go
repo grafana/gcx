@@ -35,7 +35,10 @@ type Gate struct {
 	// Yes is the --yes flag: it replaces the "apply this plan" question.
 	Yes bool
 	// Interactive reports whether a person can answer prompts. It must be false
-	// in agent mode and without a terminal, so an agent can never approve.
+	// in agent mode and without a terminal, so an agent is never asked a
+	// question it could answer for itself: it can only approve with the explicit
+	// --yes flag, and for a large plan also --confirm-count with the exact
+	// number, which it can only know by having read the plan.
 	Interactive func() bool
 	In          io.Reader
 	Out         io.Writer

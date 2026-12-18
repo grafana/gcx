@@ -30,7 +30,7 @@ func TestGateApprove(t *testing.T) {
 		{name: "interactive person types the wrong count", gate: flow.Gate{Interactive: func() bool { return true }, Threshold: 10}, input: "y\n12\n", accounts: 11, wantReason: "count was not confirmed"},
 		{name: "interactive person types nothing", gate: flow.Gate{Interactive: func() bool { return true }, Threshold: 10}, input: "y\n", accounts: 11, wantReason: "count was not confirmed"},
 		{name: "second confirmation can be turned off", gate: flow.Gate{Yes: true}, accounts: 500, wantGranted: true},
-		{name: "an agent cannot type the count", gate: flow.Gate{Yes: true, Interactive: func() bool { return false }, Threshold: 10}, input: "11\n", accounts: 11, wantReason: "--confirm-count 11"},
+		{name: "without a terminal a typed count is never read", gate: flow.Gate{Yes: true, Interactive: func() bool { return false }, Threshold: 10}, input: "11\n", accounts: 11, wantReason: "--confirm-count 11"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
