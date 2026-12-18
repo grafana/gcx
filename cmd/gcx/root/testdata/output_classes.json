@@ -844,6 +844,8 @@
  "gcx synthetic-monitoring queries get": "finite",
  "gcx synthetic-monitoring queries list": "finite",
  "gcx synthetic-monitoring query": "finite",
+ "gcx traces adaptive config get": "finite",
+ "gcx traces adaptive config update": "finite",
  "gcx traces adaptive policies create": "finite",
  "gcx traces adaptive policies delete": "finite",
  "gcx traces adaptive policies get": "finite",
