@@ -2,6 +2,7 @@ package kg
 
 import (
 	"github.com/grafana/gcx/internal/providers"
+	kgquery "github.com/grafana/gcx/internal/query/kg"
 	"github.com/grafana/gcx/internal/resources/adapter"
 	"github.com/spf13/cobra"
 )
@@ -118,7 +119,9 @@ func (p *KGProvider) Validate(_ map[string]string) error {
 
 // ConfigKeys returns the configuration keys used by this provider.
 func (p *KGProvider) ConfigKeys() []providers.ConfigKey {
-	return nil
+	return []providers.ConfigKey{
+		{Name: kgquery.RouteConfigKey, Secret: false},
+	}
 }
 
 // TypedRegistrations returns adapter registrations for KG resource types.

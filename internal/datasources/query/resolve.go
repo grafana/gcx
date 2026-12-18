@@ -261,6 +261,10 @@ func discoverDatasourceUID(ctx context.Context, restCfg config.NamespacedRESTCon
 		return DatasourceResolution{UID: matches[0].UID, Type: matches[0].Type}, nil
 	}
 
+	if provisioned := provisionedCloudDatasource(matches, kind); provisioned != nil {
+		return DatasourceResolution{UID: provisioned.UID, Type: provisioned.Type, Persist: true}, nil
+	}
+
 	if stackSlug == "" {
 		return DatasourceResolution{}, fmt.Errorf("multiple %s datasources found (%s): use -d flag or set contexts.<name>.datasources.%s in config; set the stack slug (gcx config set stacks.<name>.slug <slug>) or grafana.server to enable auto-discovery", kind, formatDatasourceChoices(matches), kind)
 	}
@@ -270,6 +274,30 @@ func discoverDatasourceUID(ctx context.Context, restCfg config.NamespacedRESTCon
 	}
 
 	return DatasourceResolution{}, fmt.Errorf("multiple %s datasources found (%s): use -d flag or set contexts.<name>.datasources.%s in config", kind, formatDatasourceChoices(matches), kind)
+}
+
+// provisionedCloudDatasourceUID maps a kind to the fixed UID Grafana Cloud
+// provisions its datasource under, for kinds that have one. The Asserts app
+// UI picks the Knowledge Graph datasource by this UID when there are several
+// (asserts-app-plugin src/app/kg-datasource-routing.ts).
+func provisionedCloudDatasourceUID(kind string) string {
+	if kind == "knowledgegraph" {
+		return "grafanacloud-knowledgegraph"
+	}
+	return ""
+}
+
+func provisionedCloudDatasource(matches []*datasources.Datasource, kind string) *datasources.Datasource {
+	uid := provisionedCloudDatasourceUID(kind)
+	if uid == "" {
+		return nil
+	}
+	for _, ds := range matches {
+		if ds.UID == uid {
+			return ds
+		}
+	}
+	return nil
 }
 
 func configuredCloudStack(cfgCtx *config.Context) string {

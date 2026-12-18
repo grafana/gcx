@@ -110,9 +110,16 @@ type Client struct {
 	*kgquery.Client
 }
 
-// NewClient creates a new KG client from the given REST config.
-func NewClient(cfg config.NamespacedRESTConfig) (*Client, error) {
-	inner, err := kgquery.NewClient(cfg)
+// NewClient creates a KG client for cfg. When loader can resolve the Knowledge
+// Graph datasource (see routeOptions), app plugin proxy traffic goes through
+// that datasource; otherwise, as with a nil loader, it uses the app plugin
+// proxy.
+func NewClient(ctx context.Context, loader RESTConfigLoader, cfg config.NamespacedRESTConfig) (*Client, error) {
+	opts, err := routeOptions(ctx, loader)
+	if err != nil {
+		return nil, err
+	}
+	inner, err := kgquery.NewClient(cfg, opts...)
 	if err != nil {
 		return nil, err
 	}
@@ -490,7 +497,7 @@ func (c *Client) ValidatePromRules(ctx context.Context, yamlContent string, skip
 // response: nil on 2xx, a *ConfigValidationError on 422 (per-field errors), or a
 // generic *APIError otherwise. kind names the config family for error messages.
 func (c *Client) validateConfig(ctx context.Context, path, contentType string, body []byte, kind string) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.Host()+path, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.URL(ctx, path), bytes.NewReader(body))
 	if err != nil {
 		return fmt.Errorf("kg: create request: %w", err)
 	}
@@ -587,7 +594,7 @@ func (c *Client) GetRelabelRules(ctx context.Context, t RelabelRuleType) (map[st
 		return nil, fmt.Errorf("kg: invalid relabel rule type %q", t)
 	}
 	path := v2RelabelRulesPath + "/" + string(t)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.Host()+path, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.URL(ctx, path), nil)
 	if err != nil {
 		return nil, fmt.Errorf("kg: create request: %w", err)
 	}

@@ -308,6 +308,21 @@ To learn more about roles and permissions for Instrumentation, refer to [Role-ba
 `gcx kg` commands use the Knowledge Graph plugin (`grafana-asserts-app`) on your stack through your Grafana sign-in.
 `gcx kg derivations` is the exception: it uses the stack's `kgatlas.ext.grafana.app` API, which decides access itself. Refer to [Manage Knowledge Graph relationship derivations](../resources/manage-kg-derivations/#permissions).
 
+When the stack has a Knowledge Graph datasource, `gcx kg` sends its requests through that datasource instead of calling the plugin directly.
+`gcx` tries these datasources in order and uses the first one that answers a check:
+
+1. The datasource UID set in `contexts.<name>.datasources.knowledgegraph`. When it's set, `gcx` tries no other datasource, and every `gcx kg` request, writes included, goes to the stack that datasource reads.
+1. The datasource with UID `grafanacloud-knowledgegraph`, which Grafana Cloud provisions.
+1. The only Knowledge Graph datasource you can see, or the one named `grafanacloud-<stack>-knowledgegraph`. Finding these lists datasources, which needs `datasources:read`.
+
+`gcx` runs the check the first time a command needs it, and once more if that check fails with a server error or times out.
+If no datasource answers, `gcx` calls the plugin directly. Entity and relationship writes always call the plugin directly.
+Run the command with `-vvv` to see which route `gcx` used.
+
+Through the datasource, reads need the `Query` permission on it (`datasources:query`) instead of plugin access.
+Writes need the `knowledge-graph-writer` permission on both routes.
+To always call the plugin directly, run `gcx config set stacks.<name>.providers.kg.route plugin` or set `GRAFANA_PROVIDER_KG_ROUTE=plugin`.
+
 | Access or commands | Required role or permission |
 | --- | --- |
 | Access Knowledge Graph | `plugins:grafana-asserts-app:knowledge-graph-access` |

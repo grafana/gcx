@@ -164,7 +164,7 @@ func NewAdapterFactory(loader RESTConfigLoader) adapter.Factory {
 			return nil, fmt.Errorf("kg: failed to load REST config: %w", err)
 		}
 
-		client, err := NewClient(cfg)
+		client, err := NewClient(ctx, loader, cfg)
 		if err != nil {
 			return nil, fmt.Errorf("kg: failed to create client: %w", err)
 		}
@@ -189,7 +189,7 @@ func NewTypedCRUD(ctx context.Context, loader RESTConfigLoader) (*adapter.TypedC
 		return nil, internalconfig.NamespacedRESTConfig{}, fmt.Errorf("kg: failed to load REST config: %w", err)
 	}
 
-	client, err := NewClient(cfg)
+	client, err := NewClient(ctx, loader, cfg)
 	if err != nil {
 		return nil, internalconfig.NamespacedRESTConfig{}, fmt.Errorf("kg: failed to create client: %w", err)
 	}
@@ -300,7 +300,7 @@ func NewModelRulesAdapterFactory(loader RESTConfigLoader) adapter.Factory {
 		if err != nil {
 			return nil, fmt.Errorf("kg: failed to load REST config: %w", err)
 		}
-		client, err := NewClient(cfg)
+		client, err := NewClient(ctx, loader, cfg)
 		if err != nil {
 			return nil, fmt.Errorf("kg: failed to create client: %w", err)
 		}
@@ -380,7 +380,7 @@ func newListOnlyFactory[T adapter.ResourceNamer](
 		if err != nil {
 			return nil, fmt.Errorf("kg: failed to load REST config: %w", err)
 		}
-		client, err := NewClient(cfg)
+		client, err := NewClient(ctx, loader, cfg)
 		if err != nil {
 			return nil, fmt.Errorf("kg: failed to create client: %w", err)
 		}

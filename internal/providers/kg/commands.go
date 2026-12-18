@@ -430,7 +430,7 @@ It is absent when the server does not report it yet.`,
 			if err != nil {
 				return err
 			}
-			client, err := NewClient(cfg)
+			client, err := NewClient(cmd.Context(), loader, cfg)
 			if err != nil {
 				return err
 			}
@@ -577,7 +577,7 @@ deep validation when authoring prom-rules manifests.`,
 			if err != nil {
 				return err
 			}
-			client, err := NewClient(cfg)
+			client, err := NewClient(cmd.Context(), loader, cfg)
 			if err != nil {
 				return err
 			}
@@ -710,7 +710,7 @@ func newModelRulesCommand(loader RESTConfigLoader) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			client, err := NewClient(cfg)
+			client, err := NewClient(cmd.Context(), loader, cfg)
 			if err != nil {
 				return err
 			}
@@ -736,7 +736,7 @@ func newModelRulesCommand(loader RESTConfigLoader) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			client, err := NewClient(cfg)
+			client, err := NewClient(cmd.Context(), loader, cfg)
 			if err != nil {
 				return err
 			}
@@ -781,7 +781,7 @@ deep validation when authoring model rules manifests.`,
 			if err != nil {
 				return err
 			}
-			client, err := NewClient(cfg)
+			client, err := NewClient(cmd.Context(), loader, cfg)
 			if err != nil {
 				return err
 			}
@@ -850,7 +850,7 @@ func newSuppressionsCommand(loader RESTConfigLoader) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			client, err := NewClient(cfg)
+			client, err := NewClient(cmd.Context(), loader, cfg)
 			if err != nil {
 				return err
 			}
@@ -918,7 +918,7 @@ owner. An entry that omits it is stored without one.`,
 			if err != nil {
 				return err
 			}
-			client, err := NewClient(cfg)
+			client, err := NewClient(cmd.Context(), loader, cfg)
 			if err != nil {
 				return err
 			}
@@ -1009,7 +1009,7 @@ flag. Distinct from "gcx kg suppressions", which manages disabled-alert configs.
 			if err != nil {
 				return err
 			}
-			client, err := NewClient(cfg)
+			client, err := NewClient(cmd.Context(), loader, cfg)
 			if err != nil {
 				return err
 			}
@@ -1035,7 +1035,7 @@ flag. Distinct from "gcx kg suppressions", which manages disabled-alert configs.
 			if err != nil {
 				return err
 			}
-			client, err := NewClient(cfg)
+			client, err := NewClient(cmd.Context(), loader, cfg)
 			if err != nil {
 				return err
 			}
@@ -1093,7 +1093,7 @@ back directly. Field names are case-sensitive, and unknown fields are rejected.`
 			if err != nil {
 				return err
 			}
-			client, err := NewClient(cfg)
+			client, err := NewClient(cmd.Context(), loader, cfg)
 			if err != nil {
 				return err
 			}
@@ -1557,7 +1557,7 @@ func newRulesUpsertCommand(
 			if err != nil {
 				return err
 			}
-			client, err := NewClient(cfg)
+			client, err := NewClient(cmd.Context(), loader, cfg)
 			if err != nil {
 				return err
 			}
@@ -1808,7 +1808,7 @@ func newRelabelRulesCommand(loader RESTConfigLoader) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			client, err := NewClient(cfg)
+			client, err := NewClient(cmd.Context(), loader, cfg)
 			if err != nil {
 				return err
 			}
@@ -2011,7 +2011,7 @@ analysis, use 'gcx kg entities inspect' instead.`,
 			if err != nil {
 				return err
 			}
-			client, err := NewClient(cfg)
+			client, err := NewClient(cmd.Context(), loader, cfg)
 			if err != nil {
 				return err
 			}
@@ -2226,7 +2226,7 @@ func newAssertionsCommand(loader RESTConfigLoader) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			client, err := NewClient(cfg)
+			client, err := NewClient(cmd.Context(), loader, cfg)
 			if err != nil {
 				return err
 			}
@@ -2310,7 +2310,7 @@ func newAssertionsCommand(loader RESTConfigLoader) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			client, err := NewClient(cfg)
+			client, err := NewClient(cmd.Context(), loader, cfg)
 			if err != nil {
 				return err
 			}
@@ -2597,7 +2597,7 @@ fields returns healthStates only.`,
 			if err != nil {
 				return err
 			}
-			client, err := NewClient(cfg)
+			client, err := NewClient(cmd.Context(), loader, cfg)
 			if err != nil {
 				return err
 			}
@@ -2870,7 +2870,7 @@ gcx's retries); insights on the entities it did not read are not counted.`, stat
 			if err != nil {
 				return err
 			}
-			client, err := NewClient(cfg)
+			client, err := NewClient(cmd.Context(), loader, cfg)
 			if err != nil {
 				return err
 			}
@@ -3161,7 +3161,7 @@ Tips:
 			if err != nil {
 				return err
 			}
-			client, err := NewClient(cfg)
+			client, err := NewClient(cmd.Context(), loader, cfg)
 			if err != nil {
 				return err
 			}
@@ -3287,7 +3287,7 @@ here — the backend fallback is unreliable today; use alert labels instead.`,
 			if err != nil {
 				return err
 			}
-			client, err := NewClient(cfg)
+			client, err := NewClient(cmd.Context(), loader, cfg)
 			if err != nil {
 				return err
 			}
@@ -3720,7 +3720,7 @@ with its properties, then one line with every relationship.`,
 			if err != nil {
 				return err
 			}
-			client, err := NewClient(cfg)
+			client, err := NewClient(cmd.Context(), loader, cfg)
 			if err != nil {
 				return err
 			}
@@ -3753,7 +3753,7 @@ func newDescribeScopesCmd(loader RESTConfigLoader) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			client, err := NewClient(cfg)
+			client, err := NewClient(cmd.Context(), loader, cfg)
 			if err != nil {
 				return err
 			}
@@ -3804,7 +3804,7 @@ func newDrillDownCmd(loader RESTConfigLoader, sec drillDownSection) *cobra.Comma
 			if err != nil {
 				return err
 			}
-			client, err := NewClient(cfg)
+			client, err := NewClient(cmd.Context(), loader, cfg)
 			if err != nil {
 				return err
 			}
@@ -3868,7 +3868,7 @@ func newDescribeAllCmd(loader RESTConfigLoader) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			client, err := NewClient(cfg)
+			client, err := NewClient(cmd.Context(), loader, cfg)
 			if err != nil {
 				return err
 			}

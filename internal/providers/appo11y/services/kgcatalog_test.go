@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/grafana/gcx/internal/config"
@@ -65,7 +66,7 @@ func TestNewKGCatalog(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		cat := newKGCatalog(newKGTestConfig(srv.URL), kgModeOff)
+		cat := newKGCatalog(t.Context(), nil, newKGTestConfig(srv.URL), kgModeOff)
 		assert.Nil(t, cat)
 		assert.False(t, called)
 	})
@@ -76,7 +77,7 @@ func TestNewKGCatalog(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		cat := newKGCatalog(newKGTestConfig(srv.URL), kgModeAuto)
+		cat := newKGCatalog(t.Context(), nil, newKGTestConfig(srv.URL), kgModeAuto)
 		assert.NotNil(t, cat)
 	})
 }
@@ -95,7 +96,7 @@ func TestKGCatalogLookup(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		cat := newKGCatalog(newKGTestConfig(srv.URL), kgModeAuto)
+		cat := newKGCatalog(t.Context(), nil, newKGTestConfig(srv.URL), kgModeAuto)
 		require.NotNil(t, cat)
 
 		ref := cat.lookupVerbose(context.Background(), "checkout", 0, 0).ref
@@ -161,7 +162,7 @@ func TestKGCatalogLookup(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		cat := newKGCatalog(newKGTestConfig(srv.URL), kgModeAuto)
+		cat := newKGCatalog(t.Context(), nil, newKGTestConfig(srv.URL), kgModeAuto)
 		require.NotNil(t, cat)
 
 		ref := cat.lookupVerbose(context.Background(), "checkout", 1000, 2000).ref
@@ -185,7 +186,7 @@ func TestKGCatalogLookup(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		cat := newKGCatalog(newKGTestConfig(srv.URL), kgModeAuto)
+		cat := newKGCatalog(t.Context(), nil, newKGTestConfig(srv.URL), kgModeAuto)
 		require.NotNil(t, cat)
 		assert.Nil(t, cat.lookupVerbose(context.Background(), "unknown", 0, 0).ref)
 	})
@@ -205,7 +206,7 @@ func TestKGCatalogLookup(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		cat := newKGCatalog(newKGTestConfig(srv.URL), kgModeAuto)
+		cat := newKGCatalog(t.Context(), nil, newKGTestConfig(srv.URL), kgModeAuto)
 		require.NotNil(t, cat)
 		assert.Nil(t, cat.lookupVerbose(context.Background(), "checkout", 0, 0).ref)
 		assert.False(t, entityHit, "LookupEntity's endpoint must not be hit once KG is known inactive")
@@ -224,7 +225,7 @@ func TestKGCatalogLookup(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		cat := newKGCatalog(newKGTestConfig(srv.URL), kgModeAuto)
+		cat := newKGCatalog(t.Context(), nil, newKGTestConfig(srv.URL), kgModeAuto)
 		require.NotNil(t, cat)
 		lr := cat.lookupVerbose(context.Background(), "checkout", 0, 0)
 		assert.Nil(t, lr.ref)
@@ -254,7 +255,7 @@ func TestKGCatalogIndex(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		cat := newKGCatalog(newKGTestConfig(srv.URL), kgModeAuto)
+		cat := newKGCatalog(t.Context(), nil, newKGTestConfig(srv.URL), kgModeAuto)
 		require.NotNil(t, cat)
 
 		result := cat.index(context.Background(), 0, 0)
@@ -285,7 +286,7 @@ func TestKGCatalogIndex(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		cat := newKGCatalog(newKGTestConfig(srv.URL), kgModeAuto)
+		cat := newKGCatalog(t.Context(), nil, newKGTestConfig(srv.URL), kgModeAuto)
 		require.NotNil(t, cat)
 
 		result := cat.index(context.Background(), 0, 0)
@@ -309,7 +310,7 @@ func TestKGCatalogIndex(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		cat := newKGCatalog(newKGTestConfig(srv.URL), kgModeAuto)
+		cat := newKGCatalog(t.Context(), nil, newKGTestConfig(srv.URL), kgModeAuto)
 		require.NotNil(t, cat)
 
 		result := cat.index(context.Background(), 0, 0)
@@ -333,7 +334,7 @@ func TestKGCatalogIndex(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		cat := newKGCatalog(newKGTestConfig(srv.URL), kgModeAuto)
+		cat := newKGCatalog(t.Context(), nil, newKGTestConfig(srv.URL), kgModeAuto)
 		require.NotNil(t, cat)
 
 		result := cat.index(context.Background(), 0, 0)
@@ -355,7 +356,7 @@ func TestKGCatalogLookupVerbose_Inconclusive(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		cat := newKGCatalog(newKGTestConfig(srv.URL), kgModeAuto)
+		cat := newKGCatalog(t.Context(), nil, newKGTestConfig(srv.URL), kgModeAuto)
 		require.NotNil(t, cat)
 
 		lr := cat.lookupVerbose(context.Background(), "checkout", 0, 0)
@@ -377,7 +378,7 @@ func TestKGCatalogLookupVerbose_Inconclusive(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		cat := newKGCatalog(newKGTestConfig(srv.URL), kgModeAuto)
+		cat := newKGCatalog(t.Context(), nil, newKGTestConfig(srv.URL), kgModeAuto)
 		require.NotNil(t, cat)
 
 		lr := cat.lookupVerbose(context.Background(), "checkout", 0, 0)
@@ -401,7 +402,7 @@ func TestKGCatalogLookupVerbose_Inconclusive(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		cat := newKGCatalog(newKGTestConfig(srv.URL), kgModeAuto)
+		cat := newKGCatalog(t.Context(), nil, newKGTestConfig(srv.URL), kgModeAuto)
 		require.NotNil(t, cat)
 
 		lr := cat.lookupVerbose(context.Background(), "checkout", 0, 0)
@@ -416,7 +417,7 @@ func TestKGCatalogLookupVerbose_Inconclusive(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		cat := newKGCatalog(newKGTestConfig(srv.URL), kgModeAuto)
+		cat := newKGCatalog(t.Context(), nil, newKGTestConfig(srv.URL), kgModeAuto)
 		require.NotNil(t, cat)
 
 		lr := cat.lookupVerbose(context.Background(), "checkout", 0, 0)
@@ -507,6 +508,58 @@ func TestServicesCommands_KGAdditiveOnly(t *testing.T) {
 
 			var decoded any
 			require.NoError(t, json.Unmarshal(stdout.Bytes(), &decoded), "stdout must still be valid JSON")
+		})
+	}
+}
+
+type kgRouteLoader struct{ route string }
+
+func (l kgRouteLoader) LoadFullConfig(context.Context) (*config.Config, error) {
+	return &config.Config{CurrentContext: "test", Contexts: map[string]*config.Context{"test": {}}}, nil
+}
+
+func (l kgRouteLoader) LoadProviderConfig(context.Context, string) (map[string]string, string, error) {
+	return map[string]string{"route": l.route}, "stack-123", nil
+}
+
+func TestNewKGCatalogRouting(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		route      string
+		wantPrefix string
+	}{
+		{name: "auto routes through the datasource", route: "auto", wantPrefix: "/api/datasources/uid/grafanacloud-knowledgegraph/resources/"},
+		{name: "plugin keeps the app plugin proxy", route: "plugin", wantPrefix: "/api/plugins/grafana-asserts-app/resources/"},
+		{name: "an invalid value keeps the app plugin proxy", route: "bogus", wantPrefix: "/api/plugins/grafana-asserts-app/resources/"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var mu sync.Mutex
+			var paths []string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				paths = append(paths, r.URL.Path)
+				mu.Unlock()
+				switch {
+				case strings.HasSuffix(r.URL.Path, "v1/stack/status"):
+					writeKGJSON(w, map[string]any{"enabled": true, "status": "complete"})
+				default:
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer srv.Close()
+
+			cat := newKGCatalog(t.Context(), kgRouteLoader{route: tt.route}, newKGTestConfig(srv.URL), kgModeAuto)
+			require.NotNil(t, cat)
+			_ = cat.lookupVerbose(t.Context(), "checkout", 0, 1)
+
+			mu.Lock()
+			defer mu.Unlock()
+			// The probe and the catalog's own status check share a path, so
+			// auto expects at least both, and every request on one route.
+			require.GreaterOrEqual(t, len(paths), 2)
+			for _, p := range paths {
+				assert.True(t, strings.HasPrefix(p, tt.wantPrefix), "request %s", p)
+			}
 		})
 	}
 }

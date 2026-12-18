@@ -139,7 +139,7 @@ if several entities match, it fails with one command per candidate.`,
 			if err != nil {
 				return err
 			}
-			client, err := NewClient(cfg)
+			client, err := NewClient(cmd.Context(), loader, cfg)
 			if err != nil {
 				return err
 			}
