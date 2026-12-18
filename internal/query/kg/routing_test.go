@@ -315,12 +315,20 @@ func TestClient_URL_CancelledAttemptIsRetriedLater(t *testing.T) {
 
 func TestClient_URL_ConfiguredDatasourceNeverFallsBack(t *testing.T) {
 	for _, tt := range []struct {
-		name   string
-		status int
-		want   string
+		name     string
+		status   int
+		summary  string
+		exitCode int // 0: the default
+		details  string
+		probes   int
 	}{
-		{"rejected", http.StatusNotFound, "rejected the check"},
-		{"server error", http.StatusServiceUnavailable, "did not answer the check"},
+		{"unauthenticated", http.StatusUnauthorized, gcxerrors.SummaryAuthenticationFailed, gcxerrors.ExitAuthFailure, "HTTP 401", 1},
+		{"forbidden", http.StatusForbidden, gcxerrors.SummaryAuthorizationFailed, gcxerrors.ExitAuthFailure, "HTTP 403", 1},
+		{"not found", http.StatusNotFound, gcxerrors.SummaryInvalidConfiguration, 0, "HTTP 404", 1},
+		{"bad request", http.StatusBadRequest, gcxerrors.SummaryInvalidConfiguration, 0, "HTTP 400", 1},
+		{"server error", http.StatusServiceUnavailable, gcxerrors.SummaryAPIError, 0, "HTTP 503", 2},
+		{"rate limited", http.StatusTooManyRequests, gcxerrors.SummaryAPIError, 0, "HTTP 429", 2},
+		{"request timeout", http.StatusRequestTimeout, gcxerrors.SummaryAPIError, 0, "HTTP 408", 2},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			s := newRoutingServer(t, map[string]int{"kg-1": tt.status, provisioned: http.StatusOK}, oneKG)
@@ -329,15 +337,44 @@ func TestClient_URL_ConfiguredDatasourceNeverFallsBack(t *testing.T) {
 				_, err := c.URL(context.Background(), searchPath)
 				var detailed *gcxerrors.DetailedError
 				require.ErrorAs(t, err, &detailed)
-				assert.Equal(t, gcxerrors.SummaryInvalidConfiguration, detailed.Summary)
+				assert.Equal(t, tt.summary, detailed.Summary)
+				if tt.exitCode != 0 {
+					require.NotNil(t, detailed.ExitCode)
+					assert.Equal(t, tt.exitCode, *detailed.ExitCode)
+				} else {
+					assert.Nil(t, detailed.ExitCode)
+				}
 				assert.Contains(t, detailed.Details, `"kg-1"`)
-				assert.Contains(t, detailed.Details, tt.want)
+				assert.Contains(t, detailed.Details, tt.details)
+				assert.NotEmpty(t, detailed.Suggestions)
 			}
+			assert.Equal(t, tt.probes, s.probeCount("kg-1"), "only transient statuses are retried")
 			assert.Zero(t, s.probeCount(provisioned), "no other datasource is tried")
 			assert.Zero(t, s.lists.Load())
 			assert.Equal(t, s.URL+writeAPIPath, urlOf(t, c, context.Background(), writeAPIPath), "paths outside the datasource route are unaffected")
 		})
 	}
+}
+
+func TestClient_URL_ConfiguredDatasourceForbiddenNamesThePermission(t *testing.T) {
+	s := newRoutingServer(t, map[string]int{"kg-1": http.StatusForbidden}, "")
+	c := clientFor(t, s, kg.WithDatasource("kg-1"))
+	_, err := c.URL(context.Background(), searchPath)
+	var detailed *gcxerrors.DetailedError
+	require.ErrorAs(t, err, &detailed)
+	assert.Contains(t, strings.Join(detailed.Suggestions, "\n"), "datasources:query")
+	assert.NotContains(t, strings.Join(detailed.Suggestions, "\n"), "Retry", "a denial is not retried")
+}
+
+func TestClient_URL_ConfiguredDatasourceUnreachableIsANetworkError(t *testing.T) {
+	s := newRoutingServer(t, map[string]int{"kg-1": http.StatusOK}, "")
+	s.delay = 200 * time.Millisecond
+	c := clientFor(t, s, kg.WithDatasource("kg-1"), kg.WithProbeTimeout(20*time.Millisecond))
+	_, err := c.URL(context.Background(), searchPath)
+	var detailed *gcxerrors.DetailedError
+	require.ErrorAs(t, err, &detailed)
+	assert.Equal(t, gcxerrors.SummaryNetworkError, detailed.Summary)
+	assert.Contains(t, strings.Join(detailed.Suggestions, "\n"), "Retry")
 }
 
 func TestClient_URL_TransientProbeFailureIsRetriedBeforeTheFirstRequest(t *testing.T) {

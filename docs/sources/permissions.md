@@ -313,9 +313,9 @@ When the stack has a Knowledge Graph datasource, `gcx kg` sends its requests thr
 
 1. The datasource UID set in `contexts.<name>.datasources.knowledgegraph`. When it's set, `gcx` tries no other datasource. `gcx` never sets this key itself. Every routed `gcx kg` request goes to the stack that datasource reads, including writes to rules, thresholds, suppressions and notifications.
 1. The datasource with UID `grafanacloud-knowledgegraph`, which Grafana Cloud provisions.
-1. The only other Knowledge Graph datasource you can see, or the one named `grafanacloud-<stack>-knowledgegraph`. Finding these lists datasources, which needs `datasources:read`.
+1. The only Knowledge Graph datasource you can see, when none has the UID `grafanacloud-knowledgegraph`. Otherwise, the one named `grafanacloud-<stack>-knowledgegraph`. Finding these lists datasources, which needs `datasources:read`.
 
-`gcx` runs the check before a command's first request, and once more right away if that check fails with a server error or times out. Every request the command sends then takes the same route.
+`gcx` runs the check before a command's first request, and once more right away if that check fails with a server error, is rate limited or times out. Every request the command sends then takes the same route.
 If no datasource answers, `gcx` calls the plugin directly. A datasource set in `datasources.knowledgegraph` is the exception: when it doesn't answer, the command fails instead, because the plugin might serve a different stack.
 Entity and relationship writes, and data quality requests (`gcx kg quality`), always call the plugin directly.
 Run the command with `-vvv` to see which route `gcx` used.
