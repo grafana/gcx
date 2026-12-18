@@ -1,18 +1,16 @@
 package onboard
 
 import (
-	"bufio"
 	"context"
-	"fmt"
 	"net/http"
 	"os"
-	"strings"
 	"sync"
 	"time"
 
 	cmdconfig "github.com/grafana/gcx/cmd/gcx/config"
 	"github.com/grafana/gcx/internal/agent"
 	dsclient "github.com/grafana/gcx/internal/datasources"
+	"github.com/grafana/gcx/internal/datasources/onboard/flow"
 	"github.com/grafana/gcx/internal/datasources/onboard/gcp"
 	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/spf13/cobra"
@@ -66,17 +64,9 @@ stderr; stdout holds one result document.`,
 			if err := opts.IO.Validate(); err != nil {
 				return err
 			}
-			confirm := func(gcp.Plan) (bool, error) {
-				if opts.Yes {
-					return true, nil
-				}
-				if agent.IsAgentMode() || !term.IsTerminal(int(os.Stdin.Fd())) {
-					return false, nil
-				}
-				fmt.Fprint(cmd.ErrOrStderr(), "\nApply this plan? (y/n): ")
-				line, _ := bufio.NewReader(cmd.InOrStdin()).ReadString('\n')
-				return strings.EqualFold(strings.TrimSpace(line), "y"), nil
-			}
+			interactive := func() bool { return !agent.IsAgentMode() && term.IsTerminal(int(os.Stdin.Fd())) }
+			gate := flow.NewConfirm(opts.Yes, interactive, cmd.InOrStdin(), cmd.ErrOrStderr())
+			confirm := func(gcp.Plan) (bool, error) { return gate() }
 
 			summary, err := gcp.Run(cmd.Context(), gcp.Options{DryRun: opts.DryRun}, gcp.Deps{
 				Runner:  gcp.ExecRunner{},
