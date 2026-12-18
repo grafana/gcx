@@ -387,6 +387,19 @@ func TestWithRouting_FailedProvisionedDatasourceIsNotChosenAgain(t *testing.T) {
 	assert.Equal(t, 1, s.probeCount(provisioned))
 }
 
+func TestWithRouting_FailedProvisionedDatasourceNeverPromotesAnotherStacks(t *testing.T) {
+	list := `[{"uid":"` + provisioned + `","name":"kg","type":"grafana-knowledgegraph-datasource"},` +
+		`{"uid":"kg-other","name":"other-stack-kg","type":"grafana-knowledgegraph-datasource"}]`
+	for _, status := range []int{http.StatusNotFound, http.StatusServiceUnavailable} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			s := newRoutingServer(t, map[string]int{provisioned: status, "kg-other": http.StatusOK}, list)
+			c := clientFor(t, s, routing(t, fakeRouteLoader{stackSlug: "mystack"}))
+			assert.Equal(t, s.URL+searchPath, urlOf(t, c, context.Background(), searchPath), "the plugin proxy, not the other datasource")
+			assert.Zero(t, s.probeCount("kg-other"))
+		})
+	}
+}
+
 // TestClient_URL_OneRoutePerBatch reproduces a batch of writes whose route was
 // decided per request: with a probe answering 503 then 200, the first write
 // went to the plugin proxy and the rest to the datasource.

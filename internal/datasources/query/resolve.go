@@ -95,8 +95,9 @@ func ResolveDatasource(ctx context.Context, flagValue string, cfgCtx *config.Con
 
 // DiscoverDatasource finds a datasource of kind by listing datasources, as
 // ResolveDatasource does when neither a flag nor the context config names
-// one. Datasources whose UID is in exclude are left out before choosing, so a
-// caller that already ruled one out gets the next choice.
+// one. Datasources whose UID is in exclude are never chosen, so a caller that
+// already ruled one out gets the next choice. They still count as candidates:
+// excluding one of two datasources leaves an ambiguity, not a single match.
 func DiscoverDatasource(ctx context.Context, cfgCtx *config.Context, restCfg config.NamespacedRESTConfig, kind string, exclude ...string) (DatasourceResolution, error) {
 	return discoverDatasourceUID(ctx, restCfg, kind, configuredCloudStack(cfgCtx), exclude...)
 }
@@ -262,13 +263,17 @@ func discoverDatasourceUID(ctx context.Context, restCfg config.NamespacedRESTCon
 		return DatasourceResolution{}, fmt.Errorf("could not auto-discover %s datasource: %w; use -d flag or set contexts.<name>.datasources.%s in config", kind, err, kind)
 	}
 
-	matches := slices.DeleteFunc(matchingDatasources(allDatasources, kind), func(ds *datasources.Datasource) bool {
+	// The single-match rule counts excluded datasources too: excluding one of
+	// two must not make the other the only choice, since it may read another
+	// stack. Past that point only a named rule (provisioned, canonical) picks.
+	all := matchingDatasources(allDatasources, kind)
+	matches := slices.DeleteFunc(slices.Clone(all), func(ds *datasources.Datasource) bool {
 		return slices.Contains(exclude, ds.UID)
 	})
-	switch len(matches) {
-	case 0:
+	if len(matches) == 0 {
 		return DatasourceResolution{}, fmt.Errorf("no %s datasource found in Grafana: use -d flag or set contexts.<name>.datasources.%s in config", kind, kind)
-	case 1:
+	}
+	if len(all) == 1 {
 		return DatasourceResolution{UID: matches[0].UID, Type: matches[0].Type}, nil
 	}
 

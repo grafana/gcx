@@ -191,6 +191,23 @@ func TestDiscoverDatasource_Exclude(t *testing.T) {
 	assert.Contains(t, err.Error(), "no knowledgegraph datasource found")
 }
 
+func TestDiscoverDatasource_ExcludeNeverLeavesAnInferredSingleMatch(t *testing.T) {
+	restCfg := testDatasourceRESTConfig(t, []map[string]any{
+		{"uid": "grafanacloud-knowledgegraph", "name": "kg", "type": "grafana-knowledgegraph-datasource"},
+		{"uid": "kg-other-stack", "name": "other-stack-kg", "type": "grafana-knowledgegraph-datasource"},
+	})
+	for name, cfgCtx := range map[string]*config.Context{
+		"without a stack slug":           nil,
+		"without a canonical datasource": {StackEntry: &config.StackConfig{Slug: "ops"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := dsquery.DiscoverDatasource(context.Background(), cfgCtx, restCfg, "knowledgegraph", "grafanacloud-knowledgegraph")
+			require.Error(t, err, "the other datasource may read another stack")
+			assert.Contains(t, err.Error(), "multiple knowledgegraph datasources found")
+		})
+	}
+}
+
 func TestResolveDatasource_TypePopulated(t *testing.T) {
 	t.Run("single match populates Type", func(t *testing.T) {
 		restCfg := testDatasourceRESTConfig(t, []map[string]any{
