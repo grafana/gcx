@@ -227,13 +227,15 @@ func (a *API) CreateServiceAccount(ctx context.Context, project, accountID, disp
 
 // AddBinding grants role to member on a project. It does nothing when the
 // binding already exists. A new service account can take a moment to become
-// visible to IAM, so a rejected update is retried a few times.
+// visible to IAM, and a concurrent change to the policy makes Google Cloud
+// answer 409 (the policy changed since it was read), so those rejections are
+// retried a few times with a fresh read of the policy.
 func (a *API) AddBinding(ctx context.Context, project, role, member string) error {
 	var err error
 	for range 5 {
 		err = a.addBindingOnce(ctx, project, role, member)
 		var apiErr *APIError
-		if err == nil || !errors.As(err, &apiErr) || (apiErr.Status != http.StatusBadRequest && apiErr.Status != http.StatusNotFound) {
+		if err == nil || !errors.As(err, &apiErr) || (apiErr.Status != http.StatusBadRequest && apiErr.Status != http.StatusNotFound && apiErr.Status != http.StatusConflict) {
 			return err
 		}
 		if serr := a.sleep(ctx); serr != nil {
