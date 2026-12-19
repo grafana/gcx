@@ -3,9 +3,11 @@ package gcp_test
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/grafana/gcx/internal/datasources/onboard/gcp"
@@ -76,5 +78,57 @@ func TestDeleteKey(t *testing.T) {
 				t.Errorf("called = %v, want %v", called, tt.wantCalled)
 			}
 		})
+	}
+}
+
+func TestRequestsRetryWhenRateLimited(t *testing.T) {
+	t.Parallel()
+	var calls atomic.Int32
+	api := newTestAPI(t, func(w http.ResponseWriter, _ *http.Request) {
+		if calls.Add(1) < 3 {
+			http.Error(w, "quota exceeded", http.StatusTooManyRequests)
+			return
+		}
+		writeJSON(w, map[string]any{"projects": []map[string]string{{"projectId": "example-proj-a", "state": "ACTIVE"}}})
+	})
+	ids, err := api.ListProjects(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ids) != 1 || calls.Load() != 3 {
+		t.Errorf("ids=%v calls=%d, want one project after 3 calls", ids, calls.Load())
+	}
+}
+
+func TestRateLimitGivesUpWithTheAPIError(t *testing.T) {
+	t.Parallel()
+	var calls atomic.Int32
+	api := newTestAPI(t, func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		http.Error(w, "quota exceeded", http.StatusTooManyRequests)
+	})
+	_, err := api.ListProjects(context.Background())
+	var apiErr *gcp.APIError
+	if !errors.As(err, &apiErr) || apiErr.Status != http.StatusTooManyRequests {
+		t.Fatalf("want a 429 APIError, got %v", err)
+	}
+	if calls.Load() != 4 {
+		t.Errorf("calls = %d, want 4 attempts", calls.Load())
+	}
+}
+
+func TestKeyCreationIsNotRetriedAfterAServerError(t *testing.T) {
+	t.Parallel()
+	var calls atomic.Int32
+	api := newTestAPI(t, func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+	})
+	_, err := api.CreateKey(context.Background(), "example-proj-a", "gcx-grafana@example-proj-a.iam.gserviceaccount.com")
+	if err == nil {
+		t.Fatal("want an error")
+	}
+	if calls.Load() != 1 {
+		t.Errorf("calls = %d, want 1: a key creation that may have succeeded must not be repeated", calls.Load())
 	}
 }
