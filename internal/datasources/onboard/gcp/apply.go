@@ -53,9 +53,22 @@ func requiredAPIs() []string {
 // Apply carries out the plan one project at a time. A failure in one project is
 // recorded and does not stop the others. Re-running is safe: a project whose
 // datasources already exist is left alone, so no new key is created for it.
+// If ctx is cancelled, the projects not yet started are reported as failed.
 func Apply(ctx context.Context, api *API, gf Grafana, p Plan, existing []ExistingDatasource) Result {
 	var res Result
 	for _, a := range p.Accounts {
+		// After an interrupt, do not start more projects: each would only fail
+		// on its first call. Report them so a re-run picks them up.
+		if err := ctx.Err(); err != nil {
+			res.Projects = append(res.Projects, ProjectResult{
+				Project:  a.Project,
+				Status:   ProjectFailed,
+				Step:     "not started",
+				Err:      err.Error(),
+				NextStep: "Run the command again to onboard " + a.Project,
+			})
+			continue
+		}
 		res.Projects = append(res.Projects, applyProject(ctx, api, gf, p, a, existing))
 	}
 	return res
