@@ -17,19 +17,22 @@ import (
 type gcpOpts struct {
 	IO     cmdio.Options
 	DryRun bool
-	Force  bool
+	Gate   gateFlags
 }
 
 func (o *gcpOpts) setup(flags *pflag.FlagSet) {
 	flags.BoolVar(&o.DryRun, "dry-run", false, "Print the plan and check your rights, then stop without changing anything")
-	flags.BoolVar(&o.Force, "force", false, "Apply the plan without asking for confirmation")
+	o.Gate.bind(flags)
 	o.IO.DefaultFormat("json")
 	o.IO.BindFlags(flags)
 }
 
 // Validate checks the flags before anything runs.
 func (o *gcpOpts) Validate() error {
-	return o.IO.Validate()
+	if err := o.IO.Validate(); err != nil {
+		return err
+	}
+	return o.Gate.Validate()
 }
 
 func gcpCmd() *cobra.Command {
@@ -65,14 +68,13 @@ stderr; stdout holds one result document.`,
 			if err := opts.Validate(); err != nil {
 				return gcxerrors.NewCommandUsageError(cmd, "", err)
 			}
-			confirm := func(gcp.Plan) (bool, error) { return confirmApply(cmd, opts.Force) }
 
 			summary, err := gcp.Run(cmd.Context(), gcp.Options{DryRun: opts.DryRun}, gcp.Deps{
 				Runner:  gcp.ExecRunner{},
 				HTTP:    cloudClient(cmd.Context()),
 				Grafana: &lazyGrafana{load: func(ctx context.Context) (flow.Grafana, error) { return newGrafana(ctx, configOpts, "clientEmail") }},
 				Out:     cmd.ErrOrStderr(),
-				Confirm: confirm,
+				Approve: opts.Gate.gate(cmd).Approve,
 			})
 			var pre *gcp.PreflightError
 			switch {
@@ -81,7 +83,7 @@ stderr; stdout holds one result document.`,
 			case err != nil:
 				return err
 			case summary.Outcome == flow.OutcomeDeclined:
-				return cancelledError("the plan was not confirmed")
+				return cancelledError(summary.Reason)
 			}
 			if err := opts.IO.Encode(cmd.OutOrStdout(), summary); err != nil {
 				return err

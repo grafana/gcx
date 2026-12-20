@@ -51,9 +51,38 @@ In agent mode, or without a terminal, gcx prints the plan and refuses to apply u
 
 Apply steps are safe to repeat. If a step fails, run the command again to repair what is missing. Datasources are health-checked after creation, and the result lists any that failed.
 
+### Large plans
+
+A plan that creates more accounts and credentials than `--max-accounts` (default 10) needs a second confirmation by number. At a terminal, gcx asks you to type the number. In scripts and agent runs, pass the exact number with `--confirm-count`:
+
+```shell
+gcx datasources onboard gcp --force --confirm-count 42
+```
+
+`--max-accounts` must be at least 1. Without a terminal it can lower the default but not raise it.
+
 ## Azure options
 
-By default the Monitoring Reader role is assigned on each resource group. `--subscription-scope` assigns it on each whole subscription instead, which gives wider access. The client secret expires after 180 days, and the result reports the date.
+By default the Monitoring Reader role is assigned on each resource group. `--subscription-scope` assigns it on each whole subscription instead, which gives wider access. The client secret expires after 180 days; see [Azure client secret expiry](#azure-client-secret-expiry).
+
+## Azure client secret expiry
+
+{{< admonition type="warning" >}}
+The client secret that `onboard azure` creates expires 180 days after creation. gcx does not rotate it, and nothing reminds you. When it expires, the datasource stops working until you replace the secret.
+{{< /admonition >}}
+
+- **What you see when it expires.** Queries and the datasource health check fail authentication. Azure reports an error such as `AADSTS7000222: The provided client secret keys for app '...' are expired`.
+- **Find the expiry date.** gcx prints it when it creates the datasource (`client secret expires YYYY-MM-DD`) and includes it as `secretExpires` in the JSON result. Later, find the app's client ID in the datasource settings (`clientId`) and list its secrets with the Azure CLI:
+
+  ```shell
+  az ad app credential list --id <client-id> --query "[].endDateTime" -o tsv
+  ```
+
+- **Replace the secret.** Running `gcx datasources onboard azure` again does not rotate it: a subscription that already has an Azure Monitor datasource is left unchanged. Do one of the following:
+  - Create a new secret with the Azure CLI (`az ad app credential reset --id <client-id> --append`), then paste it into the datasource's client secret field in Grafana. Remove the expired secret afterwards. Paste the secret's value, not its ID: using the ID fails with `AADSTS7000215` (invalid client secret).
+  - Delete the datasource and the `gcx-grafana-...` app registration, then run `gcx datasources onboard azure` again to create new ones.
+
+Plan a reminder before the date. Google Cloud service account keys created by `onboard gcp` do not expire by default, but they stay valid until you delete them.
 
 ## Exit codes
 
@@ -63,6 +92,10 @@ By default the Monitoring Reader role is assigned on each resource group. `--sub
 | 3 | A right is missing; nothing was changed |
 | 4 | Some resources failed and others succeeded |
 | 1 | Every resource failed |
-| 5 | The plan was not confirmed |
+| 5 | The plan was not confirmed, including a large plan without its count |
 
 Credentials are never printed. They are handed to Grafana as the datasource credential.
+
+## Cleanup
+
+gcx does not rotate credentials. To remove an onboarded identity, delete the service account or app registration and its datasource.

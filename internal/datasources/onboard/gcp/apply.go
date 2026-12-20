@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/grafana/gcx/internal/datasources/onboard/flow"
 )
 
 // revokeTimeout bounds the cleanup that revokes an unused key.
@@ -52,6 +54,9 @@ func (r Result) Failed() int {
 	return n
 }
 
+// errNotApproved is the error for an apply that was not approved.
+var errNotApproved = errors.New("the plan was not approved")
+
 func requiredAPIs() []string {
 	return []string{"monitoring.googleapis.com", "bigquery.googleapis.com"}
 }
@@ -60,7 +65,7 @@ func requiredAPIs() []string {
 // recorded and does not stop the others. Re-running is safe: a project whose
 // datasources already exist is left alone, so no new key is created for it.
 // If ctx is cancelled, the projects not yet started are reported as failed.
-func Apply(ctx context.Context, api *API, tokens KeyTokenSource, gf Grafana, p Plan, existing []ExistingDatasource) Result {
+func Apply(ctx context.Context, approval flow.Approval, api *API, tokens KeyTokenSource, gf Grafana, p Plan, existing []ExistingDatasource) Result {
 	var res Result
 	for _, a := range p.Accounts {
 		// After an interrupt, do not start more projects: each would only fail
@@ -75,12 +80,12 @@ func Apply(ctx context.Context, api *API, tokens KeyTokenSource, gf Grafana, p P
 			})
 			continue
 		}
-		res.Projects = append(res.Projects, applyProject(ctx, api, tokens, gf, p, a, existing))
+		res.Projects = append(res.Projects, applyProject(ctx, approval, api, tokens, gf, p, a, existing))
 	}
 	return res
 }
 
-func applyProject(ctx context.Context, api *API, tokens KeyTokenSource, gf Grafana, p Plan, a Account, existing []ExistingDatasource) ProjectResult {
+func applyProject(ctx context.Context, approval flow.Approval, api *API, tokens KeyTokenSource, gf Grafana, p Plan, a Account, existing []ExistingDatasource) ProjectResult {
 	out := ProjectResult{Project: a.Project}
 	fail := func(step string, err error, next string) ProjectResult {
 		out.Status, out.Step, out.Err, out.NextStep = ProjectFailed, step, err.Error(), next
@@ -101,6 +106,9 @@ func applyProject(ctx context.Context, api *API, tokens KeyTokenSource, gf Grafa
 		return out
 	}
 
+	if !approval.Granted() {
+		return fail("approval", errNotApproved, approval.Reason())
+	}
 	if err := api.EnableServices(ctx, a.Project, requiredAPIs()); err != nil {
 		return fail("enable APIs", err, fmt.Sprintf("Enable monitoring.googleapis.com and bigquery.googleapis.com in %s, or ask an administrator to", a.Project))
 	}
@@ -112,6 +120,11 @@ func applyProject(ctx context.Context, api *API, tokens KeyTokenSource, gf Grafa
 		if err := api.AddBinding(ctx, g.Scope.ID, g.Role, member); err != nil {
 			return fail("grant "+g.Role, err, fmt.Sprintf("Grant %s to %s on %s, or ask an administrator to", g.Role, a.Email(), g.Scope.ID))
 		}
+	}
+	// Credentials are the most sensitive thing created, so the approval is
+	// checked again right before them.
+	if !approval.Granted() {
+		return fail("approval", errNotApproved, approval.Reason())
 	}
 	key, err := api.CreateKey(ctx, a.Project, a.Email())
 	if err != nil {

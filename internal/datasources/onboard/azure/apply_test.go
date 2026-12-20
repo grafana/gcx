@@ -1,6 +1,7 @@
 package azure_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net/http"
@@ -117,7 +118,7 @@ func TestApplyCreatesDatasource(t *testing.T) {
 	t.Parallel()
 	f := &fakeAzure{saActions: []string{"Microsoft.Insights/metrics/read"}, failAssignAfter: -1}
 	g := &stubGrafana{}
-	res := azure.Apply(context.Background(), newEnv(t, f, g, stubTokens{}), twoGroupPlan(), nil)
+	res := azure.Apply(context.Background(), approved(t), newEnv(t, f, g, stubTokens{}), twoGroupPlan(), nil)
 	if res.Failed() != 0 || len(res.Accounts) != 1 {
 		t.Fatalf("result %+v", res)
 	}
@@ -152,7 +153,7 @@ func TestApplySkipsSubscriptionWithADatasource(t *testing.T) {
 	t.Parallel()
 	f := &fakeAzure{failAssignAfter: -1}
 	existing := []flow.ExistingDatasource{{UID: "u1", Type: azure.TypeAzureMonitor, Identity: subA}}
-	res := azure.Apply(context.Background(), newEnv(t, f, &stubGrafana{}, stubTokens{}), validPlan(), existing)
+	res := azure.Apply(context.Background(), approved(t), newEnv(t, f, &stubGrafana{}, stubTokens{}), validPlan(), existing)
 	if res.Accounts[0].Status != azure.AccountExists || len(f.calls) != 0 {
 		t.Errorf("an existing datasource must leave the account untouched: %+v calls %v", res.Accounts[0], f.calls)
 	}
@@ -162,7 +163,7 @@ func TestApplyRollsBackWhenARoleAssignmentFails(t *testing.T) {
 	t.Parallel()
 	f := &fakeAzure{saActions: []string{"*"}, failAssignAfter: 1}
 	g := &stubGrafana{}
-	res := azure.Apply(context.Background(), newEnv(t, f, g, stubTokens{}), twoGroupPlan(), nil)
+	res := azure.Apply(context.Background(), approved(t), newEnv(t, f, g, stubTokens{}), twoGroupPlan(), nil)
 	got := res.Accounts[0]
 	if got.Status != azure.AccountFailed || !strings.HasPrefix(got.Step, "assign ") {
 		t.Fatalf("expected an assignment failure, got %+v", got)
@@ -182,7 +183,7 @@ func TestApplyRollsBackWhenNothingIsReachable(t *testing.T) {
 	t.Parallel()
 	f := &fakeAzure{failAssignAfter: -1} // the new app registration has no permissions
 	g := &stubGrafana{}
-	res := azure.Apply(context.Background(), newEnv(t, f, g, stubTokens{}), twoGroupPlan(), nil)
+	res := azure.Apply(context.Background(), approved(t), newEnv(t, f, g, stubTokens{}), twoGroupPlan(), nil)
 	got := res.Accounts[0]
 	if got.Status != azure.AccountFailed || got.Step != "verify access" {
 		t.Fatalf("expected a verify failure, got %+v", got)
@@ -195,7 +196,7 @@ func TestApplyRollsBackWhenNothingIsReachable(t *testing.T) {
 func TestApplyRollsBackWhenTheTokenCannotBeObtained(t *testing.T) {
 	t.Parallel()
 	f := &fakeAzure{failAssignAfter: -1}
-	res := azure.Apply(context.Background(), newEnv(t, f, &stubGrafana{}, stubTokens{err: errors.New("invalid_client")}), validPlan(), nil)
+	res := azure.Apply(context.Background(), approved(t), newEnv(t, f, &stubGrafana{}, stubTokens{err: errors.New("invalid_client")}), validPlan(), nil)
 	got := res.Accounts[0]
 	if got.Status != azure.AccountFailed || got.Step != "verify access" || len(f.deletedApps) != 1 {
 		t.Errorf("result %+v, deleted apps %v", got, f.deletedApps)
@@ -206,7 +207,7 @@ func TestApplyRollsBackWhenGrafanaFails(t *testing.T) {
 	t.Parallel()
 	f := &fakeAzure{saActions: []string{"*"}, failAssignAfter: -1}
 	g := &stubGrafana{failAt: 1}
-	res := azure.Apply(context.Background(), newEnv(t, f, g, stubTokens{}), validPlan(), nil)
+	res := azure.Apply(context.Background(), approved(t), newEnv(t, f, g, stubTokens{}), validPlan(), nil)
 	got := res.Accounts[0]
 	if got.Status != azure.AccountFailed || !strings.HasPrefix(got.Step, "create datasource") || len(f.deletedApps) != 1 {
 		t.Errorf("result %+v, deleted apps %v", got, f.deletedApps)
@@ -216,7 +217,7 @@ func TestApplyRollsBackWhenGrafanaFails(t *testing.T) {
 func TestApplyReportsAnUnhealthyDatasourceAsANextStep(t *testing.T) {
 	t.Parallel()
 	f := &fakeAzure{saActions: []string{"Microsoft.Insights/metrics/read"}, failAssignAfter: -1}
-	res := azure.Apply(context.Background(), newEnv(t, f, &stubGrafana{health: "ERROR"}, stubTokens{}), validPlan(), nil)
+	res := azure.Apply(context.Background(), approved(t), newEnv(t, f, &stubGrafana{health: "ERROR"}, stubTokens{}), validPlan(), nil)
 	got := res.Accounts[0]
 	if got.Status != azure.AccountCreated || !strings.Contains(got.NextStep, "is not healthy") {
 		t.Errorf("an unhealthy datasource becomes a next step: %+v", got)
@@ -226,11 +227,36 @@ func TestApplyReportsAnUnhealthyDatasourceAsANextStep(t *testing.T) {
 func TestResultsNeverContainTheSecret(t *testing.T) {
 	t.Parallel()
 	f := &fakeAzure{saActions: []string{"*"}, failAssignAfter: -1}
-	res := azure.Apply(context.Background(), newEnv(t, f, &stubGrafana{health: "ERROR"}, stubTokens{}), validPlan(), nil)
+	res := azure.Apply(context.Background(), approved(t), newEnv(t, f, &stubGrafana{health: "ERROR"}, stubTokens{}), validPlan(), nil)
 	if strings.Contains(strings.Join(f.calls, " "), "fake-client-secret-value") {
 		t.Error("the secret must never appear in a request path")
 	}
 	if got := azure.FormatResult(res); strings.Contains(got, "fake-client-secret-value") {
 		t.Errorf("the secret leaked into the result text:\n%s", got)
+	}
+}
+
+// approved returns a real approval from a gate with --force, the only way to get one.
+func approved(t *testing.T) flow.Approval {
+	t.Helper()
+	a, err := testGate(true, &bytes.Buffer{}).Approve(1)
+	if err != nil || !a.Granted() {
+		t.Fatalf("approval %+v err %v", a, err)
+	}
+	return a
+}
+
+func TestApplyWithoutApprovalCreatesNothing(t *testing.T) {
+	t.Parallel()
+	f := &fakeAzure{saActions: []string{"*"}, failAssignAfter: -1}
+	g := &stubGrafana{}
+	var zero flow.Approval // never asked: must not be enough to create anything
+	res := azure.Apply(context.Background(), zero, newEnv(t, f, g, stubTokens{}), validPlan(), nil)
+	got := res.Accounts[0]
+	if got.Status != azure.AccountFailed || got.Step != "approval" {
+		t.Fatalf("an unapproved apply must fail at the approval step: %+v", got)
+	}
+	if len(f.calls) != 0 || len(g.created) != 0 {
+		t.Errorf("no app registration, role or secret may be created without approval: %v", f.calls)
 	}
 }

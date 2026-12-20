@@ -17,13 +17,13 @@ import (
 type azureOpts struct {
 	IO                cmdio.Options
 	DryRun            bool
-	Force             bool
+	Gate              gateFlags
 	SubscriptionScope bool
 }
 
 func (o *azureOpts) setup(flags *pflag.FlagSet) {
 	flags.BoolVar(&o.DryRun, "dry-run", false, "Print the plan and check your rights, then stop without changing anything")
-	flags.BoolVar(&o.Force, "force", false, "Apply the plan without asking for confirmation")
+	o.Gate.bind(flags)
 	flags.BoolVar(&o.SubscriptionScope, "subscription-scope", false, "Grant the role on each whole subscription instead of on its resource groups (wider access)")
 	o.IO.DefaultFormat("json")
 	o.IO.BindFlags(flags)
@@ -31,7 +31,10 @@ func (o *azureOpts) setup(flags *pflag.FlagSet) {
 
 // Validate checks the flags before anything runs.
 func (o *azureOpts) Validate() error {
-	return o.IO.Validate()
+	if err := o.IO.Validate(); err != nil {
+		return err
+	}
+	return o.Gate.Validate()
 }
 
 func azureCmd() *cobra.Command {
@@ -75,7 +78,7 @@ one result document.`,
 				HTTP:    cloudClient(cmd.Context()),
 				Grafana: &lazyGrafana{load: func(ctx context.Context) (flow.Grafana, error) { return newGrafana(ctx, configOpts, azure.IdentityKey) }},
 				Out:     cmd.ErrOrStderr(),
-				Confirm: func(azure.Plan) (bool, error) { return confirmApply(cmd, opts.Force) },
+				Approve: opts.Gate.gate(cmd).Approve,
 			})
 			var pre *azure.PreflightError
 			switch {
@@ -84,7 +87,7 @@ one result document.`,
 			case err != nil:
 				return err
 			case summary.Outcome == flow.OutcomeDeclined:
-				return cancelledError("the plan was not confirmed")
+				return cancelledError(summary.Reason)
 			}
 			if err := opts.IO.Encode(cmd.OutOrStdout(), summary); err != nil {
 				return err

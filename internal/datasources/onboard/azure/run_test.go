@@ -1,9 +1,11 @@
 package azure_test
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -48,7 +50,7 @@ func newRunDeps(t *testing.T, f *fakeTenant, g *stubGrafana, confirm bool) (azur
 	runner.outputs["az account get-access-token --resource https://graph.microsoft.com"] = "graph-token\n"
 	return azure.Deps{
 		Runner: runner, HTTP: srv.Client(), Grafana: g, Out: out,
-		Confirm: func(azure.Plan) (bool, error) { return confirm, nil },
+		Approve: testGate(confirm, out).Approve,
 		Tokens:  stubTokens{},
 		URLs:    &azure.URLs{ARM: srv.URL, Graph: srv.URL, Login: srv.URL},
 		NoWait:  true,
@@ -207,6 +209,40 @@ func TestRunNeedsAnAzureSignIn(t *testing.T) {
 
 var errNotSignedIn = errors.New("not signed in")
 
+func TestRunLargePlanNeedsTheExactCount(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name      string
+		gate      flow.Gate
+		wantApply bool
+	}{
+		{name: "yes alone is not enough above the threshold", gate: flow.Gate{Bypass: forceBypass, Threshold: 1}},
+		{name: "a wrong count does not approve", gate: flow.Gate{Bypass: forceBypass, Threshold: 1, ConfirmCount: 1}},
+		{name: "the exact count approves", gate: flow.Gate{Bypass: forceBypass, Threshold: 1, ConfirmCount: 2}, wantApply: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f, g := tenantWithOneSubscription(), &stubGrafana{}
+			f.subscriptions[1]["tenantId"] = tenantID // two subscriptions in the signed-in tenant
+			deps, out := newRunDeps(t, f, g, true)
+			gate := tt.gate
+			gate.In, gate.Out, gate.Prompt = bufio.NewReader(strings.NewReader("")), out, func(string) (bool, error) { return false, nil }
+			deps.Approve = gate.Approve
+			sum, err := azure.Run(context.Background(), azure.Options{}, deps)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if (sum.Outcome == flow.OutcomeApplied) != tt.wantApply {
+				t.Fatalf("outcome %s, want applied=%v\n%s", sum.Outcome, tt.wantApply, out)
+			}
+			if !tt.wantApply && (f.assigned != 0 || len(g.created) != 0 || !strings.Contains(out.String(), "--confirm-count 2")) {
+				t.Errorf("a declined large plan must change nothing and say how to proceed:\n%s", out)
+			}
+		})
+	}
+}
+
 func TestRunNamesTheCauseWhenAzDoesNotAnswer(t *testing.T) {
 	t.Parallel()
 	f, g := tenantWithOneSubscription(), &stubGrafana{}
@@ -217,3 +253,16 @@ func TestRunNamesTheCauseWhenAzDoesNotAnswer(t *testing.T) {
 		t.Errorf("the error should name the timeout and the fix, got %v", err)
 	}
 }
+
+// testGate returns a gate that approves with --force and otherwise declines,
+// the way a person answering "n" would.
+func testGate(force bool, out io.Writer) flow.Gate {
+	return flow.Gate{
+		Bypass: func() (bool, error) { return force, nil },
+		Prompt: func(string) (bool, error) { return false, nil },
+		In:     bufio.NewReader(strings.NewReader("")),
+		Out:    out,
+	}
+}
+
+func forceBypass() (bool, error) { return true, nil }
