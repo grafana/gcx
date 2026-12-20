@@ -2,7 +2,9 @@ package gcp
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -58,7 +60,7 @@ func requiredAPIs() []string {
 // recorded and does not stop the others. Re-running is safe: a project whose
 // datasources already exist is left alone, so no new key is created for it.
 // If ctx is cancelled, the projects not yet started are reported as failed.
-func Apply(ctx context.Context, api *API, gf Grafana, p Plan, existing []ExistingDatasource) Result {
+func Apply(ctx context.Context, api *API, tokens KeyTokenSource, gf Grafana, p Plan, existing []ExistingDatasource) Result {
 	var res Result
 	for _, a := range p.Accounts {
 		// After an interrupt, do not start more projects: each would only fail
@@ -73,12 +75,12 @@ func Apply(ctx context.Context, api *API, gf Grafana, p Plan, existing []Existin
 			})
 			continue
 		}
-		res.Projects = append(res.Projects, applyProject(ctx, api, gf, p, a, existing))
+		res.Projects = append(res.Projects, applyProject(ctx, api, tokens, gf, p, a, existing))
 	}
 	return res
 }
 
-func applyProject(ctx context.Context, api *API, gf Grafana, p Plan, a Account, existing []ExistingDatasource) ProjectResult {
+func applyProject(ctx context.Context, api *API, tokens KeyTokenSource, gf Grafana, p Plan, a Account, existing []ExistingDatasource) ProjectResult {
 	out := ProjectResult{Project: a.Project}
 	fail := func(step string, err error, next string) ProjectResult {
 		out.Status, out.Step, out.Err, out.NextStep = ProjectFailed, step, err.Error(), next
@@ -116,7 +118,16 @@ func applyProject(ctx context.Context, api *API, gf Grafana, p Plan, a Account, 
 		return fail("create key", err, "Check that the organization policy iam.disableServiceAccountKeyCreation allows keys in "+a.Project)
 	}
 
-	for _, d := range missing {
+	usable, notes, verr := verifyKey(ctx, api, tokens, key, missing)
+	if verr != nil || len(usable) == 0 {
+		if verr == nil {
+			verr = errors.New("the new key reaches none of the services")
+		}
+		return fail("verify key", verr, joinNext(revokeUnused(ctx, api, key, out, ""), notes...))
+	}
+	out.NextStep = joinNext("", notes...)
+
+	for _, d := range usable {
 		spec, err := specFor(d.Service, d.DefaultProject, key.Credentials)
 		if err != nil {
 			return fail("build datasource", err, revokeUnused(ctx, api, key, out, ""))
@@ -130,9 +141,9 @@ func applyProject(ctx context.Context, api *API, gf Grafana, p Plan, a Account, 
 		switch {
 		case herr != nil:
 			r.Health = "error"
-			out.NextStep = fmt.Sprintf("Health check failed for %s: %v", spec.Name, herr)
+			out.NextStep = joinNext(out.NextStep, fmt.Sprintf("Health check failed for %s: %v", spec.Name, herr))
 		case !healthy(status):
-			out.NextStep = fmt.Sprintf("%s is not healthy: %s", spec.Name, msg)
+			out.NextStep = joinNext(out.NextStep, fmt.Sprintf("%s is not healthy: %s", spec.Name, msg))
 		}
 		out.Datasources = append(out.Datasources, r)
 	}
@@ -160,4 +171,43 @@ func revokeUnused(ctx context.Context, api *API, key Key, out ProjectResult, bas
 		return base + ". " + warn
 	}
 	return base
+}
+
+// verifyKey checks, as the new service account, which of the datasources it can
+// serve. It returns the usable ones and a next step for each that is not.
+func verifyKey(ctx context.Context, api *API, tokens KeyTokenSource, key Key, ds []Datasource) ([]Datasource, []string, error) {
+	token, err := api.ServiceAccountToken(ctx, tokens, key)
+	if err != nil {
+		return nil, nil, err
+	}
+	sa := api.WithToken(token)
+	var usable []Datasource
+	var notes []string
+	for _, d := range ds {
+		reach, err := sa.VerifyReach(ctx, d.DefaultProject, d.Service)
+		switch {
+		case reach.Usable():
+			usable = append(usable, d)
+		case err != nil:
+			notes = append(notes, fmt.Sprintf("Could not verify %s in %s: %v", d.Service, d.DefaultProject, err))
+		default:
+			notes = append(notes, fmt.Sprintf("%s was not created: the account lacks %s in %s. Grant the missing roles and run again",
+				datasourceName(d.Service, d.DefaultProject), strings.Join(reach.Missing, ", "), d.DefaultProject))
+		}
+	}
+	return usable, notes, nil
+}
+
+// joinNext joins next-step messages, skipping empty ones.
+func joinNext(base string, more ...string) string {
+	parts := make([]string, 0, len(more)+1)
+	if base != "" {
+		parts = append(parts, base)
+	}
+	for _, m := range more {
+		if m != "" {
+			parts = append(parts, m)
+		}
+	}
+	return strings.Join(parts, ". ")
 }

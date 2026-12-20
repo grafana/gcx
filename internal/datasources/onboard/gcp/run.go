@@ -41,6 +41,9 @@ type Deps struct {
 	Runner  Runner
 	HTTP    *http.Client
 	Grafana Grafana
+	// Tokens turns a new key into an access token for verification. It defaults
+	// to JWTTokenSource.
+	Tokens  KeyTokenSource
 	Out     io.Writer
 	Confirm func(plan Plan) (bool, error)
 	// URLs overrides the Google Cloud endpoints in tests.
@@ -125,7 +128,11 @@ func Run(ctx context.Context, opts Options, d Deps) (Summary, error) {
 	if err != nil {
 		return Summary{}, fmt.Errorf("listing Grafana datasources: %w", err)
 	}
-	res := Apply(ctx, api, d.Grafana, plan, existing)
+	tokens := d.Tokens
+	if tokens == nil {
+		tokens = JWTTokenSource{HTTP: d.HTTP}
+	}
+	res := Apply(ctx, api, tokens, d.Grafana, plan, existing)
 	fmt.Fprint(d.Out, FormatResult(res))
 	return sum(OutcomeApplied, plan, skipped, report, res), nil
 }
