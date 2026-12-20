@@ -96,7 +96,9 @@ type fakeGrafana struct {
 	created      []gcp.DatasourceSpec
 	// onCreate runs after each successful Create, to simulate an interrupt.
 	onCreate func()
-	health   string
+	// onFail runs when a Create call fails, to simulate an interrupt.
+	onFail func()
+	health string
 }
 
 func (g *fakeGrafana) List(context.Context) ([]gcp.ExistingDatasource, error) { return g.existing, nil }
@@ -104,6 +106,9 @@ func (g *fakeGrafana) List(context.Context) ([]gcp.ExistingDatasource, error) { 
 func (g *fakeGrafana) Create(_ context.Context, s gcp.DatasourceSpec) (string, error) {
 	g.createCalls++
 	if g.createCalls == g.failCreateAt {
+		if g.onFail != nil {
+			g.onFail()
+		}
 		return "", errors.New("grafana unavailable")
 	}
 	g.created = append(g.created, s)
@@ -405,5 +410,21 @@ func TestRunStopsStartingProjectsAfterAnInterrupt(t *testing.T) {
 		if strings.Contains(c, "example-proj-b") && strings.Contains(c, "serviceAccounts") {
 			t.Errorf("the second project must not be touched: %s", c)
 		}
+	}
+}
+
+func TestRunRevokesUnusedKeyEvenAfterAnInterrupt(t *testing.T) {
+	t.Parallel()
+	f := &fakeGCP{projects: []string{"example-proj-a"}}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	g := &fakeGrafana{failCreateAt: 1, onFail: cancel}
+	deps, out := newDeps(t, f, g, true)
+
+	if _, err := gcp.Run(ctx, gcp.Options{}, deps); err != nil {
+		t.Fatalf("Run: %v\n%s", err, out)
+	}
+	if len(f.deletedKeys) != 1 {
+		t.Errorf("the unused key must be revoked despite the interrupt, deleted: %v", f.deletedKeys)
 	}
 }

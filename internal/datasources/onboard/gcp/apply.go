@@ -3,7 +3,11 @@ package gcp
 import (
 	"context"
 	"fmt"
+	"time"
 )
+
+// revokeTimeout bounds the cleanup that revokes an unused key.
+const revokeTimeout = 30 * time.Second
 
 // Status of one project after apply.
 const (
@@ -144,7 +148,11 @@ func revokeUnused(ctx context.Context, api *API, key Key, out ProjectResult, bas
 	if len(out.Datasources) > 0 {
 		return base
 	}
-	if err := api.DeleteKey(ctx, key.Name); err != nil {
+	// Revoke even when the run was interrupted: a cancelled ctx would fail the
+	// call and leave the credential behind.
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), revokeTimeout)
+	defer cancel()
+	if err := api.DeleteKey(rctx, key.Name); err != nil {
 		warn := fmt.Sprintf("Revoke key %s manually: it was created but no datasource uses it", key.Name)
 		if base == "" {
 			return warn
