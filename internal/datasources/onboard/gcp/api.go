@@ -60,43 +60,81 @@ func NewAPI(client *http.Client, token string) *API {
 	return &API{HTTP: client, Token: token, URLs: DefaultURLs(), PollInterval: 2 * time.Second}
 }
 
+// maxAttempts bounds how often one request is sent when Google Cloud asks the
+// caller to slow down. Onboarding many projects can hit per-minute quotas.
+const maxAttempts = 4
+
+// retryable reports whether a response status is safe to send again. A 429
+// means the request was not processed, so any method may be retried. A gateway
+// or availability error may have been processed, so only reads are retried:
+// repeating a key creation could leave a second long-lived key behind.
+func retryable(method string, status int) bool {
+	switch status {
+	case http.StatusTooManyRequests:
+		return true
+	case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return method == http.MethodGet
+	}
+	return false
+}
+
 func (a *API) do(ctx context.Context, method, base, path string, in, out any) error {
-	var body io.Reader
+	var payload []byte
 	if in != nil {
 		b, err := json.Marshal(in)
 		if err != nil {
 			return err
 		}
-		body = bytes.NewReader(b)
+		payload = b
 	}
-	req, err := http.NewRequestWithContext(ctx, method, base+path, body)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Authorization", "Bearer "+a.Token)
-	if in != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	resp, err := a.HTTP.Do(req)
-	if err != nil {
-		return fmt.Errorf("%s %s: %w", method, path, err)
-	}
-	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	if err != nil {
-		return err
-	}
-	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+	for attempt := 1; ; attempt++ {
+		status, data, err := a.send(ctx, method, base, path, payload)
+		if err != nil {
+			return err
+		}
+		if status >= 200 && status <= 299 {
+			if out == nil || len(data) == 0 {
+				return nil
+			}
+			return json.Unmarshal(data, out)
+		}
+		if attempt < maxAttempts && retryable(method, status) {
+			if err := a.sleep(ctx); err != nil {
+				return err
+			}
+			continue
+		}
 		msg := flow.Redact(string(data))
 		if len(msg) > 300 {
 			msg = msg[:300]
 		}
-		return &APIError{Method: method, Path: path, Status: resp.StatusCode, Body: msg}
+		return &APIError{Method: method, Path: path, Status: status, Body: msg}
 	}
-	if out == nil || len(data) == 0 {
-		return nil
+}
+
+func (a *API) send(ctx context.Context, method, base, path string, payload []byte) (int, []byte, error) {
+	var body io.Reader
+	if payload != nil {
+		body = bytes.NewReader(payload)
 	}
-	return json.Unmarshal(data, out)
+	req, err := http.NewRequestWithContext(ctx, method, base+path, body)
+	if err != nil {
+		return 0, nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+a.Token)
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := a.HTTP.Do(req)
+	if err != nil {
+		return 0, nil, fmt.Errorf("%s %s: %w", method, path, err)
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return 0, nil, err
+	}
+	return resp.StatusCode, data, nil
 }
 
 func (a *API) sleep(ctx context.Context) error {
@@ -189,13 +227,15 @@ func (a *API) CreateServiceAccount(ctx context.Context, project, accountID, disp
 
 // AddBinding grants role to member on a project. It does nothing when the
 // binding already exists. A new service account can take a moment to become
-// visible to IAM, so a rejected update is retried a few times.
+// visible to IAM, and a concurrent change to the policy makes Google Cloud
+// answer 409 (the policy changed since it was read), so those rejections are
+// retried a few times with a fresh read of the policy.
 func (a *API) AddBinding(ctx context.Context, project, role, member string) error {
 	var err error
 	for range 5 {
 		err = a.addBindingOnce(ctx, project, role, member)
 		var apiErr *APIError
-		if err == nil || !errors.As(err, &apiErr) || (apiErr.Status != http.StatusBadRequest && apiErr.Status != http.StatusNotFound) {
+		if err == nil || !errors.As(err, &apiErr) || (apiErr.Status != http.StatusBadRequest && apiErr.Status != http.StatusNotFound && apiErr.Status != http.StatusConflict) {
 			return err
 		}
 		if serr := a.sleep(ctx); serr != nil {

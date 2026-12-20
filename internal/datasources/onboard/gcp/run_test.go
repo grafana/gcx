@@ -94,7 +94,11 @@ type fakeGrafana struct {
 	failCreateAt int
 	createCalls  int
 	created      []gcp.DatasourceSpec
-	health       string
+	// onCreate runs after each successful Create, to simulate an interrupt.
+	onCreate func()
+	// onFail runs when a Create call fails, to simulate an interrupt.
+	onFail func()
+	health string
 }
 
 func (g *fakeGrafana) List(context.Context) ([]gcp.ExistingDatasource, error) { return g.existing, nil }
@@ -102,9 +106,15 @@ func (g *fakeGrafana) List(context.Context) ([]gcp.ExistingDatasource, error) { 
 func (g *fakeGrafana) Create(_ context.Context, s gcp.DatasourceSpec) (string, error) {
 	g.createCalls++
 	if g.createCalls == g.failCreateAt {
+		if g.onFail != nil {
+			g.onFail()
+		}
 		return "", errors.New("grafana unavailable")
 	}
 	g.created = append(g.created, s)
+	if g.onCreate != nil {
+		g.onCreate()
+	}
 	return "uid-" + s.Name, nil
 }
 
@@ -371,5 +381,100 @@ func TestAPIErrorBodiesAreRedacted(t *testing.T) {
 	_, err := api.ListProjects(context.Background())
 	if err == nil || strings.Contains(err.Error(), "fake-private-value") || !strings.Contains(err.Error(), "bad") {
 		t.Errorf("error should keep the reason and drop the secret, got %v", err)
+	}
+}
+
+func TestRunStopsStartingProjectsAfterAnInterrupt(t *testing.T) {
+	t.Parallel()
+	f := &fakeGCP{projects: []string{"example-proj-a", "example-proj-b"}}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	g := &fakeGrafana{onCreate: cancel}
+	deps, out := newDeps(t, f, g, true)
+
+	sum, err := gcp.Run(ctx, gcp.Options{}, deps)
+	if err != nil {
+		t.Fatalf("Run: %v\n%s", err, out)
+	}
+	if len(sum.Result.Projects) != 2 {
+		t.Fatalf("want a result for every project, got %+v", sum.Result.Projects)
+	}
+	second := sum.Result.Projects[1]
+	if second.Status != gcp.ProjectFailed || second.Step != "not started" {
+		t.Fatalf("second project should be reported as not started, got %+v", second)
+	}
+	if !strings.Contains(out.String(), "Run the command again to onboard example-proj-b") {
+		t.Errorf("next step missing:\n%s", out)
+	}
+	for _, c := range f.calls {
+		if strings.Contains(c, "example-proj-b") && strings.Contains(c, "serviceAccounts") {
+			t.Errorf("the second project must not be touched: %s", c)
+		}
+	}
+}
+
+func TestRunRevokesUnusedKeyEvenAfterAnInterrupt(t *testing.T) {
+	t.Parallel()
+	f := &fakeGCP{projects: []string{"example-proj-a"}}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	g := &fakeGrafana{failCreateAt: 1, onFail: cancel}
+	deps, out := newDeps(t, f, g, true)
+
+	if _, err := gcp.Run(ctx, gcp.Options{}, deps); err != nil {
+		t.Fatalf("Run: %v\n%s", err, out)
+	}
+	if len(f.deletedKeys) != 1 {
+		t.Errorf("the unused key must be revoked despite the interrupt, deleted: %v", f.deletedKeys)
+	}
+}
+
+func TestRunStopsBeforeAnyChangeWhenDiscoveryFails(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		setup   func(*fakeGCP, fakeRunner)
+		wantErr string
+	}{
+		{
+			name:    "no access token",
+			setup:   func(_ *fakeGCP, r fakeRunner) { r.outputs["gcloud auth print-access-token"] = "\n" },
+			wantErr: "gcloud auth login",
+		},
+		{
+			name:    "no visible projects",
+			setup:   func(f *fakeGCP, _ fakeRunner) { f.projects = nil },
+			wantErr: "no usable projects",
+		},
+		{
+			name:    "listing rejected",
+			setup:   func(_ *fakeGCP, r fakeRunner) { r.outputs["gcloud auth print-access-token"] = "other-token\n" },
+			wantErr: "listing projects",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := &fakeGCP{projects: []string{"example-proj-a"}}
+			g := &fakeGrafana{}
+			deps, _ := newDeps(t, f, g, true)
+			runner, ok := deps.Runner.(fakeRunner)
+			if !ok {
+				t.Fatalf("the test runner is %T, want fakeRunner", deps.Runner)
+			}
+			tt.setup(f, runner)
+			_, err := gcp.Run(context.Background(), gcp.Options{}, deps)
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("error = %v, want it to contain %q", err, tt.wantErr)
+			}
+			if g.createCalls != 0 || len(f.deletedKeys) != 0 {
+				t.Errorf("nothing may change after a discovery failure")
+			}
+			for _, c := range f.calls {
+				if strings.Contains(c, ":setIamPolicy") || strings.HasSuffix(c, "/keys") || strings.Contains(c, ":batchEnable") {
+					t.Errorf("unexpected change call %q", c)
+				}
+			}
+		})
 	}
 }

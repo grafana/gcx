@@ -114,13 +114,13 @@ Preflight stops before the first change. Apply steps are idempotent, so a failed
 
 Each phase ships on its own, with tests, behind an experimental `datasources onboard gcp` command as the [command naming guide](../design/command-naming.md#mark-experimental-commands-before-release) requires. Phases 1 to 5 deliver milestone 1; phase 6 and later are the fuller design. A first happy path through phases 1 to 5 exists: it discovers every visible project, prints the plan, checks rights, asks for confirmation and applies it, creating one account and a Monitoring and a BigQuery datasource per project. It needs hardening before release: more failure handling, tests against real projects, and the validation listed under unresolved questions.
 
-1. **Plan model and preflight.** Done in the first slice: the plan type, the gcloud runner seam, the rights checks and the administrator commands. Still to do: the `datasources onboard gcp` command, plan printing as text or JSON, `--dry-run`, and the billing-project line for each datasource.
+1. **Plan model and preflight.** Done in the first slice: the plan type, the gcloud runner seam, the rights checks and the administrator commands. The command, plan printing, `--dry-run` and the billing-project line for each datasource are in place.
 2. **Discovery of everything.** List every project the person can see through the Resource Manager API, which APIs are enabled in each, and existing Grafana datasources. No filtering. The real `PermissionTester` lands here.
 3. **One account per resource.** Build one plan entry per project: a service account in that project with its roles granted on that project, and one datasource per usable service. Print the count of accounts and datasources the plan will create.
 4. **Apply and agent gate.** Idempotent steps through the Google Cloud APIs: enable APIs, create the account, grant roles, create a key. The agent gate sits between the printed plan and the first change. Without confirmation, gcx prints the plan, changes nothing and exits 5; in agent mode it refuses and names `--force`.
 5. **Verify and datasources.** Per-key reach check, matching by type and account email, create or update through the Grafana API, health check, and the next-steps report.
 6. **Grouping.** Group projects into shared accounts, choose the lowest grant node, show each grant's reach, and add `--key-file` for bring your own key.
-7. **Hardening.** Agent annotations and token-cost hints, help text and examples, user documentation, and an end-to-end test against a fake Google Cloud server if gcx gains a way to point at another API address.
+7. **Hardening.** Agent annotations, token-cost hints, help text, examples and the user guide (`docs/sources/guides/onboard-cloud-datasources.md`) are done. Requests that Google Cloud rate limits (HTTP 429) are retried a bounded number of times, and reads are also retried after a gateway or availability error; writes are not, so a key creation is never repeated. Granting a role is retried when the policy changed between reading and writing it (HTTP 409), so concurrent changes do not fail a project. Revoking a key that no datasource uses still works after an interrupt, so a cancelled run leaves no orphaned key. Tests run the whole flow against a fake Google Cloud server and a fake Grafana, including discovery failures that must change nothing. Still to do: validation against real projects.
 
 ## Drawbacks
 
@@ -152,6 +152,8 @@ Design decisions:
 - May the person also ask for an owner-only copy of the key on disk?
 - Who may apply a plan an administrator received, and should the plan record who wrote it and when?
 - At what number of projects should a grant move from a project list to a folder?
+- With one account per project in milestone 1, what does `--key-file` do? A supplied key belongs to one account that may reach many projects, so it is unclear whether it replaces discovery, which projects and datasources it maps to, and how it is compared with a plan. Phase 6 should not add the flag until this is decided.
+- What grouping rule turns discovered projects into shared accounts (folder, label, name pattern, or an explicit choice by the person)? Phase 6 depends on this.
 
 Technical validation:
 
