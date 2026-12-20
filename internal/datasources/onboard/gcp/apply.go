@@ -5,7 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 )
+
+// revokeTimeout bounds the cleanup that revokes an unused key.
+const revokeTimeout = 30 * time.Second
 
 // Status of one project after apply.
 const (
@@ -55,9 +59,22 @@ func requiredAPIs() []string {
 // Apply carries out the plan one project at a time. A failure in one project is
 // recorded and does not stop the others. Re-running is safe: a project whose
 // datasources already exist is left alone, so no new key is created for it.
+// If ctx is cancelled, the projects not yet started are reported as failed.
 func Apply(ctx context.Context, api *API, tokens KeyTokenSource, gf Grafana, p Plan, existing []ExistingDatasource) Result {
 	var res Result
 	for _, a := range p.Accounts {
+		// After an interrupt, do not start more projects: each would only fail
+		// on its first call. Report them so a re-run picks them up.
+		if err := ctx.Err(); err != nil {
+			res.Projects = append(res.Projects, ProjectResult{
+				Project:  a.Project,
+				Status:   ProjectFailed,
+				Step:     "not started",
+				Err:      err.Error(),
+				NextStep: "Run the command again to onboard " + a.Project,
+			})
+			continue
+		}
 		res.Projects = append(res.Projects, applyProject(ctx, api, tokens, gf, p, a, existing))
 	}
 	return res
@@ -142,7 +159,11 @@ func revokeUnused(ctx context.Context, api *API, key Key, out ProjectResult, bas
 	if len(out.Datasources) > 0 {
 		return base
 	}
-	if err := api.DeleteKey(ctx, key.Name); err != nil {
+	// Revoke even when the run was interrupted: a cancelled ctx would fail the
+	// call and leave the credential behind.
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), revokeTimeout)
+	defer cancel()
+	if err := api.DeleteKey(rctx, key.Name); err != nil {
 		warn := fmt.Sprintf("Revoke key %s manually: it was created but no datasource uses it", key.Name)
 		if base == "" {
 			return warn
