@@ -1,50 +1,55 @@
 ---
-title: Create cloud datasources from a cloud sign-in
+title: Create datasources for your cloud projects
 labels:
   products:
     - cloud
     - enterprise
     - oss
-description: Create least-privilege Google Cloud and Azure datasources from your gcloud or az sign-in with gcx.
+description: Discover your Google Cloud projects or Azure subscriptions and create Grafana datasources for them with gcx.
 weight: 9
 ---
 
-# Create cloud datasources from a cloud sign-in
+# Create datasources for your cloud projects
 
-{{< admonition type="warning" >}}
-These commands are experimental. They can change or be removed without following the normal versioning conventions.
-{{< /admonition >}}
+> **Experimental.** `gcx datasources onboard` may be removed, and its flags and responses may change without following semantic versioning.
 
-`gcx datasources onboard gcp` and `gcx datasources onboard azure` turn your cloud sign-in into healthy Grafana datasources. Each command discovers what you can see, prints a plan, checks that you hold the rights the plan needs, and changes nothing until you confirm.
+`gcx datasources onboard` discovers the cloud resources your own sign-in can see, prints a plan, and, once you confirm, creates a least-privilege identity and Grafana datasources for them.
 
-## Before you begin
+| Command | Discovers | Creates per resource | Datasources |
+| --- | --- | --- | --- |
+| `gcx datasources onboard gcp` | Google Cloud projects | One service account and key | Cloud Monitoring and BigQuery |
+| `gcx datasources onboard azure` | Azure subscriptions and resource groups | One app registration and client secret | Azure Monitor |
 
-- A configured gcx context for the Grafana stack that gets the datasources. Refer to [Configuration](../../configuration/).
-- For Google Cloud, the `gcloud` CLI signed in with `gcloud auth login`.
-- For Azure, the Azure CLI signed in with `az login`.
+## Before you start
 
-## Review the plan first
+- Sign in to the cloud CLI first: `gcloud auth login` for Google Cloud, `az login` for Azure. gcx acts as you until the new identity exists.
+- Configure a Grafana context that may create datasources.
+- Hold enough cloud rights to create identities and grant roles. If a right is missing, gcx stops before changing anything and prints the commands an administrator must run.
 
-Always start with a dry run. It prints the plan and runs the rights checks, then stops without creating anything:
+## Review the plan
+
+Run a dry run first. It prints the plan and checks your rights, then stops:
 
 ```shell
 gcx datasources onboard gcp --dry-run
 gcx datasources onboard azure --dry-run
 ```
 
-The plan and progress go to standard error. Standard output holds one result document, in JSON by default.
+For Google Cloud, the plan names the project billed for Cloud Monitoring API calls on each datasource. For Azure, the plan lists the role scope and warns when it is wide.
 
-If a check fails, gcx prints the failed check, how to fix it, and the cloud CLI commands an administrator can run to set up the accounts and grants themselves. The checks run before anything is created.
+The plan and progress go to standard error. Standard output holds one result document, in JSON unless you pass `-o`.
 
 ## Apply the plan
 
-Run the command without `--dry-run`. At a terminal, gcx asks `Apply this plan? [y/N]`. To skip the question, pass `--force`, or set `GCX_AUTO_APPROVE=true`:
+Without `--dry-run`, gcx asks for confirmation before the first change. Pass `--force` to skip the prompt:
 
 ```shell
 gcx datasources onboard gcp --force
 ```
 
-In agent mode gcx never asks: without `--force` or `GCX_AUTO_APPROVE` it refuses and names `--force`. With closed input it reports that no confirmation is available. If you answer no, gcx changes nothing and exits with status 5 (cancelled).
+In agent mode, or without a terminal, gcx prints the plan and refuses to apply unless `--force` or `GCX_AUTO_APPROVE` is set.
+
+Apply steps are safe to repeat. If a step fails, run the command again to repair what is missing. Datasources are health-checked after creation, and the result lists any that failed.
 
 ### Large plans
 
@@ -56,23 +61,9 @@ gcx datasources onboard gcp --force --confirm-count 42
 
 `--max-accounts` must be at least 1. Without a terminal it can lower the default but not raise it.
 
-## What each command creates
+## Azure options
 
-| | Google Cloud | Azure |
-| --- | --- | --- |
-| Identity | One service account per project | One app registration per subscription |
-| Role | Monitoring viewer, BigQuery data viewer and BigQuery job user, on the project | Monitoring Reader |
-| Role scope | The project | Each resource group |
-| Credential | A service account key, handed to Grafana and never printed | A client secret that expires after 180 days, handed to Grafana and never printed |
-| Datasources | Cloud Monitoring and BigQuery per project | Azure Monitor per subscription |
-
-If some accounts fail, the result lists each one and the exit status is 4 (partial failure), or 1 if every account failed. A failed preflight check exits with status 3 and prints what to ask an administrator for.
-
-Both commands verify, as the new identity, that it can reach what the datasource needs, before creating the datasource. If a step fails, gcx rolls back what it created for that account and reports anything it could not undo. A project or subscription that already has the datasource is left alone.
-
-### Azure role scope
-
-By default, Azure roles are assigned on resource groups, not on the whole subscription. To assign the role on each whole subscription, pass `--subscription-scope`. The printed plan then warns that the role covers every resource in the subscription. Choose it only when resource-group access is not workable for you.
+By default the Monitoring Reader role is assigned on each resource group. `--subscription-scope` assigns it on each whole subscription instead, which gives wider access. The client secret expires after 180 days; see [Azure client secret expiry](#azure-client-secret-expiry).
 
 ## Azure client secret expiry
 
@@ -92,6 +83,18 @@ The client secret that `onboard azure` creates expires 180 days after creation. 
   - Delete the datasource and the `gcx-grafana-...` app registration, then run `gcx datasources onboard azure` again to create new ones.
 
 Plan a reminder before the date. Google Cloud service account keys created by `onboard gcp` do not expire by default, but they stay valid until you delete them.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | Everything was created |
+| 3 | A right is missing; nothing was changed |
+| 4 | Some resources failed and others succeeded |
+| 1 | Every resource failed |
+| 5 | The plan was not confirmed, including a large plan without its count |
+
+Credentials are never printed. They are handed to Grafana as the datasource credential.
 
 ## Cleanup
 
