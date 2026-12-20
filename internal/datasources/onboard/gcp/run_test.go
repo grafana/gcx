@@ -428,3 +428,49 @@ func TestRunRevokesUnusedKeyEvenAfterAnInterrupt(t *testing.T) {
 		t.Errorf("the unused key must be revoked despite the interrupt, deleted: %v", f.deletedKeys)
 	}
 }
+
+func TestRunStopsBeforeAnyChangeWhenDiscoveryFails(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		setup   func(*fakeGCP, fakeRunner)
+		wantErr string
+	}{
+		{
+			name:    "no access token",
+			setup:   func(_ *fakeGCP, r fakeRunner) { r.outputs["gcloud auth print-access-token"] = "\n" },
+			wantErr: "gcloud auth login",
+		},
+		{
+			name:    "no visible projects",
+			setup:   func(f *fakeGCP, _ fakeRunner) { f.projects = nil },
+			wantErr: "no usable projects",
+		},
+		{
+			name:    "listing rejected",
+			setup:   func(_ *fakeGCP, r fakeRunner) { r.outputs["gcloud auth print-access-token"] = "other-token\n" },
+			wantErr: "listing projects",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := &fakeGCP{projects: []string{"example-proj-a"}}
+			g := &fakeGrafana{}
+			deps, _ := newDeps(t, f, g, true)
+			tt.setup(f, deps.Runner.(fakeRunner))
+			_, err := gcp.Run(context.Background(), gcp.Options{}, deps)
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("error = %v, want it to contain %q", err, tt.wantErr)
+			}
+			if g.createCalls != 0 || len(f.deletedKeys) != 0 {
+				t.Errorf("nothing may change after a discovery failure")
+			}
+			for _, c := range f.calls {
+				if strings.Contains(c, ":setIamPolicy") || strings.HasSuffix(c, "/keys") || strings.Contains(c, ":batchEnable") {
+					t.Errorf("unexpected change call %q", c)
+				}
+			}
+		})
+	}
+}
