@@ -458,7 +458,11 @@ func TestRunStopsBeforeAnyChangeWhenDiscoveryFails(t *testing.T) {
 			f := &fakeGCP{projects: []string{"example-proj-a"}}
 			g := &fakeGrafana{}
 			deps, _ := newDeps(t, f, g, true)
-			tt.setup(f, deps.Runner.(fakeRunner))
+			runner, ok := deps.Runner.(fakeRunner)
+			if !ok {
+				t.Fatalf("the test runner is %T, want fakeRunner", deps.Runner)
+			}
+			tt.setup(f, runner)
 			_, err := gcp.Run(context.Background(), gcp.Options{}, deps)
 			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 				t.Fatalf("error = %v, want it to contain %q", err, tt.wantErr)
