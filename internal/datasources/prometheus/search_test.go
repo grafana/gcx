@@ -470,6 +470,36 @@ func TestSearchLabelNamesCmd_MetricRegexFoldsIntoMatchRawNoEscaping(t *testing.T
 	assert.Equal(t, []string{`{__name__=~"^http_.*\\.total$"}`}, query["match[]"])
 }
 
+func TestSearchLabelNamesCmd_MetricRegexMatchingEmptyGetsNonEmptyNameMatcher(t *testing.T) {
+	tests := []struct {
+		name      string
+		args      []string
+		wantMatch []string
+	}{
+		{
+			name:      "metric-regex alone",
+			args:      []string{"--metric-regex", ".*"},
+			wantMatch: []string{`{__name__=~".*",__name__!=""}`},
+		},
+		{
+			name:      "metric-regex with match selectors",
+			args:      []string{"--metric-regex", ".*", "--match", `{job="api"}`, "--match", `{job=~".*"}`},
+			wantMatch: []string{`{job="api",__name__=~".*"}`, `{job=~".*",__name__=~".*",__name__!=""}`},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ndjson := strings.Join([]string{`{"results":[]}`, `{"status":"success","has_more":false}`}, "\n") + "\n"
+			root, _, captured := newSearchTestRoot(t, ndjson)
+			root.SetArgs(append([]string{"search-label-names", "jo", "-d", "prom-uid"}, tc.args...))
+			require.NoError(t, root.Execute())
+
+			_, query := captured()
+			assert.Equal(t, tc.wantMatch, query["match[]"])
+		})
+	}
+}
+
 func TestSearchLabelNamesCmd_MetricRegexRejectsInvalidPattern(t *testing.T) {
 	root, _, captured := newSearchTestRoot(t, "")
 	root.SetArgs([]string{"search-label-names", "jo", "-d", "prom-uid", "--metric-regex", "("})
