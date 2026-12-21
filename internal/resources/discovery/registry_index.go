@@ -3,6 +3,7 @@ package discovery
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/grafana/grafana-app-sdk/logging"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	kubeversion "k8s.io/apimachinery/pkg/version"
 )
 
 // RegistryIndex is an index with information
@@ -55,7 +57,8 @@ func (r *RegistryIndex) GetDescriptors() resources.Descriptors {
 }
 
 // GetPreferredVersions returns the preferred descriptors of the API groups,
-// plus statically registered kinds absent from their group's preferred version.
+// plus kinds served only outside their group's preferred version (statically
+// registered or advertised in another served version).
 func (r *RegistryIndex) GetPreferredVersions() resources.Descriptors {
 	r.lock.RLock()
 	defer r.lock.RUnlock()
@@ -77,6 +80,25 @@ func (r *RegistryIndex) GetPreferredVersions() resources.Descriptors {
 	}
 	for gk, desc := range r.staticFallbacks {
 		if !seen[gk] {
+			seen[gk] = true
+			res = append(res, desc)
+		}
+	}
+
+	// Include discovered kinds served only in non-preferred versions, using
+	// the same deterministic version priority as resolveDescriptor.
+	missingKinds := make(map[schema.GroupKind]struct{})
+	for _, descs := range r.descriptors {
+		for _, item := range descs {
+			gk := item.GroupVersionKind().GroupKind()
+			if !seen[gk] {
+				missingKinds[gk] = struct{}{}
+			}
+		}
+	}
+	for gk := range missingKinds {
+		if desc, ok := r.fallbackDescriptor(gk); ok {
+			seen[gk] = true
 			res = append(res, desc)
 		}
 	}
@@ -434,26 +456,57 @@ func (r *RegistryIndex) filterCandidates(
 
 // resolveDescriptor resolves a group/kind candidate to its descriptor at the
 // requested version, or at the group's preferred version when none is given.
-// A static registration supplies kinds absent from that preferred version.
+// When no version is given and the kind is absent from the preferred version,
+// it falls back to static registrations and then to other advertised versions
+// of the same group in deterministic Kubernetes version priority order.
 func (r *RegistryIndex) resolveDescriptor(gk schema.GroupKind, version string) (resources.Descriptor, bool) {
-	groupVersion := schema.GroupVersion{Group: gk.Group, Version: version}
-
-	if version == "" {
-		gv, ok := r.preferredVersions[gk.Group]
-		if !ok {
-			return resources.Descriptor{}, false
+	if version != "" {
+		groupVersion := schema.GroupVersion{Group: gk.Group, Version: version}
+		for _, desc := range r.descriptors[groupVersion] {
+			if desc.Kind == gk.Kind {
+				return desc, true
+			}
 		}
-		groupVersion.Version = gv.Version
+		return resources.Descriptor{}, false
 	}
 
-	for _, desc := range r.descriptors[groupVersion] {
-		if desc.Kind == gk.Kind {
-			return desc, true
+	if gv, ok := r.preferredVersions[gk.Group]; ok {
+		for _, desc := range r.descriptors[gv] {
+			if desc.Kind == gk.Kind {
+				return desc, true
+			}
 		}
 	}
-	if version == "" {
-		desc, ok := r.staticFallbacks[gk]
-		return desc, ok
+	if desc, ok := r.staticFallbacks[gk]; ok {
+		return desc, true
+	}
+
+	return r.fallbackDescriptor(gk)
+}
+
+// fallbackDescriptor finds gk in any served version of gk.Group using
+// deterministic Kubernetes version priority (highest priority first).
+func (r *RegistryIndex) fallbackDescriptor(gk schema.GroupKind) (resources.Descriptor, bool) {
+	var versions []string
+	for gv := range r.descriptors {
+		if gv.Group == gk.Group {
+			versions = append(versions, gv.Version)
+		}
+	}
+	slices.SortFunc(versions, func(a, b string) int {
+		if cmp := kubeversion.CompareKubeAwareVersionStrings(b, a); cmp != 0 {
+			return cmp
+		}
+		return strings.Compare(b, a)
+	})
+
+	for _, ver := range versions {
+		gv := schema.GroupVersion{Group: gk.Group, Version: ver}
+		for _, desc := range r.descriptors[gv] {
+			if desc.Kind == gk.Kind {
+				return desc, true
+			}
+		}
 	}
 
 	return resources.Descriptor{}, false
