@@ -18,10 +18,15 @@ to React and HTML Pages alike; a React project's
 ## Show the evidence
 
 - Show evidence, not labels for it. Each item a view repeats, such as a
-  service, team or component, carries its name, one measure the reader can
-  compare across items, drawn as a sparkline, bar or figure, and a flag only
-  where something is wrong. Drop text that repeats on every item, zeros
-  included: "0 incidents" on twenty tiles hides the two that have one.
+  service, team or component, carries its name, what the reader compares
+  across items (one measure, two at most) drawn as a sparkline, bar or
+  figure, and a flag only where something is wrong. The rest of what a
+  request lists for an item, such as owners, links and descriptions, goes in
+  the item's detail view.
+- Drop text that repeats on every item, zeros included: "0 incidents" on
+  twenty tiles hides the two that have one. Say the common case once for the
+  group ("in production unless a tile says otherwise") and label only the
+  exceptions.
 - Suit the form to the role, so the page isn't a wall of identical tiles: a
   sentence with the finding over unboxed figures, tiles for things to pick
   from, rows for things to compare, lanes for layers or stages, and what
@@ -49,8 +54,10 @@ to React and HTML Pages alike; a React project's
   rows, or tinted tiles and chips.
 - Prefer a fill to an outline wherever you need a surface, and give an item
   one treatment: a fill or a rule, never a border and a tint together.
-- Show state with a status dot or pill and its label, and selection with an
-  accent tint; never colour, thicken or dash an outline to mean something.
+- Show state with a status dot or pill and its label; never colour, thicken
+  or dash an outline to show it. Leave selection to the kit, which draws it
+  for `aria-pressed="true"` on a `gn-tile`, `gn-pick` or `gn-chip` button and
+  `aria-selected="true"` on a table row or tab.
 - Before you add a border, check whether space or a heading already does its
   job. A page with more than a handful of bordered boxes, or any box inside a
   box, needs another pass.
@@ -77,14 +84,15 @@ Grafana native, whose kit includes:
 | `gn-heading`, `gn-heading-sub` | Section heading outside panels, with its subline |
 | `gn-panel`, `gn-panel-head`, `gn-panel-title`, `gn-panel-note` | A raised surface for one view; flat when nested |
 | `gn-stats`, `gn-stat`, `gn-stat-label`, `gn-stat-value`, `gn-stat-delta`, `gn-delta` | Headline figures and their changes |
-| `gn-table`, `gn-num`, `gn-cell-sub` | Data tables with selectable rows |
-| `gn-status` (`-good`, `-warn`, `-bad`, `-pill`), `gn-status-dot` | Labelled status |
+| `gn-table`, `gn-num`, `gn-cell-sub` | Data tables with selectable rows; the cell classes work only inside one |
+| `gn-status` (`-good`, `-warn`, `-bad`, `-accent`, `-pill`), `gn-status-dot` | Labelled status; no tone is neutral, `-accent` suits "in progress" |
 | `gn-tile`, `gn-tile-title`, `gn-tile-note`, `gn-tile-foot` | Tinted tiles for items in a grid or map, selectable as buttons |
 | `gn-chip`, `gn-note` (`-warn`, `-bad`) | Compact pills; a tinted note beside the evidence |
 | `gn-spark`, `gn-spark-area` | A sparkline in a tile, row or figure |
 | `gn-lanes`, `gn-lane`, `gn-lane-label`, `gn-lane-name`, `gn-lane-sub`, `gn-lane-body` | Layers, stages or groups as labelled rows on a spine |
 | `gn-tabs`, `gn-segmented`, `gn-btn`, `gn-pick`, `gn-link` | Controls; `gn-tabs` holds `role="tab"` buttons |
-| `gn-finding`, `gn-kv`, `gn-meter`, `gn-stackbar`, `gn-caption`, `gn-method` | Findings, key–value lists, inline bars, captions, method notes |
+| `gn-finding`, `gn-finding-title`, `gn-finding-body` | A finding between faint rules: lead sentence, muted evidence |
+| `gn-kv`, `gn-meter` (`-track`, `-fill`, `-wide`), `gn-stackbar`, `gn-caption`, `gn-method` | Key–value lists, inline bars, part-to-whole bars, captions, method notes |
 | `gn-skeleton` | Stands in for a value that is still loading |
 
 A sparkline is an `svg` that stretches to its box, with the line as a path
@@ -111,12 +119,55 @@ A lane pairs a label with its items; `--gn-lane-color` colours its dot:
 </div>
 ```
 
-A figure that opens something is a `button` or `a` with `gn-stat`; its label
-gets an arrow.
+A tile carries its name, a flag only when one applies, and its evidence in
+the foot, which sits at the bottom so a row of tiles lines up. As a button it
+is selectable:
+
+```html
+<button class="gn-tile" type="button" aria-pressed="false">
+  <span class="gn-tile-title">Checkout</span>
+  <span class="gn-status gn-status-bad"><span class="gn-status-dot"></span>Open incident</span>
+  <span class="gn-tile-foot">
+    <svg class="gn-spark" viewBox="0 0 100 28" preserveAspectRatio="none" role="img" aria-label="Commits per week, 13 weeks">…</svg>
+    <span><b>1,856</b> commits</span>
+  </span>
+</button>
+```
+
+The pieces with parts of their own:
+
+```html
+<span class="gn-status gn-status-warn"><span class="gn-status-dot"></span>Partial</span>
+
+<span class="gn-meter"><span class="gn-meter-track"><span class="gn-meter-fill" style="width: 62%"></span></span>62%</span>
+
+<div class="gn-stackbar" role="img" aria-label="5 partial, 1 in progress, 1 missing">
+  <span style="flex: 5; background: var(--style-warn)"></span>
+  <span style="flex: 1; background: var(--style-accent)"></span>
+  <span style="flex: 1; background: var(--style-bad)"></span>
+</div>
+
+<dl class="gn-kv">
+  <div><dt>Owner</dt><dd>Platform team</dd></div>
+</dl>
+```
+
+- Add `gn-meter-wide` for a bar that fills its row, such as a tile's foot.
+  Keep bar lengths linear, against the largest item or a stated limit.
+- A figure that opens something is a `button` or `a` with `gn-stat`, holding
+  `gn-stat-label`, `gn-stat-value` and `gn-stat-delta` spans; its label gets
+  an arrow.
+- A `button` with `gn-link` is a text link that runs an action, such as
+  selecting the component a row names.
+- The kit styles elements, not layout. The page's columns, a side rail and
+  the grid of tiles in a `gn-lane-body` are your CSS, for example
+  `display: grid; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); gap: 8px`.
 
 Stacks whose Assistant predates `gn-tile`, `gn-chip`, `gn-note`,
-`gn-status-pill`, `gn-spark`, `gn-lanes`, `gn-tabs` and `gn-skeleton` leave
-them unstyled; check the snapshot and style them with the tokens if so.
+`gn-status-pill`, `gn-spark`, `gn-lanes`, `gn-tabs`, `gn-skeleton` and
+`gn-meter-wide` leave them unstyled, and show a `button` with `gn-stat` or
+`gn-link` as an ordinary button; check the snapshot and style them with the
+tokens if so.
 
 ## Avoid the generic tells
 
