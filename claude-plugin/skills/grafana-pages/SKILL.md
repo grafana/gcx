@@ -259,7 +259,9 @@ bridge's messages and the limits.
 Only `page.json`, `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`,
 `tsconfig.json`, `pages.bindings.json`, `pages.design.json`,
 `pages.packages-lock.yaml`, `AGENTS.md`, `src/`, `packages/`, `public/`,
-`assets/` and `.agents/skills/` are saved with a page. gcx pushes UTF-8 text files without NUL bytes, splitting large files
+`assets/` and `.agents/skills/` are saved with a React page; an HTML Page saves
+`index.html` and the files beside it that
+[references/html.md](references/html.md) lists. gcx pushes UTF-8 text files without NUL bytes, splitting large files
 automatically, and PNG, JPEG, GIF, WebP and AVIF images up to 1400 KiB each. Retry an interrupted push to resend
 the incomplete file.
 
