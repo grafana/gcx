@@ -86,18 +86,18 @@ func TestSearchCommands_MetricFlagPlacement(t *testing.T) {
 }
 
 // TestSearchCommands_RequireExpression proves each command rejects a missing
-// TERM/scope before any config is loaded or request made. It binds a real
+// EXPR before any config is loaded or request made. It binds a real
 // (unreachable-by-design) config rather than passing a nil loader: a nil
 // *providers.ConfigLoader is valid and falls through to layered config
 // discovery (see ConfigLoader's doc comment), so an unbound test would pass
-// today only because the argument-count/scope guard fires first — and would
+// today only because the argument guard fires first — and would
 // silently start depending on the machine's own Grafana config if that
 // guard were ever removed. Asserting the specific error message closes the
 // same gap: a coincidental error from reaching a live config would also
 // satisfy a bare require.Error.
 func TestSearchCommands_RequireExpression(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		t.Errorf("unexpected request to %s: a missing TERM/scope must fail before any request is made", r.URL.Path)
+		t.Errorf("unexpected request to %s: a missing EXPR must fail before any request is made", r.URL.Path)
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
 	defer srv.Close()

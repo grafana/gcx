@@ -791,7 +791,7 @@ func TestSearchLabelValuesCmd_NoExpressionAllowedWithMetric(t *testing.T) {
 
 // TestSearchLabelValuesCmd_LabelAloneListsEveryValue proves LABEL alone is
 // sufficient for search-label-values — unlike label-names/metric-names,
-// LABEL already scopes the request to a bounded set of values, so no TERM
+// LABEL already scopes the request to a bounded set of values, so no EXPR
 // or metric scope is required on top of it.
 func TestSearchLabelValuesCmd_LabelAloneListsEveryValue(t *testing.T) {
 	ndjson := strings.Join([]string{
@@ -810,7 +810,7 @@ func TestSearchLabelValuesCmd_LabelAloneListsEveryValue(t *testing.T) {
 }
 
 // TestSearchLabelValuesCmd_SortDirAllowedWithNoExpression proves --sort-dir is
-// accepted when TERM is omitted: sort_by silently downgrades from its
+// accepted when EXPR is omitted: sort_by silently downgrades from its
 // score default to alpha before the sort-dir/sort-by=score incompatibility
 // is checked, so the two are never in conflict here.
 func TestSearchLabelValuesCmd_SortDirAllowedWithNoExpression(t *testing.T) {
@@ -961,6 +961,7 @@ func TestSearchMetricNamesCmd_NoLimitSendsNoLimitAndStaysContinuable(t *testing.
 	assert.False(t, sent, "limit must be omitted without --limit")
 	assert.Contains(t, stdout.String(), `"truncated": true`)
 	assert.NotContains(t, stdout.String(), `"cap"`)
+	assert.Regexp(t, `"continue": ".* --limit 2"`, stdout.String())
 }
 
 // TestSearchCmds_DeprecatedFlagAliasesSetNewParams proves --fuzz-alg and

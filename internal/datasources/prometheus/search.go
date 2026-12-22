@@ -104,10 +104,6 @@ func (opts *searchOpts) setup(cmd *cobra.Command, withMetric bool) {
 	flags.IntVar(&opts.Threshold, "fuzz-threshold", 70, "Deprecated alias of --threshold")
 	_ = flags.MarkDeprecated("fuzz-alg", "use --algorithm instead")
 	_ = flags.MarkDeprecated("fuzz-threshold", "use --threshold instead")
-	// Each alias writes the same field as its new name, so the value given
-	// last would win without an error.
-	cmd.MarkFlagsMutuallyExclusive("algorithm", "fuzz-alg")
-	cmd.MarkFlagsMutuallyExclusive("threshold", "fuzz-threshold")
 	flags.StringVar(&opts.SortBy, "sort-by", "score", "Sort by: score (requires EXPR or --search-deprecated) or alpha")
 	flags.StringVar(&opts.SortDir, "sort-dir", "", "Sort direction for --sort-by alpha: asc (default) or dsc")
 	flags.BoolVar(&opts.IncludeScore, "include-score", false, "Include each result's relevance score (0 to 1; higher is a closer match)")
@@ -115,8 +111,7 @@ func (opts *searchOpts) setup(cmd *cobra.Command, withMetric bool) {
 
 // searchArgs returns the positional argument rule for a search command.
 // fixedArgs is the number of arguments before EXPR: 1 for LABEL, else 0.
-// required is true when the command needs EXPR, or --search-deprecated where
-// the command has that flag.
+// required is true when the command needs EXPR or --search-deprecated.
 func (opts *searchOpts) searchArgs(fixedArgs int, required bool) cobra.PositionalArgs {
 	return func(cmd *cobra.Command, args []string) error {
 		if err := cobra.MinimumNArgs(fixedArgs)(cmd, args); err != nil {
@@ -129,9 +124,6 @@ func (opts *searchOpts) searchArgs(fixedArgs int, required bool) cobra.Positiona
 		case exprs == 1 && withTerms:
 			return errors.New("EXPR cannot be used with --search-deprecated: pass one of them")
 		case exprs == 0 && required && !withTerms:
-			if cmd.Flags().Lookup("search-deprecated") == nil {
-				return errors.New("requires EXPR")
-			}
 			return errors.New("requires EXPR or --search-deprecated")
 		}
 		return nil
@@ -182,6 +174,14 @@ func (opts *searchOpts) Validate() error {
 	}
 	if opts.Threshold < 0 || opts.Threshold > 100 {
 		return fmt.Errorf("invalid --threshold %d: must be between 0 and 100", opts.Threshold)
+	}
+	// Each alias writes the same field as its new name, so the value given
+	// last would win without an error. Cobra's MarkFlagsMutuallyExclusive
+	// error is not a usage error, so it would exit 1.
+	for _, names := range [][2]string{{"algorithm", "fuzz-alg"}, {"threshold", "fuzz-threshold"}} {
+		if opts.flags != nil && opts.flags.Changed(names[0]) && opts.flags.Changed(names[1]) {
+			return fmt.Errorf("--%s cannot be used with --%s, its deprecated alias: pass --%s only", names[0], names[1], names[0])
+		}
 	}
 
 	return opts.ValidateTimeRange()
@@ -299,7 +299,7 @@ func runSearch[T any](cmd *cobra.Command, loader *providers.ConfigLoader, opts *
 
 	resp, err := call(cmd.Context(), client, datasourceUID)
 	if err != nil {
-		return searchCallError(cmd, failure, err)
+		return searchCallError(failure, err)
 	}
 
 	result, meta := buildSearchResult(resp.Results, resp.HasMore, resp.Incomplete, resp.Warnings, opts.Limit)
@@ -311,11 +311,24 @@ func runSearch[T any](cmd *cobra.Command, loader *providers.ConfigLoader, opts *
 }
 
 // searchCallError adds to err the next step for the failures that have one.
-func searchCallError(cmd *cobra.Command, failure string, err error) error {
-	if errors.Is(err, prometheus.ErrSearchIgnored) && cmd.Flags().Lookup("search-deprecated") != nil {
+// A refused path and a disabled search API keep the HTTP status of the
+// response, so without a DetailedError a 403 would read as an authorization
+// failure and a 404 as a missing resource.
+func searchCallError(failure string, err error) error {
+	switch {
+	case errors.Is(err, prometheus.ErrSearchIgnored):
 		return fmt.Errorf("%s: pass the terms with --search-deprecated instead of EXPR for this server: %w", failure, err)
+	case errors.Is(err, prometheus.ErrSearchPathRefused), errors.Is(err, prometheus.ErrSearchNotEnabled):
+		return &gcxerrors.DetailedError{
+			Summary: gcxerrors.SummaryEndpointNotAvailable,
+			Parent:  fmt.Errorf("%s: %w", failure, err),
+			Suggestions: []string{
+				"Use 'gcx metrics list-names' or 'gcx metrics labels', which do not need the search API",
+			},
+		}
+	default:
+		return fmt.Errorf("%s: %w", failure, err)
 	}
-	return fmt.Errorf("%s: %w", failure, err)
 }
 
 type searchResult[T any] struct {

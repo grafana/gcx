@@ -509,6 +509,44 @@ func TestClient_Search_TermsBadRequestIsNotSearchIgnored(t *testing.T) {
 	assert.Contains(t, err.Error(), "invalid limit")
 }
 
+// TestClient_Search_ExpressionWorksWhenOtherParamsAreUnknown proves an
+// expression search succeeds when the server reports only other unknown
+// parameters. gcx sends the old and new algorithm and threshold names, so a
+// server after the rename always reports fuzz_alg and fuzz_threshold.
+func TestClient_Search_ExpressionWorksWhenOtherParamsAreUnknown(t *testing.T) {
+	opts := prometheus.SearchOptions{Expression: "up AND NOT go", Algorithm: "jarowinkler", Threshold: 70}
+	const unknown = `ignored unknown parameters: "fuzz_alg", "fuzz_threshold", "orgId"`
+
+	t.Run("trailer warning", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			writeNDJSON(w, `{"results":[{"name":"up"}]}`, `{"status":"success","warnings":["`+strings.ReplaceAll(unknown, `"`, `\"`)+`"]}`)
+		}))
+		defer srv.Close()
+
+		resp, err := newTestClient(t, srv.URL).SearchMetricNames(context.Background(), "prom", opts)
+		require.NoError(t, err)
+		require.Len(t, resp.Results, 1)
+		assert.Equal(t, []string{`ignored unknown parameters: "orgId"`}, resp.Warnings)
+	})
+
+	t.Run("400", func(t *testing.T) {
+		body, err := json.Marshal(map[string]string{"status": "error", "errorType": "bad_data", "error": "invalid limit; " + unknown})
+		require.NoError(t, err)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write(body)
+		}))
+		defer srv.Close()
+
+		_, err = newTestClient(t, srv.URL).SearchMetricNames(context.Background(), "prom", opts)
+		require.Error(t, err)
+		require.NotErrorIs(t, err, prometheus.ErrSearchIgnored)
+		assert.Contains(t, err.Error(), `invalid limit; ignored unknown parameters: "orgId"`)
+		assert.NotContains(t, err.Error(), "fuzz_alg")
+	})
+}
+
 // TestClient_Search_TermsKeepWorkingWhenSearchIsUnknown proves terms still
 // work on a server from before the rename: gcx also sends them as search[],
 // so the unknown search parameter is not an error, and its warning is

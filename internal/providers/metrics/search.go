@@ -39,8 +39,8 @@ Prometheus (requires --enable-feature=search-api) and self-hosted Mimir
 }
 
 // The leaves reuse the datasources/prometheus constructors, keeping their
-// flags, validation and annotations, and only rewrite the name, examples and
-// LLM hint to the metrics path.
+// flags, validation and annotations, and only rewrite the name, Long help,
+// examples and LLM hint to the metrics path.
 
 func searchMetricNamesCmd(loader *providers.ConfigLoader) *cobra.Command {
 	c := dsprometheus.SearchMetricNamesCmd(loader)
@@ -75,7 +75,7 @@ func searchLabelNamesCmd(loader *providers.ConfigLoader) *cobra.Command {
 	c.Use = "label-names [EXPR]"
 	c.Long = dsprometheus.SearchLabelNamesLong("gcx metrics labels")
 	c.Example = `
-  # Fuzzy search label names (configured default datasource)
+  # Search label names (configured default datasource)
   gcx metrics search label-names job
 
   # Search for label names on series matching a selector

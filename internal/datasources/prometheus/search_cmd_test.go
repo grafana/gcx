@@ -6,9 +6,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/grafana/gcx/cmd/gcx/fail"
 	"github.com/grafana/gcx/internal/agent"
 	dsprometheus "github.com/grafana/gcx/internal/datasources/prometheus"
 	"github.com/grafana/gcx/internal/gcxerrors"
@@ -21,9 +23,9 @@ import (
 
 // pagedSearch is a search server that answers request i with page i, and
 // every request after the last page with the last page. A page whose first
-// line is "400" is sent as an HTTP 400 with its second line as the body.
-// Each run uses a new
-// command tree, as separate gcx invocations do.
+// line is an HTTP status code is sent with that status and its second line
+// as the body. Each run uses a new command tree, as separate gcx invocations
+// do.
 type pagedSearch struct {
 	t           *testing.T
 	configFile  string
@@ -44,9 +46,9 @@ func newPagedSearch(t *testing.T, pages ...[]string) *pagedSearch {
 		page := pages[min(len(p.queries), len(pages)-1)]
 		p.queries = append(p.queries, r.URL.Query())
 		p.paths = append(p.paths, r.URL.Path)
-		if page[0] == "400" {
+		if status, err := strconv.Atoi(page[0]); err == nil {
 			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusBadRequest)
+			w.WriteHeader(status)
 			_, _ = w.Write([]byte(page[1]))
 			return
 		}
@@ -104,8 +106,48 @@ func TestSearchCmds_DeprecatedAliasWithNewNameIsRejected(t *testing.T) {
 		p := newPagedSearch(t, []string{`{"results":[]}`, `{"status":"success"}`})
 		_, _, err := p.run(append(args, "-d", "prom-uid")...)
 		require.Error(t, err, args)
-		assert.Contains(t, err.Error(), "none of the others can be", args)
+		var usage *gcxerrors.UsageError
+		require.ErrorAs(t, err, &usage, args)
+		assert.Contains(t, err.Error(), "its deprecated alias", args)
+		requireExitCode(t, gcxerrors.ExitUsageError, err)
 		assert.Empty(t, p.queries, args)
+	}
+}
+
+func requireExitCode(t *testing.T, want int, err error) {
+	t.Helper()
+	de := fail.ErrorToDetailedError(err)
+	require.NotNil(t, de)
+	got := gcxerrors.ExitGeneralError
+	if de.ExitCode != nil {
+		got = *de.ExitCode
+	}
+	require.Equal(t, want, got, de.Summary)
+}
+
+// TestSearchCmds_UnavailableSearchAPIIsNotAnAuthFailure proves that a path
+// that the Grafana Prometheus datasource refuses, and a disabled search API,
+// report an unavailable endpoint with exit 1. The 403 must not read as an
+// authorization failure, and the 404 must not read as a missing resource.
+func TestSearchCmds_UnavailableSearchAPIIsNotAnAuthFailure(t *testing.T) {
+	tests := []struct {
+		name    string
+		page    []string
+		wantErr error
+	}{
+		{"path refused", []string{"403", `{"message":"the requested resource path is not supported by this datasource"}`}, prometheus.ErrSearchPathRefused},
+		{"not enabled", []string{"404", `{"status":"error","errorType":"feature_not_enabled","error":"search API is not enabled"}`}, prometheus.ErrSearchNotEnabled},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newPagedSearch(t, tc.page)
+			_, _, err := p.run("search-metric-names", "up", "-d", "prom-uid")
+			require.ErrorIs(t, err, tc.wantErr)
+			requireExitCode(t, gcxerrors.ExitGeneralError, err)
+			de := fail.ErrorToDetailedError(err)
+			assert.Equal(t, gcxerrors.SummaryEndpointNotAvailable, de.Summary)
+			assert.Contains(t, de.Error(), "failed to search metric names")
+		})
 	}
 }
 
@@ -178,26 +220,19 @@ func TestSearchCmds_SearchDeprecatedWorksWhenTheServerIgnoresSearch(t *testing.T
 // TestSearchCmds_ExpressionFailsWhenTheServerIgnoresIt proves an expression
 // search fails on a server that reports search as an unknown parameter,
 // instead of printing results that the expression did not filter. The error
-// names --search-deprecated only on the commands that have it.
+// names --search-deprecated as the next step.
 func TestSearchCmds_ExpressionFailsWhenTheServerIgnoresIt(t *testing.T) {
 	const ignored = `{"status":"success","warnings":["ignored unknown parameters: \"algorithm\", \"search\", \"threshold\""]}`
-	tests := []struct {
-		args         []string
-		wantFallback bool
-	}{
-		{[]string{"search-metric-names", "up AND NOT go"}, true},
-	}
-	for _, tc := range tests {
-		t.Run(tc.args[0], func(t *testing.T) {
+	for _, args := range [][]string{
+		{"search-metric-names", "up AND NOT go"},
+		{"search-label-names", "job AND NOT instance"},
+		{"search-label-values", "job", "api AND NOT test"},
+	} {
+		t.Run(args[0], func(t *testing.T) {
 			p := newPagedSearch(t, []string{`{"results":[{"name":"up"}]}`, ignored})
-			stdout, _, err := p.run(append(tc.args, "-d", "prom-uid", "-o", "json")...)
-			require.Error(t, err)
+			stdout, _, err := p.run(append(args, "-d", "prom-uid", "-o", "json")...)
 			require.ErrorIs(t, err, prometheus.ErrSearchIgnored)
-			if tc.wantFallback {
-				assert.Contains(t, err.Error(), "pass the terms with --search-deprecated instead of EXPR")
-			} else {
-				assert.NotContains(t, err.Error(), "--search-deprecated")
-			}
+			assert.Contains(t, err.Error(), "pass the terms with --search-deprecated instead of EXPR")
 			assert.Empty(t, stdout)
 		})
 	}
@@ -234,6 +269,7 @@ func TestSearchCmds_LocalValidationIsAUsageError(t *testing.T) {
 		require.ErrorAs(t, err, &usage, args)
 		require.NotEmpty(t, usage.Suggestions, args)
 		assert.Contains(t, usage.Suggestions[0], args[0]+" --help", args)
+		requireExitCode(t, gcxerrors.ExitUsageError, err)
 		assert.Empty(t, p.paths, args)
 	}
 }

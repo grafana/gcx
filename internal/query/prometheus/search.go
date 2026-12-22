@@ -219,6 +219,14 @@ func doSearch[T any](ctx context.Context, c *Client, r searchRequest) (*SearchRe
 // search, so they are not returned.
 var ErrSearchIgnored = errors.New("this server release does not know the search parameter, so it ignored the search expression")
 
+// ErrSearchPathRefused is wrapped by the error for a 403 from the Grafana
+// Prometheus datasource that does not allow a search API path.
+var ErrSearchPathRefused = errors.New("the Prometheus datasource of this Grafana does not allow this search API path, so the request did not reach Prometheus or Mimir")
+
+// ErrSearchNotEnabled is wrapped by the error for a server that has the
+// search API turned off.
+var ErrSearchNotEnabled = errors.New("the experimental search API is not enabled on this server; enable it with --enable-feature=search-api on Prometheus or -querier.experimental-search-api-enabled on Mimir")
+
 func searchIgnoredError(operation string) error {
 	return fmt.Errorf("%s: %w", operation, ErrSearchIgnored)
 }
@@ -663,10 +671,10 @@ func searchError(r searchRequest, statusCode int, body []byte) error {
 		(messageNamesUnknownParam(parsed.Error, "search") || messageRequiresSearch(parsed.Error)):
 		return fmt.Errorf("%w: %w", searchIgnoredError(r.operation), apiErr)
 	case statusCode == http.StatusForbidden && parsed.Message == datasourcePathRefused:
-		return fmt.Errorf("the Prometheus datasource of this Grafana does not allow this search API path, so the request did not reach Prometheus or Mimir: %w", apiErr)
+		return fmt.Errorf("%w: %w", ErrSearchPathRefused, apiErr)
 	case statusCode == http.StatusNotFound && parsed.ErrorType == "feature_not_enabled",
 		parsed.ErrorType == "unavailable" && strings.Contains(parsed.Error, "search API disabled"):
-		return fmt.Errorf("the experimental search API is not enabled on this server; enable it with --enable-feature=search-api on Prometheus or -querier.experimental-search-api-enabled on Mimir: %w", apiErr)
+		return fmt.Errorf("%w: %w", ErrSearchNotEnabled, apiErr)
 	case statusCode == http.StatusBadRequest && (algorithm == "substring" || algorithm == "substring_left") &&
 		strings.Contains(parsed.Error, "fuzz_alg "+strconv.Quote(algorithm)):
 		return fmt.Errorf("this server release does not support the %s algorithm; use jarowinkler or subsequence: %w", algorithm, apiErr)
