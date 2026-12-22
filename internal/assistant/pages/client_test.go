@@ -32,7 +32,7 @@ const base = "/api/plugins/grafana-assistant-app/resources/api/v1"
 // fails to compile.
 type fakeAssistant struct {
 	t *testing.T
-	// designNotes are what an HTML save answers with.
+	// designNotes are what an HTML save and a build answer with.
 	designNotes []string
 	mu          sync.Mutex
 	started     bool
@@ -159,7 +159,7 @@ func (f *fakeAssistant) build() map[string]any {
 	f.builds++
 	candidate := fmt.Sprintf("33333333-3333-3333-3333-%012d", f.builds)
 	f.candidate = candidate
-	return map[string]any{"output": "", "exitCode": 0, "pages": []any{f.page(candidate, "")}, "projects": []any{map[string]any{"uid": pageID, "directory": project, "status": "compiled"}}}
+	return map[string]any{"output": "", "exitCode": 0, "pages": []any{f.page(candidate, "")}, "projects": []any{map[string]any{"uid": pageID, "directory": project, "status": "compiled", "designNotes": f.designNotes}}}
 }
 
 //nolint:gocyclo // A fake server routing every Assistant route in one function.
@@ -582,11 +582,13 @@ func TestPushWritesChangesInBuildOrderAndAcceptsTheBuild(t *testing.T) {
 	write(t, dir, "notes.txt", "not part of the page")
 	link, err := pages.ReadLink(dir)
 	require.NoError(t, err)
+	f.designNotes = []string{"src/styles.css dashes the border of .state."}
 
 	result, err := client.Push(context.Background(), dir, link)
 	require.NoError(t, err)
 
 	assert.Equal(t, pages.StatusBuilt, result.Status)
+	assert.Equal(t, f.designNotes, result.DesignNotes, "the build's design notes reach the push result")
 	assert.Equal(t, []string{"pages.bindings.json", "src/Chart.tsx", "src/App.tsx"}, f.writes, "data, then modules, then the entry point")
 	assert.Equal(t, [][]string{{"pages.bindings.json", "src/Chart.tsx", "src/App.tsx"}}, f.operations, "one operation, so one build")
 	assert.Equal(t, []string{"notes.txt"}, result.Ignored)

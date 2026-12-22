@@ -189,6 +189,9 @@ type Project struct {
 	Title     string `json:"title,omitempty"`
 	Status    string `json:"status"`
 	Error     string `json:"error,omitempty"`
+	// DesignNotes are the Assistant's notes on the CSS the operation's save
+	// changed. Older Assistants never send them.
+	DesignNotes []string `json:"designNotes,omitempty"`
 }
 
 // WorkspaceResult is what a sandbox operation reports.
