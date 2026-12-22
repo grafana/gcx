@@ -64,7 +64,9 @@ snapshot and publish as below. A push that would break the page, such as a
 script syntax error or a file `index.html` names but the page doesn't have,
 saves nothing and fails with each problem's file and line. Read
 [references/html.md](references/html.md) for `window.grafana`,
-`<grafana-panel>`, style packs and the default styles before you write one. Make a React
+`<grafana-panel>`, style packs and the default styles, and
+[references/design.md](references/design.md) for how the page should look,
+before you write one. Make a React
 page instead when it needs packages from `package.json`, Grafana's React
 components or many views, or when `create` says the stack doesn't offer HTML
 Pages yet.
@@ -73,6 +75,9 @@ Pages yet.
 
 - **Write a page, don't describe one.** Done means a pushed build compiles and
   you have looked at a snapshot, or you report exactly what blocked that.
+- **Design it, don't box it.** Follow [references/design.md](references/design.md):
+  an answer up front, type and space for hierarchy, one level of surfaces, and
+  the style pack's kit before your own CSS. No boxes inside boxes.
 - **Only discovered data.** Find datasource UIDs, metrics and labels with gcx
   before you bind a query; never invent one.
 - **Every live value comes from a named binding** in `pages.bindings.json`, read
@@ -136,7 +141,9 @@ files.
 **2. Read the project's docs, then find the data.** Read
 `packages/pages-sdk/README.md`, `packages/pages-sdk/docs/queries.md` and
 `.agents/skills/page-design/SKILL.md`, then the topic docs each part of the page
-needs; they match the SDK the page builds with. A pulled page has none of
+needs; they match the SDK the page builds with. For an HTML Page, read
+[references/html.md](references/html.md) and
+[references/design.md](references/design.md) instead. A pulled page has none of
 them: work from the SDK's types under `packages/pages-sdk/src/` and the page's
 own code instead. There is no `node_modules`
 locally, so rely on those docs for props, and on `push` to type-check. With
@@ -188,7 +195,10 @@ section further down; give sections ids to scroll to. Give each view its own
 `--name`, or each snapshot replaces the last. Open the image; don't only
 report its path. Check the title and scope, resolved loading states, empty or
 erroring panels, truncated labels, contrast, and layout at the width people
-will use. Fix material problems and look again. Keep snapshots outside the
+will use, and review the design with the checklist in
+[references/design.md](references/design.md#review-the-snapshot): boxes
+inside boxes, outlines that space could replace, and a hierarchy that type and
+space alone make clear. Fix material problems and look again. Keep snapshots outside the
 project. A page that fails to render names its reason in the image; a capture
 the stack can't make fails with the stack's reason instead (see Errors).
 

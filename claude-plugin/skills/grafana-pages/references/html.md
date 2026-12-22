@@ -79,14 +79,23 @@ tokens: `--style-bg`, `--style-surface`, `--style-ink`, `--style-muted`,
 `--style-font-body` and `--style-font-mono`. `{"style": "none"}` keeps the
 host theme alone, with the variables below.
 
-Plain elements look like Grafana in light and dark mode: headings, text,
-links, tables, `<button>` (with `class="primary"`, `"secondary"` or
+Build with the kit's classes before writing your own CSS for the same thing:
+`gn-title`, `gn-meta`, `gn-standfirst`, `gn-heading`, `gn-panel`, `gn-stats`
+and `gn-stat`, `gn-table`, `gn-status`, `gn-tile`, `gn-chip`, `gn-note`,
+`gn-segmented`, `gn-btn`, `gn-finding`, `gn-kv`, `gn-meter`, `gn-caption` and
+`gn-method`; [design.md](design.md#use-the-style-packs-kit) says what each is
+for, and how the page should look.
+
+Plain elements already look finished in light and dark mode: headings, text,
+links, tables, `<button>` (with `class="primary"`, `"secondary"`, `"ghost"` or
 `"danger"`), inputs, `<select>`, `<code>`, `<pre>` and `<details>`. Helper
-classes: `card`, `grid` (responsive columns), `row` (a wrapping flex row),
-`muted`, `ok`, `warn`, `bad` and `loading`. For your own CSS, use the theme
-variables: `--grafana-page-background`, `-surface`, `-surface-secondary`,
-`-text`, `-text-secondary`, `-border`, `-border-strong`, `-primary`,
-`-success`, `-warning`, `-error`, `-font-family`, `-font-monospace`,
-`-radius`, `-spacing`, and `-series-1` to `-series-8` for data series. They
-switch with the theme. `<meta name="grafana-page-styles" content="none">`
-turns the element styles off.
+classes: `card` (a raised fill, flat inside another card), `grid` (responsive
+columns), `stack`, `row` (a wrapping flex row), `lead`, `muted`, `badge`,
+`callout`, `kpi`, `ok`, `warn`, `bad` and `loading`. For your own CSS, use the
+pack's tokens above; with `{"style": "none"}`, the theme variables
+`--grafana-page-background`, `-surface`, `-surface-secondary`, `-text`,
+`-text-secondary`, `-border`, `-border-strong`, `-primary`, `-success`,
+`-warning`, `-error`, `-font-family`, `-font-monospace`, `-radius`,
+`-spacing`, and `-series-1` to `-series-8` for data series. They switch with
+the theme. `<meta name="grafana-page-styles" content="none">` turns the
+element styles off.
