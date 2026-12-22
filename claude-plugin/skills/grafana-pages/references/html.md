@@ -21,7 +21,9 @@ reports the page started on the next task.
 - `onclick`-style attributes in `index.html` work. In markup a script inserts
   later, attach listeners with `addEventListener`.
 - The page scrolls inside its frame, which fills the view, so
-  `position: sticky` and viewport units behave as in a browser tab.
+  `position: sticky` and viewport units behave as in a browser tab. The base
+  styles already pad the page by 16 to 32 px; don't add page padding of your
+  own.
 - The page has no network. A script or stylesheet from a CDN loads only when
   the page's network access allows its origin, so don't load a chart library:
   use `<grafana-chart>`, or inline SVG and canvas.
@@ -58,11 +60,11 @@ Named queries go in `pages.bindings.json`, as in a React page (see
 | `grafana.series(result)` | `[{ name, labels, points: [{ time, value }] }]`, for line charts |
 | `grafana.lastValue(result)` | The last number of the first numeric field |
 | `<grafana-chart>` | A chart the page draws itself, which shows in screenshots, PDFs and public links. The data picks it: values over time are a time series, one value per series ranked bars, a single value a stat, other rows a table; `type` (`timeseries`, `bars`, `stat`, `table`) overrides it. `binding`, `title`, `unit` (Grafana unit ids, or any word), `decimals`, `min`, `max`, `height`, `thresholds="80,90"`, `reducer` (`last`, `mean`, `max`, `min`, `sum`), `limit`, `legend="false"`, `zoom="false"`; `chart.data` or a `data='[...]'` attribute takes rows such as `[{"service":"api","errors":12}]`, series or a result. A drag over a time series sets the page's range. |
-| `grafana.format(value, unit, decimals?)` | A number as the charts show it, such as `3.34 MiB`. Units are Grafana's ids, such as `short`, `percent`, `percentunit`, `bytes`, `ms`, `s`, `reqps` and `currencyUSD`; any other word is a suffix |
+| `grafana.format(value, unit, decimals?)` | A number as the charts show it, such as `3.34 MiB`, or `1.98M` for `short`. Units are Grafana's ids, such as `short`, `percent`, `percentunit`, `bytes`, `ms`, `s`, `reqps` and `currencyUSD`; any other word is a suffix |
 | `<grafana-panel>` | A native panel in its own frame, for what `<grafana-chart>` doesn't draw (heatmap, geomap, logs, traces…): `binding`, `type`, `title`, `unit`, `decimals`, `height`, and `options` and `field-config` as JSON |
 | `<grafana-time-picker>` | Quick ranges and refresh; `ranges="now-1h,now-24h"` picks the ranges |
 | `grafana.setTimeRange({from, to})`, `grafana.refresh()` | Change the view from script |
-| `grafana.context`, `grafana.onContext(listener)` | `{ range: { from, to }, timezone, colorMode: 'light' or 'dark', locale, refresh, viewer: { login, name }, urlState }` |
+| `grafana.context`, `grafana.onContext(listener)` | `{ range: { from, to }, timezone, colorMode: 'light' or 'dark', locale, refresh, viewer: { login, name }, urlState }`; `from` and `to` are strings, relative (`now-24h`) or ISO times |
 | `grafana.urlState.get(key)`, `.set(key, value)`, `.all()` | View state in the page's link, as strings; `.set(key)` with no value removes the key |
 | `grafana.userStorage`, `grafana.navigate(path)`, `grafana.downloadCsv(...)`, `grafana.openAssistant({prompt})` | As in the React SDK |
 

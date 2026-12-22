@@ -82,6 +82,7 @@ Grafana native, whose kit includes:
 |-------|-----|
 | `gn-title`, `gn-meta`, `gn-standfirst` | Headline, scope line, the one-sentence finding |
 | `gn-heading`, `gn-heading-sub` | Section heading outside panels, with its subline |
+| `gn-subheading` | Heading for a group inside a panel or rail, such as "Owners" |
 | `gn-panel`, `gn-panel-head`, `gn-panel-title`, `gn-panel-note` | A raised surface for one view; flat when nested |
 | `gn-stats`, `gn-stat`, `gn-stat-label`, `gn-stat-value`, `gn-stat-delta`, `gn-delta` | Headline figures and their changes |
 | `gn-table`, `gn-num`, `gn-cell-sub` | Data tables with selectable rows; the cell classes work only inside one |
@@ -154,9 +155,14 @@ The pieces with parts of their own:
 
 - Add `gn-meter-wide` for a bar that fills its row, such as a tile's foot.
   Keep bar lengths linear, against the largest item or a stated limit.
-- A figure that opens something is a `button` or `a` with `gn-stat`, holding
-  `gn-stat-label`, `gn-stat-value` and `gn-stat-delta` spans; its label gets
-  an arrow.
+- A figure is a `gn-stat` holding a `gn-stat-label`, a `gn-stat-value` (with
+  its unit in `<small>`) and a `gn-stat-delta` line; what it is read against,
+  such as a sparkline or a stack bar, goes after the value. As a `button` or
+  `a` it opens something, and its label gets an arrow. `gn-stats` wraps
+  figures at their own widths; for a row that spans the page, set the columns
+  yourself.
+- `gn-kv` keeps each key on one line and right-aligns its value: keep keys
+  short, and put a long value under a `gn-subheading` instead.
 - A `button` with `gn-link` is a text link that runs an action, such as
   selecting the component a row names.
 - The kit styles elements, not layout. The page's columns, a side rail and
@@ -164,10 +170,10 @@ The pieces with parts of their own:
   `display: grid; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); gap: 8px`.
 
 Stacks whose Assistant predates `gn-tile`, `gn-chip`, `gn-note`,
-`gn-status-pill`, `gn-spark`, `gn-lanes`, `gn-tabs`, `gn-skeleton` and
-`gn-meter-wide` leave them unstyled, and show a `button` with `gn-stat` or
-`gn-link` as an ordinary button; check the snapshot and style them with the
-tokens if so.
+`gn-status-pill`, `gn-spark`, `gn-lanes`, `gn-tabs`, `gn-skeleton`,
+`gn-subheading` and `gn-meter-wide` leave them unstyled, and show a `button`
+with `gn-stat` or `gn-link` as an ordinary button; check the snapshot and
+style them with the tokens if so.
 
 ## Avoid the generic tells
 
