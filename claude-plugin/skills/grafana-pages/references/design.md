@@ -161,11 +161,15 @@ otherwise".
 - Use one `tbody` per group. When the reader orders the rows by a measure,
   drop the group rows and show one ranked list, with each row's group as a
   muted word after its name.
-- Leave a state cell empty for the common case, and a measure's cells empty
-  when the item has no value; write a short muted note such as "Code in
-  another repo" where the measure does not apply.
+- Leave a state cell empty for the common case, and a measure's two cells
+  empty when the item has no value, with `gn-num` still on the second. Where
+  the measure does not apply, write a short muted note such as "Code in
+  another repo" in one cell across both (`colspan="2"`).
 - Set the column widths yourself with `table-layout: fixed` and a `colgroup`:
   about 40% for the name, the rest shared by the state and the measures.
+- On a phone the kit stacks this table by itself: each row becomes its name,
+  with any state beside it, over its measures, and the headings become their
+  key. Give the table no scroll container and no minimum width.
 - Put the order and the filter above the table, as a `gn-segmented` control
   and `gn-chip` buttons with `aria-pressed`, and keep both and the selected
   row in `grafana.urlState`.
@@ -260,7 +264,9 @@ Stacks whose Assistant predates `gn-tile`, `gn-chip`, `gn-note`,
 `gn-status-pill`, `gn-spark`, `gn-tabs`, `gn-skeleton`,
 `gn-subheading`, `gn-meter-wide` and `gn-table-group` leave them unstyled,
 and show a `button` with `gn-stat` or `gn-link` as an ordinary button; check
-the snapshot and style them with the tokens if so.
+the snapshot and style them with the tokens if so. They also leave a table
+as columns on a phone: if a phone snapshot shows them squeezed, put the table
+in a container with `overflow-x: auto` and give it a minimum width.
 
 ## Avoid the generic tells
 
@@ -292,6 +298,9 @@ Look at each snapshot as the reader will, in dark and light mode
   live data, incidents or owners. A list the data leaves out must not stop
   the page. The selector must match one element, such as
   `tr[data-id="checkout"]`.
+- When the page has a table of measures, snapshot it at phone width too,
+  with `--width 390 --scroll-to` and a selector for the table: each row
+  shows its name over its figures, and nothing scrolls sideways.
 - Is the hierarchy clear from type and space alone?
 - Are labels, units and scope readable at the rendered width, and nothing
   truncated or overflowing?
