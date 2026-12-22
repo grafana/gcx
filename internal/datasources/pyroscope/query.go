@@ -73,6 +73,8 @@ func (opts *pyroscopeQueryOpts) setup(flags *pflag.FlagSet) {
 	opts.shared.IO.RegisterCustomCodec("dot", &dotCodec{})
 	cmdio.RegisterCSV(&opts.shared.IO)
 	opts.shared.Setup(flags, true)
+	opts.shared.SetupStepFlag(flags)
+	_ = flags.MarkDeprecated("step", "has no effect on profile queries")
 	opts.shared.SetupErrorOnEmptyFlag(flags)
 
 	flags.StringVarP(&opts.Datasource, "datasource", "d", "", "Datasource UID (required unless datasources.pyroscope is configured)")

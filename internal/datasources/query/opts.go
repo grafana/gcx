@@ -130,8 +130,9 @@ func (opts *SharedOpts) Setup(flags *pflag.FlagSet, enableGraph bool) {
 }
 
 // SetupStepFlag registers the --step flag. It is opt-in: only commands that
-// forward the step to the outgoing request call it, so --step is never
-// advertised on a command that would ignore it.
+// forward the step to the outgoing request call it, plus commands that
+// shipped with --step and keep it registered as deprecated so existing
+// invocations keep working.
 func (opts *SharedOpts) SetupStepFlag(flags *pflag.FlagSet) {
 	flags.StringVar(&opts.Step, "step", "", "Query step (e.g., '15s', '1m')")
 }
