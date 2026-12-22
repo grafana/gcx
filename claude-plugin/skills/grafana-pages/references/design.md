@@ -15,6 +15,24 @@ to React and HTML Pages alike; a React project's
 - Write specific headings and plain copy in sentence case. Cut repeated
   summaries, promotional language and closing recaps.
 
+## Show the evidence
+
+- Show evidence, not labels for it. Each item a view repeats, such as a
+  service, team or component, carries its name, one measure the reader can
+  compare across items, drawn as a sparkline, bar or figure, and a flag only
+  where something is wrong. Drop text that repeats on every item, zeros
+  included: "0 incidents" on twenty tiles hides the two that have one.
+- Suit the form to the role, so the page isn't a wall of identical tiles: a
+  sentence with the finding over unboxed figures, tiles for things to pick
+  from, rows for things to compare, lanes for layers or stages, and what
+  needs attention beside the main view, where a selection's detail can
+  replace it.
+- Give a headline figure something to read it against: its trend, its parts
+  as a segmented bar, or the items behind it.
+- Show every option of a short choice as tabs or a segmented control, not a
+  select, and hold a loading value's place at its size instead of writing
+  "Loading…".
+
 ## Type and space make the hierarchy
 
 - Set a clear scale: a large, semibold, tightly tracked title (about 28–34 px);
@@ -63,20 +81,50 @@ Grafana native, whose kit includes:
 | `gn-status` (`-good`, `-warn`, `-bad`, `-pill`), `gn-status-dot` | Labelled status |
 | `gn-tile`, `gn-tile-title`, `gn-tile-note`, `gn-tile-foot` | Tinted tiles for items in a grid or map, selectable as buttons |
 | `gn-chip`, `gn-note` (`-warn`, `-bad`) | Compact pills; a tinted note beside the evidence |
-| `gn-segmented`, `gn-btn`, `gn-pick`, `gn-link` | Controls |
+| `gn-spark`, `gn-spark-area` | A sparkline in a tile, row or figure |
+| `gn-lanes`, `gn-lane`, `gn-lane-label`, `gn-lane-name`, `gn-lane-sub`, `gn-lane-body` | Layers, stages or groups as labelled rows on a spine |
+| `gn-tabs`, `gn-segmented`, `gn-btn`, `gn-pick`, `gn-link` | Controls; `gn-tabs` holds `role="tab"` buttons |
 | `gn-finding`, `gn-kv`, `gn-meter`, `gn-stackbar`, `gn-caption`, `gn-method` | Findings, key–value lists, inline bars, captions, method notes |
+| `gn-skeleton` | Stands in for a value that is still loading |
 
-Stacks whose Assistant predates `gn-tile`, `gn-chip`, `gn-note` and
-`gn-status-pill` leave them unstyled; check the snapshot and style them with
-the tokens if so.
+A sparkline is an `svg` that stretches to its box, with the line as a path
+and an optional area under it; `--gn-spark-color` recolours it:
+
+```html
+<svg class="gn-spark" viewBox="0 0 100 28" preserveAspectRatio="none" role="img" aria-label="Commits per week, 13 weeks">
+  <path class="gn-spark-area" d="M0 20 L50 8 L100 14 L100 28 L0 28 Z" />
+  <path d="M0 20 L50 8 L100 14" />
+</svg>
+```
+
+A lane pairs a label with its items; `--gn-lane-color` colours its dot:
+
+```html
+<div class="gn-lanes">
+  <section class="gn-lane" style="--gn-lane-color: var(--style-series-1)">
+    <div class="gn-lane-label">
+      <h3 class="gn-lane-name">Products</h3>
+      <p class="gn-lane-sub">What people use</p>
+    </div>
+    <div class="gn-lane-body"><!-- tiles, chips or rows --></div>
+  </section>
+</div>
+```
+
+A figure that opens something is a `button` or `a` with `gn-stat`; its label
+gets an arrow.
+
+Stacks whose Assistant predates `gn-tile`, `gn-chip`, `gn-note`,
+`gn-status-pill`, `gn-spark`, `gn-lanes`, `gn-tabs` and `gn-skeleton` leave
+them unstyled; check the snapshot and style them with the tokens if so.
 
 ## Avoid the generic tells
 
 An uppercase, letter-spaced kicker above a headline, an oversized hero, a wall
-of identical KPI cards, a box around every section or item, boxes inside
-boxes, one-sided accent stripes, coloured or dashed outlines for state, badges
-for ordinary metadata, decorative gradients, glows, gradient text, and
-numbered markers for content that isn't a sequence.
+of identical KPI cards or tiles, a box around every section or item, boxes
+inside boxes, one-sided accent stripes, coloured or dashed outlines for
+state, badges for ordinary metadata, decorative gradients, glows, gradient
+text, and numbered markers for content that isn't a sequence.
 
 ## Review the snapshot
 
@@ -90,6 +138,8 @@ Look at each snapshot as the reader will, in dark and light mode
 - Does the opening view answer the question, with loading states resolved?
 - Count the borders: is anything boxed inside a box, or outlined that space
   could separate?
+- Look at the items a view repeats: does each show something that differs
+  from its neighbours, or the same labels and zeros?
 - Is the hierarchy clear from type and space alone?
 - Are labels, units and scope readable at the rendered width, and nothing
   truncated or overflowing?
