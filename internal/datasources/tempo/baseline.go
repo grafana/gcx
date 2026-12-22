@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -107,7 +106,12 @@ the first request, then fetch a small batch of plausible candidates with
 
 Use candidate bodies and exploratory diffs to accept or reject controls for the
 actual symptom, rather than requiring exact workload filters before the first
-diff or treating the first result as healthy.`,
+diff or treating the first result as healthy.
+
+JSON and YAML output is a gcx.list envelope: the candidates are under .items,
+.metadata reports whether --limit cut the list, and .metadata.context carries
+the seed profile (seedTraceID, seedPartial, seedSpanCount, seedServiceCount)
+and the generated TraceQL query.`,
 		Example: `
   # Find a small shortlist; COHORT is an already-verified TraceQL spanset
   gcx traces baseline --context prod -d UID <seed-id> --filter "$COHORT" --limit 5
@@ -195,17 +199,40 @@ diff or treating the first result as healthy.`,
 			if resp == nil {
 				resp = &tempo.SearchResponse{}
 			}
-			traces, meta := cmdio.TruncatePagedList(resp.Traces, opts.Limit)
+			traces, listResult := cmdio.OverFetchedList(resp.Traces, opts.Limit)
 			resp.Traces = traces
-			meta = cmdio.AttachListMeta(meta, os.Args)
 
 			result := buildBaselineResult(seedID, profile, resp, req.Query)
 			result.SeedPartial = seedPartial
-			result.ListMeta = meta
-			if err := opts.IO.Encode(cmd.OutOrStdout(), result); err != nil {
+
+			// The seed's profile and the generated query describe the request
+			// that produced the candidates, so they ride in metadata.context.
+			// The wrapper is the display value for the table, wide and csv
+			// codecs; json and yaml get the gcx.list envelope of candidates.
+			// --window is ignored when --from/--to set the range, so it is
+			// neither applied nor available then.
+			filterFlags := []string{"filter", "from", "to"}
+			applied := map[string]any{}
+			if !opts.IsRange() {
+				filterFlags = append(filterFlags, "window")
+				applied["--window"] = opts.Window
+			}
+			listOpt := cmdio.ListOptions{
+				FilterFlags: filterFlags,
+				Applied:     applied,
+				Context: map[string]any{
+					"seedTraceID":      result.SeedTraceID,
+					"seedPartial":      result.SeedPartial,
+					"seedSpanCount":    result.SeedSpanCount,
+					"seedServiceCount": result.SeedServiceCount,
+					"query":            result.Query,
+				},
+			}
+			page := cmdio.NewListPage(result.Candidates, listResult, cmd.Flags(), listOpt)
+			if err := cmdio.EncodeList(&opts.IO, cmd.OutOrStdout(), page, result); err != nil {
 				return err
 			}
-			cmdio.EmitListTruncationHint(cmd.ErrOrStderr(), meta)
+			opts.IO.EmitListPageHint(cmd.ErrOrStderr(), page.Metadata, listOpt)
 			return nil
 		},
 	}

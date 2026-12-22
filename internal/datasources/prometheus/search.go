@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -27,7 +26,11 @@ const searchAPINotes = `Without --from/--to or --since, the server searches only
 
 This API is experimental and disabled by default on both self-hosted
 Prometheus (requires --enable-feature=search-api) and self-hosted Mimir
-(requires -querier.experimental-search-api-enabled).`
+(requires -querier.experimental-search-api-enabled).
+
+JSON and YAML output is a gcx.list envelope: results are under .items and
+.metadata reports truncation, the effective filters (including the default
+fuzzy-match settings) and any server warnings in .metadata.warnings.`
 
 // searchOpts holds the flags common to all three search subcommands.
 type searchOpts struct {
@@ -187,40 +190,68 @@ func resolveClient(cmd *cobra.Command, loader *providers.ConfigLoader, datasourc
 	return datasourceUID, client, nil
 }
 
+// searchResult is the display value passed to the table codecs, which extract
+// .Results to render rows. JSON/YAML get the gcx.list envelope instead.
 type searchResult[T any] struct {
-	Results  []T             `json:"results" yaml:"results"`
-	Warnings []string        `json:"warnings,omitempty" yaml:"warnings,omitempty"`
-	ListMeta *cmdio.ListMeta `json:"list_meta,omitempty" yaml:"list_meta,omitempty"`
+	Results []T `json:"results" yaml:"results"`
 }
 
-func buildSearchResult[T any](results []T, hasMore bool, incomplete bool, warnings []string, limit int) (*searchResult[T], *cmdio.ListMeta) {
-	var safetyCap int
-	if limit <= 0 || incomplete {
-		// Either --limit 0 asked for everything, or the stream itself was
-		// cut short (decodeSearchStream's own size cap, or an interrupted
-		// connection) rather than stopping because a real trailer reported
-		// has_more=true. Either way this is a bound gcx did not request and
-		// a larger --limit cannot fix — including when the user's --limit
-		// was already positive: a stream cut after 2 of a requested 5 must
-		// not suggest "--limit 4", which is both smaller than what was
-		// already asked for and contradicts the incomplete-stream warning's
-		// own "request a smaller limit" advice. So this is the cap case, not
-		// the "ask for more" case: no continuation, refine filters instead
-		// (see PagedListMeta).
-		safetyCap = len(results)
+// searchListResult describes the page for the envelope. The bound is the
+// caller's --limit unless the stream itself was cut short (decodeSearchStream's
+// size cap, or an interrupted connection), or --limit 0 asked for everything
+// and the server still cut it. Neither bound is a number gcx chose, and a
+// larger --limit cannot fix them (a stream cut after 2 of a requested 5 must
+// not suggest "--limit 4"), so those pages are TruncatedList with no cap and no
+// continuation rather than a made-up cap.
+func searchListResult(returned int, hasMore, incomplete bool, limit int) cmdio.ListResult {
+	if incomplete || (hasMore && limit <= 0) {
+		return cmdio.TruncatedList(returned, nil).WithRequested(limit)
 	}
-	meta := cmdio.AttachListMeta(cmdio.PagedListMeta(len(results), limit, hasMore, safetyCap), os.Args)
-	return &searchResult[T]{Results: results, Warnings: warnings, ListMeta: meta}, meta
+	return cmdio.PagedList(returned, limit, hasMore, 0)
 }
 
-// emitSearchDiagnostics writes each server warning and the standard
-// truncation hint to stderr, after the main payload has been written to
-// stdout. No-op for warnings when empty.
-func emitSearchDiagnostics(w io.Writer, warnings []string, meta *cmdio.ListMeta) {
-	for _, warning := range warnings {
-		cmdio.EmitWarn(w, warning)
+// searchListOptions names the filters of a search command: the flags that
+// narrow the candidates, plus the positional terms and the effective fuzzy
+// defaults, which narrow the result even when the user did not type them.
+// Sort, limit, datasource and display flags are not filters.
+func (opts *searchOpts) searchListOptions(withMetric bool, positional map[string]any) cmdio.ListOptions {
+	filterFlags := []string{"match", "from", "to", "since"}
+	if withMetric {
+		filterFlags = append(filterFlags, "metric", "metric-regex")
 	}
-	cmdio.EmitListTruncationHint(w, meta)
+	applied := map[string]any{}
+	// The fuzzy-match flags only act on a search term, so without one they
+	// are neither applied nor available.
+	if terms, _ := positional["terms"].([]string); len(terms) > 0 {
+		filterFlags = append(filterFlags, "case-sensitive", "fuzz-alg", "fuzz-threshold")
+		applied["--fuzz-alg"] = opts.FuzzAlg
+		applied["--fuzz-threshold"] = opts.FuzzThreshold
+	}
+	for k, v := range positional {
+		if terms, ok := v.([]string); ok && len(terms) == 0 {
+			continue
+		}
+		applied[k] = v
+	}
+	return cmdio.ListOptions{FilterFlags: filterFlags, Applied: applied}
+}
+
+// encodeSearch writes the search results as a gcx.list envelope (or the
+// display value for human formats), then each server warning and the standard
+// truncation hint to stderr.
+func encodeSearch[T any](cmd *cobra.Command, opts *searchOpts, resp *prometheus.SearchResponse[T], withMetric bool, positional map[string]any) error {
+	r := searchListResult(len(resp.Results), resp.HasMore, resp.Incomplete, opts.Limit)
+	listOpt := opts.searchListOptions(withMetric, positional)
+	listOpt.Warnings = resp.Warnings
+	page := cmdio.NewListPage(resp.Results, r, cmd.Flags(), listOpt)
+	if err := cmdio.EncodeList(&opts.IO, cmd.OutOrStdout(), page, &searchResult[T]{Results: resp.Results}); err != nil {
+		return err
+	}
+	for _, warning := range resp.Warnings {
+		cmdio.EmitWarn(cmd.ErrOrStderr(), warning)
+	}
+	opts.IO.EmitListPageHint(cmd.ErrOrStderr(), page.Metadata, listOpt)
+	return nil
 }
 
 // SearchMetricNamesCmd returns the `search-metric-names` leaf command.
@@ -288,12 +319,7 @@ See also the sibling label-name search and label-value search commands.`,
 				return fmt.Errorf("failed to search metric names: %w", err)
 			}
 
-			result, meta := buildSearchResult(resp.Results, resp.HasMore, resp.Incomplete, resp.Warnings, opts.Limit)
-			if err := opts.IO.Encode(cmd.OutOrStdout(), result); err != nil {
-				return err
-			}
-			emitSearchDiagnostics(cmd.ErrOrStderr(), resp.Warnings, meta)
-			return nil
+			return encodeSearch(cmd, opts, resp, false, map[string]any{"terms": args})
 		},
 	}
 
@@ -386,12 +412,7 @@ See also the sibling metric-name search and label-value search commands.`,
 				return fmt.Errorf("failed to search label names: %w", err)
 			}
 
-			result, meta := buildSearchResult(resp.Results, resp.HasMore, resp.Incomplete, resp.Warnings, opts.Limit)
-			if err := opts.IO.Encode(cmd.OutOrStdout(), result); err != nil {
-				return err
-			}
-			emitSearchDiagnostics(cmd.ErrOrStderr(), resp.Warnings, meta)
-			return nil
+			return encodeSearch(cmd, opts, resp, true, map[string]any{"terms": args})
 		},
 	}
 
@@ -486,12 +507,7 @@ See also the sibling metric-name search and label-name search commands.`,
 				return fmt.Errorf("failed to search label values: %w", err)
 			}
 
-			result, meta := buildSearchResult(resp.Results, resp.HasMore, resp.Incomplete, resp.Warnings, opts.Limit)
-			if err := opts.IO.Encode(cmd.OutOrStdout(), result); err != nil {
-				return err
-			}
-			emitSearchDiagnostics(cmd.ErrOrStderr(), resp.Warnings, meta)
-			return nil
+			return encodeSearch(cmd, opts, resp, true, map[string]any{"label": label, "terms": terms})
 		},
 	}
 

@@ -54,11 +54,6 @@ const outputPkgPath = "github.com/grafana/gcx/internal/output"
 // GCX_PRINT_LISTMETA_RATCHET=1 go test ./cmd/gcx/root -run TestListMetaRatchet -v
 // to print the current counts.
 var frozenListMetaRefs = map[string]int{ //nolint:gochecknoglobals // Frozen ratchet baseline.
-	"cmd/gcx/datasources/list.go":                                4,
-	"cmd/gcx/docs/search.go":                                     4,
-	"internal/datasources/athena/metadata.go":                    5,
-	"internal/datasources/prometheus/search.go":                  6,
-	"internal/datasources/tempo/baseline.go":                     3,
 	"internal/providers/accesspolicies/common.go":                3,
 	"internal/providers/accesspolicies/policies.go":              3,
 	"internal/providers/agento11y/eval/reviewqueues/commands.go": 6,
@@ -87,9 +82,6 @@ var frozenListMetaRefs = map[string]int{ //nolint:gochecknoglobals // Frozen rat
 	"internal/providers/org/service_accounts_codecs.go":          2,
 	"internal/providers/org/service_accounts_commands.go":        6,
 	"internal/providers/pages/commands.go":                       8,
-	"internal/query/athena/types.go":                             1,
-	"internal/query/tempo/exceptions.go":                         3,
-	"internal/query/tempo/types.go":                              1,
 }
 
 func TestListMetaRatchet(t *testing.T) {

@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"strings"
 
 	cmdconfig "github.com/grafana/gcx/cmd/gcx/config"
@@ -47,7 +46,7 @@ func listCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "list",
 		Short: "List all datasources",
-		Long:  "List all datasources configured in Grafana. Filter by type and/or name (case-insensitive substring match).",
+		Long:  "List all datasources configured in Grafana. Filter by type and/or name (case-insensitive substring match). JSON and YAML output is a gcx.list envelope: the datasources are under .items and .metadata reports whether --limit cut the list.",
 		Annotations: map[string]string{
 			agent.AnnotationTokenCost: "medium",
 			agent.AnnotationLLMHint:   "--type prometheus --name prod -o json",
@@ -115,16 +114,17 @@ func listCmd() *cobra.Command {
 			// The full set is already in hand (the /api/datasources transport
 			// has no server-side limit), so the limit is purely a display trim
 			// and the observed total is exact. Truncation is machine-legible
-			// (list_meta in the envelope) and human-legible (stderr hint).
-			infos, meta := cmdio.TruncateCompleteList(infos, opts.Limit)
-			meta = cmdio.AttachListMeta(meta, os.Args)
+			// (metadata in the gcx.list envelope) and human-legible (stderr hint).
+			infos, result := cmdio.CompleteList(infos, opts.Limit)
+			listOpt := cmdio.ListOptions{FilterFlags: []string{"type", "name"}}
+			page := cmdio.NewListPage(infos, result, cmd.Flags(), listOpt)
 
-			// Pattern 13: single shape for all formats. The table codec extracts
-			// .Datasources to render rows; JSON/YAML serialize the envelope.
-			if err := opts.IO.Encode(cmd.OutOrStdout(), &datasourceListResult{Datasources: infos, ListMeta: meta}); err != nil {
+			// JSON/YAML get the envelope; the table codec extracts .Datasources
+			// from the display value to render rows.
+			if err := cmdio.EncodeList(&opts.IO, cmd.OutOrStdout(), page, &datasourceListResult{Datasources: infos}); err != nil {
 				return err
 			}
-			cmdio.EmitListTruncationHint(cmd.ErrOrStderr(), meta)
+			opts.IO.EmitListPageHint(cmd.ErrOrStderr(), page.Metadata, listOpt)
 			return nil
 		},
 	}
@@ -144,15 +144,11 @@ type datasourceInfo struct {
 	ReadOnly bool   `json:"readOnly" yaml:"readOnly"`
 }
 
-// datasourceListResult is the single shape passed to every codec for
-// `datasources list`. JSON/YAML serialize the envelope; the table codec
-// extracts .Datasources to render rows (Pattern 13: format-agnostic data).
+// datasourceListResult is the display value `datasources list` passes to the
+// table codec, which extracts .Datasources to render rows. JSON/YAML never see
+// it: they get the gcx.list envelope (see cmdio.EncodeList).
 type datasourceListResult struct {
 	Datasources []*datasourceInfo `json:"datasources" yaml:"datasources"`
-	// ListMeta is attached only when the output is a truncated page, so
-	// agents cannot mistake a page for the complete set. Reserved key —
-	// see docs/design/output.md#shape-and-bound-structured-results.
-	ListMeta *cmdio.ListMeta `json:"list_meta,omitempty" yaml:"list_meta,omitempty"`
 }
 
 type datasourceTableCodec struct{}

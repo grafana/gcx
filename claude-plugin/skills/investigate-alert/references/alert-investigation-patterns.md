@@ -101,7 +101,7 @@ Quick reference for `-o json` output to avoid jq guessing:
 | Command | Envelope | jq Access Pattern |
 |---------|----------|-------------------|
 | `alert rules list` | `[{name, rules: [...]}]` | `.[] \| .rules[]` |
-| `datasources list` | `{"datasources": [...]}` | `.datasources[]` |
+| `datasources list` | `{"type": "gcx.list", "metadata": {...}, "items": [...]}` | `.items[]` |
 | `query` (Prometheus) | `{"status", "data": {"resultType", "result": [...]}}` | `.data.result[]` |
 
 ---

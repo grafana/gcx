@@ -1,9 +1,12 @@
 package tempo_test
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -71,6 +74,9 @@ func TestExceptionsCmd_GroupsSpanSample(t *testing.T) {
 	assert.Contains(t, stdout, "orgId=1", "row links must carry the Grafana org like the Explore link")
 	assert.Contains(t, stdout, "event.exception.type%7C%3D%7CTimeoutError")
 	assert.Contains(t, stdout, `"traces_sampled": 1`)
+	assert.Contains(t, stdout, `"truncated": true`, "the report carries its own truncated flag")
+	assert.NotContains(t, stdout, "list_meta")
+	assert.NotContains(t, stdout, "gcx.list", "exceptions is a report, outside the gcx.list envelope")
 	assert.Contains(t, stderr, "exception counts use the first 1 traces")
 	assert.Regexp(t, `--limit['"\s]+2`, stderr)
 
@@ -153,6 +159,73 @@ func TestExceptionsCmd_WarnsWhenTempoLeavesSpansOut(t *testing.T) {
 		require.NoError(t, err)
 		assert.Contains(t, stdout, `"spans_omitted": 0`)
 		assert.NotContains(t, stderr, "left out")
+	})
+}
+
+func TestExceptionsCmd_YAMLCarriesTruncatedWithoutEnvelope(t *testing.T) {
+	const body = `{"traces":[{"traceID":"t1","startTimeUnixNano":"200","spanSets":[{"matched":1,"spans":[
+		{"spanID":"s1","startTimeUnixNano":"200","attributes":[
+			{"key":"resource.service.name","value":{"stringValue":"checkout"}},
+			{"key":"event.exception.message","value":{"stringValue":"boom"}},
+			{"key":"event.exception.type","value":{"stringValue":"TimeoutError"}}
+		]}
+	]}]}]}`
+	stdout, _, err := execTempoCmd(tempo.ExceptionsCmd(tempoLoader(t, serveTempoSearch(t, body))), []string{
+		"exceptions", "--since", "1h", "--limit", "1", "-o", "yaml",
+	})
+	require.NoError(t, err)
+	assert.Contains(t, stdout, "truncated: true")
+	assert.Contains(t, stdout, "traces_sampled: 1")
+	assert.NotContains(t, stdout, "list_meta")
+	assert.NotContains(t, stdout, "schema_version")
+}
+
+// exceptionTraces returns a Tempo search body with n single-span error traces.
+func exceptionTraces(n int) string {
+	traces := make([]string, n)
+	for i := range traces {
+		traces[i] = fmt.Sprintf(`{"traceID":"t%d","startTimeUnixNano":"200","spanSets":[{"matched":1,"spans":[
+			{"spanID":"s%d","startTimeUnixNano":"200","attributes":[
+				{"key":"resource.service.name","value":{"stringValue":"checkout"}},
+				{"key":"event.exception.message","value":{"stringValue":"boom"}},
+				{"key":"event.exception.type","value":{"stringValue":"TimeoutError"}}
+			]}
+		]}]}`, i, i)
+	}
+	return `{"traces":[` + strings.Join(traces, ",") + `]}`
+}
+
+func TestExceptionsCmd_SampleTruncationHintAndContinuation(t *testing.T) {
+	run := func(t *testing.T, limit, traces int) (string, string) {
+		t.Helper()
+		stdout, stderr, err := execTempoCmd(tempo.ExceptionsCmd(tempoLoader(t, serveTempoSearch(t, exceptionTraces(traces)))), []string{
+			"exceptions", "--since", "1h", "--limit", strconv.Itoa(limit), "-o", "json",
+		})
+		require.NoError(t, err)
+		return stdout, stderr
+	}
+
+	t.Run("the continuation doubles the limit but stops at the cap", func(t *testing.T) {
+		stdout, stderr := run(t, 200, 200)
+		assert.Contains(t, stdout, `"truncated": true`)
+		assert.Contains(t, stderr, "exception counts use the first 200 traces")
+		assert.Contains(t, stderr, "See a larger sample with")
+		assert.Regexp(t, `--limit['"\s]+300`, stderr, "min(limit*2, 300)")
+	})
+
+	t.Run("a sample at the trace cap has no continuation", func(t *testing.T) {
+		stdout, stderr := run(t, 300, 300)
+		assert.Contains(t, stdout, `"truncated": true`)
+		assert.Contains(t, stderr, "exception counts use the first 300 traces")
+		assert.Contains(t, stderr, "Refine the spanset to narrow the sample")
+		assert.NotContains(t, stderr, "See a larger sample")
+		assert.NotContains(t, stderr, "--limit")
+	})
+
+	t.Run("a sample below the limit is complete and silent", func(t *testing.T) {
+		stdout, stderr := run(t, 50, 3)
+		assert.Contains(t, stdout, `"truncated": false`)
+		assert.NotContains(t, stderr, "exception counts use")
 	})
 }
 

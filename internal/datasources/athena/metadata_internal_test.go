@@ -3,84 +3,138 @@ package athena
 import (
 	"bytes"
 	"encoding/json"
-	"io"
+	"strings"
 	"testing"
 
 	"github.com/grafana/gcx/internal/agent"
+	dsquery "github.com/grafana/gcx/internal/datasources/query"
+	cmdio "github.com/grafana/gcx/internal/output"
+	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 func TestFilterAndLimit(t *testing.T) {
 	items := []string{"a1", "a2", "a3", "b1"}
-	argv := []string{"gcx", "datasources", "athena", "list-tables", "-d", "uid", "--filter", "a", "--limit", "2"}
 
-	t.Run("limit 0 is unbounded with no list_meta", func(t *testing.T) {
-		got, meta := filterAndLimit(items, "", 0, argv)
+	t.Run("limit 0 is unbounded and complete", func(t *testing.T) {
+		got, r := filterAndLimit(items, "", 0)
 		assert.Equal(t, items, got)
-		assert.Nil(t, meta)
+		assert.False(t, r.Truncated())
 	})
 
-	t.Run("under the limit has no list_meta", func(t *testing.T) {
-		got, meta := filterAndLimit(items, "", 4, argv)
+	t.Run("under the limit is complete", func(t *testing.T) {
+		got, r := filterAndLimit(items, "", 4)
 		assert.Equal(t, items, got)
-		assert.Nil(t, meta)
+		assert.False(t, r.Truncated())
 	})
 
 	t.Run("filter applies before the limit", func(t *testing.T) {
-		got, meta := filterAndLimit(items, "A", 3, argv)
+		got, r := filterAndLimit(items, "A", 3)
 		assert.Equal(t, []string{"a1", "a2", "a3"}, got)
-		assert.Nil(t, meta, "exactly limit matches is not truncation")
+		assert.False(t, r.Truncated(), "exactly limit matches is not truncation")
 	})
 
-	t.Run("truncation returns list_meta with total and runnable continue", func(t *testing.T) {
-		got, meta := filterAndLimit(items, "a", 2, argv)
+	t.Run("truncation records the post-filter total", func(t *testing.T) {
+		got, r := filterAndLimit(items, "a", 2)
 		assert.Equal(t, []string{"a1", "a2"}, got)
-		require.NotNil(t, meta)
-		assert.True(t, meta.Truncated)
-		assert.Equal(t, 2, meta.Returned)
-		require.NotNil(t, meta.Total)
-		assert.Equal(t, 3, *meta.Total, "total counts filtered matches, not the raw listing")
-		assert.Contains(t, meta.Continue, "--filter a")
-		assert.Contains(t, meta.Continue, "--limit 0")
-		assert.NotContains(t, meta.Continue, "SUBSTRING")
+		assert.True(t, r.Truncated())
+		assert.Equal(t, 2, r.Returned())
+		require.NotNil(t, r.Total())
+		assert.Equal(t, 3, *r.Total(), "total counts filtered matches, not the raw listing")
 	})
 }
 
+func newTestIO(t *testing.T, outputFormat string) (*cmdio.Options, *pflag.FlagSet) {
+	t.Helper()
+	flags := pflag.NewFlagSet("t", pflag.ContinueOnError)
+	opts := &cmdio.Options{}
+	cmdio.RegisterCSV(opts)
+	dsquery.RegisterCodecs(opts, false)
+	opts.BindFlags(flags)
+	flags.String("filter", "", "")
+	flags.String("region", "", "")
+	require.NoError(t, flags.Parse([]string{"--filter", "a", "--region", "us-east-1"}))
+	opts.OutputFormat = outputFormat
+	require.NoError(t, opts.Validate())
+	return opts, flags
+}
+
 func TestEncodeStringList(t *testing.T) {
-	argv := []string{"gcx", "datasources", "athena", "list-tables", "--limit", "1"}
-	items, meta := filterAndLimit([]string{"a", "b", "c"}, "", 1, argv)
-	require.NotNil(t, meta)
+	argv := []string{"gcx", "datasources", "athena", "list-tables", "--filter", "a", "--limit", "1"}
+	items, r := filterAndLimit([]string{"a", "ab", "ac", "b"}, "a", 1)
+	require.True(t, r.Truncated())
 
-	encode := func(w io.Writer, v any) error { return json.NewEncoder(w).Encode(v) }
-
-	t.Run("truncated envelope carries list_meta and hint", func(t *testing.T) {
+	t.Run("truncated json envelope and hint", func(t *testing.T) {
+		opts, flags := newTestIO(t, "json")
 		var out, errw bytes.Buffer
-		require.NoError(t, encodeStringList(&out, &errw, encode, items, "TABLE", meta))
+		require.NoError(t, encodeStringList(&out, &errw, opts, flags, argv, items, "TABLE", r))
 
 		var got struct {
-			Items    []string `json:"items"`
-			ListMeta struct {
-				Truncated bool   `json:"truncated"`
-				Returned  int    `json:"returned"`
-				Total     int    `json:"total"`
-				Continue  string `json:"continue"`
-			} `json:"list_meta"`
+			Type          string `json:"type"`
+			SchemaVersion string `json:"schema_version"`
+			Metadata      struct {
+				Truncated bool `json:"truncated"`
+				Counts    struct {
+					Returned int `json:"returned"`
+					Total    int `json:"total"`
+				} `json:"counts"`
+				Filters struct {
+					Applied   map[string]any `json:"applied"`
+					Available []string       `json:"available"`
+				} `json:"filters"`
+				Next     string   `json:"next"`
+				Warnings []string `json:"warnings"`
+			} `json:"metadata"`
+			Items []struct {
+				Name string `json:"name"`
+			} `json:"items"`
 		}
 		require.NoError(t, json.Unmarshal(out.Bytes(), &got))
-		assert.Equal(t, []string{"a"}, got.Items)
-		assert.True(t, got.ListMeta.Truncated)
-		assert.Equal(t, 1, got.ListMeta.Returned)
-		assert.Equal(t, 3, got.ListMeta.Total)
-		assert.Equal(t, "gcx datasources athena list-tables --limit 0", got.ListMeta.Continue)
-		assert.Contains(t, errw.String(), "gcx datasources athena list-tables --limit 0")
+		assert.Equal(t, "gcx.list", got.Type)
+		assert.Equal(t, "1", got.SchemaVersion)
+		require.Len(t, got.Items, 1)
+		assert.Equal(t, "a", got.Items[0].Name)
+		assert.True(t, got.Metadata.Truncated)
+		assert.Equal(t, 1, got.Metadata.Counts.Returned)
+		assert.Equal(t, 3, got.Metadata.Counts.Total)
+		assert.Equal(t, map[string]any{"--filter": "a"}, got.Metadata.Filters.Applied, "scope flags are not filters")
+		assert.Equal(t, []string{"--filter"}, got.Metadata.Filters.Available)
+		assert.Equal(t, "gcx datasources athena list-tables --filter a --limit 0", got.Metadata.Next)
+		assert.Contains(t, errw.String(), "gcx datasources athena list-tables --filter a --limit 0")
 		assert.NotContains(t, errw.String(), "SUBSTRING")
 	})
 
-	t.Run("complete listing omits list_meta and hint", func(t *testing.T) {
+	t.Run("yaml keeps the envelope key order", func(t *testing.T) {
+		opts, flags := newTestIO(t, "yaml")
 		var out, errw bytes.Buffer
-		require.NoError(t, encodeStringList(&out, &errw, encode, []string{"a"}, "TABLE", nil))
+		require.NoError(t, encodeStringList(&out, &errw, opts, flags, argv, items, "TABLE", r))
+		s := out.String()
+		assert.True(t, strings.HasPrefix(s, "type: gcx.list\nschema_version: \"1\"\nmetadata:\n"), s)
+		assert.Less(t, strings.Index(s, "\nmetadata:"), strings.Index(s, "\nitems:"))
+		assert.Contains(t, s, "- name: a")
+	})
+
+	t.Run("table and csv stay the plain list", func(t *testing.T) {
+		opts, flags := newTestIO(t, "table")
+		var out, errw bytes.Buffer
+		require.NoError(t, encodeStringList(&out, &errw, opts, flags, argv, items, "TABLE", r))
+		assert.Contains(t, out.String(), "TABLE")
+		assert.NotContains(t, out.String(), "gcx.list")
+
+		opts, flags = newTestIO(t, "csv")
+		out.Reset()
+		require.NoError(t, encodeStringList(&out, &errw, opts, flags, argv, items, "TABLE", r))
+		assert.Equal(t, "table\na\n", out.String())
+	})
+
+	t.Run("complete listing is untruncated and has no hint", func(t *testing.T) {
+		opts, flags := newTestIO(t, "json")
+		_, complete := filterAndLimit([]string{"a"}, "", 0)
+		var out, errw bytes.Buffer
+		require.NoError(t, encodeStringList(&out, &errw, opts, flags, argv, []string{"a"}, "TABLE", complete))
 		assert.NotContains(t, out.String(), "list_meta")
+		assert.Contains(t, out.String(), `"truncated": false`)
 		assert.Empty(t, errw.String())
 	})
 
@@ -88,10 +142,10 @@ func TestEncodeStringList(t *testing.T) {
 		prev := agent.IsAgentMode()
 		agent.SetFlag(true)
 		t.Cleanup(func() { agent.SetFlag(prev) })
+		opts, flags := newTestIO(t, "json")
 		var out, errw bytes.Buffer
-		require.NoError(t, encodeStringList(&out, &errw, encode, items, "TABLE", meta))
+		require.NoError(t, encodeStringList(&out, &errw, opts, flags, argv, items, "TABLE", r))
 		assert.Contains(t, errw.String(), `"class":"hint"`)
-		assert.Contains(t, errw.String(), `"command":"gcx datasources athena list-tables --limit 0"`)
-		assert.NotContains(t, errw.String(), "SUBSTRING")
+		assert.Contains(t, errw.String(), `"command":"gcx datasources athena list-tables --filter a --limit 0"`)
 	})
 }
