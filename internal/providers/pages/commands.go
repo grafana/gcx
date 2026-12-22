@@ -871,6 +871,12 @@ func renderPush(w io.Writer, value any) error {
 		fmt.Fprintf(w, "Not saved with the page (outside its saved paths): %s\n", strings.Join(r.Ignored, ", "))
 	}
 	writeNotesHint(w, r.dir, r.Ignored)
+	if len(r.DesignNotes) > 0 {
+		fmt.Fprintf(w, "Design notes on the CSS this push wrote; fix them, push again and check a snapshot:\n")
+		for _, note := range r.DesignNotes {
+			fmt.Fprintf(w, "- %s\n", note)
+		}
+	}
 	fmt.Fprintf(w, "Draft: %s\n", r.URL)
 	return nil
 }

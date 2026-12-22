@@ -120,6 +120,9 @@ type PushResult struct {
 	Ignored []string `json:"ignored,omitempty"`
 	// Errors are the type, build or startup errors of a failed build.
 	Errors string `json:"errors,omitempty"`
+	// DesignNotes are the Assistant's notes on an HTML Page's CSS that make
+	// the page look worse, each with what to do instead.
+	DesignNotes []string `json:"designNotes,omitempty"`
 	// DraftCreated reports that this push made a draft: from the directory's
 	// published page, the first push after a pull, or the page's copy on
 	// another stack, the first push with that stack's context.

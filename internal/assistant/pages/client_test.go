@@ -31,14 +31,16 @@ const base = "/api/plugins/grafana-assistant-app/resources/api/v1"
 // write operation, which can write several files. A file containing BROKEN
 // fails to compile.
 type fakeAssistant struct {
-	t        *testing.T
-	mu       sync.Mutex
-	started  bool
-	files    map[string][]byte
-	release  string
-	builds   int
-	requests []string
-	writes   []string
+	t *testing.T
+	// designNotes are what an HTML save answers with.
+	designNotes []string
+	mu          sync.Mutex
+	started     bool
+	files       map[string][]byte
+	release     string
+	builds      int
+	requests    []string
+	writes      []string
 	// operations lists the files of each write operation, in order.
 	operations [][]string
 	patches    []string
@@ -305,7 +307,7 @@ func (f *fakeAssistant) saveHTML(w http.ResponseWriter, writes, deletes any) {
 	f.htmlSaves = append(f.htmlSaves, saved)
 	f.builds++
 	f.candidate = fmt.Sprintf("44444444-4444-4444-4444-%012d", f.builds)
-	f.respond(w, map[string]any{"page": f.page(f.candidate, "")})
+	f.respond(w, map[string]any{"page": f.page(f.candidate, ""), "designNotes": f.designNotes})
 }
 
 func list(value any) []any {
