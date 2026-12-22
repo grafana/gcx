@@ -290,7 +290,8 @@ Look at each snapshot as the reader will, in dark and light mode
 - When items can be selected, snapshot two selections with `--click`: an
   item that has every field, and one without the optional ones, such as
   live data, incidents or owners. A list the data leaves out must not stop
-  the page.
+  the page. The selector must match one element, such as
+  `tr[data-id="checkout"]`.
 - Is the hierarchy clear from type and space alone?
 - Are labels, units and scope readable at the rendered width, and nothing
   truncated or overflowing?
