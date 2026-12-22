@@ -80,9 +80,9 @@ numbered markers for content that isn't a sequence.
 
 ## Review the snapshot
 
-When an HTML push prints design notes, the Assistant found boxed, dashed or
-striped CSS in what you wrote: fix each note and push again before you take
-the snapshot.
+When a push prints design notes, the Assistant found boxed, dashed or striped
+CSS in what you wrote: fix each note and push again before you take the
+snapshot.
 
 Look at each snapshot as the reader will, in dark and light mode
 (`--theme light`), and fix what reads badly before you hand back:
