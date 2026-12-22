@@ -116,8 +116,10 @@ func noHTMLPages(err error) error {
 }
 
 // ChangeHTMLPage saves the next version of an HTML Page: files written whole
-// and deleted together.
-func (c *Client) ChangeHTMLPage(ctx context.Context, chatID, pageID string, files []WriteRequest, deletes []string) (*Page, error) {
+// and deleted together. It returns the Assistant's design notes on the CSS
+// the save wrote, such as a border around every element; Assistants that
+// don't check the CSS send none.
+func (c *Client) ChangeHTMLPage(ctx context.Context, chatID, pageID string, files []WriteRequest, deletes []string) (*Page, []string, error) {
 	body := map[string]any{}
 	if len(files) > 0 {
 		body["write"] = htmlFiles(files)
@@ -125,8 +127,14 @@ func (c *Client) ChangeHTMLPage(ctx context.Context, chatID, pageID string, file
 	if len(deletes) > 0 {
 		body["delete"] = deletes
 	}
-	page, err := c.pageRequest(ctx, http.MethodPatch, c.draftPath(chatID, pageID)+"/html", body, "save HTML page")
-	return page, noHTMLPages(err)
+	var out struct {
+		Page        Page     `json:"page"`
+		DesignNotes []string `json:"designNotes"`
+	}
+	if err := c.do(ctx, http.MethodPatch, c.draftPath(chatID, pageID)+"/html", body, &out, "save HTML page"); err != nil {
+		return nil, nil, noHTMLPages(err)
+	}
+	return &out.Page, out.DesignNotes, nil
 }
 
 // htmlDesign is a new HTML Page's pages.design.json: the style pack it
@@ -225,7 +233,7 @@ func (c *Client) pushHTML(ctx context.Context, dir string, root, link *Link, dif
 	for _, change := range diff.Changed {
 		files = append(files, WriteRequest(change))
 	}
-	page, err := c.ChangeHTMLPage(ctx, link.ChatID, link.PageID, files, diff.Deleted)
+	page, notes, err := c.ChangeHTMLPage(ctx, link.ChatID, link.PageID, files, diff.Deleted)
 	var status *gcxerrors.HTTPStatusError
 	if errors.As(err, &status) && status.Status == http.StatusBadRequest {
 		out.Status, out.Errors = StatusFailed, status.ServerMessage
@@ -242,6 +250,7 @@ func (c *Client) pushHTML(ctx context.Context, dir string, root, link *Link, dif
 		delete(link.Files, name)
 	}
 	out.Deleted = slices.Clone(diff.Deleted)
+	out.DesignNotes = notes
 	if page.CandidateID != "" && page.CandidateID != page.ReleaseID {
 		link.PendingCandidate = page.CandidateID
 		accepted, err := c.Accept(ctx, link.ChatID, link.PageID, page.CandidateID)

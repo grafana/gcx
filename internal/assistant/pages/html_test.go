@@ -72,6 +72,13 @@ func TestPushSavesAnHTMLPageAsOneVersion(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"app.js"}, removed.Deleted)
 	assert.Equal(t, []string{"-app.js"}, f.htmlSaves[2])
+	assert.Empty(t, removed.DesignNotes)
+
+	f.designNotes = []string{"styles.css dashes the border of .state."}
+	write(t, dir, "styles.css", ".state { border: 1px dashed red }")
+	styled, err := client.Push(context.Background(), dir, mustLink(t, dir))
+	require.NoError(t, err)
+	assert.Equal(t, f.designNotes, styled.DesignNotes, "the Assistant's design notes reach the push result")
 }
 
 func TestPushReportsARefusedHTMLSaveAndSendsTheChangesAgain(t *testing.T) {

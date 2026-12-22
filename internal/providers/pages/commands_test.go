@@ -262,6 +262,11 @@ func TestMutationsRenderForPeople(t *testing.T) {
 			result: newPushResult(&clientpages.PushResult{Status: clientpages.StatusBuilt, URL: "https://example.grafana.net/draft", Written: []string{"src/App.tsx"}, DraftCreated: true}, "draft-1", "deck"),
 			want:   []string{"Started a draft from the published page", "Built: 1 file(s) written", "Draft: https://example.grafana.net/draft"},
 		},
+		"push with design notes": {
+			render: renderPush,
+			result: newPushResult(&clientpages.PushResult{Status: clientpages.StatusBuilt, URL: "https://example.grafana.net/draft", Written: []string{"styles.css"}, DesignNotes: []string{"styles.css dashes the border of .state."}}, "draft-1", "report"),
+			want:   []string{"Built: 1 file(s) written", "Design notes on the CSS this push wrote", "- styles.css dashes the border of .state.", "Draft: https://example.grafana.net/draft"},
+		},
 		"push of a pulled page with no changes": {
 			render: renderPush,
 			result: newPushResult(&clientpages.PushResult{Status: clientpages.StatusUnchanged, URL: "https://example.grafana.net/pub-1", NoDraft: true}, "pub-1", "deck"),

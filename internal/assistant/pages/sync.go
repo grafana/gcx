@@ -120,6 +120,9 @@ type PushResult struct {
 	Ignored []string `json:"ignored,omitempty"`
 	// Errors are the type, build or startup errors of a failed build.
 	Errors string `json:"errors,omitempty"`
+	// DesignNotes are the Assistant's notes on the CSS the push wrote that
+	// make the page look worse, each with what to do instead.
+	DesignNotes []string `json:"designNotes,omitempty"`
 	// DraftCreated reports that this push made a draft: from the directory's
 	// published page, the first push after a pull, or the page's copy on
 	// another stack, the first push with that stack's context.
@@ -742,6 +745,10 @@ func (c *Client) writeGroup(ctx context.Context, dir string, root, link *Link, g
 	}
 	for _, change := range group {
 		out.Written = append(out.Written, change.Path)
+	}
+	// Each build notes only the CSS its write changed.
+	if _, project := findPage(result, link); project != nil {
+		out.DesignNotes = append(out.DesignNotes, project.DesignNotes...)
 	}
 	return result, nil
 }
