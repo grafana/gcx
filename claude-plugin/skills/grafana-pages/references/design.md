@@ -142,9 +142,21 @@ heading that spans both:
       <td><svg class="gn-spark" viewBox="0 0 100 28" preserveAspectRatio="none" role="img" aria-label="Commits per week, 13 weeks">…</svg></td>
       <td class="gn-num"><b>1,856</b></td>
     </tr>
+    <tr tabindex="0" aria-selected="false">
+      <td>Search <span class="gn-cell-sub">Catalogue search and filters</span></td>
+      <td></td>
+      <td>…the bar, as above…</td>
+      <td class="gn-num"><b>212K</b></td>
+      <td>…the sparkline, as above…</td>
+      <td class="gn-num"><b>417</b></td>
+    </tr>
   </tbody>
 </table>
 ```
+
+The second row is the common case: its state cell is empty, because the
+heading above the table already says "in production unless a row says
+otherwise".
 
 - Use one `tbody` per group. When the reader orders the rows by a measure,
   drop the group rows and show one ranked list, with each row's group as a
@@ -275,6 +287,10 @@ Look at each snapshot as the reader will, in dark and light mode
 - Can the reader find the busiest item, or everything that needs attention,
   in one glance down a column? If the view is a grid of same-sized cards,
   set it as rows.
+- When items can be selected, snapshot two selections with `--click`: an
+  item that has every field, and one without the optional ones, such as
+  live data, incidents or owners. A list the data leaves out must not stop
+  the page.
 - Is the hierarchy clear from type and space alone?
 - Are labels, units and scope readable at the rendered width, and nothing
   truncated or overflowing?
