@@ -42,7 +42,8 @@ to React and HTML Pages alike; a React project's
   stages and teams are groups of rows, not columns or bands of cards.
 - Open with a sentence that states the finding over unboxed figures, and put
   what needs attention beside the main view, where a selection's detail can
-  replace it.
+  replace it. Let that side column grow with the page: one that scrolls on
+  its own is cut off in screenshots and PDFs.
 - Give a headline figure something to read it against: its trend, its parts
   as a segmented bar, or the items behind it.
 - Show every option of a short choice as tabs or a segmented control, not a

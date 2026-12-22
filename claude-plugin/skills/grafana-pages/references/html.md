@@ -18,6 +18,9 @@ reports the page started on the next task.
   `<link rel="stylesheet" href="styles.css">`, `<img src="logo.svg">`, CSS
   `url()` and `fetch('data.json')`. A `type="module"` script can't import the
   page's files; load them with their own `<script src>` first.
+- The page can't read `pages.bindings.json` or `pages.design.json`: a `fetch`
+  of either fails on a stack. Name a binding in `subscribe`, and keep a title
+  the page shows for it in your script.
 - `onclick`-style attributes in `index.html` work. In markup a script inserts
   later, attach listeners with `addEventListener`.
 - The page scrolls inside its frame, which fills the view, so
