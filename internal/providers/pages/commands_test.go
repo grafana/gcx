@@ -551,12 +551,13 @@ func TestListVersionsFollowsTheCursorUpToTheLimit(t *testing.T) {
 				0:  {Versions: versions(100, 51), NextBefore: 51},
 				51: {Versions: versions(50, 31)},
 			}}
-			result, err := listVersions(context.Background(), history, "pub-1", tt.limit, []string{"gcx", "pages", "catalog", "list-versions", "pub-1"})
+			items, result, err := listVersions(context.Background(), history, "pub-1", tt.limit)
 			require.NoError(t, err)
-			assert.Len(t, result.Items, tt.wantItems)
-			assert.Equal(t, 100, result.Items[0].Version, "newest first")
+			assert.Len(t, items, tt.wantItems)
+			assert.Equal(t, 100, items[0].Version, "newest first")
 			assert.Equal(t, tt.wantBefores, history.befores)
-			assert.Equal(t, tt.truncated, result.ListMeta != nil && result.ListMeta.Truncated)
+			assert.Equal(t, tt.truncated, result.Truncated())
+			assert.Equal(t, tt.wantItems, result.Returned())
 		})
 	}
 }
@@ -567,18 +568,86 @@ func TestListVersionsStopsAtTheCap(t *testing.T) {
 		batches[top+1] = clientpages.HistoryBatch{Versions: versions(top, top-49), NextBefore: top - 49}
 	}
 	batches[0] = batches[1201]
-	result, err := listVersions(context.Background(), &fakeHistory{batches: batches}, "pub-1", 0, []string{"gcx", "pages", "catalog", "list-versions", "pub-1", "--limit", "0"})
+	items, result, err := listVersions(context.Background(), &fakeHistory{batches: batches}, "pub-1", 0)
 	require.NoError(t, err)
-	assert.Len(t, result.Items, maxListed)
-	require.NotNil(t, result.ListMeta)
-	assert.Equal(t, maxListed, result.ListMeta.Cap, "--limit 0 hit the cap")
-	assert.Empty(t, result.ListMeta.Continue, "no larger --limit can read more")
+	assert.Len(t, items, maxListed)
+	assert.True(t, result.Truncated())
+	require.NotNil(t, result.Cap())
+	assert.Equal(t, maxListed, *result.Cap(), "--limit 0 hit the cap")
 
-	result, err = listVersions(context.Background(), &fakeHistory{batches: batches}, "pub-1", 20, []string{"gcx", "pages", "catalog", "list-versions", "pub-1"})
+	_, result, err = listVersions(context.Background(), &fakeHistory{batches: batches}, "pub-1", 20)
 	require.NoError(t, err)
-	require.NotNil(t, result.ListMeta)
-	assert.Zero(t, result.ListMeta.Cap)
-	assert.Contains(t, result.ListMeta.Continue, "--limit", "the user's limit was the bound, so a larger one reads more")
+	assert.True(t, result.Truncated())
+	assert.Nil(t, result.Cap())
+}
+
+// runEmitVersions encodes a versions page the way the command does, for the
+// given flags.
+func runEmitVersions(t *testing.T, items []clientpages.Version, result cmdio.ListResult, args ...string) (string, string) {
+	t.Helper()
+	opts := &listVersionsOpts{Page: "pub-1"}
+	flags := pflag.NewFlagSet("test", pflag.ContinueOnError)
+	opts.setup(flags)
+	require.NoError(t, flags.Parse(args))
+	require.NoError(t, opts.Validate())
+	var out, errOut bytes.Buffer
+	argv := append([]string{"gcx", "pages", "catalog", "list-versions", "pub-1"}, args...)
+	require.NoError(t, emitVersions(&out, &errOut, &opts.IO, flags, "pub-1", items, result, argv))
+	return out.String(), errOut.String()
+}
+
+func TestListVersionsJSONEnvelopeCarriesThePageIDAsContext(t *testing.T) {
+	items := versions(3, 1)
+	stdout, stderr := runEmitVersions(t, items, cmdio.PagedList(3, 20, false, maxListed), "-o", "json")
+	assert.Empty(t, stderr)
+	assert.JSONEq(t, `{"type":"gcx.list","schema_version":"1",
+		"metadata":{"truncated":false,"limits":{"requested":20,"hardcap":null},
+		"counts":{"returned":3,"total":3},
+		"filters":{"applied":{},"available":[]},
+		"next":null,"warnings":[],"context":{"pageId":"pub-1"}},
+		"items":[
+			{"version":3,"revisionId":"","publishedAt":"0001-01-01T00:00:00Z","title":""},
+			{"version":2,"revisionId":"","publishedAt":"0001-01-01T00:00:00Z","title":""},
+			{"version":1,"revisionId":"","publishedAt":"0001-01-01T00:00:00Z","title":""}]}`, stdout)
+}
+
+func TestListVersionsTruncatedEnvelopeAndHint(t *testing.T) {
+	stdout, stderr := runEmitVersions(t, versions(20, 1), cmdio.PagedList(20, 20, true, maxListed), "-o", "json")
+	var got struct {
+		Metadata struct {
+			Truncated bool    `json:"truncated"`
+			Next      *string `json:"next"`
+			Counts    struct {
+				Total *int `json:"total"`
+			} `json:"counts"`
+			Context map[string]any `json:"context"`
+		} `json:"metadata"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(stdout), &got))
+	assert.True(t, got.Metadata.Truncated)
+	assert.Nil(t, got.Metadata.Counts.Total)
+	require.NotNil(t, got.Metadata.Next)
+	assert.Contains(t, *got.Metadata.Next, "--limit 40")
+	assert.Equal(t, "pub-1", got.Metadata.Context["pageId"])
+	assert.Contains(t, stderr, "showing first 20")
+}
+
+func TestListVersionsYAMLKeyOrder(t *testing.T) {
+	stdout, _ := runEmitVersions(t, versions(2, 1), cmdio.PagedList(2, 20, false, maxListed), "-o", "yaml")
+	last := -1
+	for _, key := range []string{"\ntype: ", "\nschema_version: ", "\nmetadata:", "\nitems:"} {
+		idx := strings.Index("\n"+stdout, key)
+		require.Greater(t, idx, last, "key %q out of order in:\n%s", key, stdout)
+		last = idx
+	}
+	assert.Contains(t, stdout, "pageId: pub-1")
+}
+
+func TestListVersionsTextOutputIsUnchanged(t *testing.T) {
+	stdout, _ := runEmitVersions(t, []clientpages.Version{{Version: 2, Title: "T", PublishedBy: "ana", Summary: "S"}}, cmdio.PagedList(1, 20, false, maxListed), "-o", "text")
+	assert.Contains(t, stdout, "VERSION")
+	assert.Contains(t, stdout, "ana")
+	assert.NotContains(t, stdout, "gcx.list")
 }
 
 func TestListVersionsRefusesACursorThatDoesNotAdvance(t *testing.T) {
@@ -588,7 +657,7 @@ func TestListVersionsRefusesACursorThatDoesNotAdvance(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			history := &fakeHistory{batches: batches}
-			_, err := listVersions(context.Background(), history, "pub-1", 0, nil)
+			_, _, err := listVersions(context.Background(), history, "pub-1", 0)
 			require.ErrorContains(t, err, "did not advance")
 			assert.LessOrEqual(t, len(history.befores), 2, "no loop")
 		})
@@ -596,13 +665,13 @@ func TestListVersionsRefusesACursorThatDoesNotAdvance(t *testing.T) {
 }
 
 func TestListVersionsOfAPageWithoutHistoryIsEmpty(t *testing.T) {
-	result, err := listVersions(context.Background(), &fakeHistory{batches: map[int]clientpages.HistoryBatch{0: {Versions: []clientpages.Version{}}}}, "pub-1", 20, nil)
+	items, result, err := listVersions(context.Background(), &fakeHistory{batches: map[int]clientpages.HistoryBatch{0: {Versions: []clientpages.Version{}}}}, "pub-1", 20)
 	require.NoError(t, err)
-	assert.NotNil(t, result.Items, "an empty list is [] in JSON")
-	assert.Nil(t, result.ListMeta)
+	assert.NotNil(t, items, "an empty list is [] in JSON")
+	assert.False(t, result.Truncated())
 
 	var out bytes.Buffer
-	require.NoError(t, renderVersions(&out, result))
+	require.NoError(t, renderVersions(&out, versionsResult{PageID: "pub-1", Items: items}))
 	assert.Equal(t, "No versions found.\n", out.String())
 }
 

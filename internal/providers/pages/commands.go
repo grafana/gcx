@@ -400,15 +400,13 @@ func (o *listVersionsOpts) Validate() error {
 	return o.IO.Validate()
 }
 
-// versionsResult is a page's history, newest first.
+// versionsResult is a page's history, newest first. It is the display value
+// of the text codec; JSON and YAML get the gcx.list envelope instead, with the
+// page ID in metadata.context.
 type versionsResult struct {
-	PageID   string                `json:"pageId"`
-	Items    []clientpages.Version `json:"items"`
-	ListMeta *cmdio.ListMeta       `json:"list_meta,omitempty" yaml:"list_meta,omitempty"`
+	PageID string
+	Items  []clientpages.Version
 }
-
-// ListItemsKey keeps list_meta when --json selects item fields.
-func (versionsResult) ListItemsKey() string { return "items" }
 
 func newListVersionsCommand(loader *providers.ConfigLoader) *cobra.Command {
 	opts := &listVersionsOpts{}
@@ -418,7 +416,11 @@ func newListVersionsCommand(loader *providers.ConfigLoader) *cobra.Command {
 		Long: `List the versions of a published page by ID or link, newest first: each
 publish, republish and restore, with who published it, when, its title then,
 and a summary of what changed. A draft's pushes are not versions; only
-publishing makes one.`,
+publishing makes one.
+
+JSON and YAML output is a gcx.list envelope: the versions are under .items,
+.metadata reports whether --limit cut the history, and .metadata.context.pageId
+is the page's resolved ID.`,
 		Args: cobra.ExactArgs(1),
 		Example: `  gcx pages catalog list-versions checkout-health-0a1b2c3d4e5f
   gcx pages catalog list-versions checkout-health-0a1b2c3d4e5f --limit 0 -o json`,
@@ -435,15 +437,11 @@ publishing makes one.`,
 			if err != nil {
 				return err
 			}
-			result, err := listVersions(cmd.Context(), client, id, opts.Limit, os.Args)
+			items, result, err := listVersions(cmd.Context(), client, id, opts.Limit)
 			if err != nil {
 				return err
 			}
-			if err := opts.IO.Encode(cmd.OutOrStdout(), result); err != nil {
-				return err
-			}
-			cmdio.EmitListTruncationHint(cmd.ErrOrStderr(), result.ListMeta)
-			return nil
+			return emitVersions(cmd.OutOrStdout(), cmd.ErrOrStderr(), &opts.IO, cmd.Flags(), id, items, result, os.Args)
 		},
 	}
 	agent.MarkExperimental(cmd)
@@ -456,37 +454,48 @@ type historyReader interface {
 	History(ctx context.Context, id string, before int) (*clientpages.HistoryBatch, error)
 }
 
+// emitVersions writes the versions page and its stderr hint. The page ID is
+// request data the command echoes back, so it goes to metadata.context.
+func emitVersions(w, errW io.Writer, o *cmdio.Options, flags *pflag.FlagSet, id string, items []clientpages.Version, result cmdio.ListResult, argv []string) error {
+	listOpt := cmdio.ListOptions{Argv: argv, Context: map[string]any{"pageId": id}}
+	page := cmdio.NewListPage(items, result, flags, listOpt)
+	if err := cmdio.EncodeList(o, w, page, versionsResult{PageID: id, Items: page.Items}); err != nil {
+		return err
+	}
+	o.EmitListPageHint(errW, page.Metadata, listOpt)
+	return nil
+}
+
 // listVersions reads history batches up to limit versions, or up to maxListed
 // for 0.
-func listVersions(ctx context.Context, client historyReader, id string, limit int, argv []string) (versionsResult, error) {
+func listVersions(ctx context.Context, client historyReader, id string, limit int) ([]clientpages.Version, cmdio.ListResult, error) {
 	requested := limit
 	if limit == 0 || limit > maxListed {
 		limit = maxListed
 	}
-	result := versionsResult{PageID: id, Items: []clientpages.Version{}}
+	items := []clientpages.Version{}
 	before := 0
 	var more bool
 	for {
 		batch, err := client.History(ctx, id, before)
 		if err != nil {
-			return versionsResult{}, err
+			return nil, cmdio.ListResult{}, err
 		}
-		result.Items = append(result.Items, batch.Versions...)
+		items = append(items, batch.Versions...)
 		more = batch.NextBefore > 0
-		if !more || len(result.Items) >= limit {
+		if !more || len(items) >= limit {
 			break
 		}
 		// The cursor is the version to read before, so it only goes down.
 		if len(batch.Versions) == 0 || (before > 0 && batch.NextBefore >= before) {
-			return versionsResult{}, fmt.Errorf("the server's history of page %s did not advance past version %d; try again later", id, batch.NextBefore)
+			return nil, cmdio.ListResult{}, fmt.Errorf("the server's history of page %s did not advance past version %d; try again later", id, batch.NextBefore)
 		}
 		before = batch.NextBefore
 	}
-	if len(result.Items) > limit {
-		result.Items, more = result.Items[:limit], true
+	if len(items) > limit {
+		items, more = items[:limit], true
 	}
-	result.ListMeta = cmdio.AttachListMeta(cmdio.PagedListMeta(len(result.Items), requested, more, maxListed), argv)
-	return result, nil
+	return items, cmdio.PagedList(len(items), requested, more, maxListed), nil
 }
 
 func renderVersions(w io.Writer, value any) error {

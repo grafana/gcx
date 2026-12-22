@@ -2,8 +2,8 @@ package reviewqueues
 
 import (
 	"errors"
+	"fmt"
 	"io"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -321,12 +321,11 @@ The --rubric list replaces the whole rubric, it is not merged with the current o
 
 // --- list-scores ---
 
-// scoresEnvelope wraps the exported answers in the list envelope so stdout is
-// `{"items": [...]}` and the backend's row cap can ride in-band in list_meta
-// (docs/design/output.md#shape-and-bound-structured-results). The table/wide codec reads the items.
+// scoresEnvelope is the display value the table and wide codecs read the
+// items from. JSON, YAML and agents output get the gcx.list envelope instead
+// (see cmdio.EncodeList).
 type scoresEnvelope struct {
-	Items    []ScoreRow      `json:"items" yaml:"items"`
-	ListMeta *cmdio.ListMeta `json:"list_meta,omitempty" yaml:"list_meta,omitempty"`
+	Items []ScoreRow `json:"items" yaml:"items"`
 }
 
 type listScoresOpts struct {
@@ -361,19 +360,21 @@ func (o *listScoresOpts) Validate(collectionID string) error {
 	return nil
 }
 
-// exportPage applies --limit to an export and builds its truncation metadata.
-// A limit that drops rows leaves the total unknown when the backend also
-// stopped at its row cap; a backend cap that no limit is binding records the
-// number of rows the backend returned as the cap, which --limit cannot raise.
-func exportPage(rows []ScoreRow, limit int, backendTruncated bool) ([]ScoreRow, *cmdio.ListMeta) {
-	page, meta := cmdio.TruncateCompleteList(rows, limit)
+// exportPage applies --limit to an export and describes the page. A limit
+// that drops rows leaves the total unknown when the backend also stopped at its
+// row cap; a backend cap that no limit is binding is a truncated page with no
+// gcx cap and no continuation command, since --limit cannot raise the backend's
+// cap and its value is not known.
+// The caller reports the backend cap in metadata.warnings.
+func exportPage(rows []ScoreRow, limit int, backendTruncated bool) ([]ScoreRow, cmdio.ListResult) {
 	switch {
-	case meta != nil && backendTruncated:
-		meta.Total = nil
-	case meta == nil && backendTruncated:
-		meta = &cmdio.ListMeta{Truncated: true, Returned: len(page), Cap: len(page)}
+	case !backendTruncated:
+		return cmdio.CompleteList(rows, limit)
+	case limit > 0 && len(rows) > limit:
+		return cmdio.OverFetchedList(rows, limit)
+	default:
+		return rows, cmdio.TruncatedList(len(rows), nil).WithRequested(limit)
 	}
-	return page, meta
 }
 
 func newListScoresCommand(loader *providers.ConfigLoader) *cobra.Command {
@@ -383,7 +384,7 @@ func newListScoresCommand(loader *providers.ConfigLoader) *cobra.Command {
 		Short: "List every answer given in a review queue.",
 		Long: `List every answer given in a review queue, read from the backend's scores.csv export.
 
-Cells are the export's text: a text cell that starts with =, +, - or @ carries a leading apostrophe added by the backend. The export is capped by the backend and --limit cannot reach past that cap; this command has no filters, so answers beyond the cap cannot be reached from the CLI. When the cap is what cuts the export, list_meta.cap in the payload says so; when --limit also trims the page, list_meta omits the cap and a warning on stderr reports it. Only one export per tenant runs at a time: if the backend answers 429, wait and retry.`,
+Cells are the export's text: a text cell that starts with =, +, - or @ carries a leading apostrophe added by the backend. The export is capped by the backend and --limit cannot reach past that cap; this command has no filters, so answers beyond the cap cannot be reached from the CLI. JSON and YAML output is a gcx.list envelope: the answers are under .items. When the backend's cap cuts the export, .metadata.truncated is true, .metadata.next is null and a warning says so, on stderr and in .metadata.warnings; when --limit also trims the page, .metadata.next lets you ask for more rows up to that cap. Only one export per tenant runs at a time: if the backend answers 429, wait and retry.`,
 		Example: `  # Export a queue's answers as JSON.
   gcx agento11y review-queues list-scores my-collection -o json
 
@@ -406,18 +407,22 @@ Cells are the export's text: a text cell that starts with =, +, - or @ carries a
 				return err
 			}
 
-			page, meta := exportPage(rows, opts.Limit, backendTruncated)
-			// The shared hint below discloses the cap when it is the binding
-			// bound; when --limit also trimmed the page, list_meta carries no
-			// cap, so say it here.
-			if backendTruncated && meta.Cap == 0 {
-				cmdio.Warning(cmd.ErrOrStderr(), "Export truncated by the backend row cap: %d answers fetched, more exist", len(rows))
+			page, result := exportPage(rows, opts.Limit, backendTruncated)
+			var warnings []string
+			if backendTruncated {
+				warnings = []string{fmt.Sprintf("Export truncated by the backend row cap: %d answers fetched, more exist", len(rows))}
 			}
-			meta = cmdio.AttachListMeta(meta, os.Args)
-			if err := opts.IO.Encode(cmd.OutOrStdout(), scoresEnvelope{Items: page, ListMeta: meta}); err != nil {
+			listOpt := cmdio.ListOptions{Warnings: warnings}
+			envelope := cmdio.NewListPage(page, result, cmd.Flags(), listOpt)
+			// The backend's cap is not a gcx cap, so the shared hint cannot name
+			// it; say it on stderr here.
+			if backendTruncated {
+				cmdio.Warning(cmd.ErrOrStderr(), "%s", warnings[0])
+			}
+			if err := cmdio.EncodeList(&opts.IO, cmd.OutOrStdout(), envelope, scoresEnvelope{Items: envelope.Items}); err != nil {
 				return err
 			}
-			cmdio.EmitListTruncationHint(cmd.ErrOrStderr(), meta)
+			opts.IO.EmitListPageHint(cmd.ErrOrStderr(), envelope.Metadata, listOpt)
 			return nil
 		},
 	}

@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"os"
 	"slices"
 	"strings"
 	"time"
@@ -15,14 +14,6 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 )
-
-// scoreListMeta builds finalized truncation metadata for a score list
-// page: nil when the page is complete, otherwise a ListMeta carrying the
-// safety-cap flag (when safetyCap bounded the fetch) and an argv-derived
-// continuation command. safetyCap is 0 for sources with no client-side cap.
-func scoreListMeta(returned, limit int, hasMore bool, safetyCap int) *cmdio.ListMeta {
-	return cmdio.AttachListMeta(cmdio.PagedListMeta(returned, limit, hasMore, safetyCap), os.Args)
-}
 
 func newClient(cmd *cobra.Command, loader *providers.ConfigLoader) (*Client, error) {
 	base, err := agento11yhttp.NewClientFromCommand(cmd, loader)
@@ -86,14 +77,17 @@ func NewListScoresCommand(loader *providers.ConfigLoader) *cobra.Command {
 
 // --- list-scores (rule) ---
 
-// ruleScoresEnvelope wraps rule score rows in the list envelope so stdout is
-// `{"items": [...]}` — never a bare array — and truncation metadata can ride
-// in-band in list_meta (docs/design/output.md#shape-and-bound-structured-results). The table/wide codec recognizes
-// this shape; json/yaml/agents codecs serialize it verbatim and `--json list`
-// discovery follows the items key.
+// ruleScoresEnvelope is the display value the table and wide codecs render.
+// JSON, YAML and agents output get the gcx.list envelope instead (see
+// cmdio.EncodeList).
 type ruleScoresEnvelope struct {
-	Items    []Score         `json:"items" yaml:"items"`
-	ListMeta *cmdio.ListMeta `json:"list_meta,omitempty" yaml:"list_meta,omitempty"`
+	Items []Score `json:"items" yaml:"items"`
+}
+
+// ruleScoreFilterFlags are the flags that narrow a rule's scores. --limit,
+// --sort-by and --sort-dir bound or order the list and are not filters.
+var ruleScoreFilterFlags = []string{ //nolint:gochecknoglobals // Read-only flag list.
+	"evaluator-id", "passed", "from", "to", "agent-name", "model", "provider", "score-value", "min-value", "max-value",
 }
 
 type listRuleOpts struct {
@@ -309,7 +303,10 @@ shows score key, value, pass/fail, evaluator, and timestamp only; use -o wide
 (truncated explanation column) or -o json for full explanation text.
 
 Use --passed=false to focus on failing scores for failure theme analysis.
-Filter by evaluator, time range, agent, model, or provider as needed.`,
+Filter by evaluator, time range, agent, model, or provider as needed.
+
+JSON and YAML output is a gcx.list envelope: the scores are under .items and
+.metadata reports whether --limit or the 1000-row safety cap cut the list.`,
 		Example: `  # Recent scores (summary table; no explanations).
   gcx agento11y rules list-scores <rule-id>
 
@@ -339,13 +336,15 @@ Filter by evaluator, time range, agent, model, or provider as needed.`,
 			if err != nil {
 				return err
 			}
-			// New command: use the list envelope so truncation rides in-band in
-			// list_meta, and report the client-side safety cap (ScoreHardCap).
-			meta := scoreListMeta(len(scores), opts.Limit, hasMore, ScoreHardCap())
-			if err := opts.IO.Encode(cmd.OutOrStdout(), ruleScoresEnvelope{Items: scores, ListMeta: meta}); err != nil {
+			// Truncation rides in-band in the gcx.list metadata, which also
+			// reports the client-side safety cap (ScoreHardCap).
+			result := cmdio.PagedList(len(scores), opts.Limit, hasMore, ScoreHardCap())
+			listOpt := cmdio.ListOptions{FilterFlags: ruleScoreFilterFlags}
+			page := cmdio.NewListPage(scores, result, cmd.Flags(), listOpt)
+			if err := cmdio.EncodeList(&opts.IO, cmd.OutOrStdout(), page, ruleScoresEnvelope{Items: page.Items}); err != nil {
 				return err
 			}
-			cmdio.EmitListTruncationHint(cmd.ErrOrStderr(), meta)
+			opts.IO.EmitListPageHint(cmd.ErrOrStderr(), page.Metadata, listOpt)
 			return nil
 		},
 	}

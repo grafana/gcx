@@ -2,9 +2,11 @@ package metrics_test
 
 import (
 	"encoding/json"
+	"fmt"
+	"runtime"
+	"strings"
 	"testing"
 
-	cmdio "github.com/grafana/gcx/internal/output"
 	metrics "github.com/grafana/gcx/internal/providers/metrics/adaptive"
 	"github.com/grafana/gcx/internal/resources/adapter"
 	"github.com/stretchr/testify/assert"
@@ -12,8 +14,34 @@ import (
 )
 
 type metricsEnvelope struct {
+	Type     string                   `json:"type"`
 	Items    []metrics.AdaptiveMetric `json:"items"`
-	ListMeta *cmdio.ListMeta          `json:"list_meta"`
+	Metadata struct {
+		Truncated bool `json:"truncated"`
+		Limits    struct {
+			Requested *int `json:"requested"`
+		} `json:"limits"`
+		Counts struct {
+			Returned int  `json:"returned"`
+			Total    *int `json:"total"`
+		} `json:"counts"`
+		Filters struct {
+			Applied   map[string]any `json:"applied"`
+			Available []string       `json:"available"`
+		} `json:"filters"`
+		Next *string `json:"next"`
+	} `json:"metadata"`
+}
+
+// completeList is the gcx.list envelope of a complete page of n items from the
+// default --limit 50 with the given filters.applied JSON.
+func completeList(items string, n int, applied string) string {
+	return fmt.Sprintf(`{"type":"gcx.list","schema_version":"1",
+		"metadata":{"truncated":false,"limits":{"requested":50,"hardcap":null},
+		"counts":{"returned":%d,"total":%d},
+		"filters":{"applied":%s,"available":["--action"]},
+		"next":null,"warnings":[],"context":{}},
+		"items":%s}`, n, n, applied, items)
 }
 
 func metricRecommendation() fakeRec {
@@ -32,13 +60,24 @@ func metricRecommendation() fakeRec {
 	}
 }
 
+// assertNextLimit4 asserts the continuation carries --limit 4. Under `go test`
+// on Windows os.Args[0] is not shell-safe, so the command is PowerShell-quoted.
+func assertNextLimit4(t *testing.T, next string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		assert.Contains(t, next, "'--limit' '4'")
+		return
+	}
+	assert.Contains(t, next, "--limit 4")
+}
+
 func TestMetricsList(t *testing.T) {
 	t.Run("empty", func(t *testing.T) {
 		forEachTransport(t, func(t *testing.T, _ rulesTransport, _ *fakeRules, run func(...string) cmdResult) {
 			t.Helper()
 			res := run("metrics", "list", "-o", "json")
 			require.NoError(t, res.err)
-			assert.JSONEq(t, `{"items":[]}`, res.stdout)
+			assert.JSONEq(t, completeList(`[]`, 0, `{}`), res.stdout)
 			assert.Contains(t, res.stderr, "0 metric(s)")
 		})
 	})
@@ -52,13 +91,11 @@ func TestMetricsList(t *testing.T) {
 
 			res := run("metrics", "list", "-o", "json")
 			require.NoError(t, res.err)
-			assert.JSONEq(t, `{
-				"items": [
+			assert.JSONEq(t, completeList(`[
 					{"metric":"a_metric","recommended_action":"update","raw_series_count":100,"current_series_count_reduction":20,"projected_series_count_change":-60,"stats_updated_at":"2026-01-02T03:04:05Z"},
 					{"metric":"b_metric","recommended_action":"keep","raw_series_count":0,"current_series_count_reduction":0,"projected_series_count_change":0},
 					{"metric":"c_metric","recommended_action":"none","raw_series_count":0,"current_series_count_reduction":0,"projected_series_count_change":0}
-				]
-			}`, res.stdout)
+				]`, 3, `{}`), res.stdout)
 			assert.Contains(t, res.stderr, "3 metric(s)")
 
 			reqs := f.applied(tr.via, "GET")
@@ -79,12 +116,10 @@ func TestMetricsList(t *testing.T) {
 
 			res := run("metrics", "list", "--action", "add", "--action", "keep", "-o", "json")
 			require.NoError(t, res.err)
-			assert.JSONEq(t, `{
-				"items": [
+			assert.JSONEq(t, completeList(`[
 					{"metric":"a_metric","recommended_action":"add","raw_series_count":0,"current_series_count_reduction":0,"projected_series_count_change":0},
 					{"metric":"b_metric","recommended_action":"keep","raw_series_count":0,"current_series_count_reduction":0,"projected_series_count_change":0}
-				]
-			}`, res.stdout)
+				]`, 2, `{"--action":["add","keep"]}`), res.stdout)
 
 			reqs := f.applied(tr.via, "GET")
 			require.Len(t, reqs, 1)
@@ -156,9 +191,15 @@ func TestMetricsList(t *testing.T) {
 			require.Len(t, got.Items, 2)
 			assert.Equal(t, "a_metric", got.Items[0].Metric)
 			assert.Equal(t, "b_metric", got.Items[1].Metric)
-			require.NotNil(t, got.ListMeta)
-			assert.True(t, got.ListMeta.Truncated)
-			assert.Equal(t, 2, got.ListMeta.Returned)
+			assert.Equal(t, "gcx.list", got.Type)
+			assert.True(t, got.Metadata.Truncated)
+			assert.Equal(t, 2, got.Metadata.Counts.Returned)
+			assert.Nil(t, got.Metadata.Counts.Total, "an over-fetched page does not know the total")
+			require.NotNil(t, got.Metadata.Limits.Requested)
+			assert.Equal(t, 2, *got.Metadata.Limits.Requested)
+			require.NotNil(t, got.Metadata.Next)
+			assertNextLimit4(t, *got.Metadata.Next)
+			assert.Equal(t, []string{"--action"}, got.Metadata.Filters.Available)
 			assert.Contains(t, res.stderr, "showing first 2")
 			assert.Contains(t, res.stderr, "2 metric(s)")
 			assert.Len(t, f.applied(tr.via, "GET"), 3)
@@ -178,7 +219,9 @@ func TestMetricsList(t *testing.T) {
 			var got metricsEnvelope
 			require.NoError(t, json.Unmarshal([]byte(res.stdout), &got))
 			assert.Len(t, got.Items, 5)
-			assert.Nil(t, got.ListMeta)
+			assert.False(t, got.Metadata.Truncated)
+			assert.Nil(t, got.Metadata.Next)
+			assert.Nil(t, got.Metadata.Limits.Requested)
 			assert.NotContains(t, res.stderr, "showing first")
 			assert.Len(t, f.applied(tr.via, "GET"), 3)
 		})
@@ -258,22 +301,38 @@ func TestMetricsListFieldSelection(t *testing.T) {
 
 	complete := runAdaptiveCmd(t, loader, false, "metrics", "list", "-o", "json", "--json", "metric,recommended_action")
 	require.NoError(t, complete.err)
-	assert.JSONEq(t, `{"items":[
+	assert.JSONEq(t, completeList(`[
 		{"metric":"a_metric","recommended_action":"keep"},
 		{"metric":"b_metric","recommended_action":"keep"}
-	]}`, complete.stdout)
+	]`, 2, `{}`), complete.stdout)
 
 	f.pageSize = 1
 	truncated := runAdaptiveCmd(t, loader, false, "metrics", "list", "--limit", "1", "-o", "json", "--json", "metric,recommended_action")
 	require.NoError(t, truncated.err)
 	var got struct {
 		Items    []map[string]any `json:"items"`
-		ListMeta *cmdio.ListMeta  `json:"list_meta"`
+		Metadata struct {
+			Truncated bool `json:"truncated"`
+		} `json:"metadata"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(truncated.stdout), &got))
 	require.Len(t, got.Items, 1)
-	require.NotNil(t, got.ListMeta)
-	assert.True(t, got.ListMeta.Truncated)
+	assert.True(t, got.Metadata.Truncated)
+}
+
+// TestMetricsListYAMLKeyOrder pins the gcx.list key order in YAML output.
+func TestMetricsListYAMLKeyOrder(t *testing.T) {
+	f := newFakeRules(t)
+	f.recommend("default", "a_metric", fakeRec{Action: "keep"})
+	res := runAdaptiveCmd(t, f.loader(t, fakeConfig{grafana: true}), false, "metrics", "list", "-o", "yaml")
+	require.NoError(t, res.err)
+
+	last := -1
+	for _, key := range []string{"\ntype: ", "\nschema_version: ", "\nmetadata:", "\nitems:"} {
+		idx := strings.Index("\n"+res.stdout, key)
+		require.Greater(t, idx, last, "key %q out of order in:\n%s", key, res.stdout)
+		last = idx
+	}
 }
 
 func TestMetricsGet(t *testing.T) {

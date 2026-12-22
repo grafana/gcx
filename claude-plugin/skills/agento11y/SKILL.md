@@ -169,12 +169,16 @@ gcx agento11y rules list-scores <rule-id> --evaluator-id <id> --from 2026-04-01T
 gcx agento11y generations list-scores <generation-id>
 ```
 
-`rules list-scores` JSON is an envelope: `{"items": [...], "list_meta": {...}}`
-(the `list_meta` key appears only when the result was truncated). Parse rows with
-`jq '.items[]'`. It caps the total at 1000 rows: `--limit 0` returns up to that
-cap (not everything), disclosed via `list_meta.cap` and the stderr hint; narrow
-with filters to see beyond it. `generations list-scores` JSON is the existing
-bare `[...]` array.
+`rules list-scores` and `review-queues list-scores` JSON is a `gcx.list` envelope:
+`{"type": "gcx.list", "schema_version": "1", "metadata": {...}, "items": [...]}`.
+`metadata` is always present; check `metadata.truncated`. Parse rows with
+`jq '.items[]'`. `rules list-scores` caps the total at 1000 rows: `--limit 0`
+returns up to that cap (not everything), disclosed via `metadata.limits.hardcap`
+and the stderr hint; narrow with filters (`metadata.filters.applied` shows the
+ones in effect) to see beyond it. `review-queues list-scores` has no filters; when
+the backend cuts the export, `metadata.truncated` is true, `metadata.next` is null
+and `metadata.warnings` says so (`metadata.limits.hardcap` stays null: the backend's
+cap is not a gcx cap). `generations list-scores` JSON is the existing bare `[...]` array.
 
 ## Rule Selectors
 

@@ -208,6 +208,8 @@ gcx pages catalog list-versions <PAGE>
 
 Add `--limit 0` to list up to 1,000 versions.
 
+Structured output (`-o json`, `-o yaml`, or agent mode) is a `gcx.list` envelope: the versions are under `items`, `metadata` says whether `--limit` cut the history, and `metadata.context.pageId` is the page's ID.
+
 ## Copy a page to another stack
 
 To copy a page to another stack, for example from production to a test stack, push its directory with the other stack's context:
