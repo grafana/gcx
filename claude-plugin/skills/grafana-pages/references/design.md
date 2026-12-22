@@ -226,16 +226,20 @@ The pieces with parts of their own:
 - Add `gn-meter-wide` for a bar that fills its box, such as a table cell or
   a tile's foot. Keep bar lengths linear, against the largest item or a
   stated limit.
-- A figure is a `gn-stat` holding a `gn-stat-label`, a `gn-stat-value` (with
-  its unit in `<small>`) and a `gn-stat-delta` line; what it is read against,
+- A figure is a `gn-stat` holding a `gn-stat-label`, a `gn-stat-value` (a
+  unit you have apart goes in `<small>`; a formatted string such as `1.98M`
+  goes in whole) and a `gn-stat-delta` line; what it is read against,
   such as a sparkline or a stack bar, goes after the value. As a `button` or
-  `a` it opens something, and its label gets an arrow. `gn-stats` wraps
+  `a` it opens something, and the kit adds the arrow to its label. `gn-stats` wraps
   figures at their own widths; for a row that spans the page, set the columns
   yourself.
 - `gn-kv` keeps each key on one line and right-aligns its value: keep keys
   short, and put a long value under a `gn-subheading` instead.
 - A `button` with `gn-link` is a text link that runs an action, such as
   selecting the component a row names.
+- A `gn-skeleton` hides its text and shows a block of the same size, so give
+  it placeholder text as long as the value to come:
+  `<span class="gn-skeleton">00.0K</span>`.
 - The kit styles elements, not layout. The page's columns, a side rail, a
   table's column widths and a grid of tiles are your CSS.
 

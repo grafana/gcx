@@ -23,7 +23,8 @@ reports the page started on the next task.
 - The page scrolls inside its frame, which fills the view, so
   `position: sticky` and viewport units behave as in a browser tab. The base
   styles already pad the page by 16 to 32 px; don't add page padding of your
-  own.
+  own. To cap a wide page's width, set `max-width` and `margin-inline: auto`
+  on your own wrapper.
 - The page has no network. A script or stylesheet from a CDN loads only when
   the page's network access allows its origin, so don't load a chart library:
   use `<grafana-chart>`, or inline SVG and canvas.
@@ -54,10 +55,10 @@ Named queries go in `pages.bindings.json`, as in a React page (see
 
 | API | What it does |
 |-----|--------------|
-| `grafana.subscribe(binding or query, listener, options?)` | Calls back with `{ state, frames, errors, error }`, again on each refresh, range or timezone change; returns a function that stops it. `state` is `'loading'` until data arrives. |
+| `grafana.subscribe(binding or query, listener, options?)` | Calls back with `{ state, frames, errors, error }`, again on each refresh, range or timezone change; returns a function that stops it. `state` is `'loading'` until data arrives. The first call comes before `subscribe` returns, so subscribe once at startup, not from code the listener runs. |
 | `grafana.query(binding or query)` | A Promise of the first result |
 | `grafana.rows(result)` | One object per row, keyed by field name, with the labels under `labels` |
-| `grafana.series(result)` | `[{ name, labels, points: [{ time, value }] }]`, for line charts |
+| `grafana.series(result)` | `[{ name, labels, points: [{ time, value }] }]`, for line charts. For one value per label, such as requests per service from an instant query, take each series' `labels` and its last point's `value` |
 | `grafana.lastValue(result)` | The last number of the first numeric field |
 | `<grafana-chart>` | A chart the page draws itself, which shows in screenshots, PDFs and public links. The data picks it: values over time are a time series, one value per series ranked bars, a single value a stat, other rows a table; `type` (`timeseries`, `bars`, `stat`, `table`) overrides it. `binding`, `title`, `unit` (Grafana unit ids, or any word), `decimals`, `min`, `max`, `height`, `thresholds="80,90"`, `reducer` (`last`, `mean`, `max`, `min`, `sum`), `limit`, `legend="false"`, `zoom="false"`; `chart.data` or a `data='[...]'` attribute takes rows such as `[{"service":"api","errors":12}]`, series or a result. A drag over a time series sets the page's range. |
 | `grafana.format(value, unit, decimals?)` | A number as the charts show it, such as `3.34 MiB`, or `1.98M` for `short`. Units are Grafana's ids, such as `short`, `percent`, `percentunit`, `bytes`, `ms`, `s`, `reqps` and `currencyUSD`; any other word is a suffix |
