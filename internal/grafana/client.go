@@ -62,6 +62,9 @@ func getJSON(ctx context.Context, cfgCtx *config.Context, path string, out any) 
 	if cfgCtx.Grafana == nil {
 		return errors.New("grafana not configured")
 	}
+	if config.LooksLikeToken(cfgCtx.Grafana.Server) {
+		return config.TokenAsServerError{Source: "The configured server value"}
+	}
 	authMethod, err := cfgCtx.EffectiveGrafanaAuthMethod()
 	if err != nil {
 		return fmt.Errorf("grafana authentication: %w", err)
@@ -140,7 +143,7 @@ func GetVersion(ctx context.Context, cfgCtx *config.Context) (*semver.Version, s
 
 	raw := health.Version
 	logging.FromContext(ctx).Debug("grafana health response",
-		"server", cfgCtx.Grafana.Server,
+		"server", config.DisplayServer(cfgCtx.Grafana.Server),
 		"raw_version", raw,
 		"commit", health.Commit,
 		"database", health.Database,
