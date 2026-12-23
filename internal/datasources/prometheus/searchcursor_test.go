@@ -285,6 +285,44 @@ func TestSearchCmds_SlowNextKeepsTheNewerCursor(t *testing.T) {
 	}
 }
 
+// TestSearchCmds_FieldDiscoveryKeepsTheCursor proves --json list, which
+// prints field names and not the page, does not move the saved cursor.
+func TestSearchCmds_FieldDiscoveryKeepsTheCursor(t *testing.T) {
+	p := newPagedSearch(t,
+		[]string{`{"results":[{"name":"up"}]}`, `{"status":"success","has_more":true,"next_cursor":"c1"}`},
+		[]string{`{"results":[{"name":"up2"}]}`, `{"status":"success","has_more":true,"next_cursor":"c2"}`},
+	)
+	_, _, err := p.run("search-metric-names", "up", "-d", "prom-uid")
+	require.NoError(t, err)
+
+	stdout, stderr, err := p.run("search-metric-names", "-d", "prom-uid", "--next", "--json", "list")
+	require.NoError(t, err)
+	assert.Contains(t, stdout, "name")
+	assert.NotContains(t, stdout, "up2")
+	assert.Empty(t, stderr, "the page is not shown, so no command for the next page is")
+
+	_, _, err = p.run("search-metric-names", "-d", "prom-uid", "--next")
+	require.NoError(t, err)
+	assert.Equal(t, url.Values{"cursor": []string{"c1"}}, p.lastQuery())
+}
+
+// TestSearchCmds_FieldSelectionKeepsAPageWithWarnings proves --json selects
+// fields from each result, and keeps list_meta, when the page has warnings.
+func TestSearchCmds_FieldSelectionKeepsAPageWithWarnings(t *testing.T) {
+	p := newPagedSearch(t,
+		[]string{`{"results":[{"name":"up","score":0.9}]}`, `{"status":"success","has_more":true,"next_cursor":"c1","warnings":["slow"]}`},
+	)
+	stdout, _, err := p.run("search-metric-names", "up", "-d", "prom-uid", "--json", "name")
+	require.NoError(t, err)
+	var page struct {
+		Results  []map[string]any `json:"results"`
+		ListMeta map[string]any   `json:"list_meta"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(stdout), &page), stdout)
+	assert.Equal(t, []map[string]any{{"name": "up"}}, page.Results)
+	assert.Contains(t, page.ListMeta["continue"], "--cursor c1")
+}
+
 func TestSearchCmds_CursorFileIsPrivate(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows has no Unix permission bits")

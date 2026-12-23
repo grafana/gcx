@@ -436,6 +436,8 @@ func runSearch[T any](cmd *cobra.Command, loader *providers.ConfigLoader, opts *
 	if err := opts.IO.Encode(cmd.OutOrStdout(), result); err != nil {
 		return err
 	}
+	// --json list prints the field names and not the page, so the cursor
+	// must not move past the page.
 	if opts.IO.JSONDiscovery {
 		return nil
 	}
@@ -612,6 +614,11 @@ type searchResult[T any] struct {
 	Warnings []string        `json:"warnings,omitempty" yaml:"warnings,omitempty"`
 	ListMeta *cmdio.ListMeta `json:"list_meta,omitempty" yaml:"list_meta,omitempty"`
 }
+
+// ListItemsKey makes --json select fields from each result. Without it, a
+// page with warnings has two keys besides list_meta, and --json selects from
+// the page object instead.
+func (searchResult[T]) ListItemsKey() string { return "results" }
 
 func buildSearchResult[T any](results []T, hasMore bool, incomplete bool, warnings []string, limit int) (*searchResult[T], *cmdio.ListMeta) {
 	var safetyCap int
