@@ -500,6 +500,16 @@ func (context *Context) AssumeServerDryRun() []string {
 }
 
 func (context *Context) Validate(ctx context.Context) error {
+	return context.validate(ctx, true)
+}
+
+// ValidateWithoutNamespace is Validate without namespace resolution, so it
+// sends no discovery request.
+func (context *Context) ValidateWithoutNamespace(ctx context.Context) error {
+	return context.validate(ctx, false)
+}
+
+func (context *Context) validate(ctx context.Context, withNamespace bool) error {
 	if context.Stack != "" && context.StackEntry == nil {
 		return ValidationError{
 			Path:    fmt.Sprintf("$.contexts.'%s'.stack", context.Name),
@@ -536,7 +546,7 @@ func (context *Context) Validate(ctx context.Context) error {
 		return err
 	}
 
-	return context.Grafana.validateWithAuthSelection(ctx, context.stackName(), authSelection)
+	return context.Grafana.validateWithAuthSelection(ctx, context.stackName(), authSelection, withNamespace)
 }
 
 // stackName returns the name of the stack this context references, falling
@@ -551,6 +561,12 @@ func (context *Context) stackName() string {
 // ToRESTConfig returns a REST config for the context.
 func (context *Context) ToRESTConfig(ctx context.Context) (NamespacedRESTConfig, error) {
 	return NewNamespacedRESTConfig(ctx, *context)
+}
+
+// ToRESTConfigWithoutNamespace is ToRESTConfig without namespace resolution,
+// so it sends no discovery request. The Namespace of the result is empty.
+func (context *Context) ToRESTConfigWithoutNamespace(ctx context.Context) (NamespacedRESTConfig, error) {
+	return newRESTConfig(ctx, *context, false)
 }
 
 // IsCloud reports whether this context targets Grafana Cloud.
@@ -862,10 +878,10 @@ func (grafana GrafanaConfig) Validate(ctx context.Context, contextName string) e
 	if err != nil {
 		return err
 	}
-	return grafana.validateWithAuthSelection(ctx, contextName, selection)
+	return grafana.validateWithAuthSelection(ctx, contextName, selection, true)
 }
 
-func (grafana GrafanaConfig) validateWithAuthSelection(ctx context.Context, contextName string, selection grafanaAuthSelection) error {
+func (grafana GrafanaConfig) validateWithAuthSelection(ctx context.Context, contextName string, selection grafanaAuthSelection, withNamespace bool) error {
 	if grafana.Server == "" {
 		return ValidationError{
 			Path:    fmt.Sprintf("$.stacks.'%s'.grafana", contextName),
@@ -880,13 +896,12 @@ func (grafana GrafanaConfig) validateWithAuthSelection(ctx context.Context, cont
 		return err
 	}
 
+	if !withNamespace {
+		return nil
+	}
 	selectedGrafana := grafana
 	selectedGrafana.TLS = grafana.tlsForSelectedAuth(selection)
-	if err := selectedGrafana.validateNamespace(ctx, contextName, selection.mode); err != nil {
-		return err
-	}
-
-	return nil
+	return selectedGrafana.validateNamespace(ctx, contextName, selection.mode)
 }
 
 func (grafana GrafanaConfig) IsEmpty() bool {
