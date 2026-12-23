@@ -132,6 +132,13 @@ Use these commands to check the configuration:
 gcx config check
 ```
 
+Pass `-o json` (or `-o yaml`) to get the result as structured data, for example
+in a deployment gate. A failed check still exits non-zero:
+
+```shell
+gcx config check -o json
+```
+
 Without `--context`, the check covers every configured context before
 returning. It exits non-zero when the current context is invalid or any checked
 context fails configuration, authentication setup, connectivity, or Grafana
