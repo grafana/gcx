@@ -11,6 +11,7 @@ import (
 
 	"github.com/grafana/gcx/cmd/gcx/config"
 	internalconfig "github.com/grafana/gcx/internal/config"
+	"github.com/grafana/gcx/internal/gcxerrors"
 	"github.com/grafana/gcx/internal/testutils"
 	"github.com/stretchr/testify/require"
 )
@@ -1419,4 +1420,30 @@ contexts:
 			testutils.CommandErrorContains("no previous context recorded"),
 		},
 	}.Run(t)
+}
+
+func Test_SetAndUnsetRejectBadPathOrValueAsUsageErrors(t *testing.T) {
+	configFile := testutils.CreateTempFile(t, "contexts:\n  dev:\n    stack: dev\nstacks:\n  dev: {}\ncurrent-context: dev\n")
+
+	tests := []struct {
+		name string
+		args []string
+	}{
+		{"set unknown top-level section", []string{"set", "--config", configFile, "bogus.x", "y"}},
+		{"set bare path", []string{"set", "--config", configFile, "grafana.server", "https://grafana-dev.example"}},
+		{"set unknown field", []string{"set", "--config", configFile, "stacks.dev.nope", "y"}},
+		{"set non-numeric int", []string{"set", "--config", configFile, "stacks.dev.grafana.org-id", "abc"}},
+		{"set non-boolean bool", []string{"set", "--config", configFile, "stacks.dev.grafana.tls.insecure-skip-verify", "maybe"}},
+		{"unset unknown field", []string{"unset", "--config", configFile, "stacks.dev.nope"}},
+		{"unset bare path", []string{"unset", "--config", configFile, "grafana.server"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := runConfigCmd(t, tt.args...)
+			require.Error(t, err)
+
+			var usageErr *gcxerrors.UsageError
+			require.ErrorAs(t, err, &usageErr)
+		})
+	}
 }

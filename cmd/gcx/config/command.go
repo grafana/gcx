@@ -1101,10 +1101,10 @@ PROPERTY_VALUE is the new value to set.`,
 
 			path, err := config.ValidateConfigPath(cfg, args[0])
 			if err != nil {
-				return err
+				return gcxerrors.NewCommandUsageError(cmd, err.Error(), err)
 			}
 
-			if err := setConfigValue(&cfg, path, args[1]); err != nil {
+			if err := setConfigValue(cmd, &cfg, path, args[1]); err != nil {
 				return err
 			}
 
@@ -1122,7 +1122,9 @@ PROPERTY_VALUE is the new value to set.`,
 	return cmd
 }
 
-func setConfigValue(cfg *config.Config, path, value string) error {
+// setConfigValue writes value at path. A path or value the config schema
+// rejects is a usage error; failures from the secret-store bookkeeping are not.
+func setConfigValue(cmd *cobra.Command, cfg *config.Config, path, value string) error {
 	mutationPaths := []string{path}
 	clearPaths := []string{}
 	parts := strings.Split(path, ".")
@@ -1151,7 +1153,7 @@ func setConfigValue(cfg *config.Config, path, value string) error {
 		completeMutations = append(completeMutations, cfg.PrepareSecretPathMutation(mutationPath))
 	}
 	if err := config.SetValue(cfg, path, value); err != nil {
-		return err
+		return gcxerrors.NewCommandUsageError(cmd, err.Error(), err)
 	}
 	for _, clearPath := range clearPaths {
 		if err := config.UnsetValue(cfg, clearPath); err != nil {
@@ -1211,12 +1213,12 @@ Paths are literal: they name the exact location in the configuration file, start
 
 			path, err := config.ValidateConfigPath(cfg, args[0])
 			if err != nil {
-				return err
+				return gcxerrors.NewCommandUsageError(cmd, err.Error(), err)
 			}
 
 			completeSecretMutation := cfg.PrepareSecretPathMutation(path)
 			if err := config.UnsetValue(&cfg, path); err != nil {
-				return err
+				return gcxerrors.NewCommandUsageError(cmd, err.Error(), err)
 			}
 			if err := completeSecretMutation(); err != nil {
 				return err
