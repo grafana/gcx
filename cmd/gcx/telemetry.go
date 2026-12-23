@@ -83,7 +83,7 @@ func buildUsageEvent(info *root.TelemetryInfo, start time.Time, exitCode int) te
 		IsTTY:      terminal.StdoutIsTerminal(),
 		IsAgent:    agent.IsAgentMode(),
 		Agent:      agent.Name(),
-		TargetKind: internalconfig.CapturedTargetKind(),
+		TargetKind: capture.CurrentTargetKind(),
 	}
 
 	if event.Agent == "" && event.IsAgent {
