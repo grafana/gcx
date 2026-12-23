@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/grafana/gcx/internal/auth"
 	"github.com/grafana/gcx/internal/config"
 	"github.com/grafana/gcx/internal/httputils"
 	"github.com/grafana/grafana-app-sdk/logging"
@@ -58,6 +59,10 @@ func DiscoverFaroAPIURL(ctx context.Context, cfg config.NamespacedRESTConfig) (s
 
 	if body.JSONData.APIEndpoint == "" {
 		return "", errors.New("faro: api_endpoint not configured in Faro plugin settings")
+	}
+	// Plugin settings are stack data, and this URL receives the Cloud token.
+	if err := auth.ValidateEndpointURL(body.JSONData.APIEndpoint); err != nil {
+		return "", fmt.Errorf("faro: api_endpoint in Faro plugin settings: %w", err)
 	}
 
 	return body.JSONData.APIEndpoint, nil
