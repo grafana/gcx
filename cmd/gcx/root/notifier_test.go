@@ -19,6 +19,23 @@ func TestShouldNotifySkills_DefaultInteractiveTextCommand(t *testing.T) {
 	}
 }
 
+func TestOfflinePrepareSuppressesInteractiveUpdateCheck(t *testing.T) {
+	resetNotifierTestState(t)
+	root := Command("v1.2.3")
+	for _, tc := range []struct {
+		area, verb string
+		notify     bool
+	}{{"error-tracking", "prepare", false}, {"et", "prepare", false}, {"et", "upsert", true}} {
+		cmd, _, err := root.Find([]string{tc.area, "sourcemaps", tc.verb})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := shouldNotifySkills(cmd); got != tc.notify {
+			t.Errorf("%s: shouldNotifySkills() = %v, want %v", cmd.CommandPath(), got, tc.notify)
+		}
+	}
+}
+
 func TestShouldNotifySkills_SuppressesNonInteractiveCases(t *testing.T) {
 	tests := []struct {
 		name  string

@@ -177,6 +177,7 @@ Some invocations never emit an event:
 
 - **Shell completion** — the completion machinery runs on every tab-press and carries no usage signal.  
 - **`gcx version`**
+- **`gcx error-tracking sourcemaps prepare`** — this local build step sends no usage report and does not check for updates.
 
 ## How the report is sent
 
