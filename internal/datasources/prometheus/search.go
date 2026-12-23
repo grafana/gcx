@@ -436,6 +436,9 @@ func runSearch[T any](cmd *cobra.Command, loader *providers.ConfigLoader, opts *
 	if err := opts.IO.Encode(cmd.OutOrStdout(), result); err != nil {
 		return err
 	}
+	if opts.IO.JSONDiscovery {
+		return nil
+	}
 
 	// --cursor does not read or change the saved cursors: the cursor can hold
 	// another LABEL or other include flags than the ones given, and agents
