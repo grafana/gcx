@@ -64,8 +64,8 @@ func TestRunJSON_WrapsRunErrorWithStderr(t *testing.T) {
 		WithRunner(&fakeRunner{stderr: []byte("AuthorizationFailed"), runErr: errors.New("exit 1")})
 
 	err := tool.RunJSON(context.Background(), nil, "ad", "app", "create")
-	if err == nil {
-		t.Fatal("expected error")
+	if err == nil || !strings.Contains(err.Error(), "AuthorizationFailed") {
+		t.Fatalf("expected error carrying stderr, got %v", err)
 	}
 }
 
