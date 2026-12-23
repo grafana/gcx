@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
-	"github.com/grafana/gcx/internal/agent"
 	"github.com/grafana/gcx/internal/docs"
 	"github.com/grafana/gcx/internal/format"
 	"github.com/grafana/gcx/internal/gcxerrors"
@@ -48,7 +47,6 @@ func Commands(loader *providers.ConfigLoader) *cobra.Command {
 		h.destinationsCommand(),
 		h.streamsCommand(),
 	)
-	agent.MarkExperimental(cmd)
 	return cmd
 }
 
