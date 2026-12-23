@@ -253,7 +253,7 @@ func (h *fleetHelper) newPipelineListCommand() *cobra.Command {
 				return opts.IO.Encode(cmd.OutOrStdout(), pipelines)
 			}
 
-			var objs []unstructured.Unstructured
+			objs := make([]unstructured.Unstructured, 0, len(pipelines))
 			for _, p := range pipelines {
 				res, err := PipelineToResource(p, namespace)
 				if err != nil {
