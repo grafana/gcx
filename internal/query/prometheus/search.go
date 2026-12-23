@@ -63,7 +63,7 @@ type SearchOptions struct {
 	// Cursor is a SearchResponse.NextCursor from an earlier page. When set,
 	// the request carries only the cursor: it stands for every other search
 	// parameter, and servers reject a cursor request that also carries one.
-	// Every other field is then ignored.
+	// The other fields are then not sent.
 	Cursor string
 	// Expression is a search expression, sent unquoted as search: terms
 	// combined with AND, OR, NOT and parentheses. When set, Search is
@@ -232,8 +232,18 @@ func doSearch[T any](ctx context.Context, c *Client, r searchRequest) (*SearchRe
 			out.Warnings = append(out.Warnings, "gcx could not check that the server applied the search expression, because the stream ended before its trailer; a server release that does not know the search parameter returns unfiltered results")
 		}
 	}
-	if r.cursorRequest() && slices.ContainsFunc(out.Warnings, warnsUnknownParam("cursor")) {
-		return nil, cursorIgnoredError(r.operation)
+	if r.cursorRequest() {
+		// A server that knows cursor sends next_cursor with has_more, or a
+		// warning that says why it did not. A server release that does not
+		// know cursor can report nothing. A page of such a server without
+		// has_more cannot be told from a last page.
+		if slices.ContainsFunc(out.Warnings, warnsUnknownParam("cursor")) ||
+			(out.HasMore && !out.Incomplete && out.NextCursor == "" && !slices.ContainsFunc(out.Warnings, omitsNextCursor)) {
+			return nil, cursorIgnoredError(r.operation)
+		}
+		if out.Incomplete {
+			out.Warnings = append(out.Warnings, "gcx could not check that the server applied the cursor, because the stream ended before its trailer; a server release that does not know the cursor parameter returns results that are not the next page")
+		}
 	}
 	out.Warnings = dropRenamedParamsFromWarnings(out.Warnings, r.sentRenamed())
 	return out, nil
@@ -256,10 +266,21 @@ func searchIgnoredError(operation string) error {
 	return fmt.Errorf("%s: %w", operation, ErrSearchIgnored)
 }
 
-// ErrCursorIgnored is wrapped by the error for a server that reported cursor
-// as an unknown parameter. Its results are not the next page, so they are
-// not returned.
-var ErrCursorIgnored = errors.New("this server release does not know the cursor parameter, so it ignored the cursor and searched without the terms and filters of the first page")
+// ErrCursorIgnored is wrapped by the error for a server that does not know
+// cursor: it rejected cursor as an unknown parameter, reported it as one, or
+// sent a page with more results and no next_cursor. Such a server searches
+// without the terms and filters of the first page, so its results are not
+// returned.
+var ErrCursorIgnored = errors.New("this server release does not know the cursor parameter, so it cannot continue the search")
+
+// nextCursorOmittedPrefix starts the trailer warning of a server that knows
+// cursor and sends has_more without next_cursor, for example for a cursor
+// that would be too long.
+const nextCursorOmittedPrefix = "next_cursor omitted: "
+
+func omitsNextCursor(w string) bool {
+	return strings.HasPrefix(w, nextCursorOmittedPrefix)
+}
 
 func cursorIgnoredError(operation string) error {
 	return fmt.Errorf("%s: %w", operation, ErrCursorIgnored)

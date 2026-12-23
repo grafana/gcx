@@ -53,7 +53,8 @@ combine as OR.`
 
 const searchPagingNotes = `When a page has more results and the server gives a cursor, gcx saves the
 cursor and shows the command for the next page. --next gets the next page of
-the most recent such search in this context, datasource and command. The
+the most recent search in this context, datasource and command. A search with
+no more results deletes the saved cursor, so --next then fails. The
 saved cursor holds the search terms and filters, so --next takes no search
 flags, such as --match, --since or --limit. Label value search still needs
 LABEL. Server releases without cursor pagination give no cursor: use a larger
@@ -115,7 +116,7 @@ func (opts *searchOpts) setup(cmd *cobra.Command, withMetric bool) {
 	flags.BoolVar(&opts.CaseSensitive, "case-sensitive", false, "Case-sensitive search expression matching (case-insensitive by default)")
 	flags.IntVar(&opts.Limit, "limit", 0, "Maximum results to return; must be 1 or more. Without --limit the server default applies, and the server rejects a value above its configured maximum")
 	flags.StringVar(&opts.Cursor, "cursor", "", "Get the next page of a search: give the cursor from the continue command of the previous page. The cursor holds the search terms and filters")
-	flags.BoolVar(&opts.Next, "next", false, "Get the next page of the most recent search in this context, datasource and command (and LABEL, for label values) that has more results")
+	flags.BoolVar(&opts.Next, "next", false, "Get the next page of the most recent search in this context, datasource and command (and LABEL, for label values). It fails when that search had no more results")
 	cmd.MarkFlagsMutuallyExclusive("cursor", "next")
 	// Operators use --next. --cursor stays for agents, which can run
 	// searches in parallel that would overwrite one saved cursor, and for a
@@ -369,8 +370,8 @@ func resolveClient(cmd *cobra.Command, loader *providers.ConfigLoader, datasourc
 }
 
 // searchTarget names the search API endpoint a command calls and, for label
-// values, the label. Together with the context and datasource it is the key
-// of the cursor that --next reads.
+// values, the label. Together with the context, Grafana server, organization
+// and datasource it is the key of the cursor that --next reads.
 type searchTarget struct {
 	endpoint string
 	label    string
@@ -381,7 +382,7 @@ type searchTarget struct {
 type searchCall[T any] func(ctx context.Context, client *prometheus.Client, datasourceUID, cursor string) (*prometheus.SearchResponse[T], error)
 
 // runSearch sends one search request, writes the page, saves or deletes the
-// cursor for --next, and writes the diagnostics.
+// cursor for --next unless --cursor is given, and writes the diagnostics.
 func runSearch[T any](cmd *cobra.Command, loader *providers.ConfigLoader, opts *searchOpts, target searchTarget, call searchCall[T], failure string) error {
 	ctx := cmd.Context()
 
@@ -396,18 +397,17 @@ func runSearch[T any](cmd *cobra.Command, loader *providers.ConfigLoader, opts *
 	switch {
 	case opts.Next:
 		saved, ok, err := loadSearchCursor(key)
+		if corrupt, isCorrupt := errors.AsType[*corruptSearchCursorsError](err); isCorrupt {
+			return noSavedCursorError(cmd, corrupt.Error())
+		}
 		if err != nil {
 			return err
 		}
 		if !ok {
-			return gcxerrors.DetailedError{
-				Summary:     "No saved search cursor",
-				Details:     "--next continues the most recent search in this context, datasource and command that has more results. No such search is saved.",
-				Suggestions: []string{"Run the search without --next first"},
-			}
+			return noSavedCursorError(cmd, "the most recent search in this context, datasource and command had no more results, or no search ran")
 		}
 		if err := checkSavedIncludeFlags(cmd, saved); err != nil {
-			return err
+			return gcxerrors.NewCommandUsageError(cmd, "", err)
 		}
 		cursor = saved.Cursor
 		opts.IncludeScore = saved.IncludeScore
@@ -437,15 +437,20 @@ func runSearch[T any](cmd *cobra.Command, loader *providers.ConfigLoader, opts *
 		return err
 	}
 
-	// The cursor changes only after the page is written, so a failed write
-	// does not make --next skip the page.
-	include := savedSearchCursor{IncludeScore: opts.IncludeScore, IncludeMetadata: opts.IncludeMetadata}
+	// --cursor does not read or change the saved cursors: the cursor can hold
+	// another LABEL or other include flags than the ones given, and agents
+	// run --cursor searches in parallel.
+	withCursorFlag := opts.cursorMode() && !opts.Next
 	var (
 		replaced bool
 		saveErr  error
 	)
 	saveFailure := "could not save the search cursor for --next: "
+	// The cursor changes only after the page is written, so a failed write
+	// does not make --next skip the page.
+	include := savedSearchCursor{IncludeScore: opts.IncludeScore, IncludeMetadata: opts.IncludeMetadata}
 	switch {
+	case withCursorFlag:
 	case resp.NextCursor != "":
 		include.Cursor = resp.NextCursor
 		replaced, saveErr = saveSearchCursor(ctx, key, include)
@@ -455,8 +460,8 @@ func runSearch[T any](cmd *cobra.Command, loader *providers.ConfigLoader, opts *
 		include.Cursor = cursor
 		replaced, saveErr = saveSearchCursor(ctx, key, include)
 	default:
-		// With a cursor, delete only that cursor: --cursor can continue an
-		// older search, and must not delete the cursor of a more recent one.
+		// A new search deletes the saved cursor. --next deletes only the
+		// cursor it continued: another search can have saved a newer one.
 		saveFailure = "could not delete the saved search cursor, so --next can still use it: "
 		replaced, saveErr = deleteSearchCursor(ctx, key, cursor)
 	}
@@ -469,7 +474,7 @@ func runSearch[T any](cmd *cobra.Command, loader *providers.ConfigLoader, opts *
 
 	w := cmd.ErrOrStderr()
 	retryForm := func(c string) string {
-		if saveErr == nil && !agent.IsAgentMode() {
+		if saveErr == nil && !withCursorFlag && !agent.IsAgentMode() {
 			return searchContinuation(cmd, opts, target.label, datasourceUID, "--next")
 		}
 		return searchContinuation(cmd, opts, target.label, datasourceUID, "--cursor", c)
@@ -502,7 +507,13 @@ func searchCallError(cmd *cobra.Command, opts *searchOpts, failure string, err e
 	var apiErr *queryerror.APIError
 	switch {
 	case errors.Is(err, prometheus.ErrCursorIgnored):
-		return fmt.Errorf("%s: this server release has no cursor pagination; run the search again with a larger --limit: %w", failure, err)
+		return &gcxerrors.DetailedError{
+			Summary: gcxerrors.SummaryEndpointNotAvailable,
+			Parent:  fmt.Errorf("%s: %w", failure, err),
+			Suggestions: []string{
+				"Run the search again without --next or --cursor, with a larger --limit: " + cmd.UseLine(),
+			},
+		}
 	// A bad_data error inside a 200 stream also maps to 400, and does not
 	// mean that the server refused the cursor.
 	case opts.Next && errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusBadRequest && apiErr.TransportStatus != http.StatusOK:
@@ -529,6 +540,14 @@ func searchCallError(cmd *cobra.Command, opts *searchOpts, failure string, err e
 	}
 }
 
+// noSavedCursorError is the usage error for --next without a saved cursor.
+// reason says why there is none.
+func noSavedCursorError(cmd *cobra.Command, reason string) error {
+	err := gcxerrors.NewCommandUsageError(cmd, "no saved search cursor for --next: "+reason, nil)
+	err.Suggestions = append([]string{"Run the search without --next first: " + cmd.UseLine()}, err.Suggestions...)
+	return err
+}
+
 // checkSavedIncludeFlags rejects an include flag that differs from the saved
 // search. The server reads the include flags from the cursor, so a changed
 // flag would only change the table columns: a SCORE column with no scores,
@@ -550,6 +569,11 @@ func checkSavedIncludeFlags(cmd *cobra.Command, saved savedSearchCursor) error {
 // their values, because --next restores them from the saved cursor.
 func searchContinuation(cmd *cobra.Command, opts *searchOpts, label, datasourceUID string, tail ...string) string {
 	args := strings.Fields(cmd.CommandPath())
+	// The command path starts with the base name of the executable. The
+	// invoked path runs the same executable when gcx is not on PATH.
+	if len(os.Args) > 0 && os.Args[0] != "" {
+		args[0] = os.Args[0]
+	}
 	if label != "" {
 		args = append(args, label)
 	}

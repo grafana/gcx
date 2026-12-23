@@ -23,6 +23,7 @@ import (
 	"github.com/grafana/gcx/internal/agent"
 	"github.com/grafana/gcx/internal/credentials"
 	"github.com/grafana/gcx/internal/docs"
+	"github.com/grafana/gcx/internal/fileutil"
 	"github.com/grafana/gcx/internal/format"
 	"github.com/grafana/gcx/internal/xdg"
 	"github.com/grafana/grafana-app-sdk/logging"
@@ -50,7 +51,7 @@ var keychainStoreFn = defaultKeychainStore
 // atomic replacement fails.
 //
 //nolint:gochecknoglobals // narrow filesystem failure-injection seam.
-var renameConfigFile = renameConfigFileWithRetry
+var renameConfigFile = fileutil.RenameWithRetry
 
 // syncConfigDirectory is a test seam for the post-rename durability barrier.
 // Old keychain generations are deleted only after it succeeds.

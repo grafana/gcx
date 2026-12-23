@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/gofrs/flock"
+	"github.com/grafana/gcx/internal/fileutil"
 	"github.com/grafana/gcx/internal/xdg"
 )
 
@@ -61,7 +62,8 @@ func (e *corruptSearchCursorsError) Error() string {
 func (e *corruptSearchCursorsError) Unwrap() error { return e.err }
 
 // readSearchCursors reads the file unlocked: modifySearchCursors replaces it
-// with an atomic rename, so a read sees the complete old or new file.
+// with a rename, so a read sees the complete old or new file. On Windows an
+// open reader blocks the rename, so the rename waits for the reader to close.
 func readSearchCursors() (searchCursorFile, error) {
 	var file searchCursorFile
 	path := searchCursorsPath()
@@ -206,7 +208,7 @@ func modifySearchCursors(ctx context.Context, modify func(*searchCursorFile) boo
 	if err := tmp.Close(); err != nil {
 		return false, fmt.Errorf("close search cursors temp: %w", err)
 	}
-	if err := os.Rename(tmpName, path); err != nil {
+	if err := fileutil.RenameWithRetry(tmpName, path); err != nil {
 		return false, fmt.Errorf("rename search cursors: %w", err)
 	}
 	return rewrite, nil

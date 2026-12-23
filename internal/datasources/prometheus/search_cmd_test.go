@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -63,6 +64,10 @@ func newPagedSearch(t *testing.T, pages ...[]string) *pagedSearch {
 	prev := agent.IsAgentMode()
 	agent.SetFlag(false)
 	t.Cleanup(func() { agent.SetFlag(prev) })
+	// The continue commands start with os.Args[0], which is the test binary.
+	origArgs := os.Args
+	os.Args = []string{"test"}
+	t.Cleanup(func() { os.Args = origArgs })
 	return p
 }
 

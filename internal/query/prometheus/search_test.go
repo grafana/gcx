@@ -1069,8 +1069,8 @@ func TestClient_Search_ScoreSortWithoutSearchIsSearchIgnored(t *testing.T) {
 }
 
 // TestClient_Search_IgnoredCursorFails proves a cursor request fails when the
-// server reports cursor as an unknown parameter: its results are not the
-// next page.
+// server reports cursor as an unknown parameter, or sends more results with
+// no next_cursor and no reason: its results are not the next page.
 func TestClient_Search_IgnoredCursorFails(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -1078,6 +1078,9 @@ func TestClient_Search_IgnoredCursorFails(t *testing.T) {
 	}{
 		{"trailer warning", func(w http.ResponseWriter) {
 			writeNDJSON(w, `{"results":[{"name":"up"}]}`, `{"status":"success","warnings":["ignored unknown parameters: \"cursor\""]}`)
+		}},
+		{"has_more without next_cursor", func(w http.ResponseWriter) {
+			writeNDJSON(w, `{"results":[{"name":"up"}]}`, `{"status":"success","has_more":true}`)
 		}},
 		{"400", func(w http.ResponseWriter) {
 			w.Header().Set("Content-Type", "application/json")
@@ -1092,6 +1095,32 @@ func TestClient_Search_IgnoredCursorFails(t *testing.T) {
 
 			_, err := newTestClient(t, srv.URL).SearchLabelValues(context.Background(), "prom", "job", prometheus.SearchOptions{Cursor: "c1"})
 			require.ErrorIs(t, err, prometheus.ErrCursorIgnored)
+		})
+	}
+}
+
+// TestClient_Search_CursorPageWithoutNextCursor proves the cursor pages that a
+// server with cursor pagination can send without next_cursor do not fail, and
+// that a cut stream gets a warning that gcx could not check the cursor.
+func TestClient_Search_CursorPageWithoutNextCursor(t *testing.T) {
+	const unchecked = "gcx could not check that the server applied the cursor"
+	tests := []struct {
+		name          string
+		lines         []string
+		wantUnchecked bool
+	}{
+		{"last page", []string{`{"results":[{"name":"up"}]}`, `{"status":"success","has_more":false}`}, false},
+		{"next_cursor omitted", []string{`{"results":[{"name":"up"}]}`, `{"status":"success","has_more":true,"warnings":["next_cursor omitted: the last result of this page is an empty string"]}`}, false},
+		{"cut stream", []string{`{"results":[{"name":"up"}]}`}, true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { writeNDJSON(w, tc.lines...) }))
+			defer srv.Close()
+
+			resp, err := newTestClient(t, srv.URL).SearchMetricNames(context.Background(), "prom", prometheus.SearchOptions{Cursor: "c1"})
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantUnchecked, slices.ContainsFunc(resp.Warnings, func(w string) bool { return strings.Contains(w, unchecked) }), resp.Warnings)
 		})
 	}
 }

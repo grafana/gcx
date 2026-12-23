@@ -1,4 +1,4 @@
-package config
+package fileutil
 
 import (
 	"errors"
@@ -8,9 +8,10 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// Readers can hold a Windows file handle without FILE_SHARE_DELETE. Wait for
-// those short-lived handles before replacing the config file.
-func renameConfigFileWithRetry(oldpath, newpath string) error {
+// RenameWithRetry replaces newpath with oldpath. Readers can hold a Windows
+// file handle without FILE_SHARE_DELETE. Wait for those short-lived handles
+// before replacing the file.
+func RenameWithRetry(oldpath, newpath string) error {
 	deadline := time.Now().Add(500 * time.Millisecond)
 	for {
 		err := os.Rename(oldpath, newpath)
