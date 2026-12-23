@@ -56,8 +56,7 @@ Notes on the table:
 ## What is not billed
 
 - Querying metrics, logs, traces, and profiles (`gcx metrics query`,
-  `gcx logs query`, and so on) — Grafana Cloud bills telemetry ingestion and
-  retention, not queries.
+  `gcx logs query`, and so on), unless you go over the Fair use allowance.
 - Managing dashboards, folders, datasources, alert rules, and other resources
   (`gcx resources push` / `pull`, `gcx datasources`, `gcx alert`).
 - Adaptive Metrics, Logs, and Traces commands — these are cost-*reduction*
