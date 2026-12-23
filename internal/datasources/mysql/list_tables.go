@@ -3,14 +3,12 @@ package mysql
 import (
 	"errors"
 	"fmt"
-	"io"
 
 	"github.com/grafana/gcx/internal/agent"
 	dsquery "github.com/grafana/gcx/internal/datasources/query"
 	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/grafana/gcx/internal/providers"
 	"github.com/grafana/gcx/internal/query/mysql"
-	querysql "github.com/grafana/gcx/internal/query/sql"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 )
@@ -22,6 +20,8 @@ type listTablesOpts struct {
 	IO         cmdio.Options
 	Datasource string
 	Database   string
+	Filter     string
+	Limit      int
 }
 
 func (opts *listTablesOpts) setup(flags *pflag.FlagSet) {
@@ -30,6 +30,8 @@ func (opts *listTablesOpts) setup(flags *pflag.FlagSet) {
 	opts.IO.BindFlags(flags)
 	flags.StringVarP(&opts.Datasource, "datasource", "d", "", "Datasource UID (required unless datasources.mysql is configured)")
 	flags.StringVar(&opts.Database, "database", "", "Filter tables to this database (exact match, case-sensitive)")
+	flags.StringVar(&opts.Filter, "filter", "", "Only list tables whose name contains this text (case-insensitive)")
+	opts.IO.BindListLimit(flags, &opts.Limit, "tables", listTablesRowCap)
 }
 
 func (opts *listTablesOpts) Validate() error {
@@ -40,24 +42,19 @@ func (opts *listTablesOpts) Validate() error {
 // optionally filtered to database. It requests rowCap+1 rows so the caller
 // can detect and warn on truncation rather than reporting a capped result
 // as complete.
-func buildListTablesSQL(database string, rowCap int) string {
+func buildListTablesSQL(database, filter string, limit int) string {
 	sql := "SELECT table_schema AS `database`, table_name AS name, table_type AS type FROM information_schema.tables WHERE table_schema NOT IN ('mysql', 'information_schema', 'performance_schema', 'sys')"
 	if database != "" {
 		sql += fmt.Sprintf(" AND table_schema = '%s'", mysql.EscapeSQLString(database))
 	}
-	sql += fmt.Sprintf(" ORDER BY table_schema, table_name LIMIT %d", rowCap+1)
-	return sql
-}
-
-// warnIfTruncated drops rows beyond rowCap (fetched via the rowCap+1 request
-// in buildListTablesSQL) and warns on warnw that more tables matched, so a
-// capped result never reads as the complete inventory.
-func warnIfTruncated(warnw io.Writer, resp *querysql.QueryResponse, rowCap int) {
-	if len(resp.Rows) <= rowCap {
-		return
+	if clause := metadataFilterClause("table_name", filter); clause != "" {
+		sql += " AND " + clause
 	}
-	resp.Rows = resp.Rows[:rowCap]
-	cmdio.Warning(warnw, "showing the first %d tables; more tables match — use --database to narrow the results", rowCap)
+	sql += " ORDER BY table_schema, table_name"
+	if limit > 0 {
+		sql += fmt.Sprintf(" LIMIT %d", limit+1)
+	}
+	return sql
 }
 
 // ListTablesCmd returns the `list-tables` subcommand for a MySQL datasource parent.
@@ -105,7 +102,7 @@ is case-sensitive.`,
 				return err
 			}
 
-			sql := buildListTablesSQL(opts.Database, listTablesRowCap)
+			sql := buildListTablesSQL(opts.Database, opts.Filter, opts.Limit)
 
 			client, err := mysql.NewClient(cfg)
 			if err != nil {
@@ -117,7 +114,7 @@ is case-sensitive.`,
 				return fmt.Errorf("query failed: %w", err)
 			}
 
-			warnIfTruncated(cmd.ErrOrStderr(), resp, listTablesRowCap)
+			warnIfMetadataTruncated(cmd.ErrOrStderr(), resp, "tables", opts.Limit)
 
 			return opts.IO.Encode(cmd.OutOrStdout(), resp)
 		},
@@ -125,7 +122,7 @@ is case-sensitive.`,
 
 	cmd.Annotations = map[string]string{
 		agent.AnnotationTokenCost: "small",
-		agent.AnnotationLLMHint:   `gcx datasources mysql list-tables -d UID`,
+		agent.AnnotationLLMHint:   `gcx datasources mysql list-tables --filter SUBSTRING -d UID`,
 	}
 
 	opts.setup(cmd.Flags())

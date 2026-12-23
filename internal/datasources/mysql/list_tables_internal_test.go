@@ -36,7 +36,7 @@ func TestBuildListTablesSQL(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, buildListTablesSQL(tt.database, tt.rowCap))
+			assert.Equal(t, tt.want, buildListTablesSQL(tt.database, "", tt.rowCap))
 		})
 	}
 }
@@ -49,11 +49,11 @@ func rowsOfLen(n int) [][]any {
 	return rows
 }
 
-func TestWarnIfTruncated(t *testing.T) {
+func TestWarnIfMetadataTruncated(t *testing.T) {
 	t.Run("under cap: no truncation, no warning", func(t *testing.T) {
 		resp := &querysql.QueryResponse{Rows: rowsOfLen(500)}
 		var stderr bytes.Buffer
-		warnIfTruncated(&stderr, resp, 500)
+		warnIfMetadataTruncated(&stderr, resp, "tables", 500)
 		assert.Len(t, resp.Rows, 500)
 		assert.Empty(t, stderr.String())
 	})
@@ -61,9 +61,10 @@ func TestWarnIfTruncated(t *testing.T) {
 	t.Run("over cap: rows dropped to cap and warning emitted", func(t *testing.T) {
 		resp := &querysql.QueryResponse{Rows: rowsOfLen(501)}
 		var stderr bytes.Buffer
-		warnIfTruncated(&stderr, resp, 500)
+		warnIfMetadataTruncated(&stderr, resp, "tables", 500)
 		assert.Len(t, resp.Rows, 500)
 		assert.Contains(t, stderr.String(), "showing the first 500 tables")
-		assert.Contains(t, stderr.String(), "--database")
+		assert.Contains(t, stderr.String(), "--filter")
+		assert.Contains(t, stderr.String(), "--limit 0")
 	})
 }
