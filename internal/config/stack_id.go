@@ -190,6 +190,10 @@ func discoverStackIDWhoami(ctx context.Context, cfg GrafanaConfig, mode grafanaA
 		// Client certificate (if any) is carried by the TLS config.
 	}
 
+	// The whoami request targets the Grafana server itself (or the OAuth proxy
+	// endpoint that fronts it); configured headers are attached by the shared
+	// discovery client's host-scoped transport, which keeps them off any other
+	// host a redirect points at.
 	resp, err := doDiscoveryRequest(client, req)
 	if err != nil {
 		return 0, err
@@ -244,6 +248,10 @@ func DiscoverStackID(ctx context.Context, cfg GrafanaConfig) (int64, error) {
 		return 0, err
 	}
 
+	// The bootdata request targets the Grafana server itself; configured
+	// headers (e.g. behind a gateway that requires one) are attached by the
+	// shared discovery client's host-scoped transport, which keeps them off a
+	// cross-host redirect target.
 	resp, err := doDiscoveryRequest(client, req)
 	if err != nil {
 		return 0, err
@@ -361,5 +369,23 @@ func newDiscoveryHTTPClient(ctx context.Context, cfg GrafanaConfig) (*http.Clien
 		opts.TLSConfig = tlsCfg
 	}
 
-	return httputils.NewClient(ctx, opts), nil
+	client := httputils.NewClient(ctx, opts)
+	// Configured gateway headers ride on a host-scoped transport rather than
+	// the request: Go's default redirect policy strips only
+	// Authorization/Cookie-style headers when the host changes, so custom
+	// headers set on the request would follow a discovery redirect to any
+	// host. Each hop re-enters RoundTrip, where the host check scopes them to
+	// the configured server's authority. In OAuth mode the whoami probe is
+	// routed through the proxy endpoint, but a proxy on a different authority
+	// is a separate backend, not the server's gateway, and must never receive
+	// the credential; a proxy sharing the server's authority already matches
+	// (same rule HeaderHosts applies to the REST config transport).
+	if len(cfg.Headers) > 0 {
+		client.Transport = &httputils.HeadersTransport{
+			Base:    client.Transport,
+			Headers: cfg.Headers,
+			Hosts:   HeaderHosts(cfg),
+		}
+	}
+	return client, nil
 }

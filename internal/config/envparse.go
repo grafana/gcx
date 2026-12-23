@@ -127,6 +127,7 @@ func cloneRuntimeGrafana(source *GrafanaConfig) *GrafanaConfig {
 	}
 	detached := *source
 	detached.TLS = source.TLS.clone()
+	detached.Headers = maps.Clone(source.Headers)
 	return &detached
 }
 
