@@ -16,12 +16,14 @@ import (
 	"github.com/grafana/gcx/internal/config"
 	"github.com/grafana/gcx/internal/datasources"
 	"github.com/grafana/gcx/internal/format"
+	"github.com/grafana/gcx/internal/gcxerrors"
 	"github.com/grafana/gcx/internal/graph"
 	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/grafana/gcx/internal/providers/synth/probes"
 	"github.com/grafana/gcx/internal/providers/synth/smcfg"
 	"github.com/grafana/gcx/internal/query/prometheus"
 	"github.com/grafana/gcx/internal/query/synth"
+	"github.com/grafana/gcx/internal/shared"
 	"github.com/grafana/gcx/internal/style"
 	"github.com/grafana/grafana-app-sdk/logging"
 	"github.com/grafana/promql-builder/go/promql"
@@ -789,20 +791,20 @@ func ParseCheckTimeRange(fromToSet bool, from, to, since string, now time.Time, 
 	if fromToSet {
 		start, err := ParseCheckTimelineTime(from, now)
 		if err != nil {
-			return time.Time{}, time.Time{}, false, fmt.Errorf("invalid --from: %w", err)
+			return time.Time{}, time.Time{}, false, &gcxerrors.UsageError{Message: fmt.Sprintf("invalid --from: %v", err), Cause: err}
 		}
 		end, err := ParseCheckTimelineTime(to, now)
 		if err != nil {
-			return time.Time{}, time.Time{}, false, fmt.Errorf("invalid --to: %w", err)
+			return time.Time{}, time.Time{}, false, &gcxerrors.UsageError{Message: fmt.Sprintf("invalid --to: %v", err), Cause: err}
 		}
 		if !start.Before(end) {
-			return time.Time{}, time.Time{}, false, errors.New("--from must be before --to")
+			return time.Time{}, time.Time{}, false, &gcxerrors.UsageError{Message: "--from must be before --to"}
 		}
 		return start, end, false, nil
 	}
 	w, err := ParseWindow(since)
 	if err != nil {
-		return time.Time{}, time.Time{}, false, fmt.Errorf("invalid --since: %w", err)
+		return time.Time{}, time.Time{}, false, &gcxerrors.UsageError{Message: fmt.Sprintf("invalid --since: %v", err), Cause: err}
 	}
 	start := now.Add(-w)
 	end := now
@@ -860,19 +862,13 @@ func ParseCheckTimelineTime(s string, now time.Time) (time.Time, error) {
 		return now.Add(d * time.Duration(sign)), nil
 	}
 
-	// RFC3339
-	if t, err := time.Parse(time.RFC3339, s); err == nil {
-		return t, nil
+	// RFC3339 or Unix timestamp. shared.ParseTime bounds the Unix value, so NaN,
+	// Inf and out-of-range numbers are errors instead of arbitrary times.
+	t, err := shared.ParseTime(s, now)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("unable to parse time: %q", s)
 	}
-
-	// Unix timestamp (integer or float)
-	if ts, err := strconv.ParseFloat(s, 64); err == nil {
-		sec := int64(ts)
-		nsec := int64((ts - float64(sec)) * 1e9)
-		return time.Unix(sec, nsec), nil
-	}
-
-	return time.Time{}, fmt.Errorf("unable to parse time: %q", s)
+	return t, nil
 }
 
 // ParseWindow parses a positive duration string like "6h", "24h", "7d", "30m".
