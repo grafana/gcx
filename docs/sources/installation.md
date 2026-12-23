@@ -51,7 +51,7 @@ Use these environment variables to customize the install script:
 | Environment variable | Default | Description |
 |----------------------|---------|-------------|
 | `GCX_INSTALL_DIR` | `$HOME/.local/bin` | Directory to install the binary into |
-| `GCX_VERSION` | latest | Specific version to install (e.g., `0.2.4`) |
+| `GCX_VERSION` | latest | Specific version to install, without the `v` prefix |
 | `GITHUB_TOKEN` | unset | GitHub token for API requests (avoids rate limits) |
 
 The script also accepts `INSTALL_DIR` and `VERSION`. The `GCX_` names take
@@ -60,10 +60,12 @@ common names, and `curl | sh` inherits every variable that your shell exports.
 
 ### Examples
 
-Install a specific version:
+To install a specific version, set `GCX_VERSION` to a release tag from the
+[releases page](https://github.com/grafana/gcx/releases/latest), without the `v`
+prefix:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/grafana/gcx/main/scripts/install.sh | GCX_VERSION=0.2.4 sh
+curl -fsSL https://raw.githubusercontent.com/grafana/gcx/main/scripts/install.sh | GCX_VERSION=<version> sh
 ```
 
 Install to `/usr/local/bin`:
@@ -111,14 +113,14 @@ You can run `gcx` from PowerShell or Command Prompt (`cmd.exe`).
 To install a specific version or use another directory, set the environment variables before you run the command:
 
 ```powershell
-$env:GCX_VERSION = '0.2.4'
+$env:GCX_VERSION = '<version>'
 $env:GCX_INSTALL_DIR = 'C:\Tools\gcx'
 irm https://raw.githubusercontent.com/grafana/gcx/main/scripts/install.ps1 | iex
 ```
 
 The following environment variables are available:
 
-- Use `GCX_VERSION` to set a release version.
+- Use `GCX_VERSION` to set a release version, without the `v` prefix.
 - Use `GCX_INSTALL_DIR` to set the directory for `gcx.exe`.
 - Use `VERSION` and `INSTALL_DIR` for compatibility. The `GCX_` names take precedence.
 
@@ -160,7 +162,7 @@ To install manually:
 1. Compare the ZIP file's SHA-256 value with the value in that file:
 
 ```powershell
-Get-FileHash .\gcx_0.2.4_windows_amd64.zip -Algorithm SHA256
+Get-FileHash .\gcx_<version>_windows_amd64.zip -Algorithm SHA256
 ```
 
 Replace the example version and architecture with the names of the files you downloaded.
