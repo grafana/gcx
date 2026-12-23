@@ -2576,18 +2576,18 @@ Each top-level insight timeline carries, beside its name, category and labels:
 until and peakSeverity are estimates from samples. An insight that stopped
 just before the window's last sample can still show "windowEnd".
 
-onset to until can span several separate runs. A presence well below that
-span's share of the window means the insight came and went, not that it fired
-throughout. A timeline that did not fire inside the window, such as one that
-resolved at its start, carries none of the four.
+The span from onset (or the window start, if later) to until can cover several
+separate runs. A presence well below that span's share of the window means the
+insight came and went, not that it fired throughout. A timeline that did not
+fire inside the window, such as one that resolved at its start, carries none of
+the four.
 
-Each timeline also carries its healthStates by default. Pass
---include-health-states=false to leave them out; a later release will make that
-the default. On a crowded timeline healthStates are merged states, so they can
-differ from the fields. onset is not always the first healthStates start: a
-state that began before the window can give a later onset. Nested timelines
-keep their healthStates and carry no fields, and a server older than these
-fields returns healthStates only.`,
+Pass --include-health-states to also get each timeline's healthStates (start,
+end and severity of each state). On a crowded timeline healthStates are merged
+states, so they can differ from the fields. onset is not always the first
+healthStates start: a state that began before the window can give a later
+onset. Nested timelines keep their healthStates and carry no fields, and a
+server older than these fields returns healthStates only.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := ioOpts.Validate(cmd.Flags()); err != nil {
@@ -2743,7 +2743,7 @@ func (o *inspectOpts) setup(flags *pflag.FlagSet) {
 	flags.BoolVar(&o.InsightHideNoise, "insight-hide-noise", false, "Apply RCA Workbench noise filter: hide insights older than 48h or present >90% of the window")
 	flags.DurationVar(&o.InsightHideOlderThan, "insight-hide-older-than", 0, "Hide insights older than a whole number of hours (e.g. 24h); overrides --insight-hide-noise on this axis")
 	flags.IntVar(&o.InsightHideChronicAbove, "insight-hide-chronic-above", 0, "Hide insights present more than this percent of the window (0-100); overrides --insight-hide-noise on this axis")
-	flags.BoolVar(&o.IncludeHealthStates, "include-health-states", true, "Include each insight timeline's healthStates (start, end and severity of its states) beside onset, until, peakSeverity and presence. A later release will default this to false")
+	flags.BoolVar(&o.IncludeHealthStates, "include-health-states", false, "Include each insight timeline's healthStates (start, end and severity of its states) beside onset, until, peakSeverity and presence")
 }
 
 func (o *inspectOpts) Validate(flags *pflag.FlagSet) error {
