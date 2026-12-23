@@ -14,6 +14,7 @@ import (
 	cmdconfig "github.com/grafana/gcx/cmd/gcx/config"
 	"github.com/grafana/gcx/internal/config"
 	"github.com/grafana/gcx/internal/gcxerrors"
+	"github.com/grafana/gcx/internal/httputils"
 	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/grafana/gcx/internal/telemetry"
 	"github.com/spf13/cobra"
@@ -190,6 +191,9 @@ func doRequest(ctx context.Context, cfg config.NamespacedRESTConfig, method, pat
 	if err != nil {
 		return nil, fmt.Errorf("failed to create HTTP client: %w", err)
 	}
+	// The transport adds the stack token on every hop, so a redirect to
+	// another host is returned to the user rather than followed.
+	httpClient.CheckRedirect = httputils.FollowSameOriginRedirects
 
 	var reqBody io.Reader = http.NoBody
 	if body != nil {
