@@ -89,7 +89,7 @@ func runGuardedDelete(cmd *cobra.Command, opts *guardedDeleteOpts, loader RESTCo
 	if err != nil {
 		return err
 	}
-	client, err := NewClient(cfg)
+	client, err := NewClient(cmd.Context(), loader, cfg)
 	if err != nil {
 		return err
 	}

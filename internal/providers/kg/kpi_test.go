@@ -57,12 +57,29 @@ func writeKPIJSON(t *testing.T, w http.ResponseWriter, v any) {
 // kpiFakeGrafana serves one Knowledge Graph datasource: its listing for
 // datasource resolution, its /kpis resource and /api/ds/query.
 type kpiFakeGrafana struct {
-	catalog  knowledgegraph.KPICatalog
-	query    func(t *testing.T, w http.ResponseWriter)
-	mu       sync.Mutex
-	types    []string
-	queries  []kpiQueryBody
-	requests int
+	// datasources is the datasource list; nil serves kpiTestDatasources.
+	datasources []map[string]any
+	catalog     knowledgegraph.KPICatalog
+	query       func(t *testing.T, w http.ResponseWriter)
+	mu          sync.Mutex
+	types       []string
+	queries     []kpiQueryBody
+	requests    int
+}
+
+func (f *kpiFakeGrafana) list() []map[string]any {
+	if f.datasources != nil {
+		return f.datasources
+	}
+	return kpiTestDatasources
+}
+
+// kgUID is the Knowledge Graph datasource resolution picks from list.
+func (f *kpiFakeGrafana) kgUID() string {
+	if f.datasources != nil {
+		return "grafanacloud-knowledgegraph"
+	}
+	return kpiTestUID
 }
 
 func (f *kpiFakeGrafana) serve(t *testing.T) *httptest.Server {
@@ -74,17 +91,17 @@ func (f *kpiFakeGrafana) serve(t *testing.T) *httptest.Server {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/datasources":
-			writeKPIJSON(t, w, kpiTestDatasources)
+			writeKPIJSON(t, w, f.list())
 		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/datasources/uid/") && !strings.Contains(r.URL.Path, "/resources/"):
 			uid := strings.TrimPrefix(r.URL.Path, "/api/datasources/uid/")
-			for _, ds := range kpiTestDatasources {
+			for _, ds := range f.list() {
 				if ds["uid"] == uid {
 					writeKPIJSON(t, w, ds)
 					return
 				}
 			}
 			w.WriteHeader(http.StatusNotFound)
-		case r.Method == http.MethodGet && r.URL.Path == "/api/datasources/uid/"+kpiTestUID+"/resources/kpis":
+		case r.Method == http.MethodGet && r.URL.Path == "/api/datasources/uid/"+f.kgUID()+"/resources/kpis":
 			f.types = append(f.types, r.URL.Query().Get("type"))
 			writeKPIJSON(t, w, f.catalog)
 		case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/apis/query.grafana.app/"):
@@ -153,7 +170,26 @@ func TestKPIList(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, out, "RequestRate")
 	assert.Contains(t, out, "metrics.Service")
-	assert.Empty(t, loader.SavedDatasources, "a lone Knowledge Graph datasource is used, not saved: only the stack's canonical one is")
+	assert.Empty(t, loader.SavedDatasources, "a discovered Knowledge Graph datasource is used, not saved")
+}
+
+func TestKPIList_NeverSavesTheDiscoveredDatasource(t *testing.T) {
+	// Among several, the resolver picks the provisioned datasource, which it
+	// marks for saving; the KPI commands must not save it.
+	f := &kpiFakeGrafana{catalog: disabledCatalog(), datasources: []map[string]any{
+		{"uid": "kg-other", "name": "other-stack", "type": "grafana-knowledgegraph-datasource"},
+		{"uid": "grafanacloud-knowledgegraph", "name": "kg", "type": "grafana-knowledgegraph-datasource"},
+	}}
+	srv := f.serve(t)
+
+	_, _, loader, err := runKPICommandFull(t, srv, "list")
+	require.Error(t, err, "KPIs are disabled")
+	assert.Empty(t, loader.SavedDatasources)
+
+	f.catalog = enabledCatalog()
+	_, _, loader, err = runKPICommandFull(t, srv, "list")
+	require.NoError(t, err)
+	assert.Empty(t, loader.SavedDatasources)
 }
 
 func TestKPIList_DisabledSuggestsAFixForTheReason(t *testing.T) {

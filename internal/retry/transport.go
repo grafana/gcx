@@ -301,8 +301,9 @@ func drainAndClose(body io.ReadCloser) {
 
 type disableRetriesKey struct{}
 
-// WithoutRetries marks an operation whose side effects must be reported after
-// one attempt rather than replayed implicitly by this transport.
+// WithoutRetries marks an operation that must make one attempt only: one whose
+// side effects must be reported rather than replayed implicitly by this
+// transport, or one whose caller handles failure faster than backoff would.
 func WithoutRetries(ctx context.Context) context.Context {
 	return context.WithValue(ctx, disableRetriesKey{}, true)
 }

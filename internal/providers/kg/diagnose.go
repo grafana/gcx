@@ -173,7 +173,7 @@ auto-discovery. If unavailable, metric checks are skipped.`,
 			if err != nil {
 				return err
 			}
-			client, err := NewClient(cfg)
+			client, err := NewClient(ctx, loader, cfg)
 			if err != nil {
 				return err
 			}
@@ -226,7 +226,7 @@ with suggested next steps.`,
 			if err != nil {
 				return err
 			}
-			client, err := NewClient(cfg)
+			client, err := NewClient(ctx, loader, cfg)
 			if err != nil {
 				return err
 			}
@@ -273,7 +273,7 @@ asserts_env values with no deployment_environment source.`,
 			if err != nil {
 				return err
 			}
-			kgClient, err := NewClient(cfg)
+			kgClient, err := NewClient(ctx, loader, cfg)
 			if err != nil {
 				return err
 			}

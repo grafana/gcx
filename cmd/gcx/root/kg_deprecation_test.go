@@ -39,7 +39,7 @@ func TestKGLegacyCypherDeprecationVerbosity(t *testing.T) {
 				args = append(args, "-v")
 			}
 			cmd := exec.CommandContext(t.Context(), bin, args...)
-			cmd.Env = append(conformanceEnv(t.TempDir()), "GCX_AGENT_MODE="+tt.agent, "GRAFANA_SERVER="+server.URL, "GRAFANA_STACK_ID=12345")
+			cmd.Env = append(conformanceEnv(t.TempDir()), "GCX_AGENT_MODE="+tt.agent, "GRAFANA_SERVER="+server.URL, "GRAFANA_STACK_ID=12345", "GRAFANA_PROVIDER_KG_ROUTE=plugin")
 			var stdout, stderr bytes.Buffer
 			cmd.Stdout, cmd.Stderr = &stdout, &stderr
 			require.NoError(t, cmd.Run(), stderr.String())
