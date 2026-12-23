@@ -34,6 +34,9 @@ type QueryResponse struct {
 	Columns     []string     `json:"columns"`
 	Rows        [][]any      `json:"rows"`
 	TimeColumns map[int]bool `json:"-"` // indices of millisecond-epoch time columns, not serialized
+	// LabelColumns holds the indices of columns built from frame field labels
+	// (Flux series keys), not serialized.
+	LabelColumns map[int]bool `json:"-"`
 }
 
 // MeasurementsResponse represents the response from a SHOW MEASUREMENTS query.
