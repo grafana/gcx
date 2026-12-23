@@ -45,8 +45,20 @@ func TestBasicLogin(t *testing.T) {
 			_, _ = w.Write([]byte(`{"id":1,"login":"admin"}`))
 		case "/api/health":
 			_, _ = w.Write([]byte(`{"version":"12.0.0"}`))
-		case "/api", "/apis":
-			_, _ = w.Write([]byte(`{"kind":"APIGroupList","apiVersion":"v1","groups":[]}`))
+		case "/api":
+			_, _ = w.Write([]byte(`{"kind":"APIVersions","apiVersion":"v1","versions":[]}`))
+		case "/apis":
+			// A cluster-scoped entry can report a response kind outside the advertised versions.
+			w.Header().Set("Content-Type", "application/json;g=apidiscovery.k8s.io;v=v2;as=APIGroupDiscoveryList")
+			_, _ = w.Write([]byte(`{
+				"apiVersion":"apidiscovery.k8s.io/v2","kind":"APIGroupDiscoveryList","items":[{
+					"metadata":{"name":"discovery.grafana.app"},
+					"versions":[{"version":"v1alpha2","freshness":"Current","resources":[{
+						"resource":"apps","singularResource":"app","scope":"Cluster",
+						"responseKind":{"group":"apps.grafana.app","version":"v1alpha2","kind":"App"}
+					}]}]
+				}]
+			}`))
 		default:
 			http.NotFound(w, r)
 		}
