@@ -26,6 +26,7 @@ type metricsOpts struct {
 func (opts *metricsOpts) setup(flags *pflag.FlagSet) {
 	cmdio.RegisterCSV(&opts.IO)
 	opts.Setup(flags, true)
+	opts.SetupStepFlag(flags)
 	flags.StringVarP(&opts.Datasource, "datasource", "d", "", "Datasource UID (required unless datasources.elasticsearch is configured)")
 	flags.StringVar(&opts.Agg, "agg", "count", "Metric aggregation: count, avg, sum, min, max, or cardinality")
 	flags.StringVar(&opts.Field, "field", "", "Field to aggregate (required unless --agg count)")

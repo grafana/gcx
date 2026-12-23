@@ -92,3 +92,24 @@ func TestBuildMetricsRequest_ExplicitRange(t *testing.T) {
 	assert.Equal(t, to, req.End)
 	assert.Equal(t, "30s", req.Step)
 }
+
+func TestBuildMetricsRequest_StepFormatNormalized(t *testing.T) {
+	// The step is sent as a Go duration string, so 5m goes out as 5m0s
+	// and 1d as 24h0m0s.
+	now := time.Date(2026, 4, 7, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct{ step, want string }{
+		{"5m", "5m0s"},
+		{"1d", "24h0m0s"},
+	} {
+		shared := &dsquery.SharedOpts{
+			TimeRangeOpts: dsquery.TimeRangeOpts{
+				From: now.Add(-2 * time.Hour).Format(time.RFC3339),
+				To:   now.Format(time.RFC3339),
+			},
+			Step: tc.step,
+		}
+		req, err := buildMetricsRequest(`{} | rate()`, shared, false, now)
+		require.NoError(t, err)
+		assert.Equal(t, tc.want, req.Step)
+	}
+}

@@ -37,17 +37,20 @@ func (c *Client) Query(ctx context.Context, datasourceUID string, req QueryReque
 		to = strconv.FormatInt(now.UnixMilli(), 10)
 	}
 
+	queryMap := map[string]any{
+		"refId":      "A",
+		"datasource": map[string]any{"type": DatasourceType, "uid": datasourceUID},
+		"rawSql":     req.RawSQL,
+		"format":     QueryFormatTable,
+	}
+	if req.IntervalMs > 0 {
+		queryMap["intervalMs"] = req.IntervalMs
+	}
+
 	bodyMap := map[string]any{
-		"queries": []any{
-			map[string]any{
-				"refId":      "A",
-				"datasource": map[string]any{"type": DatasourceType, "uid": datasourceUID},
-				"rawSql":     req.RawSQL,
-				"format":     QueryFormatTable,
-			},
-		},
-		"from": from,
-		"to":   to,
+		"queries": []any{queryMap},
+		"from":    from,
+		"to":      to,
 	}
 
 	body, err := json.Marshal(bodyMap)

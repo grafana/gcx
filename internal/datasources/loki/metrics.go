@@ -151,6 +151,7 @@ syntax error. Self-hosted Grafana targets are not guarded.`,
 
 	cmdio.RegisterCSV(&shared.IO)
 	shared.Setup(cmd.Flags(), true)
+	shared.SetupStepFlag(cmd.Flags())
 	shared.SetupErrorOnEmptyFlag(cmd.Flags())
 	cmd.Flags().StringVarP(&datasource, "datasource", "d", "", "Datasource UID (required unless datasources.loki is configured)")
 	cmd.Flags().BoolVar(&force, "force", false, "Run the query even if the Grafana Cloud cost guardrail would refuse it")
