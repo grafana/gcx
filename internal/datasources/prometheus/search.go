@@ -489,7 +489,7 @@ func SearchLabelNamesCmd(loader *providers.ConfigLoader) *cobra.Command {
 		Args:  opts.searchArgs(0, true),
 		Example: `
   # Search for label names (use datasource UID, not name)
-  gcx datasources prometheus search-label-names 'name or job' -d UID
+  gcx datasources prometheus search-label-names 'name OR job' -d UID
 
   # Search for label names available on a specific metric
   gcx datasources prometheus search-label-names 'name or job' -d UID --metric http_requests_total
