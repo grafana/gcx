@@ -129,6 +129,8 @@ func TestOwnedPushBatchBeforeProbes(t *testing.T) {
 				return
 			}
 			require.Equal(t, 2, summary.SuccessCount())
+			_, _, known := summary.UpsertCounts()
+			require.False(t, known, "an adapter that owns its upsert does not report which writes created")
 			require.Len(t, a.dispatched, 2)
 			for _, obj := range a.dispatched {
 				require.Equal(t, obj.GetAnnotations()["test.example/id"], obj.GetAnnotations()["test.example/resolved"])

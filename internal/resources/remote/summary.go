@@ -10,10 +10,17 @@ import (
 	"github.com/grafana/gcx/internal/resources/adapter"
 )
 
+const (
+	actionCreated = "created"
+	actionUpdated = "updated"
+)
+
 // OperationSummary tracks the results of a batch resource operation in a thread-safe manner.
 // It uses atomic counters and mutex-protected slices for failures and applied identities.
 type OperationSummary struct {
 	successCount atomic.Int64
+	createdCount atomic.Int64
+	updatedCount atomic.Int64
 	failedCount  atomic.Int64
 	skippedCount atomic.Int64
 	truncated    atomic.Bool
@@ -37,6 +44,21 @@ type OperationFailure struct {
 // RecordSuccess records a successful operation.
 func (s *OperationSummary) RecordSuccess() {
 	s.successCount.Add(1)
+}
+
+func (s *OperationSummary) RecordUpsert(action string) {
+	s.RecordSuccess()
+	switch action {
+	case actionCreated:
+		s.createdCount.Add(1)
+	case actionUpdated:
+		s.updatedCount.Add(1)
+	}
+}
+
+func (s *OperationSummary) UpsertCounts() (int, int, bool) {
+	created, updated := int(s.createdCount.Load()), int(s.updatedCount.Load())
+	return created, updated, created+updated == s.SuccessCount()
 }
 
 // RecordSkipped records a non-failure outcome and its human-readable reason.

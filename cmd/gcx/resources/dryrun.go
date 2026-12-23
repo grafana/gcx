@@ -165,9 +165,9 @@ func batchMutationFromSummary(action string, summary *remote.OperationSummary, d
 
 // mutationSummaryCodec is the human "text" codec for BatchMutation values:
 // it renders exactly the one-line "N resources <verb>, M errors" summary
-// push and delete have always printed (style picked from the counts, skipped
-// note added when the guard skipped any), so default human stdout stays
-// byte-identical to the pre-codec output.
+// push and delete have always printed (style picked from the counts). Push adds
+// how many resources it created and updated, and a skipped note is added when
+// the guard skipped any.
 type mutationSummaryCodec struct{}
 
 func (c *mutationSummaryCodec) Format() format.Format { return "text" }
@@ -195,13 +195,20 @@ func (c *mutationSummaryCodec) Encode(w io.Writer, value any) error {
 		printer = cmdio.Warning
 	}
 
+	var details []string
+	if created, updated := result.Summary.Created, result.Summary.Updated; created != nil && updated != nil && result.Summary.Succeeded > 0 {
+		details = append(details, fmt.Sprintf("%d created, %d updated", *created, *updated))
+	}
 	if skipped > 0 {
 		reasons := result.SkippedReasons
 		if len(reasons) == 0 {
 			reasons = map[string]int{"not server-verified": skipped}
 		}
+		details = append(details, formatSkipReasons(reasons))
+	}
+	if len(details) > 0 {
 		printer(w, "%d resources %s, %d errors (%s)",
-			result.Summary.Succeeded, result.Action, result.Summary.Failed, formatSkipReasons(reasons))
+			result.Summary.Succeeded, result.Action, result.Summary.Failed, strings.Join(details, "; "))
 		return nil
 	}
 	printer(w, "%d resources %s, %d errors", result.Summary.Succeeded, result.Action, result.Summary.Failed)
