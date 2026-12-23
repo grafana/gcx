@@ -2,10 +2,12 @@ package prometheus_test
 
 import (
 	"bytes"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -961,7 +963,17 @@ func TestSearchMetricNamesCmd_NoLimitSendsNoLimitAndStaysContinuable(t *testing.
 	assert.False(t, sent, "limit must be omitted without --limit")
 	assert.Contains(t, stdout.String(), `"truncated": true`)
 	assert.NotContains(t, stdout.String(), `"cap"`)
-	assert.Regexp(t, `"continue": ".* --limit 2"`, stdout.String())
+	var out struct {
+		ListMeta struct {
+			Continue string `json:"continue"`
+		} `json:"list_meta"`
+	}
+	require.NoError(t, json.Unmarshal(stdout.Bytes(), &out))
+	if runtime.GOOS == "windows" {
+		assert.True(t, strings.HasSuffix(out.ListMeta.Continue, "'--limit' '2'"), out.ListMeta.Continue)
+	} else {
+		assert.True(t, strings.HasSuffix(out.ListMeta.Continue, " --limit 2"), out.ListMeta.Continue)
+	}
 }
 
 // TestSearchCmds_DeprecatedFlagAliasesSetNewParams proves --fuzz-alg and
