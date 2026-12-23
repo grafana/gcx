@@ -75,14 +75,21 @@ type searchOpts struct {
 
 	// Terms are the --search-deprecated values. gcx sends them as search[]
 	// and as an OR expression in search, so they work on server releases
-	// from before and after the rename. The flag is deprecated and will be
-	// removed in a subsequent release.
+	// from before and after the rename. The flag has no deprecation notice,
+	// because released servers that do not know search still need it.
 	Terms []string
+
+	// listHint is added to the error for a missing EXPR. It names the
+	// command that lists the same values without the search API.
+	listHint string
 
 	// flags is kept so validation can tell an explicit --limit 0 from the
 	// unset default, and searchArgs whether --search-deprecated was given.
 	flags *pflag.FlagSet
 }
+
+// searchFlagAliases pairs each search flag with its deprecated alias.
+var searchFlagAliases = [][2]string{{"algorithm", "fuzz-alg"}, {"threshold", "fuzz-threshold"}} //nolint:gochecknoglobals // constant-like lookup table
 
 func (opts *searchOpts) setup(cmd *cobra.Command, withMetric bool) {
 	flags := cmd.Flags()
@@ -102,8 +109,11 @@ func (opts *searchOpts) setup(cmd *cobra.Command, withMetric bool) {
 	flags.IntVar(&opts.Threshold, "threshold", 70, "Minimum fuzzy match score as a percentage, 0-100; scores are reported from 0 to 1. With jarowinkler the threshold applies only to fuzzy matches: substring matches are always kept, and 0 turns fuzzy matching off")
 	flags.StringVar(&opts.Algorithm, "fuzz-alg", "jarowinkler", "Deprecated alias of --algorithm")
 	flags.IntVar(&opts.Threshold, "fuzz-threshold", 70, "Deprecated alias of --threshold")
-	_ = flags.MarkDeprecated("fuzz-alg", "use --algorithm instead")
-	_ = flags.MarkDeprecated("fuzz-threshold", "use --threshold instead")
+	// MarkDeprecated is not used: Cobra writes its notice to the command
+	// output, which the gcx root sets to stdout, so it breaks -o json.
+	// warnDeprecatedAliases writes the notice to stderr.
+	_ = flags.MarkHidden("fuzz-alg")
+	_ = flags.MarkHidden("fuzz-threshold")
 	flags.StringVar(&opts.SortBy, "sort-by", "score", "Sort by: score (requires EXPR or --search-deprecated) or alpha")
 	flags.StringVar(&opts.SortDir, "sort-dir", "", "Sort direction for --sort-by alpha: asc (default) or dsc")
 	flags.BoolVar(&opts.IncludeScore, "include-score", false, "Include each result's relevance score (0 to 1; higher is a closer match)")
@@ -124,9 +134,21 @@ func (opts *searchOpts) searchArgs(fixedArgs int, required bool) cobra.Positiona
 		case exprs == 1 && withTerms:
 			return errors.New("EXPR cannot be used with --search-deprecated: pass one of them")
 		case exprs == 0 && required && !withTerms:
+			if opts.listHint != "" {
+				return errors.New("requires EXPR or --search-deprecated; " + opts.listHint)
+			}
 			return errors.New("requires EXPR or --search-deprecated")
 		}
 		return nil
+	}
+}
+
+// warnDeprecatedAliases writes a notice to w for each deprecated alias given.
+func (opts *searchOpts) warnDeprecatedAliases(w io.Writer) {
+	for _, names := range searchFlagAliases {
+		if opts.flags != nil && opts.flags.Changed(names[1]) {
+			cmdio.EmitWarn(w, fmt.Sprintf("--%s is deprecated: use --%s instead", names[1], names[0]))
+		}
 	}
 }
 
@@ -148,6 +170,15 @@ func searchExpressionArg(args []string, fixedArgs int) (string, error) {
 func (opts *searchOpts) Validate() error {
 	if err := opts.IO.Validate(); err != nil {
 		return err
+	}
+	// Each alias writes the same field as its new name, so the value given
+	// last would win without an error. Cobra's MarkFlagsMutuallyExclusive
+	// error is not a usage error, so it would exit 1. This check runs before
+	// the value checks, which would name the wrong flag for the alias value.
+	for _, names := range searchFlagAliases {
+		if opts.flags != nil && opts.flags.Changed(names[0]) && opts.flags.Changed(names[1]) {
+			return fmt.Errorf("--%s cannot be used with --%s, its deprecated alias: pass --%s only", names[0], names[1], names[0])
+		}
 	}
 	switch opts.SortDir {
 	case "", "asc", "dsc":
@@ -174,14 +205,6 @@ func (opts *searchOpts) Validate() error {
 	}
 	if opts.Threshold < 0 || opts.Threshold > 100 {
 		return fmt.Errorf("invalid --threshold %d: must be between 0 and 100", opts.Threshold)
-	}
-	// Each alias writes the same field as its new name, so the value given
-	// last would win without an error. Cobra's MarkFlagsMutuallyExclusive
-	// error is not a usage error, so it would exit 1.
-	for _, names := range [][2]string{{"algorithm", "fuzz-alg"}, {"threshold", "fuzz-threshold"}} {
-		if opts.flags != nil && opts.flags.Changed(names[0]) && opts.flags.Changed(names[1]) {
-			return fmt.Errorf("--%s cannot be used with --%s, its deprecated alias: pass --%s only", names[0], names[1], names[0])
-		}
 	}
 
 	return opts.ValidateTimeRange()
@@ -299,7 +322,7 @@ func runSearch[T any](cmd *cobra.Command, loader *providers.ConfigLoader, opts *
 
 	resp, err := call(cmd.Context(), client, datasourceUID)
 	if err != nil {
-		return searchCallError(failure, err)
+		return searchCallError(cmd, failure, err)
 	}
 
 	result, meta := buildSearchResult(resp.Results, resp.HasMore, resp.Incomplete, resp.Warnings, opts.Limit)
@@ -314,10 +337,17 @@ func runSearch[T any](cmd *cobra.Command, loader *providers.ConfigLoader, opts *
 // A refused path and a disabled search API keep the HTTP status of the
 // response, so without a DetailedError a 403 would read as an authorization
 // failure and a 404 as a missing resource.
-func searchCallError(failure string, err error) error {
+func searchCallError(cmd *cobra.Command, failure string, err error) error {
 	switch {
 	case errors.Is(err, prometheus.ErrSearchIgnored):
-		return fmt.Errorf("%s: pass the terms with --search-deprecated instead of EXPR for this server: %w", failure, err)
+		return &gcxerrors.DetailedError{
+			Summary: gcxerrors.SummaryInvalidQuery,
+			Parent:  fmt.Errorf("%s: %w", failure, err),
+			Suggestions: []string{
+				"Pass the terms with --search-deprecated in place of EXPR. Each value is a literal term, and repeated values combine as OR: " +
+					strings.Replace(cmd.UseLine(), "[EXPR]", "--search-deprecated TERM", 1),
+			},
+		}
 	case errors.Is(err, prometheus.ErrSearchPathRefused), errors.Is(err, prometheus.ErrSearchNotEnabled):
 		return &gcxerrors.DetailedError{
 			Summary: gcxerrors.SummaryEndpointNotAvailable,
@@ -376,7 +406,7 @@ func emitSearchDiagnostics(w io.Writer, warnings []string, meta *cmdio.ListMeta)
 // `label-names`/`label-values` children would not pass the canonical-verb
 // naming gate.
 func SearchMetricNamesCmd(loader *providers.ConfigLoader) *cobra.Command {
-	opts := &searchOpts{}
+	opts := &searchOpts{listHint: "to list metric names without a search, use 'gcx metrics list-names'"}
 
 	cmd := &cobra.Command{
 		Use:   "search-metric-names [EXPR]",
@@ -418,6 +448,7 @@ See also the sibling label-name search and label-value search commands.`,
   # Output as JSON
   gcx datasources prometheus search-metric-names http -d UID -o json`,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			opts.warnDeprecatedAliases(cmd.ErrOrStderr())
 			if err := opts.Validate(); err != nil {
 				return gcxerrors.NewCommandUsageError(cmd, "", err)
 			}
@@ -480,12 +511,18 @@ See also the sibling metric-name search and label-value search commands.`
 // SearchLabelNamesCmd returns the `search-label-names` leaf command. See
 // SearchMetricNamesCmd for why this is a flat leaf, not a `search` subgroup.
 func SearchLabelNamesCmd(loader *providers.ConfigLoader) *cobra.Command {
-	opts := &searchOpts{}
+	return SearchLabelNamesCmdFor(loader, "gcx datasources prometheus labels")
+}
+
+// SearchLabelNamesCmdFor returns SearchLabelNamesCmd for another command
+// path. labelsCmd is the labels command on that path.
+func SearchLabelNamesCmdFor(loader *providers.ConfigLoader, labelsCmd string) *cobra.Command {
+	opts := &searchOpts{listHint: "to list label names without a search, use '" + labelsCmd + "'"}
 
 	cmd := &cobra.Command{
 		Use:   "search-label-names [EXPR]",
 		Short: "[experimental] Search label names",
-		Long:  SearchLabelNamesLong("gcx datasources prometheus labels"),
+		Long:  SearchLabelNamesLong(labelsCmd),
 		Args:  opts.searchArgs(0, true),
 		Example: `
   # Search for label names (use datasource UID, not name)
@@ -509,6 +546,7 @@ func SearchLabelNamesCmd(loader *providers.ConfigLoader) *cobra.Command {
   # Output as JSON
   gcx datasources prometheus search-label-names job -d UID -o json`,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			opts.warnDeprecatedAliases(cmd.ErrOrStderr())
 			if err := opts.Validate(); err != nil {
 				return gcxerrors.NewCommandUsageError(cmd, "", err)
 			}
@@ -621,6 +659,7 @@ func SearchLabelValuesCmd(loader *providers.ConfigLoader) *cobra.Command {
   # Output as JSON
   gcx datasources prometheus search-label-values job ingest -d UID -o json`,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			opts.warnDeprecatedAliases(cmd.ErrOrStderr())
 			if err := opts.Validate(); err != nil {
 				return gcxerrors.NewCommandUsageError(cmd, "", err)
 			}

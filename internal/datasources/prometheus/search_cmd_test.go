@@ -2,6 +2,7 @@ package prometheus_test
 
 import (
 	"bytes"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -98,10 +99,34 @@ func (p *pagedSearch) lastQuery() url.Values {
 	return p.queries[len(p.queries)-1]
 }
 
+// TestSearchCmds_DeprecatedAliasWarnsOnStderr proves the deprecation notice
+// goes to stderr, so stdout holds only the JSON document, and that the
+// aliases stay out of the help.
+func TestSearchCmds_DeprecatedAliasWarnsOnStderr(t *testing.T) {
+	p := newPagedSearch(t, []string{`{"results":[{"name":"up"}]}`, `{"status":"success"}`})
+	stdout, stderr, err := p.run("search-metric-names", "up", "-d", "prom-uid", "-o", "json", "--fuzz-alg", "subsequence", "--fuzz-threshold", "85")
+	require.NoError(t, err)
+	assert.True(t, json.Valid([]byte(stdout)), stdout)
+	assert.Contains(t, stderr, "--fuzz-alg is deprecated: use --algorithm instead")
+	assert.Contains(t, stderr, "--fuzz-threshold is deprecated: use --threshold instead")
+
+	for _, cmd := range []*cobra.Command{
+		dsprometheus.SearchMetricNamesCmd(nil),
+		dsprometheus.SearchLabelNamesCmd(nil),
+		dsprometheus.SearchLabelValuesCmd(nil),
+	} {
+		for _, name := range []string{"fuzz-alg", "fuzz-threshold"} {
+			assert.True(t, cmd.Flags().Lookup(name).Hidden, cmd.Name()+" --"+name)
+		}
+	}
+}
+
 func TestSearchCmds_DeprecatedAliasWithNewNameIsRejected(t *testing.T) {
 	for _, args := range [][]string{
 		{"search-metric-names", "up", "--algorithm", "substring", "--fuzz-alg", "subsequence"},
+		{"search-metric-names", "up", "--algorithm", "jarowinkler", "--fuzz-alg", "bogus"},
 		{"search-label-values", "job", "api", "--threshold", "80", "--fuzz-threshold", "60"},
+		{"search-label-values", "job", "api", "--threshold", "80", "--fuzz-threshold", "101"},
 	} {
 		p := newPagedSearch(t, []string{`{"results":[]}`, `{"status":"success"}`})
 		_, _, err := p.run(append(args, "-d", "prom-uid")...)
@@ -219,22 +244,37 @@ func TestSearchCmds_SearchDeprecatedWorksWhenTheServerIgnoresSearch(t *testing.T
 
 // TestSearchCmds_ExpressionFailsWhenTheServerIgnoresIt proves an expression
 // search fails on a server that reports search as an unknown parameter,
-// instead of printing results that the expression did not filter. The error
-// names --search-deprecated as the next step.
+// instead of printing results that the expression did not filter. The
+// server reports it in a warning, or in a 400. The error suggests the
+// command with --search-deprecated.
 func TestSearchCmds_ExpressionFailsWhenTheServerIgnoresIt(t *testing.T) {
-	const ignored = `{"status":"success","warnings":["ignored unknown parameters: \"algorithm\", \"search\", \"threshold\""]}`
-	for _, args := range [][]string{
-		{"search-metric-names", "up AND NOT go"},
-		{"search-label-names", "job AND NOT instance"},
-		{"search-label-values", "job", "api AND NOT test"},
-	} {
-		t.Run(args[0], func(t *testing.T) {
-			p := newPagedSearch(t, []string{`{"results":[{"name":"up"}]}`, ignored})
-			stdout, _, err := p.run(append(args, "-d", "prom-uid", "-o", "json")...)
-			require.ErrorIs(t, err, prometheus.ErrSearchIgnored)
-			assert.Contains(t, err.Error(), "pass the terms with --search-deprecated instead of EXPR")
-			assert.Empty(t, stdout)
-		})
+	pages := map[string][]string{
+		"warning": {`{"results":[{"name":"up"}]}`, `{"status":"success","warnings":["ignored unknown parameters: \"algorithm\", \"search\", \"threshold\""]}`},
+		"400":     {"400", `{"status":"error","errorType":"bad_data","error":"sort_by=score requires search[] to be set"}`},
+	}
+	tests := []struct {
+		args       []string
+		suggestion string
+	}{
+		{[]string{"search-metric-names", "up AND NOT go"}, "test search-metric-names --search-deprecated TERM [flags]"},
+		{[]string{"search-label-names", "job AND NOT instance"}, "test search-label-names --search-deprecated TERM [flags]"},
+		{[]string{"search-label-values", "job", "api AND NOT test"}, "test search-label-values LABEL --search-deprecated TERM [flags]"},
+	}
+	for _, tc := range tests {
+		for name, page := range pages {
+			t.Run(tc.args[0]+" "+name, func(t *testing.T) {
+				p := newPagedSearch(t, page)
+				stdout, _, err := p.run(append(tc.args, "-d", "prom-uid", "-o", "json")...)
+				require.ErrorIs(t, err, prometheus.ErrSearchIgnored)
+				assert.Empty(t, stdout)
+				requireExitCode(t, gcxerrors.ExitGeneralError, err)
+				de := fail.ErrorToDetailedError(err)
+				assert.Equal(t, gcxerrors.SummaryInvalidQuery, de.Summary)
+				assert.Empty(t, de.DocsLink, "the PromQL docs do not apply to a search expression")
+				require.Len(t, de.Suggestions, 1)
+				assert.Contains(t, de.Suggestions[0], tc.suggestion)
+			})
+		}
 	}
 }
 

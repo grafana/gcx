@@ -261,6 +261,7 @@ func TestSearchMetricNamesCmd_RequiresExpression(t *testing.T) {
 
 	err := root.Execute()
 	require.Error(t, err)
+	assert.Contains(t, err.Error(), "requires EXPR or --search-deprecated; to list metric names without a search, use 'gcx metrics list-names'")
 
 	path, _ := captured()
 	assert.Empty(t, path, "no request should be made when no search term is given")
@@ -650,7 +651,7 @@ func TestSearchLabelNamesCmd_RequiresExpressionEvenWithScope(t *testing.T) {
 			root.SetArgs(tc.args)
 			err := root.Execute()
 			require.Error(t, err)
-			assert.Contains(t, err.Error(), "requires EXPR or --search-deprecated")
+			assert.Contains(t, err.Error(), "requires EXPR or --search-deprecated; to list label names without a search, use 'gcx datasources prometheus labels'")
 
 			path, _ := captured()
 			assert.Empty(t, path, "no request may be sent")

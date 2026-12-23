@@ -269,8 +269,9 @@ func checkedSearchExpression(terms []string, expression string) (string, error) 
 }
 
 // renamedSearchParams pairs the parameter names from before and after the
-// search parameter rename. A server reports the name it does not know as an
-// unknown parameter.
+// search parameter rename. Some server releases report the name of a pair
+// that they do not know as an unknown parameter. Other releases report
+// nothing.
 var renamedSearchParams = [][2]string{{"search[]", "search"}, {"fuzz_alg", "algorithm"}, {"fuzz_threshold", "threshold"}} //nolint:gochecknoglobals // constant-like lookup table
 
 // unknownParamsPrefix starts the warning Mimir sends for unknown parameters:
@@ -295,8 +296,8 @@ func sentRenamedParams(q url.Values) []string {
 
 // dropRenamedParamsFromWarnings removes the names in sent from each unknown
 // parameters warning, and drops a warning that names nothing else. The
-// server ignored those names because gcx also sent each value under the
-// other name, so they say nothing to the user. A warning that names both
+// server does not know those names, and it read each value under the other
+// name, so they say nothing to the user. A warning that names both
 // names of a pair keeps them: the server then read neither. Other names,
 // such as datasource custom query parameters, stay.
 func dropRenamedParamsFromWarnings(warnings, sent []string) []string {

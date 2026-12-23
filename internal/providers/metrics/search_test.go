@@ -86,7 +86,8 @@ func TestSearchCommands_MetricFlagPlacement(t *testing.T) {
 }
 
 // TestSearchCommands_RequireExpression proves each command rejects a missing
-// EXPR before any config is loaded or request made. It binds a real
+// EXPR, or for label-values a missing LABEL, before any config is loaded or
+// request made. It binds a real
 // (unreachable-by-design) config rather than passing a nil loader: a nil
 // *providers.ConfigLoader is valid and falls through to layered config
 // discovery (see ConfigLoader's doc comment), so an unbound test would pass
@@ -124,8 +125,8 @@ current-context: default
 		args    []string
 		wantErr string
 	}{
-		{name: "metric-names", args: []string{"metric-names"}, wantErr: "requires EXPR or --search-deprecated"},
-		{name: "label-names", args: []string{"label-names"}, wantErr: "requires EXPR or --search-deprecated"},
+		{name: "metric-names", args: []string{"metric-names"}, wantErr: "requires EXPR or --search-deprecated; to list metric names without a search, use 'gcx metrics list-names'"},
+		{name: "label-names", args: []string{"label-names"}, wantErr: "requires EXPR or --search-deprecated; to list label names without a search, use 'gcx metrics labels'"},
 		{name: "label-values missing LABEL", args: []string{"label-values"}, wantErr: "requires at least 1 arg"},
 	}
 

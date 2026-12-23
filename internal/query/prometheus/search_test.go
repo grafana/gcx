@@ -494,7 +494,8 @@ func TestClient_Search_IgnoredSearchFails(t *testing.T) {
 
 // TestClient_Search_TermsBadRequestIsNotSearchIgnored proves a 400 to a
 // request with terms is not reported as an ignored search: gcx also sends
-// the terms as search[], which every server release knows.
+// the terms as search[], so a server release that does not know search still
+// reads the terms.
 func TestClient_Search_TermsBadRequestIsNotSearchIgnored(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -992,7 +993,7 @@ func TestClient_Search_CutStreamWarnsThatExpressionIsUnchecked(t *testing.T) {
 	resp, err = c.SearchMetricNames(context.Background(), "prom", prometheus.SearchOptions{Search: []string{"up"}})
 	require.NoError(t, err)
 	assert.False(t, slices.ContainsFunc(resp.Warnings, func(w string) bool { return strings.Contains(w, unchecked) }),
-		"search[] carries the terms, which every server release knows")
+		"search[] carries the terms to a server release that does not know search")
 }
 
 // TestClient_Search_ScoreSortWithoutSearchIsSearchIgnored proves the 400 of a

@@ -71,9 +71,8 @@ func searchMetricNamesCmd(loader *providers.ConfigLoader) *cobra.Command {
 }
 
 func searchLabelNamesCmd(loader *providers.ConfigLoader) *cobra.Command {
-	c := dsprometheus.SearchLabelNamesCmd(loader)
+	c := dsprometheus.SearchLabelNamesCmdFor(loader, "gcx metrics labels")
 	c.Use = "label-names [EXPR]"
-	c.Long = dsprometheus.SearchLabelNamesLong("gcx metrics labels")
 	c.Example = `
   # Search label names (configured default datasource)
   gcx metrics search label-names job
