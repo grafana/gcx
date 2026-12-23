@@ -333,6 +333,16 @@ type StackConfig struct {
 	// of silently degrading to anonymous or empty Basic authentication.
 	credentialRejections map[credentials.Field]CredentialRejectedError `json:"-" yaml:"-"`
 
+	// loadedExecDestination is the server/proxy/TLS destination that was in
+	// effect when Grafana.Exec was loaded. Exec commands mint bearer tokens,
+	// so they are bound to that destination like static tokens, but they are
+	// deliberately not part of the keychain field inventory.
+	loadedExecDestination string `json:"-" yaml:"-"`
+
+	// execRejection is runtime-only evidence that Grafana.Exec was withheld
+	// because its destination changed after load.
+	execRejection string `json:"-" yaml:"-"`
+
 	// Slug is the Grafana Cloud stack slug (e.g. "mystack").
 	// Optional: if not set, the slug may be derived from Grafana.Server.
 	Slug string `json:"slug,omitempty" yaml:"slug,omitempty"`
@@ -789,11 +799,16 @@ type GrafanaConfig struct {
 	// OAuthRefreshExpiresAt is the OAuthRefreshToken expiration time in RFC3339 format.
 	OAuthRefreshExpiresAt string `json:"oauth-refresh-expires-at,omitempty" yaml:"oauth-refresh-expires-at,omitempty"`
 
-	// AuthMethod selects "oauth", "token", "basic", or "mtls" when no complete
+	// AuthMethod selects "oauth", "token", "basic", "mtls", or "exec" when no complete
 	// runtime credential override supersedes it. Empty is valid for legacy configs
 	// and uses compatibility inference; consumers should use
 	// Context.EffectiveGrafanaAuthMethod instead of inspecting fields.
 	AuthMethod string `json:"auth-method,omitempty" yaml:"auth-method,omitempty"`
+
+	// Exec configures an external command that prints a short-lived Grafana
+	// bearer token. It is used only when auth-method is "exec"; gcx never
+	// selects it automatically. Optional.
+	Exec *ExecConfig `json:"exec,omitempty" yaml:"exec,omitempty"`
 
 	// OrgID specifies the organization targeted by this config.
 	// Note: required when targeting an on-prem Grafana instance.
@@ -816,6 +831,54 @@ type GrafanaConfig struct {
 	PathfinderInstalled bool `json:"pathfinder-installed,omitempty" yaml:"pathfinder-installed,omitempty"`
 }
 
+// ExecConfig describes an external command that gcx runs to obtain a Grafana
+// bearer token. The command must follow the Kubernetes client-go exec
+// credential plugin protocol (client.authentication.k8s.io/v1).
+//
+// The token returned by the command is kept in memory only and is never
+// written to the config file. Values in Env are stored in plaintext in the
+// config file and are hidden only in the output of `gcx config view`, so do
+// not put long-lived secrets there if the file is shared.
+type ExecConfig struct {
+	// Command is the executable to run. Required.
+	Command string `json:"command" yaml:"command"`
+
+	// Args are the arguments passed to Command. Optional.
+	Args []string `json:"args,omitempty" yaml:"args,omitempty"`
+
+	// Env lists extra environment variables set for the command, in addition to
+	// the environment of gcx. Optional.
+	Env []ExecEnvVar `json:"env,omitempty" yaml:"env,omitempty"`
+
+	// InstallHint is shown to the user when Command cannot be found. Optional.
+	InstallHint string `json:"install-hint,omitempty" yaml:"install-hint,omitempty"`
+
+	// InteractiveMode controls whether the command may read from the terminal.
+	// One of "Never", "IfAvailable" (the default), or "Always". Optional.
+	InteractiveMode string `json:"interactive-mode,omitempty" yaml:"interactive-mode,omitempty"`
+}
+
+// ExecEnvVar is a single environment variable passed to an exec command.
+type ExecEnvVar struct {
+	// Name is the variable name. It must not be empty or contain "=".
+	Name string `json:"name" yaml:"name"`
+
+	// Value is the variable value. It is stored in plaintext in the config file
+	// and hidden in the output of `gcx config view`.
+	Value string `datapolicy:"secret" json:"value" yaml:"value"`
+}
+
+// clone returns a deep copy of e.
+func (e *ExecConfig) clone() *ExecConfig {
+	if e == nil {
+		return nil
+	}
+	cloned := *e
+	cloned.Args = slices.Clone(e.Args)
+	cloned.Env = slices.Clone(e.Env)
+	return &cloned
+}
+
 func (grafana GrafanaConfig) validateNamespace(ctx context.Context, contextName string, mode grafanaAuthMode) error {
 	if grafana.OrgID != 0 {
 		return nil
@@ -834,6 +897,11 @@ func (grafana GrafanaConfig) validateNamespace(ctx context.Context, contextName 
 
 	// No StackID configured: discover it (cached, reused by resolveNamespace).
 	if _, err := discoverStackIDCached(ctx, grafana, mode); err != nil {
+		// An exec helper that could not run (missing binary, non-zero exit,
+		// no stdin) is the actionable problem, not a missing org-id.
+		if mode == grafanaAuthExec && (errors.Is(err, errExecAuth) || errors.Is(err, errDiscoveryUnreachable)) {
+			return fmt.Errorf("stacks.%s.grafana exec authentication: %w", contextName, err)
+		}
 		return ValidationError{
 			Path:    fmt.Sprintf("$.stacks.'%s'.grafana", contextName),
 			Message: fmt.Sprintf("missing stacks.%[1]s.grafana.org-id or stacks.%[1]s.grafana.stack-id", contextName),

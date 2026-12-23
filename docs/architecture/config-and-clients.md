@@ -82,14 +82,17 @@ Credentials belong to a specific destination — never reuse a Grafana credentia
 
 | Destination | Credential and route | Lifecycle |
 | --- | --- | --- |
-| Grafana resource/query APIs | Selected OAuth, service-account token, Basic, or mTLS | OAuth refreshes; others rotate externally |
+| Grafana resource/query APIs | Selected OAuth, service-account token, Basic, mTLS, or exec helper | OAuth refreshes; exec re-runs its helper on expiry; others rotate externally |
 | Assistant proxy (Grafana OAuth) | Grafana OAuth bearer via `/api/cli/v1/proxy` | Refresh and persistence are coupled |
 | Cloud API and supported product clients | Named Cloud CAP or direct Cloud OAuth | CAP rotates manually; Cloud OAuth re-logs in on expiry |
 | Direct product API | Provider-selected credential for its bound endpoint | Use `LoadDirectProviderSnapshot` |
 
 [`Context.EffectiveGrafanaAuthMethod`](../../internal/config/grafana_auth.go) and `EffectiveGrafanaTLS` are the single authoritative selectors. Reuse `ToRESTConfig` where possible; bespoke clients must call both selectors instead of inspecting config fields directly.
 
-- Explicit `auth-method` selects one of `oauth`, `token`, `basic`, or `mtls` (with nonblank runtime `GRAFANA_TOKEN` overriding to token mode for that invocation). Legacy entries infer OAuth → token → Basic → mTLS/anonymous, honoring credential rejection evidence.
+- Explicit `auth-method` selects one of `oauth`, `token`, `basic`, `mtls`, or `exec` (with nonblank runtime `GRAFANA_TOKEN` overriding to token mode for that invocation). Legacy entries infer OAuth → token → Basic → mTLS/anonymous, honoring credential rejection evidence.
+- `exec` is explicit-only, never inferred, and uses `ServerTrustOnly()` TLS: custom CA and server-trust settings apply, client certificates don't. Build its client only through `NewNamespacedRESTConfig` or [`(*Context).NewExecHTTPClient`](../../internal/config/rest.go) (for bespoke requests). Both build an `*http.Client` with `rest.HTTPClientFor`, which runs the `client-go` exec plugin (`client.authentication.k8s.io/v1`); the wrapped transport passes through `httputils.WireTransport`, logging and `retry.Transport`, and `sameOriginExecTransport` strips `Authorization` (using `auth.SameOrigin`) on cross-origin redirects.
+- `exec` credentials are bound to the destination loaded from disk (`loadedExecDestination`: server, proxy, and TLS/CA). A later change to any of them must not reuse the loaded helper command, so the command can't be redirected at another destination. Auto-discovered repository-local `.gcx.yaml` files are rejected for `exec` unless authorized with `--config`.
+- In agent mode `StdinUnavailable` is set so a helper can't block on a terminal; users set `interactive-mode: Never`. `client-go` runs the helper with a non-context `exec.Command`, so context cancellation doesn't kill an in-flight helper; don't rely on it for timeouts.
 - OAuth wraps transport with [`RefreshTransport`](../../internal/auth/transport.go) (leaving `rest.Config.BearerToken` empty) and respects an already-set `Authorization` header. Requests that get the bearer injected, already carry this transport's own bearer, or carry any bearer on a redirect from the proxy, must match `ProxyEndpoint`'s scheme, host and port (default ports normalised), so a redirect to another origin never receives it. Namespace discovery's whoami request refuses cross-origin redirects for the same reason, apart from a same-host http to https upgrade on default ports. Login orchestration (`internal/login/`), PKCE/callback handling (`internal/auth/`), and guarded persistence (`internal/config/login_mutation.go`) keep prompts in the CLI and never echo redirect URLs or codes in errors. See the [login reference](../sources/login.md) for user troubleshooting.
 
 ## Request transport on host and WebAssembly

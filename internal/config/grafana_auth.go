@@ -17,6 +17,7 @@ const (
 	grafanaAuthToken
 	grafanaAuthBasic
 	grafanaAuthMTLS
+	grafanaAuthExec
 )
 
 func (mode grafanaAuthMode) String() string {
@@ -29,6 +30,8 @@ func (mode grafanaAuthMode) String() string {
 		return "basic"
 	case grafanaAuthMTLS:
 		return "mtls"
+	case grafanaAuthExec:
+		return "exec"
 	default:
 		return "unknown"
 	}
@@ -60,12 +63,14 @@ func selectGrafanaAuth(grafana *GrafanaConfig, stack *StackConfig, contextName s
 			return grafanaAuthSelection{mode: grafanaAuthBasic, explicit: true}, nil
 		case "mtls":
 			return grafanaAuthSelection{mode: grafanaAuthMTLS, explicit: true}, nil
+		case "exec":
+			return grafanaAuthSelection{mode: grafanaAuthExec, explicit: true}, nil
 		default:
 			return grafanaAuthSelection{}, ValidationError{
 				Path:    fmt.Sprintf("$.stacks.'%s'.grafana.auth-method", contextName),
 				Message: fmt.Sprintf("unsupported auth-method %q", explicit),
 				Suggestions: []string{
-					"Use one of: oauth, token, basic, mtls",
+					"Use one of: oauth, token, basic, mtls, exec",
 					"Or remove auth-method to use legacy credential inference",
 				},
 			}
@@ -234,6 +239,44 @@ func (grafana GrafanaConfig) tlsForSelectedAuth(selection grafanaAuthSelection) 
 	return grafana.TLS.clone()
 }
 
+func (grafana GrafanaConfig) validateExec(contextName string) error {
+	base := fmt.Sprintf("$.stacks.'%s'.grafana.exec", contextName)
+	if grafana.Exec == nil || strings.TrimSpace(grafana.Exec.Command) == "" {
+		return ValidationError{
+			Path:    base + ".command",
+			Message: `auth-method "exec" requires a non-empty exec.command`,
+			Suggestions: []string{
+				fmt.Sprintf("Set stacks.%s.grafana.exec.command to the credential helper executable", contextName),
+				"Or choose another auth-method",
+			},
+		}
+	}
+	switch grafana.Exec.InteractiveMode {
+	case "", "Never", "IfAvailable", "Always":
+	default:
+		return ValidationError{
+			Path:    base + ".interactive-mode",
+			Message: fmt.Sprintf("unsupported exec.interactive-mode %q", grafana.Exec.InteractiveMode),
+			Suggestions: []string{
+				"Use one of: Never, IfAvailable, Always",
+				"Or remove interactive-mode to use IfAvailable",
+			},
+		}
+	}
+	for i, e := range grafana.Exec.Env {
+		if strings.TrimSpace(e.Name) == "" || strings.Contains(e.Name, "=") {
+			return ValidationError{
+				Path:    fmt.Sprintf("%s.env[%d].name", base, i),
+				Message: "exec.env names must be non-empty and must not contain '='",
+				Suggestions: []string{
+					"Use a plain variable name such as MY_VAR",
+				},
+			}
+		}
+	}
+	return nil
+}
+
 func (tlsConfig *TLS) clone() *TLS {
 	if tlsConfig == nil {
 		return nil
@@ -269,7 +312,19 @@ func (tlsConfig *TLS) ServerTrustOnly() *TLS {
 
 func (grafana GrafanaConfig) validateSelectedAuth(selection grafanaAuthSelection, contextName string) error {
 	path := fmt.Sprintf("$.stacks.'%s'.grafana.auth-method", contextName)
+	if selection.mode == grafanaAuthUnknown && grafana.Exec != nil {
+		return ValidationError{
+			Path:    path,
+			Message: `exec config requires explicit auth-method: "exec"`,
+			Suggestions: []string{
+				fmt.Sprintf(`Set stacks.%s.grafana.auth-method to "exec"`, contextName),
+				"Or remove the exec block",
+			},
+		}
+	}
 	switch selection.mode {
+	case grafanaAuthExec:
+		return grafana.validateExec(contextName)
 	case grafanaAuthOAuth:
 		if strings.TrimSpace(grafana.ProxyEndpoint) == "" ||
 			(strings.TrimSpace(grafana.OAuthToken) == "" && strings.TrimSpace(grafana.OAuthRefreshToken) == "") {
@@ -306,7 +361,7 @@ func (grafana GrafanaConfig) validateSelectedAuth(selection grafanaAuthSelection
 				Message: message,
 				Suggestions: []string{
 					"Set both GRAFANA_USER and GRAFANA_PASSWORD",
-					"Or choose token, oauth, or mtls authentication",
+					"Or choose token, oauth, mtls, or exec authentication",
 				},
 			}
 		}

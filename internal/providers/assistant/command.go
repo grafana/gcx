@@ -323,8 +323,10 @@ func ResolveClientOptions(ctx context.Context, configOpts *providers.ConfigLoade
 			HTTPClient:     httpClient,
 		}, nil
 
-	case "token":
-		// SA token path: plugin proxy through Grafana
+	case "token", "exec":
+		// Plugin proxy through Grafana. A static SA token is passed as is; for
+		// exec the HTTP client's transport mints and attaches the bearer token,
+		// so no static token is passed.
 		if err := curCtx.Validate(ctx); err != nil {
 			return assistant.ClientOptions{}, err
 		}
@@ -336,9 +338,13 @@ func ResolveClientOptions(ctx context.Context, configOpts *providers.ConfigLoade
 		if err != nil {
 			return assistant.ClientOptions{}, fmt.Errorf("create assistant HTTP client: %w", err)
 		}
+		token := ""
+		if authMethod == "token" {
+			token = grafana.APIToken
+		}
 		return assistant.ClientOptions{
 			GrafanaURL: grafana.Server,
-			Token:      grafana.APIToken,
+			Token:      token,
 			AgentID:    agentID,
 			HTTPClient: httpClient,
 		}, nil

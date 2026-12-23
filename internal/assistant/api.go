@@ -57,6 +57,15 @@ func (e *ChatEndpoints) Chat(chatID string) string {
 	return e.baseURL + "/chats/" + chatID
 }
 
+// setBearerAuth sets the Authorization header when a token is known. An empty
+// token means the HTTP client's transport authenticates the request itself
+// (exec auth), and must not be overwritten with an empty bearer.
+func setBearerAuth(req *http.Request, token string) {
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+}
+
 // FetchChat fetches a single chat by ID from the Chat API.
 func FetchChat(ctx context.Context, baseURL, token, chatID string, httpClient *http.Client) (*Chat, error) {
 	endpoints := GetChatEndpoints(baseURL)
@@ -67,7 +76,7 @@ func FetchChat(ctx context.Context, baseURL, token, chatID string, httpClient *h
 	}
 
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("Authorization", "Bearer "+token)
+	setBearerAuth(req, token)
 	req.Header.Set("X-App-Source", "cli")
 
 	resp, err := httpClient.Do(req)
@@ -149,7 +158,7 @@ func FetchChats(ctx context.Context, baseURL, token string, opts ListChatsOption
 	}
 
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("Authorization", "Bearer "+token)
+	setBearerAuth(req, token)
 	req.Header.Set("X-App-Source", "cli")
 
 	resp, err := httpClient.Do(req)
@@ -261,7 +270,7 @@ func SubmitApproval(ctx context.Context, baseURL, token, approvalID, chatID, ten
 	}
 
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+token)
+	setBearerAuth(req, token)
 	req.Header.Set("X-App-Source", "cli")
 
 	resp, err := httpClient.Do(req)

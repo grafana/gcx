@@ -106,6 +106,8 @@ func (context *Context) grafanaCredentialRejectionForMode(mode grafanaAuthMode) 
 		return firstCredentialRejection(context.StackEntry, credentials.FieldGrafanaToken)
 	case grafanaAuthBasic:
 		return firstCredentialRejection(context.StackEntry, credentials.FieldGrafanaPassword)
+	case grafanaAuthExec:
+		return context.StackEntry.execCredentialRejection()
 	default:
 		return nil
 	}

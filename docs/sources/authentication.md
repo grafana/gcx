@@ -7,18 +7,19 @@ labels:
     - cloud
     - enterprise
     - oss
-description: Sign in with browser OAuth, a service account token, or basic authentication.
+description: Sign in with browser OAuth, a service account token, basic authentication, or an external credential helper.
 weight: 4
 ---
 
 # Authenticate `gcx`
 
-`gcx` supports four ways to authenticate to a Grafana instance or stack:
+`gcx` supports five ways to authenticate to a Grafana instance or stack:
 
 - [OAuth - Grafana Cloud only](#browser-based-oauth-cloud-only-recommended): Browser-based sign-in with `gcx login`. Recommended for interactive use. The tokens are user-scoped: every request runs with your own identity and RBAC permissions, so you can't access anything through `gcx` that you can't already access in the Grafana UI. Refer to [Required role for OAuth sign-in](../permissions/#required-role-for-oauth-sign-in) for the permission this flow needs.
 - [Service account token](#service-account-token): Works for Grafana Cloud and on-premises instances, and is the recommended method for CI and other non-interactive environments. Refer to [Grafana service accounts](https://grafana.com/docs/grafana/latest/administration/service-accounts/) for how to create one.
 - [Basic authentication - Self-managed Grafana](#basic-authentication-self-managed-grafana): Username and password. Use this only when service accounts aren't available.
 - mTLS: A client certificate and key for instances behind an identity-aware proxy. Configure the `grafana.tls` fields or corresponding TLS [environment variables](#environment-variables).
+- [Exec credential helper](#exec-credential-helper-auth-method-exec): An external command that prints a short-lived bearer token, for identity-aware proxies and self-managed OIDC single sign-on. Requires an explicit `auth-method: exec` in the configuration file.
 
 **Authenticating only establishes your identity**. However, each Grafana product or feature requires its own basic role, plugin role, RBAC permission, or Grafana Cloud access policy scope. For the permissions each feature needs, refer to [Roles and permissions](../permissions/).
 
@@ -135,6 +136,114 @@ gcx login my-grafana --server https://grafana.example.com --basic-auth --user ad
 For automation, supply `GRAFANA_PASSWORD` and add `--yes`.
 
 Refer to [Basic authentication](../login/#basic-authentication) for credential storage, auth switching, and validation behaviour.
+
+## Exec credential helper (`auth-method: exec`)
+
+Use `auth-method: exec` when a Grafana instance accepts short-lived bearer tokens that another tool issues, such as an identity-aware proxy or a self-managed OIDC provider. `gcx` runs your helper command, sends the token as `Authorization: Bearer <token>`, keeps it in memory, and runs the helper again when the token expires.
+
+The helper follows the Kubernetes `client.authentication.k8s.io/v1` `ExecCredential` contract. It prints JSON in this format to stdout:
+
+```json
+{
+  "apiVersion": "client.authentication.k8s.io/v1",
+  "kind": "ExecCredential",
+  "status": {
+    "token": "<TOKEN>",
+    "expirationTimestamp": "2030-01-01T00:00:00Z"
+  }
+}
+```
+
+`gcx` never selects `exec` automatically. Set `auth-method: exec` on the context's `grafana` entry and configure the `exec` block. Refer to the [configuration reference](../configuration/#configuration-reference) for every field.
+
+### Use an identity-aware proxy
+
+Wrap your proxy's CLI in a script that prints an `ExecCredential`. This example assumes a Cloudflare Access application in front of Grafana. A Google Cloud Identity-Aware Proxy (IAP) wrapper that prints the output of `gcloud auth print-identity-token` works the same way.
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+token=$(cloudflared access token -app=https://grafana.example.net)
+printf '{"apiVersion":"client.authentication.k8s.io/v1","kind":"ExecCredential","status":{"token":"%s"}}\n' "$token"
+```
+
+```yaml
+version: 1
+stacks:
+  example:
+    grafana:
+      server: https://grafana.example.net
+      org-id: 1
+      auth-method: exec
+      exec:
+        command: /usr/local/bin/grafana-access-token
+        install-hint: Install cloudflared and the grafana-access-token wrapper.
+        interactive-mode: Never
+contexts:
+  example:
+    stack: example
+```
+
+Self-managed instances need `org-id`. For a Grafana Cloud stack, set `stack-id` instead, or omit both so `gcx` discovers the stack ID.
+
+### Sign in with OIDC single sign-on
+
+This example signs in to a self-managed Grafana through an OIDC provider such as Microsoft Entra ID, using [`kubelogin`](https://github.com/int128/kubelogin) as the helper. `kubelogin` opens a browser for the sign-in, caches its own refresh token, and prints an `ExecCredential`.
+
+Configure `gcx`:
+
+```yaml
+version: 1
+stacks:
+  sso:
+    grafana:
+      server: https://grafana.example.net
+      org-id: 1
+      auth-method: exec
+      exec:
+        command: kubectl-oidc_login
+        args:
+          - get-token
+          - --oidc-issuer-url=https://login.microsoftonline.com/<TENANT_ID>/v2.0
+          - --oidc-client-id=<CLIENT_ID>
+        install-hint: Install kubelogin, for example with `kubectl krew install oidc-login`.
+        interactive-mode: IfAvailable
+contexts:
+  sso:
+    stack: sso
+```
+
+Configure Grafana to accept the token as a JWT in the `Authorization` header:
+
+```ini
+[auth.jwt]
+enabled = true
+header_name = Authorization
+auto_sign_up = true
+username_claim = preferred_username
+email_claim = email
+jwk_set_url = https://login.microsoftonline.com/<TENANT_ID>/discovery/v2.0/keys
+expect_claims = {"iss": "https://login.microsoftonline.com/<TENANT_ID>/v2.0", "aud": "<CLIENT_ID>"}
+```
+
+The same settings work as environment variables, for example `GF_AUTH_JWT_ENABLED=true` and `GF_AUTH_JWT_EXPECT_CLAIMS`.
+
+{{< admonition type="warning" >}}
+
+Always set `expect_claims` (`GF_AUTH_JWT_EXPECT_CLAIMS`) with both `iss` and `aud`. By default, Grafana only validates the `exp`, `nbf`, and `iat` claims, so without these checks it accepts a token that the same provider issued for a different issuer or application.
+
+{{< /admonition >}}
+
+Refer to [Grafana JWT authentication](https://grafana.com/docs/grafana/latest/setup-grafana/configure-access/configure-authentication/jwt/) for all `[auth.jwt]` settings.
+
+### Limits and security notes
+
+- **mTLS:** `auth-method: exec` can't be combined with mTLS client certificates. Server-trust TLS settings such as a custom CA still apply.
+- **Plaintext `exec.env`:** `gcx` never writes the fetched bearer token to disk, but values in `exec.env` are stored in plaintext in the configuration file and are redacted only in `gcx config view`. The OS keychain doesn't manage them. Inherit secrets from the host environment, or fetch them inside the helper.
+- **Agent and non-interactive mode:** In agent mode, stdin is unavailable. Set `interactive-mode: Never`, or authenticate interactively first so the helper can return a cached token.
+- **Repository-local `.gcx.yaml`:** An auto-discovered `.gcx.yaml` can't configure `exec` commands. Pass the file explicitly with `--config` to authorize it.
+- **Cross-origin redirects:** `gcx` doesn't send the `Authorization` header to a different origin after a redirect.
+- **k6 direct mode:** `gcx k6` calls to `api.k6.io` need a `glsa_*` service account token or Grafana Cloud OAuth. They don't use `exec`.
 
 ## Environment variables
 
