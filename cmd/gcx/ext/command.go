@@ -316,6 +316,22 @@ func extensionError(cmd *cobra.Command, err error) error {
 		return gcxerrors.NewCommandUsageError(cmd, "", err)
 	case errors.Is(err, extensions.ErrInvalidManifest):
 		return &gcxerrors.DetailedError{Summary: "Invalid extension manifest", Parent: err}
+	case errors.Is(err, extensions.ErrGitHubAuth):
+		code := gcxerrors.ExitAuthFailure
+		return &gcxerrors.DetailedError{
+			Summary:     "Authentication failed",
+			Parent:      err,
+			ExitCode:    &code,
+			Suggestions: []string{"Check that GH_TOKEN, GITHUB_TOKEN or your git credential helper for github.com holds a valid token that can read the repository"},
+		}
+	case errors.Is(err, extensions.ErrNoGitHubToken):
+		return &gcxerrors.DetailedError{
+			Summary:     "Extension download failed",
+			Parent:      err,
+			Suggestions: []string{"If the repository is private, set GH_TOKEN or run 'gh auth setup-git' so gcx can authenticate to GitHub"},
+		}
+	case errors.Is(err, extensions.ErrDownload):
+		return &gcxerrors.DetailedError{Summary: "Extension download failed", Parent: err}
 	}
 	return err
 }
