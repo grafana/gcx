@@ -91,9 +91,9 @@ func writeJSON(t *testing.T, w http.ResponseWriter, v any) {
 
 func existingActions() []eval.RuleAction {
 	return []eval.RuleAction{
-		{ActionID: "keep", RuleID: "r1", Condition: eval.RuleActionCondition{Kind: "all_evaluators_fail"}, ActionConfig: eval.RuleActionConfig{Kind: "add_to_collection", CollectionIDs: []string{"a"}}, Enabled: true},
-		{ActionID: "pass1", RuleID: "r1", Condition: eval.RuleActionCondition{Kind: "all_evaluators_pass"}, ActionConfig: eval.RuleActionConfig{Kind: "add_to_collection", CollectionIDs: []string{"old"}}, Enabled: true},
-		{ActionID: "other", RuleID: "r1", Condition: eval.RuleActionCondition{Kind: "score_below"}, ActionConfig: eval.RuleActionConfig{Kind: "add_to_collection", CollectionIDs: []string{"b"}}, Enabled: true},
+		{ActionID: "keep", RuleID: "r1", Condition: eval.RuleActionCondition{Kind: "all_evaluators_fail"}, ActionConfig: eval.RuleActionConfig{Kind: "add_to_collection", CollectionIDs: []string{"a"}}, Enabled: new(true)},
+		{ActionID: "pass1", RuleID: "r1", Condition: eval.RuleActionCondition{Kind: "all_evaluators_pass"}, ActionConfig: eval.RuleActionConfig{Kind: "add_to_collection", CollectionIDs: []string{"old"}}, Enabled: new(true)},
+		{ActionID: "other", RuleID: "r1", Condition: eval.RuleActionCondition{Kind: "score_below"}, ActionConfig: eval.RuleActionConfig{Kind: "add_to_collection", CollectionIDs: []string{"b"}}, Enabled: new(true)},
 	}
 }
 
@@ -132,7 +132,7 @@ func TestRulesUpdate_ActionDeletionIsExplicit(t *testing.T) {
 			res := runRules(t, func(w http.ResponseWriter, method, path string) {
 				switch {
 				case method == http.MethodPatch && path == "/r1":
-					writeJSON(t, w, eval.RuleDefinition{RuleID: "r1", Selector: "user_visible_turn", Enabled: true})
+					writeJSON(t, w, eval.RuleDefinition{RuleID: "r1", Selector: "user_visible_turn", Enabled: new(true)})
 				case method == http.MethodGet && path == "/r1/actions":
 					writeJSON(t, w, map[string]any{"items": existingActions()})
 				case method == http.MethodPatch && strings.HasPrefix(path, "/r1/actions/"):
@@ -161,7 +161,7 @@ func TestRulesUpdate_ActionDeletionIsExplicit(t *testing.T) {
 func TestRulesRead_MissingActionsEndpointDoesNotFail(t *testing.T) {
 	for _, args := range [][]string{{"get", "r1", "-o", "json"}, {"list", "-o", "json"}} {
 		t.Run(args[0], func(t *testing.T) {
-			rule := eval.RuleDefinition{RuleID: "r1", Selector: "user_visible_turn", Enabled: true}
+			rule := eval.RuleDefinition{RuleID: "r1", Selector: "user_visible_turn", Enabled: new(true)}
 			res := runRules(t, func(w http.ResponseWriter, method, path string) {
 				switch {
 				case strings.HasSuffix(path, "/actions"):
@@ -185,7 +185,7 @@ func TestRulesCreate_ActionFailureReportsCreatedRule(t *testing.T) {
 	res := runRules(t, func(w http.ResponseWriter, method, path string) {
 		switch {
 		case method == http.MethodPost && path == "":
-			writeJSON(t, w, eval.RuleDefinition{RuleID: "r1", Selector: "user_visible_turn", Enabled: true})
+			writeJSON(t, w, eval.RuleDefinition{RuleID: "r1", Selector: "user_visible_turn", Enabled: new(true)})
 		case method == http.MethodGet && path == "/r1/actions":
 			writeJSON(t, w, map[string]any{"items": []eval.RuleAction{}})
 		default:
@@ -196,13 +196,42 @@ func TestRulesCreate_ActionFailureReportsCreatedRule(t *testing.T) {
 	assert.ErrorContains(t, res.err, "do not retry create")
 }
 
-func TestActionUpdate_OmittedEnabledIsNotSent(t *testing.T) {
-	file := "condition: {kind: all_evaluators_fail}\naction_config: {kind: add_to_collection, collection_ids: [a]}\n"
-	res := runRules(t, func(w http.ResponseWriter, _, _ string) {
-		writeJSON(t, w, eval.RuleAction{ActionID: "keep", RuleID: "r1"})
-	}, []string{"actions", "update", "r1", "keep", "-f", "-"}, file)
-	require.NoError(t, res.err)
-	body := res.backend.bodies["PATCH /r1/actions/keep"]
-	require.NotNil(t, body)
-	assert.NotContains(t, body, "enabled")
+func TestActionEnabled_SentOnlyWhenSet(t *testing.T) {
+	action := "condition: {kind: all_evaluators_fail}\naction_config: {kind: add_to_collection, collection_ids: [a]}\n"
+	nested := "actions:\n  - condition: {kind: all_evaluators_fail}\n    action_config: {kind: add_to_collection, collection_ids: [a]}\n"
+	tests := []struct {
+		name     string
+		args     []string
+		file     string
+		key      string
+		wantSent bool
+		want     any
+	}{
+		{name: "actions update without enabled", args: []string{"actions", "update", "r1", "keep", "-f", "-"}, file: action, key: "PATCH /r1/actions/keep"},
+		{name: "actions create without enabled", args: []string{"actions", "create", "r1", "-f", "-"}, file: action, key: "POST /r1/actions"},
+		{name: "nested create without enabled", args: []string{"create", "-f", "-"}, file: ruleFileV1 + nested, key: "POST /r1/actions"},
+		{name: "nested update without enabled", args: []string{"update", "r1", "-f", "-"}, file: ruleFileV1 + strings.Replace(nested, "- condition", "- action_id: keep\n    condition", 1), key: "PATCH /r1/actions/keep"},
+		{name: "nested create with enabled false", args: []string{"create", "-f", "-"}, file: ruleFileV1 + nested + "    enabled: false\n", key: "POST /r1/actions", wantSent: true, want: false},
+		{name: "on-fail-collection", args: []string{"create", "-f", "-", "--on-fail-collection", "a"}, file: ruleFileV1, key: "POST /r1/actions", wantSent: true, want: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			res := runRules(t, func(w http.ResponseWriter, method, path string) {
+				switch {
+				case path == "" || path == "/r1":
+					writeJSON(t, w, eval.RuleDefinition{RuleID: "r1", Selector: "user_visible_turn"})
+				case method == http.MethodGet:
+					writeJSON(t, w, map[string]any{"items": existingActions()})
+				default:
+					writeJSON(t, w, eval.RuleAction{ActionID: "keep", RuleID: "r1"})
+				}
+			}, tc.args, tc.file)
+			require.NoError(t, res.err)
+			body := res.backend.bodies[tc.key]
+			require.NotNil(t, body, "requests: %v", res.backend.log())
+			got, sent := body["enabled"]
+			assert.Equal(t, tc.wantSent, sent)
+			assert.Equal(t, tc.want, got)
+		})
+	}
 }

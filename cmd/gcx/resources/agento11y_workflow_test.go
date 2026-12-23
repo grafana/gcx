@@ -29,6 +29,7 @@ const agento11yWorkflowBase = "/api/plugins/grafana-agento11y-app/resources/eval
 
 type agento11yWorkflowKind struct {
 	plural       string
+	variant      string
 	kind         string
 	endpoint     string
 	idField      string
@@ -167,7 +168,14 @@ func TestAgento11yResourcePullPushWorkflow(t *testing.T) {
 		},
 		{
 			plural: "evalrules", kind: "EvalRule", endpoint: "rules", idField: "rule_id",
-			spec:         `{"enabled":true,"selector":"all_assistant_generations","sample_rate":0.5,"evaluator_ids":["sample"]}`,
+			spec:         `{"enabled":false,"selector":"all_assistant_generations","sample_rate":0,"evaluator_ids":["sample"]}`,
+			updateMethod: http.MethodPatch,
+		},
+		{
+			// Omitted enabled and sample_rate must stay omitted, so create gets
+			// the server defaults and update keeps the stored values.
+			plural: "evalrules", variant: "-defaults", kind: "EvalRule", endpoint: "rules", idField: "rule_id",
+			spec:         `{"selector":"all_assistant_generations","evaluator_ids":["sample"]}`,
 			updateMethod: http.MethodPatch,
 		},
 		{
@@ -194,7 +202,7 @@ func TestAgento11yResourcePullPushWorkflow(t *testing.T) {
 	}
 
 	for _, kind := range kinds {
-		t.Run(kind.plural, func(t *testing.T) {
+		t.Run(kind.plural+kind.variant, func(t *testing.T) {
 			t.Setenv("GCX_DISCOVERY_CACHE_DIR", t.TempDir())
 			var spec map[string]any
 			require.NoError(t, json.Unmarshal([]byte(kind.spec), &spec))
