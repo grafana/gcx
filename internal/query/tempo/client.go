@@ -47,8 +47,26 @@ func (c *Client) Search(ctx context.Context, datasourceUID string, req SearchReq
 	if err := json.Unmarshal(respBody, &result); err != nil {
 		return nil, fmt.Errorf("failed to parse response: %w", err)
 	}
+	for i := range result.Traces {
+		result.Traces[i].TraceID = NormalizeTraceID(result.Traces[i].TraceID)
+	}
 
 	return &result, nil
+}
+
+// NormalizeTraceID returns the canonical 32-character lowercase hex form of a
+// trace ID. Tempo search may omit leading zeros; IDs that are not 1-32 hex
+// characters are returned unchanged.
+func NormalizeTraceID(id string) string {
+	if len(id) == 0 || len(id) > 32 {
+		return id
+	}
+	for _, r := range id {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') && (r < 'A' || r > 'F') {
+			return id
+		}
+	}
+	return strings.Repeat("0", 32-len(id)) + strings.ToLower(id)
 }
 
 // SearchSpans runs a TraceQL span search with ExceptionsSpansPerTrace spans

@@ -122,6 +122,21 @@ func TestSearchParsesServiceStats(t *testing.T) {
 	assert.Equal(t, 1, stats["gateway"].ErrorCount)
 }
 
+func TestSearchNormalizesTraceIDs(t *testing.T) {
+	handler := func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"traces":[{"traceID":"abc123"},{"traceID":"ABCDEF0123456789ABCDEF0123456789"},{"traceID":"not-hex!"},{"traceID":""}]}`))
+	}
+	client := testClient(t, http.HandlerFunc(handler))
+	resp, err := client.Search(context.Background(), "tempo-ds", tempo.SearchRequest{Query: "{}"})
+	require.NoError(t, err)
+	require.Len(t, resp.Traces, 4)
+	assert.Equal(t, "00000000000000000000000000abc123", resp.Traces[0].TraceID)
+	assert.Equal(t, "abcdef0123456789abcdef0123456789", resp.Traces[1].TraceID)
+	assert.Equal(t, "not-hex!", resp.Traces[2].TraceID)
+	assert.Empty(t, resp.Traces[3].TraceID)
+}
+
 func TestGetTrace(t *testing.T) {
 	tests := []struct {
 		name    string
