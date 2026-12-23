@@ -20,7 +20,7 @@ viewing it. gcx mirrors the project into a local directory: you write the files
 with your normal tools, and gcx builds them on the stack.
 
 ```text
-create (or pull) → discover data → write bindings + App.tsx → push → snapshot → look → revise → publish when asked
+settle the look → create (or pull) → discover data → write bindings + App.tsx → push → snapshot → look → revise → publish when asked
 ```
 
 ## Pages instead of artifacts
@@ -56,8 +56,9 @@ the theme, versions, snapshots and publishing.
 gcx pages drafts create --title "Checkout incident" --runtime html --dir ./checkout-incident
 ```
 
-Add `--style <id>`, such as `--style keynote`, when the request names a style
-pack, as for a React page: gcx declares it in `pages.design.json`.
+Add the `--style <id>` you settled on, such as `--style keynote`
+([Settle the look before you create](#settle-the-look-before-you-create)), as
+for a React page: gcx declares it in `pages.design.json`.
 
 Write `index.html` (and `pages.bindings.json` for named queries), push,
 snapshot and publish as below. A push that would break the page, such as a
@@ -70,6 +71,41 @@ before you write one. Make a React
 page instead when it needs packages from `package.json`, Grafana's React
 components or many views, or when `create` says the stack doesn't offer HTML
 Pages yet.
+
+## Settle the look before you create
+
+A style pack decides how a Page looks: its fonts, palettes and element kit.
+People care how their Page looks, so settle the pack before `drafts create`
+makes a new Page, and pass it as `--style <id>`:
+
+| Pack | Look |
+|------|------|
+| `grafana-native` | Current Grafana: crisp type, deep surfaces, vivid data |
+| `developer-minimal` | Precise developer tool: black and white, tight grotesk, one accent |
+| `pinstripe` | Modern monochrome Grafana: bold titles, light KPI figures, pinstripe chart fills |
+| `fintech-polish` | Crisp surfaces, soft fields of colour and an elegant sans |
+| `ai-lab` | Calm research lab: warm neutrals, organic shapes, gentle motion |
+| `keynote` | Bold type, generous space and purposeful reveals |
+| `newsroom` | Newspaper graphics desk: serif headlines, editorial grid, one highlight colour, annotated charts |
+| `field-guide` | Printed field guide: paper, ink and marginal notes |
+| `signal-composition` | Experimental editorial composition with one signal colour |
+| `gilded-playbill` | Editorial theatre programme: serif figures, gold for committed, ember for demand |
+| `toybox` | Rounded type, saturated flat colours and springy play |
+
+The look is settled when the user names or describes one; when a project rule
+or your memory records the style they or their team use; when they give a
+screenshot, a mockup or a Page to match; when you already made a Page in this
+conversation, whose pack the next one keeps; or when they leave the look to
+you or want the Page at once. A Page you pull or change keeps the pack in its
+`pages.design.json`.
+
+Otherwise ask the user once, before you create the draft or look for data, so
+no work waits on the answer: "Which look should the Page have?" Offer the three
+or four packs that suit the request, each with a few words on how it looks, the
+one you recommend first, then "You choose". Use your question tool when you
+have one. After "You choose", or when nobody can answer, as in a scheduled or
+headless run, pick the pack that fits and say which you picked. The stack
+refuses a pack it doesn't have and names the ones it has.
 
 ## Hard rules
 
@@ -114,7 +150,7 @@ don't:
 **1. Start or pull the project.**
 
 ```bash
-gcx pages drafts create --title "Checkout health" --dir ./checkout-health
+gcx pages drafts create --title "Checkout health" --dir ./checkout-health --style <id>
 gcx pages drafts pull <page-id-or-url> --dir ./checkout-health-copy
 ```
 
