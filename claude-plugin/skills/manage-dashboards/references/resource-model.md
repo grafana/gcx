@@ -92,8 +92,10 @@ Grafana organizes resources into API groups:
 - **loki.datasource.grafana.app**: Loki-specific operations
 
 ### Alerting Resources
-- **alerting.grafana.app**: Alert rules, contact points, notification policies
-- **notifications.grafana.app**: Notification templates
+- **rules.alerting.grafana.app**: Grafana-managed alert rules and recording rules
+- **notifications.alerting.grafana.app**: Notification policies (routing trees), mute timings (time intervals), notification templates (template groups)
+
+Contact points are managed with `gcx alert contact-points`, and datasource-managed (Mimir/Loki) rule groups with `gcx alert ruler groups`.
 
 ### Access Control
 - **iam.grafana.app**: Service accounts, API keys (read-only in gcx)

@@ -34,9 +34,10 @@ For each journey `J`, launch an agent that:
 - Ensures `slo-J.yaml` enables burn-rate alerting in the SLO definition itself
   (the SLO spec's `alerting` section with fast-burn/slow-burn rules) — the SLO
   plugin then generates and manages the burn-rate alert rules server-side.
-  Do not hand-author AlertRule manifests: there is no
-  `gcx resources list-examples AlertRule` template, and gcx's alert provider is
-  read-only for rules, so `gcx resources push` cannot create them.
+  Do not hand-author AlertRule manifests for burn-rate alerting: the SLO plugin
+  owns these rules. (Other Grafana-managed alert rules can be managed with
+  `gcx resources pull|push|delete alertrules`; only the `gcx alert rules`
+  status commands are read-only.)
 - Creates the SLO: `gcx resources push slos -p slo-J.yaml --dry-run` then `gcx resources push slos -p slo-J.yaml`. List SLOs to confirm.
 - Confirms the generated burn-rate rules appeared: `gcx alert rules list`.
 
