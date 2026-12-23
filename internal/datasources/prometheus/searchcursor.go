@@ -114,14 +114,23 @@ func loadSearchCursor(key searchCursorKey) (savedSearchCursor, bool, error) {
 	return file.Cursors[i], true, nil
 }
 
-// saveSearchCursor saves entry under key. The bool reports that the file did
-// not parse and was replaced, which loses the cursors of other keys.
-func saveSearchCursor(ctx context.Context, key searchCursorKey, entry savedSearchCursor) (bool, error) {
+// errSearchCursorChanged is returned by saveSearchCursor when the saved
+// cursor is no longer the one that the page continued.
+var errSearchCursorChanged = errors.New("another search in this context, datasource and command changed the saved cursor after this page was requested")
+
+// saveSearchCursor saves entry under key. A non-empty ifCursor saves it only
+// when the saved cursor is ifCursor, and else returns errSearchCursorChanged:
+// a page that took long must not replace the cursor of a newer search or
+// page. The bool reports that the file did not parse and was replaced, which
+// loses the cursors of other keys.
+func saveSearchCursor(ctx context.Context, key searchCursorKey, entry savedSearchCursor, ifCursor string) (bool, error) {
 	entry.searchCursorKey = key
-	return modifySearchCursors(ctx, func(f *searchCursorFile) bool {
+	var changed bool
+	replaced, err := modifySearchCursors(ctx, func(f *searchCursorFile) bool {
 		i, found := f.find(key)
+		changed = ifCursor != "" && (!found || f.Cursors[i].Cursor != ifCursor)
 		switch {
-		case found && f.Cursors[i] == entry:
+		case changed, found && f.Cursors[i] == entry:
 			return false
 		case found:
 			f.Cursors[i] = entry
@@ -130,6 +139,10 @@ func saveSearchCursor(ctx context.Context, key searchCursorKey, entry savedSearc
 		}
 		return true
 	})
+	if err == nil && changed {
+		err = errSearchCursorChanged
+	}
+	return replaced, err
 }
 
 // deleteSearchCursor deletes the cursor saved under key. A non-empty

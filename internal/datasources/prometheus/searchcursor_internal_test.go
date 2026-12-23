@@ -18,7 +18,7 @@ func TestModifySearchCursors_ConcurrentWritersKeepEachOthersCursors(t *testing.T
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	ctx := context.Background()
 	deleted := searchCursorKey{Datasource: "deleted"}
-	_, err := saveSearchCursor(ctx, deleted, savedSearchCursor{Cursor: "d1"})
+	_, err := saveSearchCursor(ctx, deleted, savedSearchCursor{Cursor: "d1"}, "")
 	require.NoError(t, err)
 
 	// A writer can wait for the lock longer than its timeout under this
@@ -42,7 +42,7 @@ func TestModifySearchCursors_ConcurrentWritersKeepEachOthersCursors(t *testing.T
 			key := searchCursorKey{Datasource: fmt.Sprint("ds", w)}
 			for s := range saves {
 				errs <- retry(func() (bool, error) {
-					return saveSearchCursor(ctx, key, savedSearchCursor{Cursor: fmt.Sprint("c", s)})
+					return saveSearchCursor(ctx, key, savedSearchCursor{Cursor: fmt.Sprint("c", s)}, "")
 				})
 			}
 		})
@@ -62,4 +62,26 @@ func TestModifySearchCursors_ConcurrentWritersKeepEachOthersCursors(t *testing.T
 	_, ok, err := loadSearchCursor(deleted)
 	require.NoError(t, err)
 	assert.False(t, ok, "a writer of another key does not bring back the deleted cursor")
+}
+
+// TestSaveSearchCursor_IfCursor proves a save for a page of --next replaces
+// only the cursor that the page continued.
+func TestSaveSearchCursor_IfCursor(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	ctx := context.Background()
+	key := searchCursorKey{Datasource: "ds"}
+
+	_, err := saveSearchCursor(ctx, key, savedSearchCursor{Cursor: "c1"}, "c0")
+	require.ErrorIs(t, err, errSearchCursorChanged, "no saved cursor is not the cursor the page continued")
+	_, err = saveSearchCursor(ctx, key, savedSearchCursor{Cursor: "c1"}, "")
+	require.NoError(t, err)
+	_, err = saveSearchCursor(ctx, key, savedSearchCursor{Cursor: "c2"}, "c1")
+	require.NoError(t, err)
+	_, err = saveSearchCursor(ctx, key, savedSearchCursor{Cursor: "c3"}, "c1")
+	require.ErrorIs(t, err, errSearchCursorChanged)
+
+	saved, ok, err := loadSearchCursor(key)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, "c2", saved.Cursor)
 }

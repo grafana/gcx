@@ -242,6 +242,49 @@ func TestSearchCmds_IncompleteCursorPageKeepsTheCursor(t *testing.T) {
 	assert.Equal(t, url.Values{"cursor": []string{"c1"}}, p.lastQuery())
 }
 
+// TestSearchCmds_SlowNextKeepsTheNewerCursor proves a --next page does not
+// replace a cursor that another search saved while the page was requested:
+// gcx warns and gives the cursor itself in the hint.
+func TestSearchCmds_SlowNextKeepsTheNewerCursor(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		page []string
+		hint string
+	}{
+		{"next page", []string{`{"results":[{"name":"up2"}]}`, `{"status":"success","has_more":true,"next_cursor":"c2"}`}, "--cursor c2"},
+		{"page cut short", []string{`{"results":[{"name":"up2"}]}`}, "--cursor c1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newPagedSearch(t,
+				[]string{`{"results":[{"name":"up"}]}`, `{"status":"success","has_more":true,"next_cursor":"c1"}`},
+				tc.page,
+			)
+			_, _, err := p.run("search-metric-names", "up", "-d", "prom-uid")
+			require.NoError(t, err)
+
+			path := filepath.Join(os.Getenv("XDG_STATE_HOME"), "gcx", "search-cursors.json")
+			p.beforeReply = func(i int) {
+				if i != 1 {
+					return
+				}
+				// A newer search saves its cursor while --next waits.
+				data, err := os.ReadFile(path)
+				require.NoError(t, err)
+				require.NoError(t, os.WriteFile(path, []byte(strings.Replace(string(data), `"cursor": "c1"`, `"cursor": "b1"`, 1)), 0o600))
+			}
+			_, stderr, err := p.run("search-metric-names", "-d", "prom-uid", "--next")
+			require.NoError(t, err)
+			assert.Contains(t, stderr, "could not save the search cursor for --next: another search")
+			assert.Contains(t, stderr, tc.hint)
+			p.beforeReply = nil
+
+			_, _, err = p.run("search-metric-names", "-d", "prom-uid", "--next")
+			require.NoError(t, err)
+			assert.Equal(t, url.Values{"cursor": []string{"b1"}}, p.lastQuery())
+		})
+	}
+}
+
 func TestSearchCmds_CursorFileIsPrivate(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows has no Unix permission bits")

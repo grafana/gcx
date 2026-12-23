@@ -452,13 +452,14 @@ func runSearch[T any](cmd *cobra.Command, loader *providers.ConfigLoader, opts *
 	switch {
 	case withCursorFlag:
 	case resp.NextCursor != "":
+		// With --next, cursor is the saved cursor that this page continued.
 		include.Cursor = resp.NextCursor
-		replaced, saveErr = saveSearchCursor(ctx, key, include)
+		replaced, saveErr = saveSearchCursor(ctx, key, include, cursor)
 	case resp.Incomplete && cursor != "":
 		// Keep the cursor of the page that was cut short, so --next requests
 		// that page again.
 		include.Cursor = cursor
-		replaced, saveErr = saveSearchCursor(ctx, key, include)
+		replaced, saveErr = saveSearchCursor(ctx, key, include, cursor)
 	default:
 		// A new search deletes the saved cursor. --next deletes only the
 		// cursor it continued: another search can have saved a newer one.

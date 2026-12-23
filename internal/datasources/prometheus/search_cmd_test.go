@@ -35,6 +35,9 @@ type pagedSearch struct {
 	contextName string
 	queries     []url.Values
 	paths       []string
+	// beforeReply, when set, runs before the server answers request i, which
+	// counts from 0.
+	beforeReply func(i int)
 }
 
 func newPagedSearch(t *testing.T, pages ...[]string) *pagedSearch {
@@ -46,6 +49,9 @@ func newPagedSearch(t *testing.T, pages ...[]string) *pagedSearch {
 			return
 		}
 		page := pages[min(len(p.queries), len(pages)-1)]
+		if p.beforeReply != nil {
+			p.beforeReply(len(p.queries))
+		}
 		p.queries = append(p.queries, r.URL.Query())
 		p.paths = append(p.paths, r.URL.Path)
 		if status, err := strconv.Atoi(page[0]); err == nil {
