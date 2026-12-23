@@ -203,6 +203,9 @@ Push is an idempotent upsert: resources that do not exist on the server are crea
 				cmdio.EmitHint(cmd.ErrOrStderr(), "Returned identities require a structured format (--output json, yaml, or agents); text output shows counts", "")
 			}
 			result := batchMutationFromSummary("pushed", summary, opts.DryRun)
+			if created, updated, ok := summary.UpsertCounts(); ok {
+				result.Summary.Created, result.Summary.Updated = &created, &updated
+			}
 			if opts.IncludeSuccesses && result.Successes == nil {
 				empty := []cmdio.MutationSuccess{}
 				result.Successes = &empty
