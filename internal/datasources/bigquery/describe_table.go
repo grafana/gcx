@@ -3,6 +3,7 @@ package bigquery
 import (
 	"errors"
 	"fmt"
+	"os"
 
 	"github.com/grafana/gcx/internal/agent"
 	dsquery "github.com/grafana/gcx/internal/datasources/query"
@@ -144,10 +145,10 @@ table with --filter, or pass --limit 0 to return every column.`,
 				return fmt.Errorf("query failed: %w", err)
 			}
 
-			warnIfMetadataTruncated(cmd.ErrOrStderr(), resp, "columns", opts.Limit)
+			meta := truncateMetadata(resp, opts.Limit, os.Args)
 
 			cols := bigquery.ParseColumnInfoRows(resp)
-			return opts.IO.Encode(cmd.OutOrStdout(), cols)
+			return opts.IO.EncodeListPage(cmd.OutOrStdout(), cmd.ErrOrStderr(), cols, meta)
 		},
 	}
 
