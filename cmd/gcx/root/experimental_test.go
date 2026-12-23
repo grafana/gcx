@@ -6,6 +6,8 @@ import (
 
 	"github.com/grafana/gcx/internal/agent"
 	"github.com/spf13/cobra"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // The marker and preamble are written as literal prose at each call site, or
@@ -102,6 +104,32 @@ func TestExperimental_LongDescriptionCarriesPreamble(t *testing.T) {
 			}
 		})
 	})
+}
+
+func TestAlertmanagerSyncCommandTree(t *testing.T) {
+	group, remaining, err := buildRootCmd().Find([]string{"alert", "alertmanager-sync"})
+	require.NoError(t, err)
+	require.Empty(t, remaining)
+	require.Equal(t, "gcx alert alertmanager-sync", group.CommandPath())
+	assert.True(t, isExperimental(group))
+	assert.True(t, hasExperimentalShort(group))
+
+	commands := group.Commands()
+	leaves := make([]string, 0, len(commands))
+	for _, cmd := range commands {
+		leaves = append(leaves, cmd.Name())
+		assert.True(t, isExperimental(cmd), cmd.CommandPath())
+		assert.True(t, hasExperimentalShort(cmd), cmd.CommandPath())
+		assert.Contains(t, cmd.Long, "Config default, spec.externalAlertmanagerSync")
+		assert.Equal(t, "small", cmd.Annotations[agent.AnnotationTokenCost])
+		if cmd.Name() != "get" {
+			assert.Contains(t, cmd.Annotations[agent.AnnotationLLMHint], "gcx alert alertmanager-sync get")
+		}
+		if cmd.Name() == "delete" {
+			assert.Contains(t, cmd.Annotations[agent.AnnotationLLMHint], "keeps the staged configuration")
+		}
+	}
+	assert.ElementsMatch(t, []string{"get", "update", "delete"}, leaves)
 }
 
 func firstLine(s string) string {

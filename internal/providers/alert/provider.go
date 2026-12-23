@@ -53,6 +53,7 @@ func (p *AlertProvider) Commands() []*cobra.Command {
 	alertCmd.AddCommand(templatesCommands(loader))
 	alertCmd.AddCommand(notificationHistoryCommands(loader))
 	alertCmd.AddCommand(alertmanagerImportsCommands(loader))
+	alertCmd.AddCommand(alertmanagerSyncCommands(loader))
 
 	return []*cobra.Command{alertCmd}
 }
