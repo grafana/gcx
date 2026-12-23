@@ -223,6 +223,29 @@ func (o *errorsListOpts) query(sinceRelease string) url.Values {
 	return q
 }
 
+// listOptions names the flags that narrow the list. The sort, order and
+// project flags only order or scope it, so they are not filters. --status
+// narrows even when the user did not type it, so its effective value is
+// recorded.
+func (o *errorsListOpts) listOptions() cmdio.ListOptions {
+	return cmdio.ListOptions{
+		FilterFlags: []string{"status", "search", "release", "since-release", "reviewed", "assigned", "transaction",
+			"reopened-from", "reopened-by", "assignee", "mine", "custom-field", "since", "from", "to"},
+		Applied: map[string]any{"--status": slices.Clone(o.Status)},
+	}
+}
+
+// effectiveFilters drops what a typed flag did not narrow: --status all is
+// every status, and --mine=false keeps everything.
+func (o *errorsListOpts) effectiveFilters(applied map[string]any) {
+	if slices.Equal(o.Status, []string{"all"}) {
+		delete(applied, "--status")
+	}
+	if !o.Mine {
+		delete(applied, "--mine")
+	}
+}
+
 func (o *errorsListOpts) setup(flags *pflag.FlagSet) {
 	o.Project.setup(flags)
 	o.Time.SetupTimeFlags(flags)
@@ -417,9 +440,10 @@ first seen in the last 7 days that nobody reviewed). The other flags narrow
 them by text, release, transaction and custom field; by assignee (--mine,
 --assigned and --assignee need a user login); by time (the errors with events
 in the window, or with --status new or regressed alone, the errors first seen
-or come back since its start); and by count (--limit 0 for all). A list
-cut off at --limit says so in list_meta and on stderr, and an empty one gets a
-hint.`,
+or come back since its start); and by count (--limit 0 for all). JSON and YAML
+output is a gcx.list envelope: the errors are under .items, and .metadata.filters.applied
+shows the filters in effect, including the default --status. A list cut off at
+--limit says so in .metadata and on stderr, and an empty one gets a hint.`,
 		Example: `  # The noisiest open and regressed errors.
   gcx error-tracking errors list --project 314 --sort event-count --limit 10
 
@@ -477,8 +501,9 @@ hint.`,
 			if err != nil {
 				return err
 			}
-			meta := cmdio.PagedListMeta(len(items), opts.Limit, hasMore, 0)
-			if err := encodeList(cmd, c, &opts.IO, items, meta); err != nil {
+			page, listOpt := listPage(cmd, c, items, cmdio.PagedList(len(items), opts.Limit, hasMore, 0), opts.listOptions())
+			opts.effectiveFilters(page.Metadata.Filters.Applied)
+			if err := encodePage(cmd, &opts.IO, page, listOpt); err != nil {
 				return err
 			}
 			if len(items) == 0 && !opts.IO.JSONDiscovery {

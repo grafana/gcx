@@ -90,7 +90,8 @@ here; read one with errors events get, which takes the EVENT ID.
 With --since or --from/--to, only events in that window are listed, and with
 --custom-field only the events that carry the pair; the release and the
 environment are custom fields too (--custom-field release:v1.2.3). --limit 0
-pages through every event; a list cut off at --limit says so in list_meta and
+pages through every event. JSON and YAML output is a gcx.list envelope: the
+events are under .items, and a list cut off at --limit says so in .metadata and
 on stderr.`,
 		Example: `  # The latest events of error 42.
   gcx error-tracking errors events list 42 --project 314
@@ -130,7 +131,7 @@ on stderr.`,
 			if err != nil {
 				return err
 			}
-			if err := encodeList(cmd, c, &opts.IO, items, cmdio.PagedListMeta(len(items), opts.Limit, hasMore, 0)); err != nil {
+			if err := encodeList(cmd, c, &opts.IO, items, cmdio.PagedList(len(items), opts.Limit, hasMore, 0), cmdio.ListOptions{FilterFlags: []string{"custom-field", "since", "from", "to"}}); err != nil {
 				return err
 			}
 			if len(items) == 0 && !opts.IO.JSONDiscovery {

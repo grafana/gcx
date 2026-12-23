@@ -77,3 +77,5 @@ gcx assistant change-review checks list-pull-requests deploy-hazards --repositor
 ```
 
 `stats` counts, for each check, the issues it confirmed and how many a later review found fixed or still present. `list-pull-requests` shows the pull requests behind one check's counts. Both commands default to the last 30 days and read at most 90 days. They return counts, never finding text.
+
+For `list-pull-requests`, JSON, YAML and agent output is a `gcx.list` envelope: the pull requests are under `items`, and the resolved window is `metadata.context.window`. When the server's read caps cut the result, `metadata.truncated` is `true`, `metadata.next` is `null` and `metadata.warnings` says why; narrow `--since` or `--repository` instead.

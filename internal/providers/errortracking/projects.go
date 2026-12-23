@@ -163,7 +163,7 @@ returns them.`,
 				p.IngestKey, p.DSN = "", ""
 				items = append(items, wrap(c, "Project", p))
 			}
-			if err := encodeList(cmd, c, &opts.IO, items, nil); err != nil {
+			if err := encodeItems(cmd, &opts.IO, items); err != nil {
 				return err
 			}
 			if opts.IO.JSONDiscovery {

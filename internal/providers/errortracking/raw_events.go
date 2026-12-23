@@ -76,7 +76,8 @@ keeps only the latest items.
 
 Use it to check that an SDK event arrived: --event-id keeps the items with
 that SDK event ID, dashes and capitals allowed. --limit 0 pages through
-every item; a list cut off at --limit says so in list_meta and on stderr.
+every item. JSON and YAML output is a gcx.list envelope: the items are under
+.items, and a list cut off at --limit says so in .metadata and on stderr.
 Get one item's bytes with raw-events get.`,
 		Example: `  # The latest items a project received.
   gcx error-tracking raw-events list --project 314
@@ -116,7 +117,7 @@ Get one item's bytes with raw-events get.`,
 			if err != nil {
 				return err
 			}
-			if err := encodeList(cmd, c, &opts.IO, items, cmdio.PagedListMeta(len(items), opts.Limit, hasMore, 0)); err != nil {
+			if err := encodeList(cmd, c, &opts.IO, items, cmdio.PagedList(len(items), opts.Limit, hasMore, 0), cmdio.ListOptions{FilterFlags: []string{"event-id"}}); err != nil {
 				return err
 			}
 			if len(items) == 0 && !opts.IO.JSONDiscovery {

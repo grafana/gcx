@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -95,7 +96,7 @@ func TestProjectFlag(t *testing.T) {
 	}
 	list := func(ref string) []string { return []string{"errors", "list", "--project", ref, "--json", "id"} }
 	found := func(ref string, routes ...string) cliCase {
-		return cliCase{name: ref, args: list(ref), calls: routes, json: `{"items":[{"id":1}]}`}
+		return cliCase{name: ref, args: list(ref), calls: routes, items: `[{"id":1}]`}
 	}
 	usage := func(ref string) cliCase {
 		return cliCase{name: fmt.Sprintf("%q", ref), args: list(ref), exit: gcxerrors.ExitUsageError, err: "--project must",
@@ -232,9 +233,9 @@ func TestErrorsReviewFields(t *testing.T) {
 	f.reply("GET projects/314/errors", 200, `{"errors":[{"id":1,"reviewed":true,"reviewedAt":"2026-11-16T10:00:00Z","reviewedBy":"u1","reviewedByName":"Alex","reopenedAt":"2026-11-17T09:00:00Z"},{"id":2}]}`)
 	f.runCases(t, []cliCase{
 		{name: "JSON keeps the review and reopen fields", args: []string{"errors", "list", "--project", "314", "--json", "id,reviewed,reviewedAt,reviewedBy,reviewedByName,reopenedAt"},
-			calls: []string{"GET projects/314/errors"}, json: `{"items":[
+			calls: []string{"GET projects/314/errors"}, items: `[
 				{"id":1,"reviewed":true,"reviewedAt":"2026-11-16T10:00:00Z","reviewedBy":"u1","reviewedByName":"Alex","reopenedAt":"2026-11-17T09:00:00Z"},
-				{"id":2,"reviewed":false,"reviewedAt":null,"reviewedBy":null,"reviewedByName":null,"reopenedAt":null}]}`},
+				{"id":2,"reviewed":false,"reviewedAt":null,"reviewedBy":null,"reviewedByName":null,"reopenedAt":null}]`},
 	})
 }
 
@@ -253,10 +254,17 @@ func TestErrorsListPaging(t *testing.T) {
 		Items []struct {
 			ID int64 `json:"id"`
 		} `json:"items"`
-		ListMeta *struct {
+		Metadata struct {
 			Truncated bool `json:"truncated"`
-			Returned  int  `json:"returned"`
-		} `json:"list_meta"`
+			Counts    struct {
+				Returned int  `json:"returned"`
+				Total    *int `json:"total"`
+			} `json:"counts"`
+			Limits struct {
+				Requested *int `json:"requested"`
+			} `json:"limits"`
+			Next *string `json:"next"`
+		} `json:"metadata"`
 	}
 
 	f.runCases(t, []cliCase{
@@ -266,7 +274,12 @@ func TestErrorsListPaging(t *testing.T) {
 				var got list
 				require.NoError(t, json.Unmarshal([]byte(out), &got))
 				assert.Len(t, got.Items, 3)
-				assert.Nil(t, got.ListMeta)
+				assert.False(t, got.Metadata.Truncated)
+				assert.Equal(t, 3, got.Metadata.Counts.Returned)
+				require.NotNil(t, got.Metadata.Counts.Total)
+				assert.Equal(t, 3, *got.Metadata.Counts.Total)
+				assert.Nil(t, got.Metadata.Limits.Requested, "--limit 0 is unbounded")
+				assert.Nil(t, got.Metadata.Next)
 				assert.Equal(t, "200", calls[0].Query.Get("limit"))
 				assert.Equal(t, "c1", calls[1].Query.Get("cursor"))
 			}},
@@ -276,12 +289,21 @@ func TestErrorsListPaging(t *testing.T) {
 				var got list
 				require.NoError(t, json.Unmarshal([]byte(out), &got))
 				assert.Len(t, got.Items, 2)
-				require.NotNil(t, got.ListMeta)
-				assert.True(t, got.ListMeta.Truncated)
-				assert.Equal(t, 2, got.ListMeta.Returned)
+				assert.True(t, got.Metadata.Truncated)
+				assert.Equal(t, 2, got.Metadata.Counts.Returned)
+				assert.Nil(t, got.Metadata.Counts.Total, "a cursor page never learns the total")
+				require.NotNil(t, got.Metadata.Limits.Requested)
+				assert.Equal(t, 2, *got.Metadata.Limits.Requested)
+				require.NotNil(t, got.Metadata.Next)
+				// On Windows `go test` renders the command PowerShell-quoted.
+				wantLimit := "--limit 4"
+				if runtime.GOOS == "windows" {
+					wantLimit = "'--limit' '4'"
+				}
+				assert.Contains(t, *got.Metadata.Next, wantLimit)
 			}},
 		{name: "selected fields from every page", args: []string{"errors", "list", "--project", "314", "--limit", "0", "--json", "id"},
-			calls: []string{route, route}, json: `{"items":[{"id":1},{"id":2},{"id":3}]}`},
+			calls: []string{route, route}, items: `[{"id":1},{"id":2},{"id":3}]`},
 	})
 }
 
@@ -351,7 +373,19 @@ func TestReleasesList(t *testing.T) {
 	f.reply("GET projects/314/releases", 200, `{"releases":[{"release":"v1.2","eventCount":4}]}`)
 	out, err := f.run("releases", "list", "--project", "314", "--since", "7d", "-o", "json")
 	require.NoError(t, err)
-	assert.JSONEq(t, `{"items":[{"release":"v1.2","firstSeen":"","lastSeen":"","eventCount":4}]}`, out)
+	var got struct {
+		Type     string          `json:"type"`
+		Items    json.RawMessage `json:"items"`
+		Metadata struct {
+			Filters struct {
+				Applied map[string]any `json:"applied"`
+			} `json:"filters"`
+		} `json:"metadata"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(out), &got))
+	assert.Equal(t, "gcx.list", got.Type)
+	assert.JSONEq(t, `[{"release":"v1.2","firstSeen":"","lastSeen":"","eventCount":4}]`, string(got.Items))
+	assert.Equal(t, map[string]any{"--since": "7d"}, got.Metadata.Filters.Applied)
 	q := f.takeCalls()[0].Query
 	assert.NotEmpty(t, q.Get("from"))
 	assert.NotContains(t, q, "to")

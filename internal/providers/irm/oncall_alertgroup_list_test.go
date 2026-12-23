@@ -70,8 +70,10 @@ func (f *fakeLegacyListAPI) ListAlertGroups(_ context.Context, opts ...ListOptio
 
 // alertGroupListPayload is the decoded stdout shape asserted by these tests.
 type alertGroupListPayload struct {
-	Items    []map[string]any `json:"items"`
-	ListMeta *cmdio.ListMeta  `json:"list_meta"`
+	Type          string             `json:"type"`
+	SchemaVersion string             `json:"schema_version"`
+	Items         []map[string]any   `json:"items"`
+	Metadata      cmdio.ListMetadata `json:"metadata"`
 }
 
 func runAlertGroupList(t *testing.T, client OnCallAPI, args ...string) (alertGroupListPayload, string) {
@@ -118,24 +120,27 @@ func TestAlertGroupList_RichPath_UserLimitTruncates(t *testing.T) {
 	if len(payload.Items) != 2 {
 		t.Fatalf("items = %d, want 2", len(payload.Items))
 	}
-	meta := payload.ListMeta
-	if meta == nil || !meta.Truncated || meta.Returned != 2 {
-		t.Fatalf("list_meta = %+v, want truncated page of 2", meta)
+	meta := payload.Metadata
+	if payload.Type != "gcx.list" || !meta.Truncated || meta.Counts.Returned != 2 {
+		t.Fatalf("type = %q, metadata = %+v, want a truncated gcx.list page of 2", payload.Type, meta)
 	}
-	if meta.Total != nil {
-		t.Errorf("list_meta.total = %d, want absent (source not drained)", *meta.Total)
+	if meta.Counts.Total != nil {
+		t.Errorf("metadata.counts.total = %d, want null (source not drained)", *meta.Counts.Total)
 	}
-	if meta.Cap != 0 {
-		t.Errorf("list_meta.cap = %d, want 0 (the user's limit, not the safety cap, was the bound)", meta.Cap)
+	if meta.Limits.HardCap != nil {
+		t.Errorf("metadata.limits.hardcap = %d, want null (the user's limit was the bound)", *meta.Limits.HardCap)
+	}
+	if meta.Limits.Requested == nil || *meta.Limits.Requested != 2 {
+		t.Errorf("metadata.limits.requested = %v, want 2", meta.Limits.Requested)
 	}
 	// The continuation derives from argv (filters would survive) and doubles
 	// the limit — the total is unknown here (the source was not drained), so
 	// a doubled limit is the honest next step rather than --limit 0.
-	if meta.Continue != alertGroupListContinuation(4) {
-		t.Errorf("list_meta.continue = %q, want doubled-limit continuation", meta.Continue)
+	if meta.Next == nil || *meta.Next != alertGroupListContinuation(4) {
+		t.Errorf("metadata.next = %v, want doubled-limit continuation", meta.Next)
 	}
-	want := "hint: showing first 2; more results are available. See more with: " + alertGroupListContinuation(4)
-	if !strings.Contains(stderr, want) {
+	want := "hint: showing first 2; more results are available. Narrow with --"
+	if !strings.Contains(stderr, want) || !strings.Contains(stderr, "see more with: "+alertGroupListContinuation(4)) {
 		t.Errorf("stderr missing truncation hint %q:\n%s", want, stderr)
 	}
 }
@@ -155,8 +160,11 @@ func TestAlertGroupList_RichPath_LimitZeroIsComplete(t *testing.T) {
 	if len(payload.Items) != 3 {
 		t.Fatalf("items = %d, want 3", len(payload.Items))
 	}
-	if payload.ListMeta != nil {
-		t.Errorf("list_meta = %+v, want absent (--limit 0 drains, so the page IS the complete set)", payload.ListMeta)
+	if payload.Metadata.Truncated || payload.Metadata.Next != nil {
+		t.Errorf("metadata = %+v, want a complete page (--limit 0 drains, so the page IS the complete set)", payload.Metadata)
+	}
+	if payload.Metadata.Limits.Requested != nil || payload.Metadata.Counts.Returned != 3 {
+		t.Errorf("metadata = %+v, want requested null and returned 3", payload.Metadata)
 	}
 	if strings.Contains(stderr, "safety cap") {
 		t.Errorf("stderr carries a cap-variant hint but the cap is gone:\n%s", stderr)
@@ -170,8 +178,8 @@ func TestAlertGroupList_RichPath_Complete(t *testing.T) {
 	fake := &fakeRichListAPI{items: rawAlertGroups(2), page: alertGroupPageInfo{}}
 	payload, stderr := runAlertGroupList(t, fake, "--limit", "50")
 
-	if payload.ListMeta != nil {
-		t.Errorf("list_meta = %+v, want absent for a complete result set", payload.ListMeta)
+	if payload.Metadata.Truncated || payload.Metadata.Counts.Total == nil || *payload.Metadata.Counts.Total != 2 {
+		t.Errorf("metadata = %+v, want a complete page of 2 with total 2", payload.Metadata)
 	}
 	if strings.Contains(stderr, "showing first") {
 		t.Errorf("unexpected truncation hint on stderr:\n%s", stderr)
@@ -194,12 +202,12 @@ func TestAlertGroupList_LegacyPath_OverFetchDetectsTruncation(t *testing.T) {
 	if len(payload.Items) != 3 {
 		t.Fatalf("items = %d, want 3 (display limit)", len(payload.Items))
 	}
-	meta := payload.ListMeta
-	if meta == nil || !meta.Truncated || meta.Returned != 3 || meta.Total != nil || meta.Cap != 0 {
-		t.Fatalf("list_meta = %+v, want truncated page of 3 with unknown total and no cap", meta)
+	meta := payload.Metadata
+	if !meta.Truncated || meta.Counts.Returned != 3 || meta.Counts.Total != nil || meta.Limits.HardCap != nil {
+		t.Fatalf("metadata = %+v, want truncated page of 3 with unknown total and no cap", meta)
 	}
-	want := "hint: showing first 3; more results are available. See more with: " + alertGroupListContinuation(6)
-	if !strings.Contains(stderr, want) {
+	want := "hint: showing first 3; more results are available. Narrow with --"
+	if !strings.Contains(stderr, want) || !strings.Contains(stderr, "see more with: "+alertGroupListContinuation(6)) {
 		t.Errorf("stderr missing truncation hint %q:\n%s", want, stderr)
 	}
 }
@@ -215,8 +223,8 @@ func TestAlertGroupList_LegacyPath_LimitZeroDrainsFully(t *testing.T) {
 	if len(payload.Items) != 3 {
 		t.Fatalf("items = %d, want all 3", len(payload.Items))
 	}
-	if payload.ListMeta != nil {
-		t.Errorf("list_meta = %+v, want absent for --limit 0 (drained source)", payload.ListMeta)
+	if payload.Metadata.Truncated {
+		t.Errorf("metadata = %+v, want a complete page for --limit 0 (drained source)", payload.Metadata)
 	}
 	if strings.Contains(stderr, "showing first") {
 		t.Errorf("unexpected truncation hint on stderr:\n%s", stderr)
@@ -269,8 +277,8 @@ func TestAlertGroupList_LegacyPath_ShortPageIsComplete(t *testing.T) {
 	if len(payload.Items) != 2 {
 		t.Fatalf("items = %d, want 2", len(payload.Items))
 	}
-	if payload.ListMeta != nil {
-		t.Errorf("list_meta = %+v, want absent: no spare row means no more data", payload.ListMeta)
+	if payload.Metadata.Truncated {
+		t.Errorf("metadata = %+v, want a complete page: no spare row means no more data", payload.Metadata)
 	}
 	if strings.Contains(stderr, "showing first") {
 		t.Errorf("unexpected truncation hint on stderr:\n%s", stderr)
