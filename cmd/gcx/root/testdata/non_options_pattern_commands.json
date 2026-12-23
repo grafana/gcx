@@ -1,8 +1,4 @@
 [
-  "cmd/gcx/config/command.go:setCmd",
-  "cmd/gcx/config/command.go:unsetCmd",
-  "cmd/gcx/config/command.go:useContextCmd",
-  "cmd/gcx/config/edit.go:editCmd",
   "internal/datasources/athena/query.go:QueryCmd",
   "internal/datasources/bigquery/query.go:QueryCmd",
   "internal/datasources/clickhouse/query.go:QueryCmd",
