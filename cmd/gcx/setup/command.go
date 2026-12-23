@@ -28,12 +28,6 @@ func Command() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "setup",
 		Short: "Onboard and configure Grafana Cloud products.",
-		PersistentPreRun: func(cmd *cobra.Command, args []string) {
-			// Chain the root's PersistentPreRun (root command sets up logging/context).
-			if root := cmd.Root(); root != nil && root.PersistentPreRun != nil {
-				root.PersistentPreRun(cmd, args)
-			}
-		},
 	}
 
 	loader := &providers.ConfigLoader{}

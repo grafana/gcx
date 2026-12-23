@@ -105,11 +105,6 @@ func (p *SynthProvider) Commands() []*cobra.Command {
 		Use:     "synthetic-monitoring",
 		Aliases: []string{"sm", "synth"},
 		Short:   p.ShortDesc(),
-		PersistentPreRun: func(cmd *cobra.Command, args []string) {
-			if root := cmd.Root(); root.PersistentPreRun != nil {
-				root.PersistentPreRun(cmd, args)
-			}
-		},
 	}
 
 	// Bind config flags on the parent — all subcommands inherit these.

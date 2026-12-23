@@ -16,13 +16,8 @@ func Command() *cobra.Command {
 		// Inject --context and --config into the Go context for all subcommands
 		// so lazy provider adapter factories (SLO, Synth, etc.) use the same
 		// selected config snapshot as the resource command's Grafana client.
-		PersistentPreRun: func(cmd *cobra.Command, args []string) {
-			// Cobra v1.x does not chain PersistentPreRun hooks, so we must
-			// explicitly call the root hook to preserve terminal detection,
-			// agent mode enforcement, logging setup, and flag handling.
-			if root := cmd.Root(); root != nil && root.PersistentPreRun != nil {
-				root.PersistentPreRun(cmd, args)
-			}
+		// The root hook has already run (cobra.EnableTraverseRunHooks).
+		PersistentPreRun: func(cmd *cobra.Command, _ []string) {
 			ctx := config.ContextWithName(cmd.Context(), configOpts.EffectiveContext())
 			ctx = config.ContextWithConfigFile(ctx, configOpts.ConfigFile)
 			cmd.SetContext(ctx)

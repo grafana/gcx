@@ -159,6 +159,12 @@ func Command(version string) *cobra.Command {
 // Callers that need to inject providers (e.g. tests) should use this directly.
 // Nil entries in pp are silently skipped.
 func newCommand(version string, pp []providers.Provider) *cobra.Command {
+	// Cobra runs only the PersistentPreRun(E) hook nearest the executed
+	// command unless traversal is enabled. Turn it on so the root hook
+	// (terminal detection, agent mode, logging, --context threading) runs
+	// exactly once for every command; groups must not forward it by hand.
+	cobra.EnableTraverseRunHooks = true
+
 	noColors := false
 	noTruncate := false
 	agentFlag := false

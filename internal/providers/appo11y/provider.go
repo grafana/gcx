@@ -39,11 +39,6 @@ func (p *AppO11yProvider) Commands() []*cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "appo11y",
 		Short: p.ShortDesc(),
-		PersistentPreRun: func(cmd *cobra.Command, args []string) {
-			if root := cmd.Root(); root.PersistentPreRun != nil {
-				root.PersistentPreRun(cmd, args)
-			}
-		},
 	}
 
 	// Bind config flags on the parent — all subcommands inherit these.

@@ -30,11 +30,6 @@ func (p *AlertProvider) Commands() []*cobra.Command {
 	alertCmd := &cobra.Command{
 		Use:   "alert",
 		Short: p.ShortDesc(),
-		PersistentPreRun: func(cmd *cobra.Command, args []string) {
-			if root := cmd.Root(); root.PersistentPreRun != nil {
-				root.PersistentPreRun(cmd, args)
-			}
-		},
 	}
 
 	loader.BindFlags(alertCmd.PersistentFlags())
