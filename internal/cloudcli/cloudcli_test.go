@@ -103,3 +103,43 @@ func TestRunJSON_ErrorRedactsSecretArgs(t *testing.T) {
 		t.Fatalf("expected redacted arg in error, got %q", err.Error())
 	}
 }
+
+func TestRun_RejectsShortFlagWithoutRunningCLI(t *testing.T) {
+	r := &fakeRunner{}
+	tool := cloudcli.New("az", "Azure CLI", "az login", "").WithRunner(r)
+
+	_, _, err := tool.Run(context.Background(), "login", "-p", "hunter2")
+	if err == nil || !strings.Contains(err.Error(), "-p") {
+		t.Fatalf("expected an error naming -p, got %v", err)
+	}
+	if r.gotArgs != nil {
+		t.Fatalf("CLI must not run when a short flag is rejected, ran with %q", r.gotArgs)
+	}
+	if strings.Contains(err.Error(), "hunter2") {
+		t.Fatalf("error must not echo the value: %q", err.Error())
+	}
+}
+
+func TestRun_AllowsOutputShortFlag(t *testing.T) {
+	r := &fakeRunner{stdout: []byte(`{}`)}
+	tool := cloudcli.New("az", "Azure CLI", "az login", "").WithRunner(r)
+
+	if err := tool.RunJSON(context.Background(), nil, "account", "show", "-o", "json"); err != nil {
+		t.Fatalf("-o must be allowed: %v", err)
+	}
+}
+
+func TestRunJSON_ErrorRedactsTokenAndKeyArgs(t *testing.T) {
+	tool := cloudcli.New("az", "Azure CLI", "az login", "").
+		WithRunner(&fakeRunner{runErr: errors.New("exit 1")})
+
+	err := tool.RunJSON(context.Background(), nil, "storage", "list", "--account-key", "k3y", "--sas-token=t0k")
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	for _, leaked := range []string{"k3y", "t0k"} {
+		if strings.Contains(err.Error(), leaked) {
+			t.Fatalf("error leaked %q: %q", leaked, err.Error())
+		}
+	}
+}
