@@ -541,6 +541,39 @@ func TestSearchCmds_CursorKeyHasServerAndOrg(t *testing.T) {
 	assert.Equal(t, url.Values{"cursor": []string{"c1"}}, p.lastQuery())
 }
 
+// TestSearchCmds_CursorKeyHasRequestHost proves --next does not send the
+// cursor to another OAuth proxy when only the proxy endpoint changes.
+func TestSearchCmds_CursorKeyHasRequestHost(t *testing.T) {
+	p := newPagedSearch(t,
+		[]string{`{"results":[{"name":"up"}]}`, `{"status":"success","has_more":true,"next_cursor":"c1"}`},
+	)
+	writeConfig := func(proxy string) {
+		grafana := fmt.Sprintf("\n    grafana:\n      server: \"https://grafana.example\"\n      proxy-endpoint: %q\n      oauth-token: \"gat_test\"\n      oauth-token-expires-at: \"2099-01-01T00:00:00Z\"\n      org-id: 1\n      tls:\n        insecure-skip-verify: true", proxy)
+		require.NoError(t, os.WriteFile(p.configFile, []byte("contexts:\n  a:"+grafana+"\ncurrent-context: a\n"), 0o600))
+	}
+	p.configFile = filepath.Join(t.TempDir(), "config.yaml")
+	p.contextName = "a"
+	// Both URLs reach the test server, so only the key can stop --next.
+	otherProxy := strings.Replace(p.serverURL, "127.0.0.1", "localhost", 1)
+	require.NotEqual(t, p.serverURL, otherProxy)
+	writeConfig(p.serverURL)
+	_, _, err := p.run("search-metric-names", "up", "-d", "prom-uid")
+	require.NoError(t, err)
+	require.Len(t, p.paths, 1)
+	require.True(t, strings.HasPrefix(p.paths[0], "/api/cli/v1/proxy/"), p.paths[0])
+
+	writeConfig(otherProxy)
+	_, _, err = p.run("search-metric-names", "-d", "prom-uid", "--next")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "no saved search cursor for --next")
+	assert.Len(t, p.queries, 1, "a --next without a saved cursor sends no request")
+
+	writeConfig(p.serverURL)
+	_, _, err = p.run("search-metric-names", "-d", "prom-uid", "--next")
+	require.NoError(t, err)
+	assert.Equal(t, url.Values{"cursor": []string{"c1"}}, p.lastQuery())
+}
+
 // TestSearchCmds_EmptySavedCursorIsNotFound proves --next does not send a
 // new search without its terms and filters when the saved cursor is empty.
 func TestSearchCmds_EmptySavedCursorIsNotFound(t *testing.T) {

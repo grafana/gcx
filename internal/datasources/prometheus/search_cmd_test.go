@@ -44,7 +44,8 @@ func newPagedSearch(t *testing.T, pages ...[]string) *pagedSearch {
 	t.Helper()
 	p := &pagedSearch{t: t}
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/bootdata" || r.URL.Path == "/apis/iam.grafana.app/v0alpha1/whoami" {
+		// The suffix also matches these paths behind the OAuth proxy prefix.
+		if strings.HasSuffix(r.URL.Path, "/bootdata") || strings.HasSuffix(r.URL.Path, "/apis/iam.grafana.app/v0alpha1/whoami") {
 			http.Error(w, `{"message":"not a cloud stack"}`, http.StatusNotFound)
 			return
 		}

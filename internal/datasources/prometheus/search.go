@@ -362,7 +362,7 @@ func resolveClient(cmd *cobra.Command, loader *providers.ConfigLoader, datasourc
 		return searchCursorKey{}, nil, fmt.Errorf("failed to create client: %w", err)
 	}
 
-	key := searchCursorKey{Server: cfg.GrafanaURL, OrgID: cfg.OrgID, Datasource: datasourceUID}
+	key := searchCursorKey{Server: cfg.GrafanaURL, Host: cfg.Host, OrgID: cfg.OrgID, Datasource: datasourceUID}
 	if cfgCtx != nil {
 		key.Context = cfgCtx.Name
 	}
@@ -370,8 +370,8 @@ func resolveClient(cmd *cobra.Command, loader *providers.ConfigLoader, datasourc
 }
 
 // searchTarget names the search API endpoint a command calls and, for label
-// values, the label. Together with the context, Grafana server, organization
-// and datasource it is the key of the cursor that --next reads.
+// values, the label. Together with the context, Grafana server, request host,
+// organization and datasource it is the key of the cursor that --next reads.
 type searchTarget struct {
 	endpoint string
 	label    string

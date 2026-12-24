@@ -23,10 +23,13 @@ func searchCursorsPath() string {
 // searchCursorKey identifies the search that --next continues. It holds no
 // search terms or filters: --next continues the most recent search for the
 // key. Server and OrgID are in the key because one context name can point to
-// a different Grafana, for example through GRAFANA_SERVER or --config.
+// a different Grafana, for example through GRAFANA_SERVER or --config. Host
+// is where the requests go: with OAuth it is the proxy endpoint, which
+// GRAFANA_PROXY_ENDPOINT changes while Server stays the same.
 type searchCursorKey struct {
 	Context    string `json:"context"`
 	Server     string `json:"server"`
+	Host       string `json:"host"`
 	OrgID      int64  `json:"org_id,omitempty"`
 	Datasource string `json:"datasource"`
 	Endpoint   string `json:"endpoint"`
@@ -164,21 +167,22 @@ func deleteSearchCursor(ctx context.Context, key searchCursorKey, ifCursor strin
 // cursor to save does not create the file. The bool reports that the file
 // did not parse and was replaced.
 func modifySearchCursors(ctx context.Context, modify func(*searchCursorFile) bool) (bool, error) {
-	file, rewrite, err := readSearchCursorsForWrite()
-	if err != nil {
-		return false, err
-	}
-	if !modify(&file) && !rewrite {
+	path := searchCursorsPath()
+	lockPath := path + ".lock"
+	// A write creates the lock file before it takes the lock. So when the
+	// lock file is missing, and then the cursors file is missing too, no
+	// write has started and no cursor is saved. Every other decision is made
+	// under the lock: a decision made before it can miss a write that holds
+	// the lock and has not yet renamed its file.
+	if isMissing(lockPath) && isMissing(path) && !modify(&searchCursorFile{}) {
 		return false, nil
 	}
 
-	path := searchCursorsPath()
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return false, fmt.Errorf("create search cursors dir: %w", err)
 	}
 
-	lockPath := path + ".lock"
 	lock := flock.New(lockPath)
 	lockCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
@@ -190,9 +194,9 @@ func modifySearchCursors(ctx context.Context, modify func(*searchCursorFile) boo
 	}
 	defer func() { _ = lock.Unlock() }()
 
-	// Read again under the lock, so a concurrent writer's entries for other
-	// keys are kept.
-	file, rewrite, err = readSearchCursorsForWrite()
+	// Read under the lock, so a concurrent writer's entries for other keys
+	// are kept.
+	file, rewrite, err := readSearchCursorsForWrite()
 	if err != nil {
 		return false, err
 	}
@@ -225,4 +229,9 @@ func modifySearchCursors(ctx context.Context, modify func(*searchCursorFile) boo
 		return false, fmt.Errorf("rename search cursors: %w", err)
 	}
 	return rewrite, nil
+}
+
+func isMissing(path string) bool {
+	_, err := os.Stat(path)
+	return errors.Is(err, os.ErrNotExist)
 }
