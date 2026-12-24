@@ -47,8 +47,10 @@ func (c *Client) Search(ctx context.Context, datasourceUID string, req SearchReq
 	if err := json.Unmarshal(respBody, &result); err != nil {
 		return nil, fmt.Errorf("failed to parse response: %w", err)
 	}
-	for i := range result.Traces {
-		result.Traces[i].TraceID = NormalizeTraceID(result.Traces[i].TraceID)
+	if req.PadTraceIDs {
+		for i := range result.Traces {
+			result.Traces[i].TraceID = NormalizeTraceID(result.Traces[i].TraceID)
+		}
 	}
 
 	return &result, nil

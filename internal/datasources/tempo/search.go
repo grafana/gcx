@@ -22,6 +22,7 @@ func QueryCmd(loader *providers.ConfigLoader) *cobra.Command {
 	var drilldownView string
 	var limit int
 	var datasource string
+	var padTraceIDs bool
 
 	cmd := &cobra.Command{
 		Use:     "query [TRACEQL]",
@@ -59,7 +60,10 @@ the Exceptions tab instead of the trace list. The view requires
   gcx datasources tempo query -d UID '{ span.http.status_code >= 500 }' --since 1h --limit 50
 
   # Output as JSON
-  gcx datasources tempo query -d UID '{ span.http.status_code >= 500 }' -o json`,
+  gcx datasources tempo query -d UID '{ span.http.status_code >= 500 }' -o json
+
+  # Pad trace IDs to 32 characters (Tempo tenants without left_pad_trace_ids)
+  gcx datasources tempo query -d UID '{ span.http.status_code >= 500 }' --pad-trace-ids`,
 		Args: cobra.RangeArgs(0, 1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := shared.Validate(); err != nil {
@@ -104,10 +108,11 @@ the Exceptions tab instead of the trace list. The view requires
 			}
 
 			req := tempo.SearchRequest{
-				Query: expr,
-				Start: start,
-				End:   end,
-				Limit: limit,
+				Query:       expr,
+				Start:       start,
+				End:         end,
+				Limit:       limit,
+				PadTraceIDs: padTraceIDs,
 			}
 
 			resp, err := client.Search(ctx, datasourceUID, req)
@@ -177,6 +182,7 @@ the Exceptions tab instead of the trace list. The view requires
 	shared.SetupErrorOnEmptyFlag(cmd.Flags())
 	cmd.Flags().StringVarP(&datasource, "datasource", "d", "", "Datasource UID (required unless datasources.tempo is configured)")
 	cmd.Flags().IntVar(&limit, "limit", 20, "Maximum number of traces to return (0 means no limit)")
+	cmd.Flags().BoolVar(&padTraceIDs, "pad-trace-ids", false, "Pad trace IDs to 32 characters with leading zeros (for Tempo tenants without read.left_pad_trace_ids)")
 	share.Setup(cmd.Flags(), "executed query")
 	drilldown.Setup(cmd.Flags(), "executed query", "Traces Drilldown")
 	cmd.Flags().StringVar(&drilldownView, "drilldown-view", "", "Traces Drilldown tab for --drilldown-link and --open-drilldown: traceList (default) or exceptions")
