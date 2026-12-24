@@ -23,7 +23,7 @@ func TestModifySearchCursors_ConcurrentWritersKeepEachOthersCursors(t *testing.T
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	ctx := context.Background()
 	deleted := searchCursorKey{Datasource: "deleted"}
-	_, err := saveSearchCursor(ctx, deleted, savedSearchCursor{Cursor: "d1"}, "")
+	_, err := saveSearchCursor(ctx, deleted, savedSearchCursor{Cursor: "d1"}, nil)
 	require.NoError(t, err)
 
 	// A writer can wait for the lock longer than its timeout under this
@@ -40,14 +40,14 @@ func TestModifySearchCursors_ConcurrentWritersKeepEachOthersCursors(t *testing.T
 	var wg sync.WaitGroup
 	errs := make(chan error, writers*saves+1)
 	wg.Go(func() {
-		errs <- retry(func() (bool, error) { return deleteSearchCursor(ctx, deleted, "d1") })
+		errs <- retry(func() (bool, error) { return deleteSearchCursor(ctx, deleted, &savedSearchCursor{Cursor: "d1"}) })
 	})
 	for w := range writers {
 		wg.Go(func() {
 			key := searchCursorKey{Datasource: fmt.Sprint("ds", w)}
 			for s := range saves {
 				errs <- retry(func() (bool, error) {
-					return saveSearchCursor(ctx, key, savedSearchCursor{Cursor: fmt.Sprint("c", s)}, "")
+					return saveSearchCursor(ctx, key, savedSearchCursor{Cursor: fmt.Sprint("c", s)}, nil)
 				})
 			}
 		})
@@ -76,16 +76,45 @@ func TestSaveSearchCursor_IfCursor(t *testing.T) {
 	ctx := context.Background()
 	key := searchCursorKey{Datasource: "ds"}
 
-	_, err := saveSearchCursor(ctx, key, savedSearchCursor{Cursor: "c1"}, "c0")
+	_, err := saveSearchCursor(ctx, key, savedSearchCursor{Cursor: "c1"}, &savedSearchCursor{Cursor: "c0"})
 	require.ErrorIs(t, err, errSearchCursorChanged, "no saved cursor is not the cursor the page continued")
-	_, err = saveSearchCursor(ctx, key, savedSearchCursor{Cursor: "c1"}, "")
+	_, err = saveSearchCursor(ctx, key, savedSearchCursor{Cursor: "c1"}, nil)
 	require.NoError(t, err)
-	_, err = saveSearchCursor(ctx, key, savedSearchCursor{Cursor: "c2"}, "c1")
+	_, err = saveSearchCursor(ctx, key, savedSearchCursor{Cursor: "c2"}, &savedSearchCursor{Cursor: "c1"})
 	require.NoError(t, err)
-	_, err = saveSearchCursor(ctx, key, savedSearchCursor{Cursor: "c3"}, "c1")
+	_, err = saveSearchCursor(ctx, key, savedSearchCursor{Cursor: "c3"}, &savedSearchCursor{Cursor: "c1"})
 	require.ErrorIs(t, err, errSearchCursorChanged)
 
 	saved, ok, err := loadSearchCursor(key)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, "c2", saved.Cursor)
+}
+
+// TestSearchCursors_IfSavedComparesTheGeneration proves a page of an older
+// search does not move or delete the cursor of a restarted search that got
+// the same cursor from the server.
+func TestSearchCursors_IfSavedComparesTheGeneration(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	ctx := context.Background()
+	key := searchCursorKey{Datasource: "ds"}
+	older := &savedSearchCursor{Cursor: "c1", Generation: "g1"}
+	restarted := savedSearchCursor{Cursor: "c1", Generation: "g2"}
+	_, err := saveSearchCursor(ctx, key, restarted, nil)
+	require.NoError(t, err)
+
+	_, err = saveSearchCursor(ctx, key, savedSearchCursor{Cursor: "c2", Generation: "g1"}, older)
+	require.ErrorIs(t, err, errSearchCursorChanged)
+	_, err = deleteSearchCursor(ctx, key, older)
+	require.NoError(t, err)
+	saved, ok, err := loadSearchCursor(key)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, "g2", saved.Generation)
+
+	_, err = saveSearchCursor(ctx, key, savedSearchCursor{Cursor: "c2", Generation: "g2"}, &restarted)
+	require.NoError(t, err)
+	saved, ok, err = loadSearchCursor(key)
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Equal(t, "c2", saved.Cursor)
@@ -99,14 +128,14 @@ func TestDeleteSearchCursor_WaitsForAWriteInProgress(t *testing.T) {
 	ctx := context.Background()
 	key := searchCursorKey{Datasource: "ds"}
 	other := searchCursorKey{Datasource: "other"}
-	_, err := saveSearchCursor(ctx, other, savedSearchCursor{Cursor: "o1"}, "")
+	_, err := saveSearchCursor(ctx, other, savedSearchCursor{Cursor: "o1"}, nil)
 	require.NoError(t, err)
 
 	lock := flock.New(testSearchCursorsPath(t) + ".lock")
 	require.NoError(t, lock.Lock())
 	done := make(chan error, 1)
 	go func() {
-		_, err := deleteSearchCursor(ctx, key, "")
+		_, err := deleteSearchCursor(ctx, key, nil)
 		done <- err
 	}()
 	select {
@@ -141,9 +170,9 @@ func TestModifySearchCursors_NothingToSaveCreatesNoFiles(t *testing.T) {
 	ctx := context.Background()
 	key := searchCursorKey{Datasource: "ds"}
 
-	_, err := deleteSearchCursor(ctx, key, "")
+	_, err := deleteSearchCursor(ctx, key, nil)
 	require.NoError(t, err)
-	_, err = saveSearchCursor(ctx, key, savedSearchCursor{Cursor: "c2"}, "c1")
+	_, err = saveSearchCursor(ctx, key, savedSearchCursor{Cursor: "c2"}, &savedSearchCursor{Cursor: "c1"})
 	require.ErrorIs(t, err, errSearchCursorChanged)
 	for _, path := range []string{testSearchCursorsPath(t), testSearchCursorsPath(t) + ".lock"} {
 		_, err := os.Stat(path)
@@ -179,7 +208,7 @@ func TestDeleteSearchCursor_WriteBetweenTheChecksTakesTheLock(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		_, err := deleteSearchCursor(ctx, key, "")
+		_, err := deleteSearchCursor(ctx, key, nil)
 		done <- err
 	}()
 	select {
@@ -212,9 +241,9 @@ func TestSearchCursors_NoStateHome(t *testing.T) {
 			ctx := context.Background()
 			key := searchCursorKey{Datasource: "ds"}
 
-			_, err := saveSearchCursor(ctx, key, savedSearchCursor{Cursor: "c1"}, "")
+			_, err := saveSearchCursor(ctx, key, savedSearchCursor{Cursor: "c1"}, nil)
 			require.ErrorIs(t, err, errNoStateHome)
-			_, err = deleteSearchCursor(ctx, key, "")
+			_, err = deleteSearchCursor(ctx, key, nil)
 			require.NoError(t, err, "no cursor is saved, so there is none to delete")
 			_, _, err = loadSearchCursor(key)
 			require.ErrorIs(t, err, errNoStateHome)

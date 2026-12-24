@@ -2,6 +2,7 @@ package prometheus
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -393,10 +394,14 @@ func runSearch[T any](cmd *cobra.Command, loader *providers.ConfigLoader, opts *
 	key.Endpoint, key.Label = target.endpoint, target.label
 	datasourceUID := key.Datasource
 
-	var cursor string
+	var (
+		cursor string
+		// saved is the saved cursor that --next continues.
+		saved *savedSearchCursor
+	)
 	switch {
 	case opts.Next:
-		saved, ok, err := loadSearchCursor(key)
+		loaded, ok, err := loadSearchCursor(key)
 		if corrupt, isCorrupt := errors.AsType[*corruptSearchCursorsError](err); isCorrupt {
 			return noSavedCursorError(cmd, corrupt.Error())
 		}
@@ -406,12 +411,13 @@ func runSearch[T any](cmd *cobra.Command, loader *providers.ConfigLoader, opts *
 		if !ok {
 			return noSavedCursorError(cmd, "the most recent search in this context, datasource and command had no more results, or no search ran")
 		}
-		if err := checkSavedIncludeFlags(cmd, saved); err != nil {
+		if err := checkSavedIncludeFlags(cmd, loaded); err != nil {
 			return gcxerrors.NewCommandUsageError(cmd, "", err)
 		}
-		cursor = saved.Cursor
-		opts.IncludeScore = saved.IncludeScore
-		opts.IncludeMetadata = saved.IncludeMetadata
+		saved = &loaded
+		cursor = loaded.Cursor
+		opts.IncludeScore = loaded.IncludeScore
+		opts.IncludeMetadata = loaded.IncludeMetadata
 	case opts.cursorMode():
 		cursor = opts.Cursor
 	}
@@ -428,7 +434,9 @@ func runSearch[T any](cmd *cobra.Command, loader *providers.ConfigLoader, opts *
 		case resp.NextCursor != "":
 			meta.Continue = searchContinuation(cmd, opts, target.label, datasourceUID, "--cursor", resp.NextCursor)
 		case cursorPageCutShort && !resp.SizeLimited:
-			// The same cursor requests the interrupted page again.
+			// The same cursor requests the interrupted page again, so no
+			// safety cap bounds the page.
+			meta.Cap = 0
 			meta.Continue = searchContinuation(cmd, opts, target.label, datasourceUID, "--cursor", cursor)
 		case opts.cursorMode():
 			// The argv continuation adds --limit, which a cursor request
@@ -454,7 +462,7 @@ func runSearch[T any](cmd *cobra.Command, loader *providers.ConfigLoader, opts *
 	if !withCursorFlag {
 		// The cursor changes only after the page is written, so a failed
 		// write does not make --next skip the page.
-		saveErr = updateSavedCursor(cmd, opts, key, resp, cursor)
+		saveErr = updateSavedCursor(cmd, opts, key, resp, saved)
 	}
 
 	w := cmd.ErrOrStderr()
@@ -494,9 +502,10 @@ func runSearch[T any](cmd *cobra.Command, loader *providers.ConfigLoader, opts *
 }
 
 // updateSavedCursor saves or deletes the saved cursor of key for --next
-// after a page, and warns when that fails. cursor is the cursor that the
-// page continued. It returns the error of the save or delete.
-func updateSavedCursor[T any](cmd *cobra.Command, opts *searchOpts, key searchCursorKey, resp *prometheus.SearchResponse[T], cursor string) error {
+// after a page, and warns when that fails. saved is the saved cursor that
+// the page continued, or nil for a new search. It returns the error of the
+// save or delete.
+func updateSavedCursor[T any](cmd *cobra.Command, opts *searchOpts, key searchCursorKey, resp *prometheus.SearchResponse[T], saved *savedSearchCursor) error {
 	ctx := cmd.Context()
 	var (
 		replaced bool
@@ -506,20 +515,24 @@ func updateSavedCursor[T any](cmd *cobra.Command, opts *searchOpts, key searchCu
 	include := savedSearchCursor{IncludeScore: opts.IncludeScore, IncludeMetadata: opts.IncludeMetadata}
 	switch {
 	case resp.NextCursor != "":
-		// With --next, cursor is the saved cursor that this page continued.
 		include.Cursor = resp.NextCursor
-		replaced, saveErr = saveSearchCursor(ctx, key, include, cursor)
-	case resp.Incomplete && cursor != "":
+		if saved != nil {
+			include.Generation = saved.Generation
+		} else {
+			include.Generation = rand.Text()
+		}
+		replaced, saveErr = saveSearchCursor(ctx, key, include, saved)
+	case resp.Incomplete && saved != nil:
 		// Keep the cursor of the page that was cut short, so --next requests
 		// that page again. A page that reached the size limit keeps it too:
 		// without it --next would report that the search had no more results.
-		include.Cursor = cursor
-		replaced, saveErr = saveSearchCursor(ctx, key, include, cursor)
+		include.Cursor, include.Generation = saved.Cursor, saved.Generation
+		replaced, saveErr = saveSearchCursor(ctx, key, include, saved)
 	default:
 		// A new search deletes the saved cursor. --next deletes only the
 		// cursor it continued: another search can have saved a newer one.
 		saveFailure = "could not delete the saved search cursor, so --next can still use it: "
-		replaced, saveErr = deleteSearchCursor(ctx, key, cursor)
+		replaced, saveErr = deleteSearchCursor(ctx, key, saved)
 	}
 	if saveErr != nil {
 		cmdio.EmitWarn(cmd.ErrOrStderr(), saveFailure+saveErr.Error())

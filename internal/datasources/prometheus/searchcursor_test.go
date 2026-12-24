@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -234,9 +235,15 @@ func TestSearchCmds_IncompleteCursorPageKeepsTheCursor(t *testing.T) {
 
 	_, _, err := p.run("search-metric-names", "up", "-d", "prom-uid")
 	require.NoError(t, err)
+	path := filepath.Join(os.Getenv("XDG_STATE_HOME"), "gcx", "search-cursors.json")
+	before, err := os.ReadFile(path)
+	require.NoError(t, err)
 	_, stderr, err := p.run("search-metric-names", "-d", "prom-uid", "--next")
 	require.NoError(t, err)
 	assert.Contains(t, stderr, "the page was cut short. Request it again with: test search-metric-names -d prom-uid --next")
+	after, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, string(before), string(after), "the saved cursor keeps its generation")
 	assert.NotContains(t, stderr, "Refine filters")
 	_, _, err = p.run("search-metric-names", "-d", "prom-uid", "--next")
 	require.NoError(t, err)
@@ -258,6 +265,7 @@ func TestSearchCmds_InterruptedCursorPageContinuesWithTheCursor(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal([]byte(stdout), &page))
 	assert.Equal(t, "test search-metric-names -d prom-uid --output=json --cursor c1", page.ListMeta.Continue)
+	assert.Zero(t, page.ListMeta.Cap, "the same cursor gets the whole page, so no safety cap bounds it")
 	assert.Contains(t, stderr, "the page was cut short. Request it again with: test search-metric-names -d prom-uid --output=json --cursor c1")
 }
 
@@ -336,6 +344,92 @@ func TestSearchCmds_SlowNextKeepsTheNewerCursor(t *testing.T) {
 			assert.Equal(t, url.Values{"cursor": []string{"b1"}}, p.lastQuery())
 		})
 	}
+}
+
+// TestSearchCmds_SlowNextKeepsARestartedSearch proves a --next page of an
+// older search does not move or delete the cursor of the same search run
+// again: with a fixed time range the server gives it the same cursor.
+func TestSearchCmds_SlowNextKeepsARestartedSearch(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		page []string
+		warn bool
+	}{
+		{"next page", []string{`{"results":[{"name":"up2"}]}`, `{"status":"success","has_more":true,"next_cursor":"c2"}`}, true},
+		{"last page", []string{`{"results":[{"name":"up2"}]}`, `{"status":"success","has_more":false}`}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			first := []string{`{"results":[{"name":"up"}]}`, `{"status":"success","has_more":true,"next_cursor":"c1"}`}
+			p := newPagedSearch(t, first, first, tc.page, first)
+			path := filepath.Join(os.Getenv("XDG_STATE_HOME"), "gcx", "search-cursors.json")
+			readGeneration := func() string { return savedGeneration(t) }
+			// setGeneration also runs in the server goroutine, so it does not
+			// stop the test.
+			setGeneration := func(g string) {
+				data, err := os.ReadFile(path)
+				if assert.NoError(t, err) {
+					assert.NoError(t, os.WriteFile(path, savedGenerationField.ReplaceAll(data, []byte(`"generation": "`+g+`"`)), 0o600))
+				}
+			}
+			_, _, err := p.run("search-metric-names", "up", "-d", "prom-uid", "--from", "1", "--to", "2")
+			require.NoError(t, err)
+			older := readGeneration()
+			_, _, err = p.run("search-metric-names", "up", "-d", "prom-uid", "--from", "1", "--to", "2")
+			require.NoError(t, err)
+			restarted := readGeneration()
+			require.NotEqual(t, older, restarted, "each new search saves a new generation")
+
+			// --next continues the older search. The search runs again while
+			// --next waits, and the server gives it the same cursor.
+			setGeneration(older)
+			p.beforeReply = func(i int) {
+				if i == 2 {
+					setGeneration(restarted)
+				}
+			}
+			_, stderr, err := p.run("search-metric-names", "-d", "prom-uid", "--next")
+			require.NoError(t, err)
+			if tc.warn {
+				assert.Contains(t, stderr, "could not save the search cursor for --next: another search")
+			} else {
+				assert.NotContains(t, stderr, "could not")
+			}
+			p.beforeReply = nil
+
+			assert.Equal(t, restarted, readGeneration())
+			_, _, err = p.run("search-metric-names", "-d", "prom-uid", "--next")
+			require.NoError(t, err)
+			assert.Equal(t, url.Values{"cursor": []string{"c1"}}, p.lastQuery())
+		})
+	}
+}
+
+// TestSearchCmds_NextKeepsTheGeneration proves the pages of --next keep the
+// generation of the search that they continue.
+func TestSearchCmds_NextKeepsTheGeneration(t *testing.T) {
+	p := newPagedSearch(t,
+		[]string{`{"results":[{"name":"up"}]}`, `{"status":"success","has_more":true,"next_cursor":"c1"}`},
+		[]string{`{"results":[{"name":"up2"}]}`, `{"status":"success","has_more":true,"next_cursor":"c2"}`},
+	)
+	_, _, err := p.run("search-metric-names", "up", "-d", "prom-uid")
+	require.NoError(t, err)
+	generation := savedGeneration(t)
+	_, _, err = p.run("search-metric-names", "-d", "prom-uid", "--next")
+	require.NoError(t, err)
+	assert.Equal(t, generation, savedGeneration(t))
+}
+
+var savedGenerationField = regexp.MustCompile(`"generation": "([^"]*)"`)
+
+// savedGeneration returns the generation of the one saved cursor.
+func savedGeneration(t *testing.T) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(os.Getenv("XDG_STATE_HOME"), "gcx", "search-cursors.json"))
+	require.NoError(t, err)
+	m := savedGenerationField.FindSubmatch(data)
+	require.NotNil(t, m, string(data))
+	require.NotEmpty(t, m[1])
+	return string(m[1])
 }
 
 // TestSearchCmds_FieldDiscoveryKeepsTheCursor proves --json list, which

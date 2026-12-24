@@ -48,6 +48,11 @@ type savedSearchCursor struct {
 	searchCursorKey
 
 	Cursor string `json:"cursor"`
+	// Generation is new for each search that saves a cursor, and the pages of
+	// --next keep it. The server can give a restarted search the same cursor,
+	// so a page of --next compares the generation too: a page of the older
+	// search must not move or delete the cursor of the restarted one.
+	Generation string `json:"generation,omitempty"`
 	// The include flags are saved because a cursor request cannot send them:
 	// the server reads them from the cursor, but the table output needs them
 	// to choose its columns.
@@ -114,6 +119,11 @@ func (f searchCursorFile) find(key searchCursorKey) (int, bool) {
 	return -1, false
 }
 
+// holds reports whether the entry at i has the cursor and generation of want.
+func (f searchCursorFile) holds(i int, want *savedSearchCursor) bool {
+	return f.Cursors[i].Cursor == want.Cursor && f.Cursors[i].Generation == want.Generation
+}
+
 func loadSearchCursor(key searchCursorKey) (savedSearchCursor, bool, error) {
 	file, err := readSearchCursors()
 	if err != nil {
@@ -132,17 +142,17 @@ func loadSearchCursor(key searchCursorKey) (savedSearchCursor, bool, error) {
 // cursor is no longer the one that the page continued.
 var errSearchCursorChanged = errors.New("another search in this context, datasource and command changed the saved cursor after this page was requested")
 
-// saveSearchCursor saves entry under key. A non-empty ifCursor saves it only
-// when the saved cursor is ifCursor, and else returns errSearchCursorChanged:
-// a page that took long must not replace the cursor of a newer search or
-// page. The bool reports that the file did not parse and was replaced, which
-// loses the cursors of other keys.
-func saveSearchCursor(ctx context.Context, key searchCursorKey, entry savedSearchCursor, ifCursor string) (bool, error) {
+// saveSearchCursor saves entry under key. A non-nil ifSaved saves it only
+// when the saved cursor and generation are those of ifSaved, and else returns
+// errSearchCursorChanged: a page that took long must not replace the cursor
+// of a newer search or page. The bool reports that the file did not parse
+// and was replaced, which loses the cursors of other keys.
+func saveSearchCursor(ctx context.Context, key searchCursorKey, entry savedSearchCursor, ifSaved *savedSearchCursor) (bool, error) {
 	entry.searchCursorKey = key
 	var changed bool
 	replaced, err := modifySearchCursors(ctx, func(f *searchCursorFile) bool {
 		i, found := f.find(key)
-		changed = ifCursor != "" && (!found || f.Cursors[i].Cursor != ifCursor)
+		changed = ifSaved != nil && (!found || !f.holds(i, ifSaved))
 		switch {
 		case changed, found && f.Cursors[i] == entry:
 			return false
@@ -159,13 +169,13 @@ func saveSearchCursor(ctx context.Context, key searchCursorKey, entry savedSearc
 	return replaced, err
 }
 
-// deleteSearchCursor deletes the cursor saved under key. A non-empty
-// ifCursor deletes it only when the saved cursor is ifCursor. The bool is as
-// for saveSearchCursor.
-func deleteSearchCursor(ctx context.Context, key searchCursorKey, ifCursor string) (bool, error) {
+// deleteSearchCursor deletes the cursor saved under key. A non-nil ifSaved
+// deletes it only when the saved cursor and generation are those of ifSaved.
+// The bool is as for saveSearchCursor.
+func deleteSearchCursor(ctx context.Context, key searchCursorKey, ifSaved *savedSearchCursor) (bool, error) {
 	return modifySearchCursors(ctx, func(f *searchCursorFile) bool {
 		i, found := f.find(key)
-		if !found || (ifCursor != "" && f.Cursors[i].Cursor != ifCursor) {
+		if !found || (ifSaved != nil && !f.holds(i, ifSaved)) {
 			return false
 		}
 		f.Cursors = append(f.Cursors[:i], f.Cursors[i+1:]...)
