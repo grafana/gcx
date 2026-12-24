@@ -422,10 +422,14 @@ func runSearch[T any](cmd *cobra.Command, loader *providers.ConfigLoader, opts *
 	}
 
 	result, meta := buildSearchResult(resp.Results, resp.HasMore, resp.Incomplete, resp.Warnings, opts.Limit)
+	cursorPageCutShort := resp.Incomplete && cursor != ""
 	if meta != nil {
 		switch {
 		case resp.NextCursor != "":
 			meta.Continue = searchContinuation(cmd, opts, target.label, datasourceUID, "--cursor", resp.NextCursor)
+		case cursorPageCutShort && !resp.SizeLimited:
+			// The same cursor requests the interrupted page again.
+			meta.Continue = searchContinuation(cmd, opts, target.label, datasourceUID, "--cursor", cursor)
 		case opts.cursorMode():
 			// The argv continuation adds --limit, which a cursor request
 			// cannot send.
@@ -446,36 +450,11 @@ func runSearch[T any](cmd *cobra.Command, loader *providers.ConfigLoader, opts *
 	// another LABEL or other include flags than the ones given, and agents
 	// run --cursor searches in parallel.
 	withCursorFlag := opts.cursorMode() && !opts.Next
-	var (
-		replaced bool
-		saveErr  error
-	)
-	saveFailure := "could not save the search cursor for --next: "
-	// The cursor changes only after the page is written, so a failed write
-	// does not make --next skip the page.
-	include := savedSearchCursor{IncludeScore: opts.IncludeScore, IncludeMetadata: opts.IncludeMetadata}
-	switch {
-	case withCursorFlag:
-	case resp.NextCursor != "":
-		// With --next, cursor is the saved cursor that this page continued.
-		include.Cursor = resp.NextCursor
-		replaced, saveErr = saveSearchCursor(ctx, key, include, cursor)
-	case resp.Incomplete && cursor != "":
-		// Keep the cursor of the page that was cut short, so --next requests
-		// that page again.
-		include.Cursor = cursor
-		replaced, saveErr = saveSearchCursor(ctx, key, include, cursor)
-	default:
-		// A new search deletes the saved cursor. --next deletes only the
-		// cursor it continued: another search can have saved a newer one.
-		saveFailure = "could not delete the saved search cursor, so --next can still use it: "
-		replaced, saveErr = deleteSearchCursor(ctx, key, cursor)
-	}
-	if saveErr != nil {
-		cmdio.EmitWarn(cmd.ErrOrStderr(), saveFailure+saveErr.Error())
-	}
-	if replaced {
-		cmdio.EmitWarn(cmd.ErrOrStderr(), "the search cursors file "+searchCursorsPath()+" did not parse, so gcx replaced it; the saved cursors of other searches are lost")
+	var saveErr error
+	if !withCursorFlag {
+		// The cursor changes only after the page is written, so a failed
+		// write does not make --next skip the page.
+		saveErr = updateSavedCursor(cmd, opts, key, resp, cursor)
 	}
 
 	w := cmd.ErrOrStderr()
@@ -490,7 +469,16 @@ func runSearch[T any](cmd *cobra.Command, loader *providers.ConfigLoader, opts *
 		hintMeta := *meta
 		hintMeta.Continue = retryForm(resp.NextCursor)
 		emitSearchDiagnostics(w, resp.Warnings, &hintMeta)
-	case resp.Incomplete && cursor != "":
+	case cursorPageCutShort && resp.SizeLimited:
+		// A cursor keeps the limit of its search, so the same cursor reaches
+		// the size limit again. A cursor request cannot refine filters.
+		emitSearchDiagnostics(w, resp.Warnings, nil)
+		if agent.IsAgentMode() {
+			cmdio.EmitHint(w, "the page reached the response size limit; run the search again without --next or --cursor, with a smaller --limit", cmd.UseLine())
+		} else {
+			cmdio.EmitHint(w, "the page reached the response size limit. Run the search again without --next or --cursor, with a smaller --limit", cmd.UseLine())
+		}
+	case cursorPageCutShort:
 		// The safety cap hint says to refine filters, which a cursor request
 		// cannot do. The same cursor requests the page again.
 		emitSearchDiagnostics(w, resp.Warnings, nil)
@@ -503,6 +491,45 @@ func runSearch[T any](cmd *cobra.Command, loader *providers.ConfigLoader, opts *
 		emitSearchDiagnostics(w, resp.Warnings, meta)
 	}
 	return nil
+}
+
+// updateSavedCursor saves or deletes the saved cursor of key for --next
+// after a page, and warns when that fails. cursor is the cursor that the
+// page continued. It returns the error of the save or delete.
+func updateSavedCursor[T any](cmd *cobra.Command, opts *searchOpts, key searchCursorKey, resp *prometheus.SearchResponse[T], cursor string) error {
+	ctx := cmd.Context()
+	var (
+		replaced bool
+		saveErr  error
+	)
+	saveFailure := "could not save the search cursor for --next: "
+	include := savedSearchCursor{IncludeScore: opts.IncludeScore, IncludeMetadata: opts.IncludeMetadata}
+	switch {
+	case resp.NextCursor != "":
+		// With --next, cursor is the saved cursor that this page continued.
+		include.Cursor = resp.NextCursor
+		replaced, saveErr = saveSearchCursor(ctx, key, include, cursor)
+	case resp.Incomplete && cursor != "":
+		// Keep the cursor of the page that was cut short, so --next requests
+		// that page again. A page that reached the size limit keeps it too:
+		// without it --next would report that the search had no more results.
+		include.Cursor = cursor
+		replaced, saveErr = saveSearchCursor(ctx, key, include, cursor)
+	default:
+		// A new search deletes the saved cursor. --next deletes only the
+		// cursor it continued: another search can have saved a newer one.
+		saveFailure = "could not delete the saved search cursor, so --next can still use it: "
+		replaced, saveErr = deleteSearchCursor(ctx, key, cursor)
+	}
+	if saveErr != nil {
+		cmdio.EmitWarn(cmd.ErrOrStderr(), saveFailure+saveErr.Error())
+	}
+	if replaced {
+		// replaced is true only after a write, so the path is known.
+		path, _ := searchCursorsPath()
+		cmdio.EmitWarn(cmd.ErrOrStderr(), "the search cursors file "+path+" did not parse, so gcx replaced it; the saved cursors of other searches are lost")
+	}
+	return saveErr
 }
 
 // searchCallError adds to err the next step for the failures that have one.

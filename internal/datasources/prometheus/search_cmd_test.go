@@ -38,6 +38,9 @@ type pagedSearch struct {
 	// beforeReply, when set, runs before the server answers request i, which
 	// counts from 0.
 	beforeReply func(i int)
+	// reply, when set, answers request i in place of its page when it
+	// returns true.
+	reply func(w http.ResponseWriter, i int) bool
 }
 
 func newPagedSearch(t *testing.T, pages ...[]string) *pagedSearch {
@@ -53,8 +56,12 @@ func newPagedSearch(t *testing.T, pages ...[]string) *pagedSearch {
 		if p.beforeReply != nil {
 			p.beforeReply(len(p.queries))
 		}
+		i := len(p.queries)
 		p.queries = append(p.queries, r.URL.Query())
 		p.paths = append(p.paths, r.URL.Path)
+		if p.reply != nil && p.reply(w, i) {
+			return
+		}
 		if status, err := strconv.Atoi(page[0]); err == nil {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(status)

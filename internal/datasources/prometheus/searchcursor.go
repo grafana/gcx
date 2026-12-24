@@ -16,8 +16,16 @@ import (
 
 const searchCursorsFileName = "search-cursors.json"
 
-func searchCursorsPath() string {
-	return filepath.Join(xdg.StateHome(), "gcx", searchCursorsFileName)
+// errNoStateHome is returned when the state directory is empty or relative.
+// A relative path would make --next depend on the working directory.
+var errNoStateHome = errors.New("the state directory is not known: set XDG_STATE_HOME to an absolute path, or set HOME")
+
+func searchCursorsPath() (string, error) {
+	stateHome := xdg.StateHome()
+	if !filepath.IsAbs(stateHome) {
+		return "", errNoStateHome
+	}
+	return filepath.Join(stateHome, "gcx", searchCursorsFileName), nil
 }
 
 // searchCursorKey identifies the search that --next continues. It holds no
@@ -69,7 +77,10 @@ func (e *corruptSearchCursorsError) Unwrap() error { return e.err }
 // open reader blocks the rename, so the rename waits for the reader to close.
 func readSearchCursors() (searchCursorFile, error) {
 	var file searchCursorFile
-	path := searchCursorsPath()
+	path, err := searchCursorsPath()
+	if err != nil {
+		return file, fmt.Errorf("read search cursors: %w", err)
+	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -167,14 +178,23 @@ func deleteSearchCursor(ctx context.Context, key searchCursorKey, ifCursor strin
 // cursor to save does not create the file. The bool reports that the file
 // did not parse and was replaced.
 func modifySearchCursors(ctx context.Context, modify func(*searchCursorFile) bool) (bool, error) {
-	path := searchCursorsPath()
+	path, err := searchCursorsPath()
+	if err != nil {
+		// Without a state directory no cursor is saved, so only a save fails.
+		if !modify(&searchCursorFile{}) {
+			return false, nil
+		}
+		return false, fmt.Errorf("save search cursors: %w", err)
+	}
 	lockPath := path + ".lock"
-	// A write creates the lock file before it takes the lock. So when the
-	// lock file is missing, and then the cursors file is missing too, no
-	// write has started and no cursor is saved. Every other decision is made
+	// A write creates the lock file before it takes the lock, and renames
+	// the cursors file only while it holds the lock. So when the cursors file
+	// is missing, and then the lock file is missing too, no write has started
+	// and no cursor is saved. With the lock file checked first, a write could
+	// take the lock between the two checks. Every other decision is made
 	// under the lock: a decision made before it can miss a write that holds
 	// the lock and has not yet renamed its file.
-	if isMissing(lockPath) && isMissing(path) && !modify(&searchCursorFile{}) {
+	if isMissing(path) && isMissing(lockPath) && !modify(&searchCursorFile{}) {
 		return false, nil
 	}
 
@@ -231,7 +251,13 @@ func modifySearchCursors(ctx context.Context, modify func(*searchCursorFile) boo
 	return rewrite, nil
 }
 
+// statSearchState is a test seam: a test takes the lock between the checks
+// of modifySearchCursors.
+//
+//nolint:gochecknoglobals // narrow filesystem test seam.
+var statSearchState = os.Stat
+
 func isMissing(path string) bool {
-	_, err := os.Stat(path)
+	_, err := statSearchState(path)
 	return errors.Is(err, os.ErrNotExist)
 }

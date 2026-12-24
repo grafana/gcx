@@ -910,6 +910,7 @@ func TestDecodeSearchStream_IncompleteStream(t *testing.T) {
 		body        string
 		limit       int64
 		wantWarning string
+		sizeLimited bool
 	}{
 		{
 			name:        "no trailer",
@@ -928,6 +929,7 @@ func TestDecodeSearchStream_IncompleteStream(t *testing.T) {
 			body:        batch + batch + trailer,
 			limit:       int64(len(batch)) + 10,
 			wantWarning: "search response exceeded the",
+			sizeLimited: true,
 		},
 	}
 
@@ -940,6 +942,10 @@ func TestDecodeSearchStream_IncompleteStream(t *testing.T) {
 			assert.True(t, incomplete, "cut short by our own cap or an interrupted connection, not a real has_more=true trailer")
 			require.Len(t, warnings, 1)
 			assert.Contains(t, warnings[0], tc.wantWarning)
+
+			resp, err := prometheus.DecodeSearchStreamResponse(context.Background(), strings.NewReader(tc.body), tc.limit)
+			require.NoError(t, err)
+			assert.Equal(t, tc.sizeLimited, resp.SizeLimited)
 		})
 	}
 
@@ -951,6 +957,10 @@ func TestDecodeSearchStream_IncompleteStream(t *testing.T) {
 		assert.False(t, hasMore)
 		assert.False(t, incomplete)
 		assert.Empty(t, warnings)
+
+		resp, err := prometheus.DecodeSearchStreamResponse(context.Background(), strings.NewReader(body), int64(len(body)))
+		require.NoError(t, err)
+		assert.False(t, resp.SizeLimited)
 	})
 }
 

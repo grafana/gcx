@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -101,7 +102,7 @@ func TestDeleteSearchCursor_WaitsForAWriteInProgress(t *testing.T) {
 	_, err := saveSearchCursor(ctx, other, savedSearchCursor{Cursor: "o1"}, "")
 	require.NoError(t, err)
 
-	lock := flock.New(searchCursorsPath() + ".lock")
+	lock := flock.New(testSearchCursorsPath(t) + ".lock")
 	require.NoError(t, lock.Lock())
 	done := make(chan error, 1)
 	go func() {
@@ -121,7 +122,7 @@ func TestDeleteSearchCursor_WaitsForAWriteInProgress(t *testing.T) {
 		{searchCursorKey: key, Cursor: "c1"},
 	}})
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(searchCursorsPath(), data, 0o600))
+	require.NoError(t, os.WriteFile(testSearchCursorsPath(t), data, 0o600))
 	require.NoError(t, lock.Unlock())
 	require.NoError(t, <-done)
 
@@ -144,8 +145,90 @@ func TestModifySearchCursors_NothingToSaveCreatesNoFiles(t *testing.T) {
 	require.NoError(t, err)
 	_, err = saveSearchCursor(ctx, key, savedSearchCursor{Cursor: "c2"}, "c1")
 	require.ErrorIs(t, err, errSearchCursorChanged)
-	for _, path := range []string{searchCursorsPath(), searchCursorsPath() + ".lock"} {
+	for _, path := range []string{testSearchCursorsPath(t), testSearchCursorsPath(t) + ".lock"} {
 		_, err := os.Stat(path)
 		require.ErrorIs(t, err, os.ErrNotExist, path)
 	}
+}
+
+// TestDeleteSearchCursor_WriteBetweenTheChecksTakesTheLock proves the order
+// of the checks without the lock: a first write that takes the lock after
+// the first check makes the delete wait for it.
+func TestDeleteSearchCursor_WriteBetweenTheChecksTakesTheLock(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	ctx := context.Background()
+	key := searchCursorKey{Datasource: "ds"}
+	path := testSearchCursorsPath(t)
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+
+	lock := flock.New(path + ".lock")
+	var checks int
+	statSearchState = func(name string) (os.FileInfo, error) {
+		info, err := os.Stat(name)
+		checks++
+		if checks == 1 {
+			// The first write takes the lock after the first check. This
+			// runs in the goroutine of the delete, so it cannot stop the test.
+			if err := lock.Lock(); err != nil {
+				t.Error(err)
+			}
+		}
+		return info, err
+	}
+	t.Cleanup(func() { statSearchState = os.Stat })
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := deleteSearchCursor(ctx, key, "")
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("the delete returned while the first write held the lock: %v", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+
+	data, err := json.Marshal(searchCursorFile{Cursors: []savedSearchCursor{{searchCursorKey: key, Cursor: "c1"}}})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, data, 0o600))
+	require.NoError(t, lock.Unlock())
+	require.NoError(t, <-done)
+
+	_, ok, err := loadSearchCursor(key)
+	require.NoError(t, err)
+	assert.False(t, ok, "the delete after the first write deletes its cursor")
+}
+
+// TestSearchCursors_NoStateHome proves gcx does not write the cursors file
+// into the working directory when the state directory is not known.
+func TestSearchCursors_NoStateHome(t *testing.T) {
+	for _, stateHome := range []string{"", "relative/state"} {
+		t.Run(stateHome, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			t.Setenv("XDG_STATE_HOME", stateHome)
+			t.Setenv("HOME", "")
+			t.Setenv("USERPROFILE", "")
+			t.Setenv("home", "")
+			ctx := context.Background()
+			key := searchCursorKey{Datasource: "ds"}
+
+			_, err := saveSearchCursor(ctx, key, savedSearchCursor{Cursor: "c1"}, "")
+			require.ErrorIs(t, err, errNoStateHome)
+			_, err = deleteSearchCursor(ctx, key, "")
+			require.NoError(t, err, "no cursor is saved, so there is none to delete")
+			_, _, err = loadSearchCursor(key)
+			require.ErrorIs(t, err, errNoStateHome)
+
+			entries, err := os.ReadDir(".")
+			require.NoError(t, err)
+			assert.Empty(t, entries)
+		})
+	}
+}
+
+func testSearchCursorsPath(t *testing.T) string {
+	t.Helper()
+	path, err := searchCursorsPath()
+	require.NoError(t, err)
+	return path
 }

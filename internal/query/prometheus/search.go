@@ -107,6 +107,10 @@ type SearchResponse[T any] struct {
 	// never continuable by raising --limit — regardless of what --limit the
 	// caller already used — while a real has_more=true page may be.
 	Incomplete bool
+	// SizeLimited is true when the stream is Incomplete because it reached
+	// the response size limit, and not because the connection ended. A
+	// request for the same page reaches the limit again.
+	SizeLimited bool
 	// NextCursor resumes the search after this page: pass it as
 	// SearchOptions.Cursor. Empty when the server sent none, which includes
 	// every server release without cursor pagination.
@@ -590,10 +594,11 @@ func decodeSearchStream[T any](ctx context.Context, body io.Reader, limit int64,
 				return nil, fmt.Errorf("read search stream after %d results: %w", len(results), err)
 			}
 			warning := "search stream ended after " + strconv.Itoa(len(results)) + " results without a completion trailer (connection interrupted?); results may be incomplete"
-			if counter.n > limit {
+			sizeLimited := counter.n > limit
+			if sizeLimited {
 				warning = fmt.Sprintf("search response exceeded the %d MiB limit after %d results; results may be incomplete — request a smaller limit or narrow the match selectors", limit>>20, len(results))
 			}
-			return &SearchResponse[T]{Results: results, HasMore: true, Warnings: appendNewWarnings(warnings, []string{warning}), Incomplete: true}, nil
+			return &SearchResponse[T]{Results: results, HasMore: true, Warnings: appendNewWarnings(warnings, []string{warning}), Incomplete: true, SizeLimited: sizeLimited}, nil
 		}
 
 		warnings = appendNewWarnings(warnings, frame.Warnings)

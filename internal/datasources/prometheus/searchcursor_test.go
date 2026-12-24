@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -240,6 +241,58 @@ func TestSearchCmds_IncompleteCursorPageKeepsTheCursor(t *testing.T) {
 	_, _, err = p.run("search-metric-names", "-d", "prom-uid", "--next")
 	require.NoError(t, err)
 	assert.Equal(t, url.Values{"cursor": []string{"c1"}}, p.lastQuery())
+}
+
+// TestSearchCmds_InterruptedCursorPageContinuesWithTheCursor proves the
+// JSON output of a cursor page that was cut short gives the command that
+// requests the page again.
+func TestSearchCmds_InterruptedCursorPageContinuesWithTheCursor(t *testing.T) {
+	p := newPagedSearch(t,
+		[]string{`{"results":[{"name":"up"}]}`},
+	)
+
+	stdout, stderr, err := p.run("search-metric-names", "-d", "prom-uid", "-o", "json", "--cursor", "c1")
+	require.NoError(t, err)
+	var page struct {
+		ListMeta cmdio.ListMeta `json:"list_meta"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(stdout), &page))
+	assert.Equal(t, "test search-metric-names -d prom-uid --output=json --cursor c1", page.ListMeta.Continue)
+	assert.Contains(t, stderr, "the page was cut short. Request it again with: test search-metric-names -d prom-uid --output=json --cursor c1")
+}
+
+// TestSearchCmds_SizeLimitedCursorPageSaysToUseASmallerLimit proves a cursor
+// page that reached the response size limit does not suggest the same
+// cursor: the cursor keeps its limit, so the page reaches the size limit
+// again.
+func TestSearchCmds_SizeLimitedCursorPageSaysToUseASmallerLimit(t *testing.T) {
+	p := newPagedSearch(t,
+		[]string{`{"results":[{"name":"up"}]}`, `{"status":"success","has_more":true,"next_cursor":"c1"}`},
+	)
+	// The frames are larger than the 50 MiB response size limit together.
+	// The decoder ignores the pad field, so it holds one frame at a time.
+	frame := []byte(`{"results":[],"pad":"` + strings.Repeat("a", 1<<20) + `"}` + "\n")
+	p.reply = func(w http.ResponseWriter, i int) bool {
+		if i == 0 {
+			return false
+		}
+		w.Header().Set("Content-Type", "application/x-ndjson; charset=utf-8")
+		for range 51 {
+			if _, err := w.Write(frame); err != nil {
+				break
+			}
+		}
+		return true
+	}
+	_, _, err := p.run("search-metric-names", "up", "-d", "prom-uid")
+	require.NoError(t, err)
+
+	stdout, stderr, err := p.run("search-metric-names", "-d", "prom-uid", "-o", "json", "--next")
+	require.NoError(t, err)
+	assert.Contains(t, stderr, "search response exceeded the 50 MiB limit")
+	assert.Contains(t, stderr, "the page reached the response size limit. Run the search again without --next or --cursor, with a smaller --limit")
+	assert.NotContains(t, stderr, "Request it again")
+	assert.NotContains(t, stdout, `"continue"`)
 }
 
 // TestSearchCmds_SlowNextKeepsTheNewerCursor proves a --next page does not
