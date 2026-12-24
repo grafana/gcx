@@ -1,6 +1,6 @@
 //go:build windows
 
-package config
+package fileutil
 
 import (
 	"errors"
@@ -12,7 +12,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func TestRenameConfigFileRetriesOpenDestination(t *testing.T) {
+func TestRenameWithRetryRetriesOpenDestination(t *testing.T) {
 	dir := t.TempDir()
 	oldpath := filepath.Join(dir, "config.yaml.tmp")
 	newpath := filepath.Join(dir, "config.yaml")
@@ -45,7 +45,7 @@ func TestRenameConfigFileRetriesOpenDestination(t *testing.T) {
 		close(released)
 	}()
 	defer func() { <-released }()
-	if err := renameConfigFileWithRetry(oldpath, newpath); err != nil {
+	if err := RenameWithRetry(oldpath, newpath); err != nil {
 		t.Fatal(err)
 	}
 	got, err := os.ReadFile(newpath)
@@ -57,9 +57,9 @@ func TestRenameConfigFileRetriesOpenDestination(t *testing.T) {
 	}
 }
 
-func TestRenameConfigFileReturnsMissingSource(t *testing.T) {
+func TestRenameWithRetryReturnsMissingSource(t *testing.T) {
 	dir := t.TempDir()
-	err := renameConfigFileWithRetry(filepath.Join(dir, "missing.tmp"), filepath.Join(dir, "config.yaml"))
+	err := RenameWithRetry(filepath.Join(dir, "missing.tmp"), filepath.Join(dir, "config.yaml"))
 	if !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("rename error = %v, want missing file", err)
 	}

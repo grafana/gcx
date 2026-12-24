@@ -57,3 +57,9 @@ func DecodeSearchStream(ctx context.Context, body io.Reader, limit int64) (int, 
 	}
 	return len(resp.Results), resp.HasMore, resp.Warnings, resp.Incomplete, nil
 }
+
+// DecodeSearchStreamResponse exposes the unexported NDJSON search decoder
+// with a caller-chosen size cap, returning the whole response.
+func DecodeSearchStreamResponse(ctx context.Context, body io.Reader, limit int64) (*SearchResponse[MetricNameResult], error) {
+	return decodeSearchStream[MetricNameResult](ctx, body, limit, "search metric names")
+}

@@ -453,6 +453,37 @@ func TestClient_Search_ExpressionByteCap(t *testing.T) {
 	}
 }
 
+// TestClient_Search_CursorRequestCarriesOnlyCursor proves a cursor request
+// sends no other parameter, label included: the cursor stands for all of
+// them, and servers reject a cursor request with any other search parameter.
+// It also proves next_cursor is read from the trailer.
+func TestClient_Search_CursorRequestCarriesOnlyCursor(t *testing.T) {
+	var capturedQuery url.Values
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		capturedQuery = r.URL.Query()
+		writeNDJSON(w,
+			`{"results":[{"value":"b"}]}`,
+			`{"status":"success","has_more":true,"next_cursor":"page3"}`,
+		)
+	}))
+	defer srv.Close()
+
+	resp, err := newTestClient(t, srv.URL).SearchLabelValues(context.Background(), "prom", "job", prometheus.SearchOptions{
+		Cursor:        "page2",
+		Search:        []string{"up"},
+		Match:         []string{`{job="api"}`},
+		CaseSensitive: true,
+		Algorithm:     "jarowinkler",
+		Threshold:     70,
+		Limit:         5,
+	})
+	require.NoError(t, err)
+
+	assert.Equal(t, url.Values{"cursor": []string{"page2"}}, capturedQuery)
+	assert.Equal(t, "page3", resp.NextCursor)
+	assert.True(t, resp.HasMore)
+}
+
 // TestClient_Search_IgnoredSearchFails proves a request that sends search
 // without search[] fails when the server reports search as an unknown
 // parameter: the server then searched without any term, so its results do
@@ -650,6 +681,21 @@ func TestClient_Search_DatasourcePathRefusedGetsHint(t *testing.T) {
 			assert.Equal(t, http.StatusForbidden, qe.StatusCode)
 		})
 	}
+}
+
+// TestClient_Search_NoNextCursor proves a trailer without next_cursor, as
+// every server release without cursor pagination sends, leaves NextCursor
+// empty.
+func TestClient_Search_NoNextCursor(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		writeNDJSON(w, `{"results":[{"name":"up"}]}`, `{"status":"success","has_more":true}`)
+	}))
+	defer srv.Close()
+
+	resp, err := newTestClient(t, srv.URL).SearchMetricNames(context.Background(), "prom", prometheus.SearchOptions{Search: []string{"up"}})
+	require.NoError(t, err)
+	assert.Empty(t, resp.NextCursor)
+	assert.True(t, resp.HasMore)
 }
 
 // TestClient_Search_SubstringOnOldServerGetsHint proves the 400 a server
@@ -864,6 +910,7 @@ func TestDecodeSearchStream_IncompleteStream(t *testing.T) {
 		body        string
 		limit       int64
 		wantWarning string
+		sizeLimited bool
 	}{
 		{
 			name:        "no trailer",
@@ -882,6 +929,7 @@ func TestDecodeSearchStream_IncompleteStream(t *testing.T) {
 			body:        batch + batch + trailer,
 			limit:       int64(len(batch)) + 10,
 			wantWarning: "search response exceeded the",
+			sizeLimited: true,
 		},
 	}
 
@@ -894,6 +942,10 @@ func TestDecodeSearchStream_IncompleteStream(t *testing.T) {
 			assert.True(t, incomplete, "cut short by our own cap or an interrupted connection, not a real has_more=true trailer")
 			require.Len(t, warnings, 1)
 			assert.Contains(t, warnings[0], tc.wantWarning)
+
+			resp, err := prometheus.DecodeSearchStreamResponse(context.Background(), strings.NewReader(tc.body), tc.limit)
+			require.NoError(t, err)
+			assert.Equal(t, tc.sizeLimited, resp.SizeLimited)
 		})
 	}
 
@@ -905,6 +957,10 @@ func TestDecodeSearchStream_IncompleteStream(t *testing.T) {
 		assert.False(t, hasMore)
 		assert.False(t, incomplete)
 		assert.Empty(t, warnings)
+
+		resp, err := prometheus.DecodeSearchStreamResponse(context.Background(), strings.NewReader(body), int64(len(body)))
+		require.NoError(t, err)
+		assert.False(t, resp.SizeLimited)
 	})
 }
 
@@ -1019,6 +1075,63 @@ func TestClient_Search_ScoreSortWithoutSearchIsSearchIgnored(t *testing.T) {
 		_, err = c.SearchLabelValues(context.Background(), "prom", "job", prometheus.SearchOptions{Search: []string{"api"}, SortBy: "score"})
 		require.NotErrorIs(t, err, prometheus.ErrSearchIgnored, message)
 		srv.Close()
+	}
+}
+
+// TestClient_Search_IgnoredCursorFails proves a cursor request fails when the
+// server reports cursor as an unknown parameter, or sends more results with
+// no next_cursor and no reason: its results are not the next page.
+func TestClient_Search_IgnoredCursorFails(t *testing.T) {
+	tests := []struct {
+		name  string
+		reply func(http.ResponseWriter)
+	}{
+		{"trailer warning", func(w http.ResponseWriter) {
+			writeNDJSON(w, `{"results":[{"name":"up"}]}`, `{"status":"success","warnings":["ignored unknown parameters: \"cursor\""]}`)
+		}},
+		{"has_more without next_cursor", func(w http.ResponseWriter) {
+			writeNDJSON(w, `{"results":[{"name":"up"}]}`, `{"status":"success","has_more":true}`)
+		}},
+		{"400", func(w http.ResponseWriter) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"status":"error","errorType":"bad_data","error":"missing label; ignored unknown parameters: \"cursor\""}`))
+		}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { tc.reply(w) }))
+			defer srv.Close()
+
+			_, err := newTestClient(t, srv.URL).SearchLabelValues(context.Background(), "prom", "job", prometheus.SearchOptions{Cursor: "c1"})
+			require.ErrorIs(t, err, prometheus.ErrCursorIgnored)
+		})
+	}
+}
+
+// TestClient_Search_CursorPageWithoutNextCursor proves the cursor pages that a
+// server with cursor pagination can send without next_cursor do not fail, and
+// that a cut stream gets a warning that gcx could not check the cursor.
+func TestClient_Search_CursorPageWithoutNextCursor(t *testing.T) {
+	const unchecked = "gcx could not check that the server applied the cursor"
+	tests := []struct {
+		name          string
+		lines         []string
+		wantUnchecked bool
+	}{
+		{"last page", []string{`{"results":[{"name":"up"}]}`, `{"status":"success","has_more":false}`}, false},
+		{"next_cursor omitted", []string{`{"results":[{"name":"up"}]}`, `{"status":"success","has_more":true,"warnings":["next_cursor omitted: the last result of this page is an empty string"]}`}, false},
+		{"cut stream", []string{`{"results":[{"name":"up"}]}`}, true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { writeNDJSON(w, tc.lines...) }))
+			defer srv.Close()
+
+			resp, err := newTestClient(t, srv.URL).SearchMetricNames(context.Background(), "prom", prometheus.SearchOptions{Cursor: "c1"})
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantUnchecked, slices.ContainsFunc(resp.Warnings, func(w string) bool { return strings.Contains(w, unchecked) }), resp.Warnings)
+		})
 	}
 }
 

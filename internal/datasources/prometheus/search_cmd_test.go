@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -26,7 +27,7 @@ import (
 // every request after the last page with the last page. A page whose first
 // line is an HTTP status code is sent with that status and its second line
 // as the body. Each run uses a new command tree, as separate gcx invocations
-// do.
+// do, and all runs share one cursor state directory.
 type pagedSearch struct {
 	t           *testing.T
 	configFile  string
@@ -34,19 +35,33 @@ type pagedSearch struct {
 	contextName string
 	queries     []url.Values
 	paths       []string
+	// beforeReply, when set, runs before the server answers request i, which
+	// counts from 0.
+	beforeReply func(i int)
+	// reply, when set, answers request i in place of its page when it
+	// returns true.
+	reply func(w http.ResponseWriter, i int) bool
 }
 
 func newPagedSearch(t *testing.T, pages ...[]string) *pagedSearch {
 	t.Helper()
 	p := &pagedSearch{t: t}
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/bootdata" || r.URL.Path == "/apis/iam.grafana.app/v0alpha1/whoami" {
+		// The suffix also matches these paths behind the OAuth proxy prefix.
+		if strings.HasSuffix(r.URL.Path, "/bootdata") || strings.HasSuffix(r.URL.Path, "/apis/iam.grafana.app/v0alpha1/whoami") {
 			http.Error(w, `{"message":"not a cloud stack"}`, http.StatusNotFound)
 			return
 		}
 		page := pages[min(len(p.queries), len(pages)-1)]
+		if p.beforeReply != nil {
+			p.beforeReply(len(p.queries))
+		}
+		i := len(p.queries)
 		p.queries = append(p.queries, r.URL.Query())
 		p.paths = append(p.paths, r.URL.Path)
+		if p.reply != nil && p.reply(w, i) {
+			return
+		}
 		if status, err := strconv.Atoi(page[0]); err == nil {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(status)
@@ -63,6 +78,10 @@ func newPagedSearch(t *testing.T, pages ...[]string) *pagedSearch {
 	prev := agent.IsAgentMode()
 	agent.SetFlag(false)
 	t.Cleanup(func() { agent.SetFlag(prev) })
+	// The continue commands start with os.Args[0], which is the test binary.
+	origArgs := os.Args
+	os.Args = []string{"test"}
+	t.Cleanup(func() { os.Args = origArgs })
 	return p
 }
 
