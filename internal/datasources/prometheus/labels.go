@@ -5,6 +5,7 @@ import (
 
 	"github.com/grafana/gcx/internal/agent"
 	dsquery "github.com/grafana/gcx/internal/datasources/query"
+	"github.com/grafana/gcx/internal/gcxerrors"
 	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/grafana/gcx/internal/providers"
 	"github.com/grafana/gcx/internal/query/prometheus"
@@ -13,11 +14,12 @@ import (
 )
 
 type labelsOpts struct {
-	IO         cmdio.Options
-	Datasource string
-	Label      string
-	Metric     string
-	Match      []string
+	IO          cmdio.Options
+	Datasource  string
+	Label       string
+	Metric      string
+	MetricRegex string
+	Match       []string
 }
 
 func (opts *labelsOpts) setup(flags *pflag.FlagSet) {
@@ -36,27 +38,59 @@ func (opts *labelsOpts) setup(flags *pflag.FlagSet) {
 
 	flags.StringVarP(&opts.Datasource, "datasource", "d", "", "Datasource UID (required unless datasources.prometheus is configured)")
 	flags.StringVarP(&opts.Label, "label", "l", "", "Get values for this label (omit to list all labels)")
-	flags.StringVar(&opts.Metric, "metric", "", "Only results from series of this metric (narrows every --match selector)")
+	flags.StringVar(&opts.Metric, "metric", "", "Only results from series of this metric (narrows every --match selector); mutually exclusive with --metric-regex")
+	flags.StringVar(&opts.MetricRegex, "metric-regex", "", `Only results from series whose metric name matches this regex (narrows every --match selector). Used exactly as given. To match all metric names which contain "kube" use ".*kube.*". Mutually exclusive with --metric`)
 	flags.StringArrayVar(&opts.Match, "match", nil, "Series selector(s) to scope results; repeatable (repeated selectors combine as a union, per the Prometheus match[] API)")
 }
 
-// selectors returns the match[] selectors to send. When --metric is set it is
-// folded into every --match selector as a __name__ matcher, so --metric always
-// narrows. Repeated --match selectors remain a union: the Prometheus API
-// returns results from series matching any match[] parameter.
+// selectors returns the match[] selectors to send. When --metric or
+// --metric-regex is set it is folded into every --match selector as a __name__
+// matcher, so it always narrows. Repeated --match selectors remain a union: the
+// Prometheus API returns results from series matching any match[] parameter.
 func (opts *labelsOpts) selectors() ([]string, error) {
-	if opts.Metric == "" {
-		return foldNameMatcherSelector("metric", nil, opts.Match)
+	nameMatcher, flagName, err := resolveNameMatcher(opts.Metric, opts.MetricRegex)
+	if err != nil {
+		return nil, err
 	}
-	return foldNameMatcherSelector("metric", newEqualNameMatcher(opts.Metric), opts.Match)
+	return foldNameMatcherSelector(flagName, nameMatcher, opts.Match)
+}
+
+// validationError returns err as a usage error, exit 2, when --metric-regex
+// is given. Without --metric-regex, err stays a plain error, exit 1, as in
+// the releases before --metric-regex, so scripts that check the exit code
+// keep working.
+func (opts *labelsOpts) validationError(cmd *cobra.Command, err error) error {
+	if cmd.Flags().Changed("metric-regex") {
+		return gcxerrors.NewCommandUsageError(cmd, "", err)
+	}
+	return err
 }
 
 func (opts *labelsOpts) Validate() error {
 	return opts.IO.Validate()
 }
 
+const labelsDescription = "List all labels or get values for a specific label from a Prometheus datasource."
+
+// LabelsLong returns the Long help of the labels command.
+// labelNamesSearchCmd and labelValuesSearchCmd are the search commands on the
+// same command path.
+func LabelsLong(labelNamesSearchCmd, labelValuesSearchCmd string) string {
+	return labelsDescription + `
+
+When you know part of a label name or label value, use
+'` + labelNamesSearchCmd + `' or '` + labelValuesSearchCmd + `' instead.
+Those commands accept search expressions: terms combined with AND, OR, NOT and
+parentheses. The server returns only the matching results, ordered by
+relevance with the closest match first.
+Those commands are experimental and only available on servers which have
+enabled the search endpoint.`
+}
+
 func LabelsCmd(loader *providers.ConfigLoader) *cobra.Command {
-	return LabelsCmdWithDefault(loader, "")
+	cmd := LabelsCmdWithDefault(loader, "")
+	cmd.Long = LabelsLong("gcx datasources prometheus search-label-names", "gcx datasources prometheus search-label-values")
+	return cmd
 }
 
 // LabelsCmdWithDefault returns the labels command with a fallback datasource
@@ -68,7 +102,7 @@ func LabelsCmdWithDefault(loader *providers.ConfigLoader, defaultDS string) *cob
 		Use:   "labels",
 		Short: "List labels or label values",
 		Args:  cobra.NoArgs,
-		Long:  "List all labels or get values for a specific label from a Prometheus datasource.",
+		Long:  labelsDescription,
 		Example: `
 	# List all labels (use datasource UID, not name)
 	gcx datasources prometheus labels -d UID
@@ -82,6 +116,9 @@ func LabelsCmdWithDefault(loader *providers.ConfigLoader, defaultDS string) *cob
 	# Get values a label takes on a metric
 	gcx datasources prometheus labels -d UID --metric http_requests_total --label job
 
+	# List labels present on metrics whose name matches a regex
+	gcx datasources prometheus labels -d UID --metric-regex '.*http_requests.*'
+
 	# Scope with an arbitrary series selector
 	gcx datasources prometheus labels -d UID --match '{job="api"}'
 
@@ -92,18 +129,19 @@ func LabelsCmdWithDefault(loader *providers.ConfigLoader, defaultDS string) *cob
 				return err
 			}
 
-			// An explicitly empty --metric or --label (typically an unset
-			// shell variable, as in --metric "$METRIC") would silently answer
-			// a different question than the one asked: --metric "" drops
-			// scoping, --label "" returns label names instead of label
-			// values, in the same response shape. Error instead.
-			if err := rejectExplicitlyEmptyFlags(cmd, "metric", "label"); err != nil {
-				return err
+			// An explicitly empty --metric, --metric-regex or --label
+			// (typically an unset shell variable, as in --metric "$METRIC")
+			// would silently answer a different question than the one asked:
+			// --metric "" and --metric-regex "" drop scoping, --label ""
+			// returns label names instead of label values, in the same
+			// response shape. Error instead.
+			if err := rejectExplicitlyEmptyFlags(cmd, "metric", "metric-regex", "label"); err != nil {
+				return opts.validationError(cmd, err)
 			}
 
 			selectors, err := opts.selectors()
 			if err != nil {
-				return err
+				return opts.validationError(cmd, err)
 			}
 
 			ctx := cmd.Context()

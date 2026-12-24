@@ -42,6 +42,7 @@ For a capability or command change, read [capability implementation](references/
 
 - [Provider implementation](references/provider-implementation.md) for a Cloud product provider, including conditional resource adapters and smoke tests.
 - [Datasource implementation](references/datasource-implementation.md) for a new datasource kind, including shared queries, Explore links, codecs and routing.
+- **Skill proposals:** route to [CONTRIBUTING § Agent skills](../../../CONTRIBUTING.md#agent-skills) before any implementation. The bundled set is frozen, so new skills go to grafana/skills.
 - [Distribution and gates](references/distribution-and-gates.md) when resource or datasource wiring, command annotations, or bundled skill coverage changes.
 
 Use the existing subsystem implementation for other changes. Resolve routine choices from repository evidence; ask about unresolved choices that materially change scope or behavior. Preserve the rules in ARCHITECTURE.md, DESIGN.md and CONTRIBUTING.md; follow them even where existing code does not.

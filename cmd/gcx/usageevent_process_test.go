@@ -361,6 +361,67 @@ func TestUsageEventUnchangedForSuccessAndFailure(t *testing.T) {
 	}
 }
 
+// A parse failure must reach the wire through the real exit path: losing the
+// flag-error wrapper inside commandUsageError would report every unknown flag
+// as invalid_args, and no argument value may be sent.
+func TestUsageEventReportsParseFailures(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		args  []string
+		value string
+		want  map[string]any
+	}{
+		{
+			name: "unknown command", args: []string{"dashboards", "serch", "my-value"}, value: "my-value",
+			want: map[string]any{
+				"parse_error_kind": "unknown_command", "parse_error_parent": "dashboards", "parse_error_token": "serch",
+				"attempted_command": "dashboards serch", "parse_error_nearest": "search", "parse_error_distance": float64(1),
+			},
+		},
+		{
+			name: "unknown flag", args: []string{"resources", "get", "--frmat", "x"}, value: "x",
+			want: map[string]any{
+				"parse_error_kind": "unknown_flag", "parse_error_parent": "resources get",
+				"attempted_command": "resources get", "parse_error_flags": "frmat", "parse_error_distance": float64(-1),
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			events := make(chan []byte, 1)
+			grafana := httptest.NewServer(http.NotFoundHandler())
+			t.Cleanup(grafana.Close)
+			receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body, err := io.ReadAll(r.Body)
+				if err != nil {
+					return
+				}
+				select {
+				case events <- body:
+				default:
+				}
+				w.WriteHeader(http.StatusNoContent)
+			}))
+			t.Cleanup(receiver.Close)
+
+			helper := startUsageEventHelper(t, grafana.URL, receiver.URL, tc.args...)
+			err := helper.cmd.Wait()
+			assert.Equal(t, gcxerrors.ExitUsageError, helper.cmd.ProcessState.ExitCode(),
+				"wait err=%v stderr=%q", err, helper.stderr.String())
+
+			payload := recvWithin(t, events, "the usage event to be exported")
+			fields := decodeEvent(t, payload)
+			assert.Equal(t, telemetry.OutcomeParseError, fields["outcome"])
+			for key, want := range tc.want {
+				assert.Equal(t, want, fields[key], key)
+			}
+			for key, got := range fields {
+				assert.NotEqual(t, tc.value, got, "argument value reached the wire in %s", key)
+			}
+			assert.NotContains(t, string(payload), tc.value+" ", "argument value reached attempted_command")
+		})
+	}
+}
+
 // heldExport is a usage-stats receiver that captures the event, interrupts the
 // child while the response is still open, and holds that response until the
 // test releases it — so the interrupt provably lands inside the export.

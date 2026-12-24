@@ -247,9 +247,8 @@ func (p *projectRef) argv() []string {
 type timeRange struct {
 	dsquery.TimeRangeOpts
 
-	from, to  string
-	openEnd   bool
-	openStart bool
+	from, to string
+	openEnd  bool
 }
 
 func (t *timeRange) validate(cmd *cobra.Command) error {
@@ -257,9 +256,6 @@ func (t *timeRange) validate(cmd *cobra.Command) error {
 		return err
 	}
 	t.openEnd = t.Since != "" && t.To == ""
-	if t.openStart && t.From != "" && t.To == "" {
-		t.To, t.openEnd = "now", true
-	}
 	if err := t.ValidateTimeRange(); err != nil {
 		return usage(cmd, err.Error())
 	}

@@ -187,16 +187,18 @@ You need to [configure one context per environment](../../configuration#define-c
 {{< admonition type="note" >}}
 Resources are pulled and pushed from the `./resources` directory by default.
 Configure this path with the `--path`/`-p` flags.
+
+`gcx resources pull` only writes inside this directory. The directory itself can be a symbolic link, but `gcx` refuses to write through a symbolic link inside it that leads outside the directory.
 {{< /admonition >}}
 
 ### Keep references valid across environments
 
-`gcx` moves the resource envelope between environments: it removes server-managed fields on pull and sets the target namespace on push. It does not rewrite what a resource refers to. A dashboard that names a datasource UID that does not exist in the target environment pushes successfully and then fails to load its panels.
+When you move resources between environments, `gcx` changes only server-managed fields, which it removes on pull, and the namespace, which it sets on push. It doesn't rewrite what a resource refers to. A dashboard that names a data source UID that doesn't exist in the target environment pushes successfully and then fails to load its panels.
 
 To keep references valid:
 
-- Give each datasource the same UID in every environment.
-- Select datasources in dashboards through a datasource template variable instead of a fixed UID.
+- Give each data source the same UID in every environment.
+- Use a data source template variable in dashboards instead of a fixed UID.
 
 ## Name pulled files by title
 
@@ -239,6 +241,71 @@ Follow this workflow to back up all Grafana resources from one instance and late
    ```shell
    gcx resources push --path ./backup-prod
    ```
+
+## Cluster-scoped resources
+
+Cluster-scoped resource types don't belong to a namespace, so the current context's namespace doesn't apply to them.
+For example, the `kgatlas.ext.grafana.app` group serves the cluster-scoped type `SystemKgSchema`.
+To see the scope of each type, run:
+
+```shell
+gcx resources list-types -o wide
+```
+
+The `SCOPE` column shows `Namespaced` or `Cluster`, and the JSON and YAML outputs show the same value in the `scope` field.
+The JSON and YAML outputs list every cluster-scoped type, without a `schema` field if the type has no OpenAPI schema. By default, they leave out namespaced types that have no OpenAPI schema. To list every type, add `--no-schema`.
+
+Only `gcx resources get` reads cluster-scoped types:
+
+- `gcx resources get` reads a cluster-scoped type when you name it, for example `gcx resources get systemkgschemas`. Without a resource selector, it includes cluster-scoped types.
+- `gcx resources pull` doesn't include cluster-scoped types, because they aren't part of a backup of your stack. Without a resource selector, it skips them. If a selector names a cluster-scoped type, the command fails with exit code 2.
+- `gcx resources push`, `gcx resources edit`, and `gcx resources delete` refuse cluster-scoped types and send no change to Grafana.
+
+Whether `gcx` can see a type depends on the app manifest of the app that serves it.
+
+## Install a dashboard from grafana.com or a file
+
+Use `gcx dashboards install` to install a dashboard from the [grafana.com dashboard catalog](https://grafana.com/grafana/dashboards/) with `--grafana-com`, or from a JSON or YAML file with `-f`. Like the **Import** page in Grafana, it fills in the dashboard's inputs, such as the data source it needs. You need the Editor role or higher.
+
+To install a dashboard from grafana.com:
+
+1. On the dashboard's catalog page, click **Copy ID to clipboard**.
+1. Find the data source the dashboard needs:
+   ```shell
+   gcx datasources list
+   ```
+1. Install the latest revision of the dashboard:
+   ```shell
+   gcx dashboards install --grafana-com 19665 --datasource YOUR_DATASOURCE_UID
+   ```
+   If the dashboard reads data sources of different types, such as Prometheus and Loki, pass one `--input NAME=UID` for each instead of `--datasource`.
+1. To update the dashboard later, run the same command again.
+
+To install a dashboard file, for example one kept in version control, use `-f`. `gcx` uses the file's `revision` field as its version:
+
+```shell
+gcx dashboards install -f ./dashboards/k6-runs.json --folder YOUR_FOLDER_UID
+```
+
+### Install a dashboard again
+
+When you install a dashboard again, `gcx dashboards install` compares the revision you install with the installed one:
+
+| Installed dashboard | Result |
+| --- | --- |
+| None with that UID | Created |
+| An older revision of the same dashboard | Updated in place, in its folder |
+| The same revision | Nothing changes, unless you pass `--force`, which installs it again, for example with another data source. A different `--folder` moves it. |
+| A newer revision, a dashboard from another source, or no revision | Asks before replacing it; `--force` replaces it without asking |
+| Managed by another tool, such as Terraform, Git Sync, or file provisioning | Refused, unless you pass `--include-managed`; that tool may reject or revert the change |
+
+Saving a dashboard in Grafana removes its revision. If you edit an installed dashboard and then install it again, `gcx` asks before it replaces your changes. To keep your changes, install a copy with `--uid NEW_UID`.
+
+Scripts and agents can't answer the prompt. In CI, set `GCX_AUTO_APPROVE=true`, which answers yes. `--force` skips the prompt too, but it also installs the same revision again, so a script that always passes `--force` rewrites the dashboard on every run.
+
+Grafana keeps earlier versions in the dashboard's history, by default the last 20. To list them, run `gcx dashboards list-versions DASHBOARD_UID`.
+
+`gcx dashboards install` doesn't create library panels. If a dashboard uses library panels that the stack doesn't have, `gcx` refuses to install it. Use the **Import** page in Grafana instead.
 
 ## Incident descriptions
 

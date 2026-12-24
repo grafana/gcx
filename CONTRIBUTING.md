@@ -13,6 +13,7 @@ For discussions, join `#gcx` on [Grafana Community Slack](https://grafana.slack.
   - [Rules and code conventions](#rules-and-code-conventions)
   - [Submitting a pull request](#submitting-a-pull-request)
   - [Using AI to contribute](#using-ai-to-contribute)
+  - [Agent skills](#agent-skills)
   - [Code ownership](#code-ownership)
 - [Making changes](#making-changes)
   - [Development environment](#development-environment)
@@ -67,18 +68,29 @@ Code conventions:
 
 To help us review your PR, please:
 
-1. Add or update tests and documentation for the behavior you changed. [Documentation maintenance](docs/contributing/doc-maintenance.md) says which document to update.
-2. Run `mise run all`; it needs Docker. See [Development environment](#development-environment) for setup. Generated references are updated during releases; leave them unchanged in command PRs.
-3. Sign your commits. See Grafana's [signed-commit requirement](https://community.grafana.com/t/action-required-signed-commits-mandatory-for-all-grafana-repositories/163404).
-4. Use a Conventional Commits title such as `fix(traces): handle empty results` or `docs: clarify setup`, and fill in the repository's [PR template](.github/pull_request_template.md).
+1. Batch small related fixes into one PR, for example several bug fixes in the same provider or the same kind of fix across commands. Use one commit and one test per fix, and list each fix in the PR body. Each PR costs a review and a CI run, so a dozen one-line PRs take far longer to land than one batch. Keep features and unrelated areas in separate PRs.
+2. Add or update tests and documentation for the behavior you changed. [Documentation maintenance](docs/contributing/doc-maintenance.md) says which document to update.
+3. Run `mise run all`; it needs Docker. See [Development environment](#development-environment) for setup. Generated references are updated during releases; leave them unchanged in command PRs.
+4. Sign your commits. See Grafana's [signed-commit requirement](https://community.grafana.com/t/action-required-signed-commits-mandatory-for-all-grafana-repositories/163404).
+5. Use a Conventional Commits title such as `fix(traces): handle empty results` or `docs: clarify setup`, and fill in the repository's [PR template](.github/pull_request_template.md).
 
-Before we can merge your PR, the required CI checks need to pass and a code owner needs to approve it. Please work through actionable feedback from automated review and human reviewers, and ask if anything is unclear. If you are contributing from a fork, a maintainer may need to approve the CI runs.
+Before we can merge your PR, the required CI checks need to pass and a code owner needs to approve it. Please work through actionable feedback from automated review and human reviewers, and ask if anything is unclear. See [Pull request review labels](docs/contributing/review-labels.md) for how `status/*` and `rating/*` labels track automated review state. If you are contributing from a fork, a maintainer may need to approve the CI runs.
 
 ### Using AI to contribute
 
 You're welcome to use AI tools when contributing. Please make sure you understand, review, and test the changes you submit, just as you would with any contribution.
 
 The repository's [`contribute`](.agents/skills/contribute/SKILL.md) skill can help your agent find the relevant guidance. Contributor skills live in `.agents/skills`; `.claude/skills` is a relative symlink to that directory, so both tools read the same files without a sync command. Edit skills in `.agents/skills` and preserve the symlink. As with `CLAUDE.md`, your Git checkout needs symlink support. You can use whichever development tools and planning approach work for you.
+
+### Agent skills
+
+gcx bundles a fixed set of agent skills in `claude-plugin/skills/`. Where a skill lives follows three rules:
+
+- **gcx bundles only skills that teach an agent how to use gcx itself:** its commands, flags and output.
+- **Prefer the CLI over a skill.** Guidance about using a command belongs in its help, examples or error hints.
+- **Everything else goes to [grafana/skills](https://github.com/grafana/skills),** with the authoring team as codeowner.
+
+A shrink-only allowlist, [`internal/skills/testdata/bundled_skill_allowlist.txt`](internal/skills/testdata/bundled_skill_allowlist.txt), enforces this in `TestBundledSkillsAreAllowlisted`. Removing a skill is free: delete its directory and its allowlist line, and follow the [skill lifecycle](claude-plugin/README.md#skill-lifecycle). The set is frozen: gcx accepts no new bundled skills, and new skills go to grafana/skills. Edits to existing skills need no allowlist change.
 
 ### Code ownership
 

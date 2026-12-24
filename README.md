@@ -101,7 +101,7 @@ This toggle is experimental in 12.x, requires a restart, and Unified Alerting mu
 | **Assistant** | `gcx assistant` | `assistant prompt`, `assistant investigations list`, `assistant mcp-servers list` |
 | **Adaptive Metrics** | `gcx metrics adaptive` | `metrics adaptive recommendations list`, `metrics adaptive rules list` |
 | **Adaptive Logs** | `gcx logs adaptive` | `logs adaptive patterns list`, `logs adaptive drop-rules list` |
-| **Adaptive Traces** | `gcx traces adaptive` | `traces adaptive recommendations list`, `traces adaptive policies list` |
+| **Adaptive Traces** | `gcx traces adaptive` | `traces adaptive recommendations list`, `traces adaptive policies list`, `traces adaptive config get` |
 | **Profiles (Pyroscope)** | `gcx profiles` | `profiles query`, `profiles labels` |
 | **Traces (Tempo)** | `gcx traces` | `traces query`, `traces get`, `traces labels` |
 
@@ -305,6 +305,11 @@ gcx logs series --match '{app="nginx"}'
 ```
 
 > `gcx` also supports Pyroscope (profiling) and Tempo (traces) data sources.
+
+### Session replay
+
+`frontend sessions list-recordings` lists the recordings in a session.
+`frontend sessions get-replay` saves one selected recording to a JSON file.
 
 ### Check what's firing
 

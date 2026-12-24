@@ -59,10 +59,18 @@ func (o *listOpts) setup(flags *pflag.FlagSet) {
 func newListCommand(loader *providers.ConfigLoader) *cobra.Command {
 	opts := &listOpts{}
 	cmd := &cobra.Command{
-		Use:   "list",
+		Use: "list",
+		Example: `  # List saved conversations.
+  gcx agento11y saved-conversations list
+
+  # Only manually created ones, at most 20.
+  gcx agento11y saved-conversations list --source manual --limit 20`,
 		Short: "List saved conversations.",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := opts.IO.Validate(); err != nil {
+				return err
+			}
+			if err := agento11yhttp.ValidateLimit(cmd, opts.Limit); err != nil {
 				return err
 			}
 			client, err := newClient(cmd, loader)

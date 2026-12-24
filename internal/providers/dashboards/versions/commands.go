@@ -12,6 +12,7 @@ import (
 
 	"github.com/grafana/gcx/internal/config"
 	"github.com/grafana/gcx/internal/format"
+	"github.com/grafana/gcx/internal/gcxerrors"
 	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/grafana/gcx/internal/providers"
 	"github.com/grafana/gcx/internal/providers/dashboards/descriptor"
@@ -113,10 +114,13 @@ func (o *versionsListOpts) setup(flags *pflag.FlagSet) {
 	o.IO.BindFlags(flags)
 
 	flags.Int64Var(&o.Limit, "limit", 0, "Maximum number of revisions to return (0 = all)")
-	flags.StringVar(&o.APIVersion, "api-version", "", "API version to use (e.g. dashboard.grafana.app/v1); defaults to server preferred version")
+	flags.StringVar(&o.APIVersion, "api-version", "", "API version to use (e.g. dashboard.grafana.app/v2); defaults to server preferred version")
 }
 
 func (o *versionsListOpts) Validate() error {
+	if o.Limit < 0 {
+		return errors.New("--limit must not be negative")
+	}
 	return o.IO.Validate()
 }
 
@@ -138,7 +142,7 @@ func newListVersionsCommand(deps *commandDeps) *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := opts.Validate(); err != nil {
-				return err
+				return gcxerrors.NewCommandUsageError(cmd, "", err)
 			}
 
 			name := args[0]
@@ -199,7 +203,7 @@ func (o *versionsRestoreOpts) setup(flags *pflag.FlagSet) {
 
 	flags.BoolVar(&o.Force, "force", false, "Skip confirmation prompt")
 	flags.StringVar(&o.Message, "message", "", `Commit message for the restored revision (default: "Restored from version N")`)
-	flags.StringVar(&o.APIVersion, "api-version", "", "API version to use (e.g. dashboard.grafana.app/v1); defaults to server preferred version")
+	flags.StringVar(&o.APIVersion, "api-version", "", "API version to use (e.g. dashboard.grafana.app/v2); defaults to server preferred version")
 }
 
 func (o *versionsRestoreOpts) Validate() error {

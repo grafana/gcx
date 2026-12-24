@@ -10,7 +10,7 @@ Contents:
   [T6](#t6-description-rot-and-scope) description rot ·
   [T7](#t7-naming-against-the-frozen-surface) naming ·
   [T8](#t8-tests-that-cannot-fail) tests · [T9](#t9-filtering-semantics) filtering ·
-  [T10](#t10-fix-pushes) fix pushes · [T11](#t11-skills-and-generated-docs) skills and docs ·
+  [T10](#t10-fix-pushes) fix pushes · [T11](#t11-docs-rfcs-and-skills) docs, RFCs, and skills ·
   [T12](#t12-over-engineering) over-engineering
 
 These are the defect classes that repeatedly consume gcx review rounds. Every
@@ -70,7 +70,7 @@ review output. Neither is a blocker.
 | adds tests | [T8](#t8-tests-that-cannot-fail) |
 | filters, matches, or searches | [T9](#t9-filtering-semantics) |
 | is a fix pushed in response to review | [T10](#t10-fix-pushes) |
-| touches either skill tree or generated docs | [T11](#t11-skills-and-generated-docs) |
+| touches docs, RFCs, or skills, or changes user-visible or architectural behavior | [T11](#t11-docs-rfcs-and-skills) |
 | adds an interface, exported symbol, flag, package, or dependency | [T12](#t12-over-engineering) |
 
 ## T1: Any new or changed leaf
@@ -158,17 +158,21 @@ See [bounded results](../../../../docs/design/output.md#shape-and-bound-structur
 
 | Output shape | Disclosure |
 |---|---|
-| Envelope (items + sibling keys) | `list_meta` in the payload, via the shared helpers |
-| Released bare array | Preserve the array and emit a stderr hint. Coordinate an envelope migration with consumers. |
-| New command, your choice of shape | choose an envelope, so the signal has somewhere to live |
+| New or reshaped list command | The `gcx.list` envelope: `{type, schema_version, metadata, items}` via the shared helpers |
+| Other envelope (items + sibling keys) shipped with `list_meta` | Deprecated. Keep it as is; don't add new uses (ratchet-capped). |
+| Released bare array | Preserve the array and emit a stderr hint (`NewListMetadata` + `EmitListPageHint`). Coordinate an envelope migration with consumers. |
+| Report (several bounded sections, or a bound that isn't the items) | Stays outside `gcx.list`; its own `truncated` field plus the hint |
 
-**The shared mechanism** (for the envelope case): `internal/output/listmeta.go` —
+**The shared mechanism** (for the envelope case): `internal/output/listpage.go` —
 `BindListLimit` to bind the flag, the constructor matching your source shape
-(`TruncateCompleteList` for cheaply-complete sources, `PagedListMeta` or
-`TruncatePagedList` for paginated ones), `AttachListMeta` to finalize, and
-`EmitListTruncationHint` after the payload.
+(`CompleteList` for cheaply-complete sources, `PagedList` or `OverFetchedList`
+for paginated ones, `TruncatedList` for a fixed cut), `NewListPage` with the
+command's `FilterFlags`, `EncodeList` to write it (the `display` argument keeps
+table and CSV codecs working), and `EmitListPageHint` after the payload.
+`counts.total` is the count after the command's filters; sort and scope flags
+are not filters. Pass default-active filters through `ListOptions.Applied`.
 
-The shared metadata helpers are opt-in. Bind an unlimited mode only if the source can honor it. A capped source discloses its ceiling through `ListMeta.Cap` and a continuation hint.
+Bind an unlimited mode only if the source can honor it. A capped source discloses its ceiling through `limits.hardcap` and the hint.
 
 Also check the zero-result path: a field your success schema declares as an
 array must not serialize as `null` when empty, in the machine formats your
@@ -363,30 +367,25 @@ the current tree ([Evidence discipline](#evidence-discipline)) before repeating
 them, and withdraw the ones that no longer hold — explicitly, so the author knows
 they are closed rather than forgotten.
 
-## T11: Skills and generated docs
+## T11: Docs, RFCs, and skills
 
-Keep the released reference unchanged in command PRs. `mise run tag` generates
-references with the upcoming version and includes them in the release changelog
-PR. Run `mise run docs` to validate the checked-in pages.
+Five checks. Work all five. Skip anything CI already enforces (`cmd/gcx/root/docdrift_test.go`, `cmd/gcx/root/optionspattern_test.go`, `.github/workflows/pr-body-check.yml`, `validate-skills`, and `mise run docs`).
 
-Underscore-prefixed identifiers (a metrics `__name__`) render as bold markdown unless backticked. Help text carrying a removed config key or a stale default is a regression multiplier — it lands on several generated pages at once. Update architecture guidance when responsibilities or boundaries change; adding a package alone needs no documentation entry.
+1. **Provider-vs-core placement.** Check changed doc paths and `.github/CODEOWNERS` against [provider vs. core placement](../../../../docs/contributing/doc-maintenance.md#provider-vs-core-placement) (new product doc files require a CODEOWNERS line; editing existing shared pages or adding bundled skills does not).
+2. **RFC amendments.** When the diff edits `docs/rfcs/` or changes behavior covered by an existing RFC, classify the change using [RFC amendments](../../../../docs/rfcs/README.md#amendments) as written, without inventing a separate threshold. When a PR diverges from an `accepted` RFC without editing the RFC file, anchor the finding at the changed command entrypoint (or in the summary if cross-cutting).
+3. **One-home rule and three-part test.** Check architecture, design, and contributor docs plus `.agents/skills/` against [style for humans and agents](../../../../docs/contributing/doc-maintenance.md#style-for-humans-and-agents) and [the three-part test](../../../../docs/contributing/doc-maintenance.md#what-belongs-in-a-doc-the-three-part-test) (excluding `docs/sources/` user tables and standalone `claude-plugin/skills/`).
+4. **Companion doc routing.** Check behavioral and contract changes against [what to update](../../../../docs/contributing/doc-maintenance.md#what-to-update); verify existing owning docs were updated without asking for a brand-new guide unless the change requires one.
+5. **Generated docs, drift allowances, and skill routing.** Backtick underscore-prefixed identifiers (a metrics `__name__` renders as bold markdown otherwise). Help text carrying a removed config key or stale default lands on several generated pages at once. Flag any new allowance in `cmd/gcx/root/skillsdrift_test.go` or `cmd/gcx/root/docdrift_test.go` that masks an unshipped command or broken reference in an `active` skill.
 
-Sweep both the portable user skills and repo-local contributor skills for
-routing your change affects:
+   Sweep both the portable user skills, repo-local contributor skills, and `internal/agent/command_skills.go` for routing your change affects — including replaced commands, removed flags or error strings, and overlapping sibling skill descriptions:
 
-```bash
-rg -n "<your command or the path it replaces>" claude-plugin/skills .agents/skills
-```
+   ```bash
+   rg -n "<command, flag, or removed error string>" claude-plugin/skills .agents/skills internal/agent/command_skills.go
+   ```
 
-The drift test only catches invocations of commands that no longer exist — it
-does not catch a skill still steering agents to a now-suboptimal path (an
-uncapped discovery route your new command supersedes). List affected skills even
-if updating them is deferred.
+   The drift test only catches invocations of commands that no longer exist — it does not catch a skill still steering agents to a now-suboptimal path (an uncapped discovery route your new command supersedes). List affected skills even if updating them is deferred.
 
-Where a style guide and the entire surrounding command family disagree — a
-punctuation or phrasing convention the family never adopted — raise the conflict
-for the docs owner rather than silently following either side. The guide itself
-may be the piece that is out of step.
+   Where a style guide and the entire surrounding command family disagree — a punctuation or phrasing convention the family never adopted — raise the conflict for the docs owner rather than silently following either side. The guide itself may be the piece that is out of step.
 
 ## T12: Over-engineering
 

@@ -56,6 +56,7 @@ The same failure uses this machine envelope (optional diagnostic fields are omit
 | `exitCode` | integer | yes | Agrees with the process status. |
 | `details` | string | no | Context, including the parent error when no explicit details exist. |
 | `suggestions` | string array | no | Actionable recovery steps. |
+| `corrections` | object array | no | Ranked safe invocations for command or flag typos. Each has `command` and an optional `hint`. |
 | `docsLink` | string | no | Relevant documentation. |
 
 The point of failure determines which flags the process reporter can use:
@@ -66,6 +67,21 @@ The point of failure determines which flags the process reporter can use:
 - **Single-document guarantee**: serialize a finite document before writing stdout; if writing stdout fails, fall back to stderr. A command that already emitted its complete result (including errors) returns `gcxerrors.EmittedError` so the reporter never appends a second document.
 
 Before a stream opens or file production begins, a command fails through ordinary error routing. Once a stream opens, report its outcome in the terminal event; once an artifact command reports produced files, include partial failures in its receipt. See [output protocols](output.md#declare-the-output-protocol), the [routing predicate](../../internal/output/errors.go), the [error serializers](../../internal/gcxerrors/json.go), and the [process reporter](../../cmd/gcx/main.go).
+
+### Offer safe correction invocations
+
+Corrections preserve the original context, flags, and arguments. Credential
+flag values, headers, and request bodies use `<redacted>`, including values
+passed with registered short flags. Corrections remove user information from
+URLs. If a value can contain URL credentials and the CLI cannot safely
+identify the user information, the correction replaces the full value with
+`<redacted>`. Restore any necessary credentials before you run a correction. Quoting
+follows the current platform. Windows corrections use PowerShell quoting.
+
+Omit complete corrections for config commands because positional values can
+contain credentials. Root flag failures also omit them because the target
+command can be unresolved. Human diagnostics carry the equivalent recovery
+text in `suggestions`.
 
 ## Represent partial results and mutation summaries
 
@@ -204,3 +220,9 @@ Each `-v` lowers the threshold by four slog points, to a maximum of three flags;
 `--insecure-log-http-payload -vvv` additionally dumps complete request and response headers and bodies, including OAuth refresh exchanges and headers added by outer transports. The labels are `http request dump` and `http response dump`. This applies to provider and Kubernetes resource transports. Use it only when request summaries are insufficient; transport-specific framing and refresh behavior belong with the implementation.
 
 Payload dumps contain credentials, including `Authorization` headers. Treat them as sensitive and do not paste them into public issues or logs.
+
+Requests with signed download URLs must mark their sensitive query strings with
+[`secrets.WithRedactedURLQuery`](../../internal/secrets/url.go). HTTP logging and
+retry transports render those query strings as `?REDACTED` in URL fields, payload
+dumps, and errors at every verbosity. The request sent to the server keeps its
+signed query. Redacted errors retain their cause for cancellation handling.

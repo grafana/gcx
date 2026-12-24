@@ -94,6 +94,7 @@ func TestQuery_RequestBodyShape(t *testing.T) {
 	assert.Equal(t, "yesoreyeram-infinity-datasource", ds["type"])
 	assert.Equal(t, "test-ds-uid", ds["uid"])
 
+	assert.Equal(t, "json", q["type"])
 	assert.Equal(t, "table", q["format"])
 	assert.Equal(t, "backend", q["parser"])
 	assert.Equal(t, "$.data[*]", q["root_selector"])
@@ -305,4 +306,13 @@ func TestQuery_ResponseBodyTooLarge(t *testing.T) {
 
 	var apiErr *queryerror.APIError
 	assert.NotErrorAs(t, err, &apiErr)
+}
+
+func TestBuildQueryModel(t *testing.T) {
+	q := infinity.BuildQueryModel("yesoreyeram-infinity-datasource", "uid-1", "$.items")
+
+	assert.Equal(t, map[string]any{"type": "yesoreyeram-infinity-datasource", "uid": "uid-1"}, q["datasource"])
+	assert.Equal(t, "json", q["type"])
+	assert.Equal(t, "$.items", q["root_selector"])
+	assert.Equal(t, "A", q["refId"])
 }

@@ -1,6 +1,7 @@
 package k6
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,15 +12,18 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/grafana/gcx/internal/docs"
 	"github.com/grafana/gcx/internal/format"
+	"github.com/grafana/gcx/internal/gcxerrors"
 	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/grafana/gcx/internal/resources"
 	"github.com/grafana/gcx/internal/resources/adapter"
 	"github.com/grafana/gcx/internal/terminal"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+	"gopkg.in/yaml.v3"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
@@ -166,6 +170,10 @@ func newProjectsCommand(loader CloudConfigLoader) *cobra.Command {
 		newProjectsDeleteCommand(loader),
 		newListAllowedLoadZonesCommand(loader),
 		newUpdateAllowedLoadZonesCommand(loader),
+		newProjectsGetLimitsCommand(loader),
+		newProjectsUpdateLimitsCommand(loader),
+		newProjectsListLabelsCommand(loader),
+		newProjectsUpdateLabelsCommand(loader),
 	)
 	return cmd
 }
@@ -503,6 +511,12 @@ func newTestsCommand(loader CloudConfigLoader) *cobra.Command {
 		newTestsUpdateScriptCommand(loader),
 		newTestsDeleteCommand(loader),
 		newTestsDeleteScheduleCommand(loader),
+		newLoadTestsMoveCommand(loader),
+		newLoadTestsStartCommand(loader),
+		newLoadTestsGetScheduleCommand(loader),
+		newLoadTestsGetScriptCommand(loader),
+		newTestsListMetricsCommand(loader),
+		newTestsMetricsQueryCommand(loader),
 	)
 	return cmd
 }
@@ -866,7 +880,26 @@ func newRunsCommand(loader CloudConfigLoader) *cobra.Command {
 		Use:   "runs",
 		Short: "Manage k6 test runs.",
 	}
-	cmd.AddCommand(newRunsListCommand(loader))
+	cmd.AddCommand(
+		newRunsListCommand(loader),
+		newRunsGetCommand(loader),
+		newRunsUpdateCommand(loader),
+		newRunsDeleteCommand(loader),
+		newRunsAbortCommand(loader),
+		newRunsGetDistributionCommand(loader),
+		newRunsGetScriptCommand(loader),
+		newRunsStarCommand(loader),
+		newRunsUnstarCommand(loader),
+		newRunsListMetricsCommand(loader),
+		newRunsListSeriesCommand(loader),
+		newRunsListLabelsCommand(loader),
+		newRunsMetricsQueryCommand(loader),
+		newRunsListLogsCommand(loader),
+		newRunsTracesCommand(loader),
+		newRunsArtifactsCommand(loader),
+		newRunsWaitCommand(loader),
+		newRunsGetInsightsCommand(loader),
+	)
 	return cmd
 }
 
@@ -875,6 +908,8 @@ type runsListOpts struct {
 	ProjectID int
 	TestID    int
 	Limit     int64
+	After     string
+	Before    string
 }
 
 func (o *runsListOpts) setup(flags *pflag.FlagSet) {
@@ -883,21 +918,53 @@ func (o *runsListOpts) setup(flags *pflag.FlagSet) {
 	o.IO.BindFlags(flags)
 	flags.IntVar(&o.ProjectID, "project-id", 0, "Project ID (required when looking up by name)")
 	flags.IntVar(&o.TestID, "id", 0, "Load test ID (skip name lookup)")
-	flags.Int64Var(&o.Limit, "limit", 50, "Maximum number of items to return (0 for all)")
+	flags.Int64Var(&o.Limit, "limit", 50, "Maximum number of runs to return (0 for all)")
+	flags.StringVar(&o.After, "created-after", "", "Include runs created after this RFC3339 time")
+	flags.StringVar(&o.Before, "created-before", "", "Include runs created before this RFC3339 time")
 }
 
 func newRunsListCommand(loader CloudConfigLoader) *cobra.Command {
 	opts := &runsListOpts{}
 	cmd := &cobra.Command{
 		Use:   "list [id-or-name]",
-		Short: "List test runs for a load test.",
-		Long:  "List test runs for a load test.\n\nUse JSON or YAML to inspect the returned run configuration, including options.thresholds. Threshold expressions are configuration, not evaluated results.",
-		Example: `  # Inspect configured run thresholds
-  gcx k6 runs list --id 6 --json id,options.thresholds`,
+		Short: "List k6 Cloud test runs.",
+		Long: "List k6 Cloud test runs. With no argument, list runs across the stack. " +
+			"With an ID or name argument, or with --id, list runs for one load test. " +
+			"Both list forms use the same result fields. Table output uses result, then legacy result_status, or - when neither is present. " +
+			"JSON omits absent result and result_status keys. " +
+			"Use JSON or YAML to inspect options.thresholds as configuration, not evaluated results. " +
+			"The --created-after and --created-before flags apply only to the global list.",
+		Example: "  gcx k6 runs list\n" +
+			"  gcx k6 runs list --created-after 2026-09-01T00:00:00Z --limit 50\n" +
+			"  gcx k6 runs list 12345",
 		Args: cobra.RangeArgs(0, 1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := opts.IO.Validate(); err != nil {
 				return err
+			}
+			if opts.Limit < 0 {
+				return fmt.Errorf("invalid --limit %d: expected 0 or more", opts.Limit)
+			}
+			for name, value := range map[string]string{"created-after": opts.After, "created-before": opts.Before} {
+				if value != "" {
+					if _, err := time.Parse(time.RFC3339, value); err != nil {
+						return fmt.Errorf("invalid --%s %q: expected RFC3339", name, value)
+					}
+				}
+			}
+			if opts.After != "" && opts.Before != "" {
+				after, _ := time.Parse(time.RFC3339, opts.After)
+				before, _ := time.Parse(time.RFC3339, opts.Before)
+				if !after.Before(before) {
+					return errors.New("--created-after must be before --created-before")
+				}
+			}
+			global := opts.TestID == 0 && len(args) == 0
+			if global && opts.ProjectID != 0 {
+				return gcxerrors.NewCommandUsageError(cmd, "--project-id requires a load test name argument; use gcx k6 runs list <name> --project-id <id>", nil)
+			}
+			if !global && (opts.After != "" || opts.Before != "") {
+				return errors.New("--created-after and --created-before are only valid for the global run list")
 			}
 			ctx := cmd.Context()
 			client, _, err := authenticatedClient(ctx, loader)
@@ -905,6 +972,29 @@ func newRunsListCommand(loader CloudConfigLoader) *cobra.Command {
 				return err
 			}
 
+			if global {
+				runs, err := client.ListAllTestRuns(ctx, TestRunListParams{
+					Top:           int(opts.Limit),
+					CreatedAfter:  opts.After,
+					CreatedBefore: opts.Before,
+				})
+				if err != nil {
+					return err
+				}
+				if err := opts.IO.Encode(cmd.OutOrStdout(), runs.statusValues); err != nil {
+					return err
+				}
+				if runs.Count > len(runs.Value) {
+					total := runs.Count
+					meta := cmdio.AttachListMeta(&cmdio.ListMeta{
+						Truncated: true,
+						Returned:  len(runs.Value),
+						Total:     &total,
+					}, os.Args)
+					cmdio.EmitListTruncationHint(cmd.ErrOrStderr(), meta)
+				}
+				return nil
+			}
 			var loadTestID int
 			switch {
 			case opts.TestID != 0:
@@ -939,9 +1029,9 @@ func newRunsListCommand(loader CloudConfigLoader) *cobra.Command {
 func TestRunTable() cmdio.Table[TestRunStatus] {
 	return cmdio.Table[TestRunStatus]{Columns: []cmdio.Column[TestRunStatus]{
 		{Header: "ID", Content: func(r TestRunStatus) string { return strconv.Itoa(r.ID) }},
-		{Header: "TEST ID", Content: func(r TestRunStatus) string { return strconv.Itoa(r.LoadTestID) }},
+		{Header: "TEST ID", Content: func(r TestRunStatus) string { return strconv.Itoa(r.TestID) }},
 		{Header: "STATUS", Content: func(r TestRunStatus) string { return r.Status }},
-		{Header: "RESULT", Content: func(r TestRunStatus) string { return resultStatusString(r.ResultStatus) }},
+		{Header: "RESULT", Content: func(r TestRunStatus) string { return r.resultString() }},
 		{Header: "CREATED", Content: func(r TestRunStatus) string { return tableTimestamp(r.Created) }},
 		{Header: "ENDED", Content: func(r TestRunStatus) string { return tableTimestamp(r.Ended) }},
 	}}
@@ -1029,8 +1119,8 @@ func EnvVarTable() cmdio.Table[EnvVar] {
 		{Header: "ID", Content: func(e EnvVar) string { return strconv.Itoa(e.ID) }},
 		{Header: "NAME", Content: func(e EnvVar) string { return e.Name }},
 		{Header: "VALUE", Content: func(e EnvVar) string {
-			if len(e.Value) > 40 {
-				return e.Value[:37] + "..."
+			if r := []rune(e.Value); len(r) > 40 {
+				return string(r[:37]) + "..."
 			}
 			return e.Value
 		}},
@@ -1197,7 +1287,10 @@ func newAuthCommand(loader CloudConfigLoader) *cobra.Command {
 		Use:   "auth",
 		Short: "k6 authentication commands.",
 	}
-	cmd.AddCommand(newTokenCommand(loader))
+	cmd.AddCommand(
+		newTokenCommand(loader),
+		newAuthValidateCommand(loader),
+	)
 	return cmd
 }
 
@@ -1242,6 +1335,9 @@ func newSchedulesCommand(loader CloudConfigLoader) *cobra.Command {
 		newSchedulesGetCommand(loader),
 		newSchedulesCreateCommand(loader),
 		newSchedulesUpdateCommand(loader),
+		newSchedulesDeleteCommand(loader),
+		newSchedulesActivateCommand(loader),
+		newSchedulesDeactivateCommand(loader),
 	)
 	return cmd
 }
@@ -1251,7 +1347,12 @@ func ScheduleTable() cmdio.Table[Schedule] {
 		{Header: "ID", Content: func(s Schedule) string { return strconv.Itoa(s.ID) }},
 		{Header: "LOAD TEST", Content: func(s Schedule) string { return strconv.Itoa(s.LoadTestID) }},
 		{Header: "STARTS", Content: func(s Schedule) string { return tableTimestamp(s.Starts) }},
-		{Header: "NEXT RUN", Content: func(s Schedule) string { return tableTimestamp(s.NextRun) }},
+		{Header: "NEXT RUN", Content: func(s Schedule) string {
+			if s.NextRun == nil {
+				return "-"
+			}
+			return tableTimestamp(*s.NextRun)
+		}},
 		{Header: "DEACTIVATED", Content: func(s Schedule) string {
 			if s.Deactivated {
 				return "yes"
@@ -1278,9 +1379,13 @@ func newSchedulesListCommand(loader CloudConfigLoader) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "list",
 		Short: "List all k6 schedules.",
+		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := opts.IO.Validate(); err != nil {
 				return err
+			}
+			if opts.Limit < 0 {
+				return fmt.Errorf("invalid --limit %d: expected 0 or more", opts.Limit)
 			}
 			ctx := cmd.Context()
 			client, _, err := authenticatedClient(ctx, loader)
@@ -1308,7 +1413,7 @@ func (o *schedulesGetOpts) setup(flags *pflag.FlagSet) {
 	o.IO.BindFlags(flags)
 }
 
-func newSchedulesGetCommand(loader CloudConfigLoader) *cobra.Command { //nolint:dupl // Structurally similar to newListAllowedProjectsCommand but different API calls.
+func newSchedulesGetCommand(loader CloudConfigLoader) *cobra.Command {
 	opts := &schedulesGetOpts{}
 	cmd := &cobra.Command{
 		Use:   "get <id>",
@@ -1319,9 +1424,9 @@ func newSchedulesGetCommand(loader CloudConfigLoader) *cobra.Command { //nolint:
 				return err
 			}
 			ctx := cmd.Context()
-			id, err := strconv.Atoi(args[0])
+			id, err := parsePositiveID(args[0], "schedule")
 			if err != nil {
-				return fmt.Errorf("invalid schedule ID: %w", err)
+				return err
 			}
 			client, _, err := authenticatedClient(ctx, loader)
 			if err != nil {
@@ -1356,27 +1461,91 @@ func (o *schedulesCreateOpts) setup(flags *pflag.FlagSet) {
 	flags.StringVarP(&o.File, "filename", "f", "", "File containing the schedule request (JSON/YAML)")
 }
 
+func validateScheduleRequest(req ScheduleRequest) error {
+	if strings.TrimSpace(req.Starts) == "" {
+		return errors.New("schedule starts is required")
+	}
+	if _, err := time.Parse(time.RFC3339, req.Starts); err != nil {
+		return fmt.Errorf("invalid schedule starts %q: expected RFC3339", req.Starts)
+	}
+	if req.RecurrenceRule != nil && req.Cron != nil {
+		return errors.New("schedule must set only one of recurrence_rule or cron")
+	}
+	if err := validateRecurrenceRule(req.RecurrenceRule); err != nil {
+		return err
+	}
+	if cron := req.Cron; cron != nil {
+		if strings.TrimSpace(cron.Schedule) == "" {
+			return errors.New("cron schedule is required")
+		}
+		if strings.TrimSpace(cron.TimeZone) == "" {
+			return errors.New("cron time_zone is required")
+		}
+		if _, err := time.LoadLocation(cron.TimeZone); err != nil {
+			return fmt.Errorf("invalid cron time_zone %q", cron.TimeZone)
+		}
+	}
+	return nil
+}
+
+func validateRecurrenceRule(recurrence *RecurrenceRule) error {
+	if recurrence == nil {
+		return nil
+	}
+	switch recurrence.Frequency {
+	case "HOURLY", "DAILY", "WEEKLY", "MONTHLY":
+	default:
+		return fmt.Errorf("invalid recurrence frequency %q: expected HOURLY, DAILY, WEEKLY, or MONTHLY", recurrence.Frequency)
+	}
+	if recurrence.Interval < 0 {
+		return errors.New("recurrence interval must be 0 or a positive integer")
+	}
+	if recurrence.Count != nil && *recurrence.Count < 1 {
+		return errors.New("recurrence count must be a positive integer")
+	}
+	if recurrence.Until != nil {
+		if _, err := time.Parse(time.RFC3339, *recurrence.Until); err != nil {
+			return fmt.Errorf("invalid recurrence until %q: expected RFC3339", *recurrence.Until)
+		}
+	}
+	return validateRecurrenceWeekdays(recurrence.Frequency, recurrence.ByDay)
+}
+
+func validateRecurrenceWeekdays(frequency string, weekdays []string) error {
+	if len(weekdays) > 0 && frequency != "WEEKLY" {
+		return errors.New("recurrence byday is only valid with WEEKLY frequency")
+	}
+	seen := make(map[string]struct{}, len(weekdays))
+	for _, day := range weekdays {
+		switch day {
+		case "MO", "TU", "WE", "TH", "FR", "SA", "SU":
+		default:
+			return fmt.Errorf("invalid recurrence weekday %q", day)
+		}
+		if _, ok := seen[day]; ok {
+			return fmt.Errorf("recurrence weekday %q is duplicated", day)
+		}
+		seen[day] = struct{}{}
+	}
+	return nil
+}
+
 func newSchedulesCreateCommand(loader CloudConfigLoader) *cobra.Command {
 	opts := &schedulesCreateOpts{}
 	cmd := &cobra.Command{
 		Use:   "create",
 		Short: "Create a k6 schedule from a file.",
+		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := opts.IO.Validate(); err != nil {
 				return err
 			}
-			if opts.LoadTestID == 0 {
-				return errors.New("--load-test-id is required")
+			if opts.LoadTestID <= 0 {
+				return errors.New("--load-test-id must be a positive integer")
 			}
 			if opts.File == "" {
 				return errors.New("--filename/-f is required")
 			}
-			ctx := cmd.Context()
-			client, _, err := authenticatedClient(ctx, loader)
-			if err != nil {
-				return err
-			}
-
 			data, err := readFileOrStdin(cmd, opts.File)
 			if err != nil {
 				return fmt.Errorf("failed to read file: %w", err)
@@ -1384,6 +1553,15 @@ func newSchedulesCreateCommand(loader CloudConfigLoader) *cobra.Command {
 			var req ScheduleRequest
 			if err := decodeYAMLOrJSON(data, &req); err != nil {
 				return fmt.Errorf("failed to parse input: %w", err)
+			}
+			if err := validateScheduleRequest(req); err != nil {
+				return err
+			}
+
+			ctx := cmd.Context()
+			client, _, err := authenticatedClient(ctx, loader)
+			if err != nil {
+				return err
 			}
 
 			schedule, err := client.CreateSchedule(ctx, opts.LoadTestID, req)
@@ -1427,11 +1605,7 @@ func newSchedulesUpdateCommand(loader CloudConfigLoader) *cobra.Command {
 				return errors.New("--filename/-f is required")
 			}
 			ctx := cmd.Context()
-			id, err := strconv.Atoi(args[0])
-			if err != nil {
-				return fmt.Errorf("invalid schedule ID: %w", err)
-			}
-			client, _, err := authenticatedClient(ctx, loader)
+			id, err := parsePositiveID(args[0], "schedule")
 			if err != nil {
 				return err
 			}
@@ -1443,6 +1617,14 @@ func newSchedulesUpdateCommand(loader CloudConfigLoader) *cobra.Command {
 			var req ScheduleRequest
 			if err := decodeYAMLOrJSON(data, &req); err != nil {
 				return fmt.Errorf("failed to parse input: %w", err)
+			}
+			if err := validateScheduleRequest(req); err != nil {
+				return err
+			}
+
+			client, _, err := authenticatedClient(ctx, loader)
+			if err != nil {
+				return err
 			}
 
 			if _, err := client.UpdateScheduleByID(ctx, id, req); err != nil {
@@ -1649,7 +1831,7 @@ func (o *allowedProjectsListOpts) setup(flags *pflag.FlagSet) {
 	o.IO.BindFlags(flags)
 }
 
-func newListAllowedProjectsCommand(loader CloudConfigLoader) *cobra.Command { //nolint:dupl // Structurally similar to newListAllowedLoadZonesCommand but different API calls.
+func newListAllowedProjectsCommand(loader CloudConfigLoader) *cobra.Command {
 	opts := &allowedProjectsListOpts{}
 	cmd := &cobra.Command{
 		Use:   "list-allowed-projects <load-zone-id>",
@@ -1764,7 +1946,7 @@ func (o *allowedLoadZonesListOpts) setup(flags *pflag.FlagSet) {
 	o.IO.BindFlags(flags)
 }
 
-func newListAllowedLoadZonesCommand(loader CloudConfigLoader) *cobra.Command { //nolint:dupl // Structurally similar to newListAllowedProjectsCommand but different API calls.
+func newListAllowedLoadZonesCommand(loader CloudConfigLoader) *cobra.Command {
 	opts := &allowedLoadZonesListOpts{}
 	cmd := &cobra.Command{
 		Use:   "list-allowed-load-zones <project-id>",
@@ -1920,11 +2102,17 @@ Virtual User Hours (VUh). See ` + docs.PerformanceTestingInvoice + `.`,
 				return err
 			}
 
-			manifests := testrunK8sManifests(opts.Namespace, opts.TokenSecret, test.Name, script, opts.Parallelism, opts.ProjectID, opts.EmitSecret)
+			manifests, err := testrunK8sManifests(opts.Namespace, opts.TokenSecret, test.Name, script, opts.Parallelism, opts.ProjectID, opts.EmitSecret)
+			if err != nil {
+				return err
+			}
 			fmt.Fprint(cmd.OutOrStdout(), manifests)
 
 			if opts.Apply {
-				applyManifests := testrunK8sManifests(opts.Namespace, opts.TokenSecret, test.Name, script, opts.Parallelism, opts.ProjectID, false)
+				applyManifests, err := testrunK8sManifests(opts.Namespace, opts.TokenSecret, test.Name, script, opts.Parallelism, opts.ProjectID, false)
+				if err != nil {
+					return err
+				}
 				kubectl := exec.CommandContext(ctx, "kubectl", "apply", "-f", "-")
 				kubectl.Stdin = strings.NewReader(applyManifests)
 				kubectl.Stdout = cmd.ErrOrStderr()
@@ -1959,7 +2147,7 @@ func newTestrunStatusCommand(loader CloudConfigLoader) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "status [test-name]",
 		Short: "Show the most recent test run status for a k6 load test.",
-		Long:  "Show the most recent test run status for a k6 load test.\n\nUse JSON or YAML to inspect the returned run configuration, including options.thresholds. Threshold expressions are configuration, not evaluated results.",
+		Long:  "Show the most recent test run status for a k6 load test. Text output uses the current result, then legacy result_status, or - when neither is present. JSON omits absent result and result_status keys.\n\nJSON and YAML retain run configuration, including options.thresholds; threshold expressions are configuration, not evaluated results.",
 		Example: `  # Inspect configured run thresholds
   gcx k6 test-run status --id 6 --json id,options.thresholds`,
 		Args: cobra.RangeArgs(0, 1),
@@ -2026,7 +2214,7 @@ func newTestrunRunsListCommand(loader CloudConfigLoader) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "list [test-name]",
 		Short: "List all test runs for a k6 load test.",
-		Long:  "List all test runs for a k6 load test.\n\nUse JSON or YAML to inspect the returned run configuration, including options.thresholds. Threshold expressions are configuration, not evaluated results.",
+		Long:  "List all test runs for a k6 load test. Table output uses the current result, then legacy result_status, or - when neither is present. JSON omits absent result and result_status keys.\n\nJSON and YAML retain run configuration, including options.thresholds; threshold expressions are configuration, not evaluated results.",
 		Example: `  # Inspect configured run thresholds
   gcx k6 test-run runs list --id 6 --json id,options.thresholds`,
 		Args: cobra.RangeArgs(0, 1),
@@ -2082,6 +2270,11 @@ func slugifyK8sName(s string) string {
 	if len(result) > 63 {
 		result = strings.TrimRight(result[:63], "-")
 	}
+	if result == "" {
+		// A name with no ASCII letters or digits would otherwise yield an empty
+		// metadata.name, which Kubernetes rejects.
+		return "k6-test"
+	}
 	return result
 }
 
@@ -2104,56 +2297,104 @@ func injectCloudOptions(script string, projectID int, name string) string {
 	return script + fmt.Sprintf("\n\nexport const options = {\n%s};\n", cloudBlock)
 }
 
-// testrunK8sManifests generates Kubernetes YAML for a k6 TestRun and its script ConfigMap.
-func testrunK8sManifests(namespace, secretName, testName, script string, parallelism, projectID int, emitSecret bool) string {
-	k8sName := slugifyK8sName(testName)
-	script = injectCloudOptions(script, projectID, testName)
-	var indented strings.Builder
-	for line := range strings.SplitSeq(script, "\n") {
-		indented.WriteString("    ")
-		indented.WriteString(line)
-		indented.WriteString("\n")
+// serviceAccountPlaceholder stands in for the token in an emitted Secret stub.
+const serviceAccountPlaceholder = "<YOUR_GRAFANA_STACK_SERVICE_ACCOUNT_TOKEN>"
+
+// scriptNode encodes a script as a string. yaml.v3's literal block style drops
+// a leading line break and can't express a first line that starts with a tab,
+// so those scripts are double-quoted instead.
+func scriptNode(script string) *yaml.Node {
+	node := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: script}
+	if strings.HasPrefix(script, "\n") || strings.HasPrefix(script, "\t") {
+		node.Style = yaml.DoubleQuotedStyle
 	}
-	var result strings.Builder
+	return node
+}
+
+// testrunK8sManifests generates Kubernetes YAML for a k6 TestRun and its script ConfigMap.
+func testrunK8sManifests(namespace, secretName, testName, script string, parallelism, projectID int, emitSecret bool) (string, error) {
+	k8sName := slugifyK8sName(testName)
+	// Encode every document rather than templating it: values like "123" or
+	// "null" must stay strings, and YAML parsers also break lines on \r,
+	// U+0085, U+2028 and U+2029, so templated script content could end the
+	// block early and add keys to the ConfigMap. CRLF endings are normalised
+	// so ordinary scripts keep the readable block style.
+	script = strings.ReplaceAll(script, "\r\n", "\n")
+	type metadata struct {
+		Name        string            `yaml:"name"`
+		Namespace   string            `yaml:"namespace"`
+		Annotations map[string]string `yaml:"annotations,omitempty"`
+	}
+	type configMapRef struct {
+		Name string `yaml:"name"`
+		File string `yaml:"file"`
+	}
+	type testRunScript struct {
+		ConfigMap configMapRef `yaml:"configMap"`
+	}
+	type testRunSpec struct {
+		Parallelism int           `yaml:"parallelism"`
+		Script      testRunScript `yaml:"script"`
+		Arguments   string        `yaml:"arguments"`
+		Token       string        `yaml:"token"`
+	}
+	annotations := map[string]string{"k6.io/test-name": testName}
+	docs := []any{
+		struct {
+			APIVersion string                `yaml:"apiVersion"`
+			Kind       string                `yaml:"kind"`
+			Metadata   metadata              `yaml:"metadata"`
+			Data       map[string]*yaml.Node `yaml:"data"`
+		}{
+			APIVersion: "v1",
+			Kind:       "ConfigMap",
+			Metadata:   metadata{Name: k8sName + "-script", Namespace: namespace, Annotations: annotations},
+			Data:       map[string]*yaml.Node{"test.js": scriptNode(injectCloudOptions(script, projectID, testName))},
+		},
+		struct {
+			APIVersion string      `yaml:"apiVersion"`
+			Kind       string      `yaml:"kind"`
+			Metadata   metadata    `yaml:"metadata"`
+			Spec       testRunSpec `yaml:"spec"`
+		}{
+			APIVersion: "k6.io/v1alpha1",
+			Kind:       "TestRun",
+			Metadata:   metadata{Name: k8sName, Namespace: namespace, Annotations: annotations},
+			Spec: testRunSpec{
+				Parallelism: parallelism,
+				Script:      testRunScript{ConfigMap: configMapRef{Name: k8sName + "-script", File: "test.js"}},
+				Arguments:   "--out cloud",
+				Token:       secretName,
+			},
+		},
+	}
+	var result bytes.Buffer
 	if emitSecret {
-		fmt.Fprintf(&result, `---
-apiVersion: v1
-kind: Secret
-metadata:
-  name: %s
-  namespace: %s
-stringData:
-  token: "<YOUR_GRAFANA_STACK_SERVICE_ACCOUNT_TOKEN>"
-`, secretName, namespace)
+		docs = append([]any{struct {
+			APIVersion string            `yaml:"apiVersion"`
+			Kind       string            `yaml:"kind"`
+			Metadata   metadata          `yaml:"metadata"`
+			StringData map[string]string `yaml:"stringData"`
+		}{
+			APIVersion: "v1",
+			Kind:       "Secret",
+			Metadata:   metadata{Name: secretName, Namespace: namespace},
+			StringData: map[string]string{"token": serviceAccountPlaceholder},
+		}}, docs...)
 	} else {
 		fmt.Fprintf(&result, "# NOTE: ensure Secret %q exists in namespace %q with key \"token\"\n", secretName, namespace)
 	}
-	fmt.Fprintf(&result, `---
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: %s-script
-  namespace: %s
-  annotations:
-    k6.io/test-name: %q
-data:
-  test.js: |
-%s---
-apiVersion: k6.io/v1alpha1
-kind: TestRun
-metadata:
-  name: %s
-  namespace: %s
-  annotations:
-    k6.io/test-name: %q
-spec:
-  parallelism: %d
-  script:
-    configMap:
-      name: %s-script
-      file: test.js
-  arguments: --out cloud
-  token: %s
-`, k8sName, namespace, testName, indented.String(), k8sName, namespace, testName, parallelism, k8sName, secretName)
-	return result.String()
+	for _, doc := range docs {
+		result.WriteString("---\n")
+		enc := yaml.NewEncoder(&result)
+		enc.SetIndent(2)
+		err := enc.Encode(doc)
+		if err == nil {
+			err = enc.Close()
+		}
+		if err != nil {
+			return "", fmt.Errorf("encoding k6 manifests: %w", err)
+		}
+	}
+	return result.String(), nil
 }

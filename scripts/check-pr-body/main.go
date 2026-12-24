@@ -5,10 +5,8 @@
 // the only place that defines them: every "### <Heading>" line in the template
 // is a required section. A body conforms when each of those headings is present
 // and its section has content once HTML comments (the template's placeholder
-// instructions) and whitespace are removed. That also covers "### PR checklist":
-// the checklist items are the section's content, so deleting the section or
-// emptying it fails the check, while ticking or leaving boxes unticked is a
-// reviewer's judgement and not checked here.
+// instructions) and whitespace are removed. Every section in the template uses
+// HTML comment prompts only, so an untouched template fails on every section.
 //
 // Section order is not enforced and extra sections are allowed.
 //

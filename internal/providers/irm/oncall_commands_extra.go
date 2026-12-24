@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -32,7 +33,7 @@ const alertGroupsListAlertsCap = 100
 const alertGroupListDefaultLimit = 50
 
 // alertGroupsListAlertsConcurrency bounds the N+1 retrieve fan-out.
-const alertGroupsListAlertsConcurrency = 10
+const alertGroupsListAlertsConcurrency = shared.DefaultMaxConcurrency
 
 // ---------------------------------------------------------------------------
 // alert-groups command: list, get, actions, list-alerts
@@ -372,7 +373,7 @@ func newAlertGroupListCommand(loader OnCallConfigLoader) *cobra.Command {
 		Example: alertGroupListExample,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := opts.Validate(); err != nil {
-				return err
+				return gcxerrors.NewCommandUsageError(cmd, "", err)
 			}
 			if err := opts.IO.Validate(); err != nil {
 				return err
@@ -380,7 +381,7 @@ func newAlertGroupListCommand(loader OnCallConfigLoader) *cobra.Command {
 
 			filters, err := resolveAlertGroupListFilters(cmd, opts)
 			if err != nil {
-				return err
+				return gcxerrors.NewCommandUsageError(cmd, "", err)
 			}
 
 			client, namespace, err := loader.LoadOnCallClient(cmd.Context())
@@ -947,13 +948,27 @@ func listAlertGroupsRaw(ctx context.Context, c *OnCallClient, filters alertGroup
 }
 
 func parseDuration(s string) (time.Duration, error) {
-	if len(s) > 1 && s[len(s)-1] == 'd' {
-		var days int
-		if _, err := fmt.Sscanf(s, "%dd", &days); err == nil {
-			return time.Duration(days) * 24 * time.Hour, nil
+	if days, ok := strings.CutSuffix(s, "d"); ok && days != "" {
+		// Atoi, not Sscanf, so trailing text such as "7dd" is an error
+		// instead of being dropped.
+		if n, err := strconv.Atoi(days); err == nil {
+			if n <= 0 || n > int(math.MaxInt64/int64(24*time.Hour)) {
+				return 0, fmt.Errorf("invalid duration %q: day count out of range", s)
+			}
+			return time.Duration(n) * 24 * time.Hour, nil
 		}
 	}
-	return time.ParseDuration(s)
+	d, err := time.ParseDuration(s)
+	if err != nil {
+		return 0, err
+	}
+	// A zero or negative age would build an empty or inverted started-at
+	// window (from after to), so bulk verbs and list filters would match
+	// nothing instead of reporting the bad flag.
+	if d <= 0 {
+		return 0, fmt.Errorf("invalid duration %q: must be greater than zero", s)
+	}
+	return d, nil
 }
 
 // formatRelativeAge renders a timestamp as a compact "Nh ago" / "Nd ago" string

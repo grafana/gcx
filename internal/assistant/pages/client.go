@@ -12,10 +12,13 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/grafana/gcx/internal/assistant/assistanthttp"
 	"github.com/grafana/gcx/internal/gcxerrors"
 )
@@ -53,6 +56,8 @@ var (
 	ErrRefused = errors.New("this Grafana Assistant does not accept gcx's Pages commands yet")
 	// ErrUnavailable reports a stack without Pages.
 	ErrUnavailable = errors.New("grafana Pages is not enabled on this stack")
+	// ErrNoHTMLPages reports a stack whose Pages don't take HTML Pages yet.
+	ErrNoHTMLPages = errors.New("this stack doesn't offer HTML Pages yet")
 	// errNoDownload reports that the Assistant won't download a published
 	// page's whole project: it predates the download, or the caller is a
 	// reader or a service account, since the download needs a person who can
@@ -62,22 +67,28 @@ var (
 
 // Entry is a published page as the catalog lists it.
 type Entry struct {
-	ID          string    `json:"id"`
-	Title       string    `json:"title"`
-	Description string    `json:"description"`
-	Category    string    `json:"category"`
-	Tags        []string  `json:"tags"`
-	FolderUID   string    `json:"folderUid"`
-	Unlisted    bool      `json:"unlisted,omitempty"`
-	LinkSharing bool      `json:"linkSharing,omitempty"`
-	SharedWith  []Share   `json:"sharedWith,omitempty"`
-	RevisionID  string    `json:"revisionId"`
-	Version     int       `json:"version"`
-	Published   bool      `json:"published"`
-	ChatID      string    `json:"chatId,omitempty"`
-	Views       int       `json:"views"`
-	UpdatedAt   time.Time `json:"updatedAt"`
-	UpdatedBy   string    `json:"updatedBy,omitempty"`
+	ID          string   `json:"id"`
+	Title       string   `json:"title"`
+	Description string   `json:"description"`
+	Category    string   `json:"category"`
+	Tags        []string `json:"tags"`
+	FolderUID   string   `json:"folderUid"`
+	Unlisted    bool     `json:"unlisted,omitempty"`
+	LinkSharing bool     `json:"linkSharing,omitempty"`
+	SharedWith  []Share  `json:"sharedWith,omitempty"`
+	// LinkExpiresAt is when the shared link stops working; absent when it
+	// never expires.
+	LinkExpiresAt *time.Time `json:"linkExpiresAt,omitempty"`
+	RevisionID    string     `json:"revisionId"`
+	Version       int        `json:"version"`
+	Published     bool       `json:"published"`
+	ChatID        string     `json:"chatId,omitempty"`
+	// SourcePageID is the conversation page the caller published this from;
+	// the catalog sends it only to the page's owner.
+	SourcePageID string    `json:"sourcePageId,omitempty"`
+	Views        int       `json:"views"`
+	UpdatedAt    time.Time `json:"updatedAt"`
+	UpdatedBy    string    `json:"updatedBy,omitempty"`
 	// URL is where the page opens in Grafana. gcx fills it in.
 	URL string `json:"url,omitempty"`
 }
@@ -87,6 +98,31 @@ type Share struct {
 	UserID int64  `json:"userId"`
 	Login  string `json:"login"`
 	Role   string `json:"role,omitempty"`
+}
+
+// Version is one publication of a published page, as its history records
+// it: a publish, a republish or a restore.
+type Version struct {
+	Version     int       `json:"version"`
+	RevisionID  string    `json:"revisionId"`
+	PublishedAt time.Time `json:"publishedAt"`
+	PublishedBy string    `json:"publishedBy,omitempty"`
+	Title       string    `json:"title"`
+	// Summary says what changed; the Assistant may still be writing it, which
+	// SummaryPending reports.
+	Summary        string `json:"summary,omitempty"`
+	SummaryPending bool   `json:"summaryPending,omitempty"`
+	// RestoredFrom is the version a restore brought back.
+	RestoredFrom   int      `json:"restoredFrom,omitempty"`
+	ConnectOrigins []string `json:"connectOrigins,omitempty"`
+}
+
+// HistoryBatch is one batch of a page's history, newest first.
+type HistoryBatch struct {
+	Versions []Version
+	// NextBefore continues the history with older versions; 0 when it is
+	// complete.
+	NextBefore int
 }
 
 // Query is one of a published page's named queries (bindings).
@@ -140,6 +176,10 @@ type Page struct {
 	Error       string `json:"error,omitempty"`
 	ProjectPath string `json:"projectPath,omitempty"`
 	EditOfID    string `json:"editOfId,omitempty"`
+	// EditBaseRevisionID is the published revision the draft started from.
+	EditBaseRevisionID string `json:"editBaseRevisionId,omitempty"`
+	// Runtime is RuntimeHTML for an HTML Page, saved without a build.
+	Runtime string `json:"runtime,omitempty"`
 }
 
 // Project is the sandbox's report on one page project after an operation.
@@ -149,6 +189,9 @@ type Project struct {
 	Title     string `json:"title,omitempty"`
 	Status    string `json:"status"`
 	Error     string `json:"error,omitempty"`
+	// DesignNotes are the Assistant's notes on the CSS the operation's save
+	// changed. Older Assistants never send them.
+	DesignNotes []string `json:"designNotes,omitempty"`
 }
 
 // WorkspaceResult is what a sandbox operation reports.
@@ -229,6 +272,9 @@ type ListOptions struct {
 	Search  string
 	Limit   int
 	Cursor  string
+	// SourcePageID finds the caller's publication of this conversation page
+	// instead of a section's pages.
+	SourcePageID string
 }
 
 // Categories are the publication categories the catalog accepts.
@@ -238,6 +284,8 @@ var Categories = []string{"overview", "investigation", "incident", "report", "st
 type Client struct {
 	base *assistanthttp.Client
 	host string
+	// oneFilePerWrite records an Assistant that refused a multi-file write.
+	oneFilePerWrite atomic.Bool
 }
 
 // NewClient wraps an Assistant HTTP client. host is the Grafana URL, used to
@@ -245,6 +293,12 @@ type Client struct {
 func NewClient(base *assistanthttp.Client, host string) *Client {
 	return &Client{base: base, host: strings.TrimSuffix(host, "/")}
 }
+
+// Host is the Grafana server of this client's stack.
+func (c *Client) Host() string { return c.host }
+
+// SameStack reports whether two clients reach the same stack.
+func (c *Client) SameStack(other *Client) bool { return sameHost(c.host, other.host) }
 
 // PageURL is where a published page opens in Grafana.
 func (c *Client) PageURL(id string) string {
@@ -270,6 +324,9 @@ func (c *Client) List(ctx context.Context, opts ListOptions) (*ListBatch, error)
 	}
 	if opts.Cursor != "" {
 		q.Set("cursor", opts.Cursor)
+	}
+	if opts.SourcePageID != "" {
+		q.Set("sourcePageId", opts.SourcePageID)
 	}
 	path := catalogPath
 	if len(q) > 0 {
@@ -302,6 +359,58 @@ func (c *Client) Get(ctx context.Context, ref string) (*Entry, error) {
 	}
 	out.Page.URL = c.PageURL(out.Page.ID)
 	return &out.Page, nil
+}
+
+// PageID resolves a published page's reference, an ID, a title slug with
+// its ID prefix, or a link, to its ID. Routes that take only an ID need it.
+func (c *Client) PageID(ctx context.Context, ref string) (string, error) {
+	ref = pageRef(ref)
+	if _, err := uuid.Parse(ref); err == nil {
+		return ref, nil
+	}
+	entry, err := c.Get(ctx, ref)
+	if err != nil {
+		return "", err
+	}
+	if entry.ID == "" {
+		return "", fmt.Errorf("no published page %q", ref)
+	}
+	return entry.ID, nil
+}
+
+// pageRef is the page reference in a link to a published page, such as
+// https://example.grafana.net/a/grafana-assistant-app/pages/ID, and ref itself
+// otherwise. The catalog's routes don't take links.
+func pageRef(ref string) string {
+	u, err := url.Parse(ref)
+	if err != nil || u.Host == "" {
+		return ref
+	}
+	_, after, found := strings.Cut(u.Path, "/a/grafana-assistant-app/pages/")
+	if !found || after == "" || strings.Contains(strings.TrimSuffix(after, "/"), "/") {
+		return ref
+	}
+	return strings.TrimSuffix(after, "/")
+}
+
+// History returns one batch of a published page's versions, newest first:
+// the latest ones, or with before, the ones older than that version.
+func (c *Client) History(ctx context.Context, id string, before int) (*HistoryBatch, error) {
+	path := catalogPath + "/" + url.PathEscape(id) + "/history"
+	if before > 0 {
+		path += "?before=" + strconv.Itoa(before)
+	}
+	var out struct {
+		Versions   []Version `json:"versions"`
+		NextBefore int       `json:"nextBefore"`
+	}
+	if err := c.do(ctx, http.MethodGet, path, nil, &out, "read page history"); err != nil {
+		return nil, err
+	}
+	if out.Versions == nil {
+		out.Versions = []Version{}
+	}
+	return &HistoryBatch{Versions: out.Versions, NextBefore: out.NextBefore}, nil
 }
 
 // Content returns a published page with its named queries, and what opts add.
@@ -419,8 +528,53 @@ func (c *Client) CreatePage(ctx context.Context, chatID, directory, title, style
 // WriteFile replaces a file of a page project in the sandbox, which builds
 // the project. project is the page's projectPath; name is relative to it.
 func (c *Client) WriteFile(ctx context.Context, chatID, project, name string, content []byte) (*WorkspaceResult, error) {
-	file := map[string]any{"tool": "sandbox_write", "path": "/workspace/pages/" + project + "/" + name, "content": string(content)}
-	return c.workspaceStarted(ctx, chatID, map[string]any{"file": file}, "write "+name)
+	return c.writeFile(ctx, chatID, "/workspace/pages/"+project+"/"+name, name, content)
+}
+
+// WriteRequest is one whole file of a multi-file write.
+type WriteRequest struct {
+	Path    string
+	Content []byte
+}
+
+// errOneFilePerWrite reports an Assistant without multi-file writes. It
+// refused the write before running it, so nothing was written.
+var errOneFilePerWrite = errors.New("the Assistant writes one file per operation")
+
+// WriteFiles writes whole files of a page project in one operation, so the
+// sandbox builds once for all of them. The encoded operation must fit
+// maxWriteOperationBytes; writeGroups makes groups that do. An Assistant
+// that predates multi-file writes refuses the operation with
+// errOneFilePerWrite, and every later call is refused the same way without
+// a request.
+//
+// Images travel in base64. An Assistant that predates base64 files refuses
+// them with errImagesUnsupported.
+func (c *Client) WriteFiles(ctx context.Context, chatID, project string, files []WriteRequest) (*WorkspaceResult, error) {
+	images := slices.ContainsFunc(files, func(file WriteRequest) bool { return isImage(file.Path) })
+	if c.oneFilePerWrite.Load() {
+		if images {
+			return nil, errImagesUnsupported
+		}
+		return nil, errOneFilePerWrite
+	}
+	writes := make([]map[string]any, len(files))
+	for i, file := range files {
+		writes[i] = writeEntry(project, file)
+	}
+	op := map[string]any{"file": map[string]any{"tool": "sandbox_write", "files": writes}}
+	result, err := c.workspaceStarted(ctx, chatID, op, fmt.Sprintf("write %d files", len(files)))
+	var status *gcxerrors.HTTPStatusError
+	if errors.As(err, &status) && status.Status == http.StatusUnprocessableEntity {
+		// The Assistant rejects an unknown property before running anything:
+		// files, or a file's encoding. Only text says which.
+		if images {
+			return nil, errImagesUnsupported
+		}
+		c.oneFilePerWrite.Store(true)
+		return nil, errOneFilePerWrite
+	}
+	return result, err
 }
 
 // DeleteFiles removes files of a page project from the sandbox in one patch,
@@ -633,7 +787,7 @@ func classify(err error) error {
 	case status.Status == http.StatusNotFound && strings.Contains(status.ServerMessage, "disabled"):
 		return fmt.Errorf("%w: %w", ErrUnavailable, err)
 	case status.Status == http.StatusConflict && strings.Contains(status.ServerMessage, "page-changed"):
-		return fmt.Errorf("%w (someone published a newer version; pull the page again, reapply your changes, push and publish)", err)
+		return fmt.Errorf("%w (someone published a newer version while this one was published; publish again, which merges it into your draft)", err)
 	case status.Status == http.StatusUnauthorized:
 		return fmt.Errorf("%w (publishing and editing published pages need a user identity; sign in with gcx login rather than a service account token)", err)
 	case status.Status == http.StatusNotFound:

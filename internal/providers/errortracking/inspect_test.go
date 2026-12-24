@@ -61,19 +61,19 @@ func TestErrorsInspect(t *testing.T) {
 				assert.NotContains(t, f.stderr.String(), "hint:")
 			}},
 		{name: "a multi-line message shows every line", setup: func(f *fakeET) {
-			f.reply(get, 200, `{"id":42,"projectId":314,"status":"unresolved","exceptionType":"MultiLine","message":"first line\nsecond line\n  third","history":[]}`)
+			f.reply(get, 200, `{"id":42,"projectId":314,"status":"open","exceptionType":"MultiLine","message":"first line\nsecond line\n  third","history":[]}`)
 		}, args: inspect, calls: all, has: []string{"MultiLine: first line\n  second line\n    third\n"}, hasNot: []string{"…"}},
 		{name: "a tab inside the message becomes spaces", setup: func(f *fakeET) {
-			f.reply(get, 200, `{"id":42,"projectId":314,"status":"unresolved","exceptionType":"E","message":"first\nsecond line\ttabbed","history":[]}`)
+			f.reply(get, 200, `{"id":42,"projectId":314,"status":"open","exceptionType":"E","message":"first\nsecond line\ttabbed","history":[]}`)
 		}, args: inspect, calls: all, has: []string{"  second line    tabbed\n"}, hasNot: []string{"second linetabbed"}},
 		{name: "a long message without a type names only the message", setup: func(f *fakeET) {
-			f.reply(get, 200, `{"id":42,"projectId":314,"status":"unresolved","message":"`+strings.Repeat("word ", 600)+`","history":[]}`)
+			f.reply(get, 200, `{"id":42,"projectId":314,"status":"open","message":"`+strings.Repeat("word ", 600)+`","history":[]}`)
 		}, args: inspect, calls: all, has: []string{"  … (3000 characters; all of it: --json message)"}},
 		{name: "a long type without a message names only the type", setup: func(f *fakeET) {
-			f.reply(get, 200, `{"id":42,"projectId":314,"status":"unresolved","exceptionType":"`+strings.Repeat("Type", 750)+`","history":[]}`)
+			f.reply(get, 200, `{"id":42,"projectId":314,"status":"open","exceptionType":"`+strings.Repeat("Type", 750)+`","history":[]}`)
 		}, args: inspect, calls: all, has: []string{"  … (3000 characters; all of it: --json exceptionType)"}},
 		{name: "a 3000-character line is wrapped and capped", setup: func(f *fakeET) {
-			f.reply(get, 200, `{"id":42,"projectId":314,"status":"unresolved","exceptionType":"E","message":"`+strings.Repeat("word ", 600)+`","history":[]}`)
+			f.reply(get, 200, `{"id":42,"projectId":314,"status":"open","exceptionType":"E","message":"`+strings.Repeat("word ", 600)+`","history":[]}`)
 		}, args: inspect, calls: all, has: []string{"  … (3001 characters; all of it: --json exceptionType,message)"},
 			check: func(t *testing.T, out string, _ error, _ []etCall) {
 				t.Helper()
@@ -176,11 +176,11 @@ func TestReleasesStatus(t *testing.T) {
 		q := r.URL.Query()
 		switch {
 		case q.Get("regressedFrom") != "":
-			_, _ = w.Write([]byte(`{"errors":[{"id":2422,"status":"unresolved","regressed":true,"exceptionType":"RangeError","message":"bad length","eventCount":5,"lastRelease":"web@1.0.0"}]}`))
+			_, _ = w.Write([]byte(`{"errors":[{"id":2422,"status":"regressed","exceptionType":"RangeError","message":"bad length","eventCount":5,"lastRelease":"web@1.0.0"}]}`))
 		case q.Get("firstSeenFrom") != "":
-			_, _ = w.Write([]byte(`{"errors":[{"id":2422,"status":"unresolved","regressed":true},{"id":2486,"status":"unresolved","exceptionType":"Error","message":"payment gateway timeout","eventCount":1,"lastRelease":"web@1.0.0"}],"nextCursor":"p2"}`))
+			_, _ = w.Write([]byte(`{"errors":[{"id":2422,"status":"open","isNew":true},{"id":2486,"status":"open","isNew":true,"exceptionType":"Error","message":"payment gateway timeout","eventCount":1,"lastRelease":"web@1.0.0"}],"nextCursor":"p2"}`))
 		default:
-			_, _ = w.Write([]byte(`{"errors":[{"id":2422,"status":"unresolved","regressed":true},{"id":2367,"status":"unresolved","exceptionType":"TypeError","message":"boom","eventCount":4}],"nextCursor":"l2"}`))
+			_, _ = w.Write([]byte(`{"errors":[{"id":2422,"status":"regressed"},{"id":2367,"status":"open","exceptionType":"TypeError","message":"boom","eventCount":4}],"nextCursor":"l2"}`))
 		}
 	})
 	status := func(args ...string) []string { return append([]string{"releases", "status"}, args...) }
@@ -201,8 +201,8 @@ func TestReleasesStatus(t *testing.T) {
 				assert.Contains(t, f.stderr.String(), "hint: each section is its own query, so an error can show in more than one; RELEASE is the error's latest release")
 				assert.Equal(t, 3, strings.Count(f.stderr.String(), "hint:"), "the legend and one hint for each cut section")
 				assert.Equal(t, map[string][]string{"status": {"regressed"}, "regressedFrom": {"2026-11-17T09:00:00Z"}, "sort": {"lastSeen"}, "limit": {"2"}}, map[string][]string(calls[1].Query))
-				assert.Equal(t, map[string][]string{"status": {"unresolved"}, "reviewed": {"false"}, "firstSeenFrom": {"2026-11-17T09:00:00Z"}, "sort": {"lastSeen"}, "limit": {"2"}}, map[string][]string(calls[2].Query))
-				assert.Equal(t, map[string][]string{"status": {"all"}, "release": {"web@1.1.0"}, "sort": {"lastSeen"}, "limit": {"2"}}, map[string][]string(calls[3].Query))
+				assert.Equal(t, map[string][]string{"isNew": {"true"}, "firstSeenFrom": {"2026-11-17T09:00:00Z"}, "sort": {"lastSeen"}, "limit": {"2"}}, map[string][]string(calls[2].Query))
+				assert.Equal(t, map[string][]string{"release": {"web@1.1.0"}, "sort": {"lastSeen"}, "limit": {"2"}}, map[string][]string(calls[3].Query))
 				assert.Contains(t, f.stderr.String(), "hint: the new section was cut at --limit; see the rest: "+newRest)
 				assert.Contains(t, f.stderr.String(), "hint: the last-seen section was cut at --limit; see the rest: "+lastRest)
 				assert.Equal(t, "100", calls[0].Query.Get("limit"), "the releases lookup asks for the latest 100 it names")
@@ -266,7 +266,7 @@ func TestReleasesStatusSectionBoundary(t *testing.T) {
 				}
 				items := make([]string, tc.n)
 				for i := range items {
-					items[i] = fmt.Sprintf(`{"id":%d,"status":"unresolved"}`, 200+i)
+					items[i] = fmt.Sprintf(`{"id":%d,"status":"open"}`, 200+i)
 				}
 				_, _ = fmt.Fprintf(w, `{"errors":[%s],"nextCursor":%q}`, strings.Join(items, ","), tc.next)
 			})
@@ -288,7 +288,7 @@ func TestReleasesStatusTableWriteFailureExitsNonZero(t *testing.T) {
 	f := newFakeET(t)
 	f.reply("GET projects/314/releases", 200, `{"releases":[{"release":"v1","firstSeen":"2026-11-17T09:00:00Z"}]}`)
 	f.reply("GET projects/314", 200, `{"id":314,"name":"web","stats":{"dailyEvents":[]}}`)
-	f.reply("GET projects/314/errors", 200, `{"errors":[{"id":1,"status":"unresolved"}]}`)
+	f.reply("GET projects/314/errors", 200, `{"errors":[{"id":1,"status":"open"}]}`)
 	cmd := root.Command("test")
 	cmd.SetOut(failingWriter{})
 	cmd.SetErr(io.Discard)

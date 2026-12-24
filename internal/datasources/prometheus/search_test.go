@@ -2,13 +2,16 @@ package prometheus_test
 
 import (
 	"bytes"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	dsprometheus "github.com/grafana/gcx/internal/datasources/prometheus"
 	"github.com/grafana/gcx/internal/providers"
@@ -88,7 +91,8 @@ func TestSearchMetricNamesCmd(t *testing.T) {
 
 	path, query := captured()
 	assert.Equal(t, "/api/datasources/uid/prom-uid/resources/api/v1/search/metric_names", path)
-	assert.Equal(t, []string{"up"}, query["search[]"])
+	assert.Equal(t, "up", query.Get("search"))
+	assert.False(t, query.Has("search[]"), "EXPR goes under the new name only")
 	assert.Equal(t, "true", query.Get("include_score"))
 	assert.Contains(t, stdout.String(), `"name": "up"`)
 	assert.Contains(t, stdout.String(), `"score": 0.95`)
@@ -106,8 +110,52 @@ func TestSearchLabelNamesCmd(t *testing.T) {
 
 	path, query := captured()
 	assert.Equal(t, "/api/datasources/uid/prom-uid/resources/api/v1/search/label_names", path)
-	assert.Equal(t, []string{"jo"}, query["search[]"])
+	assert.Equal(t, "jo", query.Get("search"))
+	assert.False(t, query.Has("search[]"))
 	assert.Contains(t, stdout.String(), `"name": "job"`)
+}
+
+// TestSearchCmds_SendOldAndNewParamNames proves that each search command
+// sends --search-deprecated, --algorithm and --threshold under both the names
+// from before the rename and the names after it, so that old and new servers
+// apply them. The flag defaults are sent too.
+func TestSearchCmds_SendOldAndNewParamNames(t *testing.T) {
+	commands := []struct {
+		name string
+		args []string
+	}{
+		{name: "metric-names", args: []string{"search-metric-names"}},
+		{name: "label-names", args: []string{"search-label-names"}},
+		{name: "label-values", args: []string{"search-label-values", "job"}},
+	}
+	flags := []struct {
+		name          string
+		args          []string
+		wantAlgorithm string
+		wantThreshold string
+	}{
+		{name: "flag defaults", wantAlgorithm: "jarowinkler", wantThreshold: "70"},
+		{name: "explicit flags", args: []string{"--algorithm=subsequence", "--threshold=85"}, wantAlgorithm: "subsequence", wantThreshold: "85"},
+	}
+
+	for _, c := range commands {
+		for _, f := range flags {
+			t.Run(c.name+": "+f.name, func(t *testing.T) {
+				root, _, captured := newSearchTestRoot(t, `{"status":"success","has_more":false}`+"\n")
+				args := append(append([]string{}, c.args...), "-d", "prom-uid", "--search-deprecated", "http", "--search-deprecated", "grpc")
+				root.SetArgs(append(args, f.args...))
+				require.NoError(t, root.Execute())
+
+				_, query := captured()
+				assert.Equal(t, []string{"http", "grpc"}, query["search[]"])
+				assert.Equal(t, []string{`"http" OR "grpc"`}, query["search"])
+				assert.Equal(t, []string{f.wantAlgorithm}, query["fuzz_alg"])
+				assert.Equal(t, []string{f.wantAlgorithm}, query["algorithm"])
+				assert.Equal(t, []string{f.wantThreshold}, query["fuzz_threshold"])
+				assert.Equal(t, []string{f.wantThreshold}, query["threshold"])
+			})
+		}
+	}
 }
 
 // TestSearchLabelNamesCmd_TableOutput_IncludeScore proves the SCORE column
@@ -202,22 +250,24 @@ func TestSearchLabelValuesCmd(t *testing.T) {
 	path, query := captured()
 	assert.Equal(t, "/api/datasources/uid/prom-uid/resources/api/v1/search/label_values", path)
 	assert.Equal(t, "job", query.Get("label"))
-	assert.Equal(t, []string{"prom"}, query["search[]"])
+	assert.Equal(t, "prom", query.Get("search"))
+	assert.False(t, query.Has("search[]"))
 	assert.Contains(t, stdout.String(), `"value": "prometheus"`)
 }
 
-func TestSearchMetricNamesCmd_RequiresTerm(t *testing.T) {
+func TestSearchMetricNamesCmd_RequiresExpression(t *testing.T) {
 	root, _, captured := newSearchTestRoot(t, "")
 	root.SetArgs([]string{"search-metric-names", "-d", "prom-uid", "-o", "json"})
 
 	err := root.Execute()
 	require.Error(t, err)
+	assert.Contains(t, err.Error(), "requires EXPR or --search-deprecated; to list metric names without a search, use 'gcx metrics list-names'")
 
 	path, _ := captured()
 	assert.Empty(t, path, "no request should be made when no search term is given")
 }
 
-func TestSearchLabelNamesCmd_RequiresTerm(t *testing.T) {
+func TestSearchLabelNamesCmd_RequiresExpression(t *testing.T) {
 	root, _, captured := newSearchTestRoot(t, "")
 	root.SetArgs([]string{"search-label-names", "-d", "prom-uid", "-o", "json"})
 
@@ -385,7 +435,7 @@ func TestSearchLabelNamesCmd_RejectsExplicitlyEmptyMetric(t *testing.T) {
 }
 
 // TestSearchMetricNamesCmd_RejectsInvalidEnumAndRangeFlags proves --sort-by,
-// --sort-dir, --fuzz-alg, --fuzz-threshold, and --limit are validated
+// --sort-dir, --algorithm, --threshold, and --limit are validated
 // client-side against their documented allowed values/ranges before any
 // request is made — an unvalidated bad value would otherwise reach the
 // server as an opaque error.
@@ -399,10 +449,13 @@ func TestSearchMetricNamesCmd_RejectsInvalidEnumAndRangeFlags(t *testing.T) {
 		{name: "explicitly empty sort-by", extraArgs: []string{"--sort-by", ""}, wantErr: "invalid --sort-by"},
 		{name: "bad sort-dir", extraArgs: []string{"--sort-dir", "bogus"}, wantErr: "invalid --sort-dir"},
 		{name: "sort-dir incompatible with sort-by=score", extraArgs: []string{"--sort-dir", "asc"}, wantErr: "incompatible with --sort-by=score"},
-		{name: "bad fuzz-alg", extraArgs: []string{"--fuzz-alg", "bogus"}, wantErr: "invalid --fuzz-alg"},
-		{name: "fuzz-threshold too low", extraArgs: []string{"--fuzz-threshold", "-1"}, wantErr: "invalid --fuzz-threshold"},
-		{name: "fuzz-threshold too high", extraArgs: []string{"--fuzz-threshold", "101"}, wantErr: "invalid --fuzz-threshold"},
+		{name: "bad algorithm", extraArgs: []string{"--algorithm", "bogus"}, wantErr: "invalid --algorithm"},
+		{name: "bad deprecated fuzz-alg", extraArgs: []string{"--fuzz-alg", "bogus"}, wantErr: "invalid --algorithm"},
+		{name: "threshold too low", extraArgs: []string{"--threshold", "-1"}, wantErr: "invalid --threshold"},
+		{name: "threshold too high", extraArgs: []string{"--threshold", "101"}, wantErr: "invalid --threshold"},
+		{name: "deprecated fuzz-threshold too high", extraArgs: []string{"--fuzz-threshold", "101"}, wantErr: "invalid --threshold"},
 		{name: "negative limit", extraArgs: []string{"--limit", "-1"}, wantErr: "invalid --limit"},
+		{name: "limit 0", extraArgs: []string{"--limit", "0"}, wantErr: "invalid --limit 0: must be 1 or more"},
 	}
 
 	for _, tc := range tests {
@@ -429,10 +482,14 @@ func TestSearchMetricNamesCmd_AcceptsValidEnumAndRangeFlags(t *testing.T) {
 	tests := [][]string{
 		{"--sort-by", "alpha"},
 		{"--sort-by", "alpha", "--sort-dir", "dsc"},
+		{"--algorithm", "subsequence"},
+		{"--algorithm", "substring"},
+		{"--algorithm", "substring_left"},
 		{"--fuzz-alg", "subsequence"},
-		{"--fuzz-threshold", "0"},
+		{"--threshold", "0"},
+		{"--threshold", "100"},
 		{"--fuzz-threshold", "100"},
-		{"--limit", "0"},
+		{"--limit", "1"},
 	}
 
 	for _, extraArgs := range tests {
@@ -468,6 +525,36 @@ func TestSearchLabelNamesCmd_MetricRegexFoldsIntoMatchRawNoEscaping(t *testing.T
 	// "contains" template. A literal "." stays a regex "any character",
 	// proving no regexp.QuoteMeta was applied.
 	assert.Equal(t, []string{`{__name__=~"^http_.*\\.total$"}`}, query["match[]"])
+}
+
+func TestSearchLabelNamesCmd_MetricRegexMatchingEmptyGetsNonEmptyNameMatcher(t *testing.T) {
+	tests := []struct {
+		name      string
+		args      []string
+		wantMatch []string
+	}{
+		{
+			name:      "metric-regex alone",
+			args:      []string{"--metric-regex", ".*"},
+			wantMatch: []string{`{__name__=~".*",__name__!=""}`},
+		},
+		{
+			name:      "metric-regex with match selectors",
+			args:      []string{"--metric-regex", ".*", "--match", `{job="api"}`, "--match", `{job=~".*"}`},
+			wantMatch: []string{`{job="api",__name__=~".*"}`, `{job=~".*",__name__=~".*",__name__!=""}`},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ndjson := strings.Join([]string{`{"results":[]}`, `{"status":"success","has_more":false}`}, "\n") + "\n"
+			root, _, captured := newSearchTestRoot(t, ndjson)
+			root.SetArgs(append([]string{"search-label-names", "jo", "-d", "prom-uid"}, tc.args...))
+			require.NoError(t, root.Execute())
+
+			_, query := captured()
+			assert.Equal(t, tc.wantMatch, query["match[]"])
+		})
+	}
 }
 
 func TestSearchLabelNamesCmd_MetricRegexRejectsInvalidPattern(t *testing.T) {
@@ -545,61 +632,65 @@ func TestSearchLabelNamesCmd_MetricAndRegexMutuallyExclusive(t *testing.T) {
 	assert.Empty(t, path, "no request should be made when --metric and --metric-regex are both set")
 }
 
-func TestSearchLabelNamesCmd_RequiresTermUnlessScopeGiven(t *testing.T) {
+// TestSearchLabelNamesCmd_RequiresExpressionEvenWithScope proves a scope does not
+// replace EXPR: Mimir rejects a label names search without a search value.
+func TestSearchLabelNamesCmd_RequiresExpressionEvenWithScope(t *testing.T) {
 	tests := []struct {
-		name    string
-		args    []string
-		wantErr bool
+		name string
+		args []string
 	}{
-		{name: "no term, no scope: error", args: []string{"search-label-names", "-d", "prom-uid"}, wantErr: true},
-		{name: "no term, --metric: ok", args: []string{"search-label-names", "-d", "prom-uid", "--metric", "up"}, wantErr: false},
-		{name: "no term, --metric-regex: ok", args: []string{"search-label-names", "-d", "prom-uid", "--metric-regex", "up.*"}, wantErr: false},
-		{name: "no term, --match: ok", args: []string{"search-label-names", "-d", "prom-uid", "--match", `{job="api"}`}, wantErr: false},
+		{name: "no scope", args: []string{"search-label-names", "-d", "prom-uid"}},
+		{name: "--metric", args: []string{"search-label-names", "-d", "prom-uid", "--metric", "up"}},
+		{name: "--metric-regex", args: []string{"search-label-names", "-d", "prom-uid", "--metric-regex", "up.*"}},
+		{name: "--match", args: []string{"search-label-names", "-d", "prom-uid", "--match", `{job="api"}`}},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			ndjson := strings.Join([]string{`{"results":[]}`, `{"status":"success","has_more":false}`}, "\n") + "\n"
-			root, _, _ := newSearchTestRoot(t, ndjson)
+			root, _, captured := newSearchTestRoot(t, `{"status":"success","has_more":false}`+"\n")
 			root.SetArgs(tc.args)
 			err := root.Execute()
-			if tc.wantErr {
-				require.Error(t, err)
-			} else {
-				require.NoError(t, err)
-			}
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "requires EXPR or --search-deprecated; to list label names without a search, use 'gcx datasources prometheus labels'")
+
+			path, _ := captured()
+			assert.Empty(t, path, "no request may be sent")
 		})
 	}
 }
 
-func TestSearchLabelNamesCmd_NoTermFallsBackToAlphaSort(t *testing.T) {
+func TestSearchLabelValuesCmd_NoExpressionFallsBackToAlphaSort(t *testing.T) {
 	ndjson := strings.Join([]string{`{"results":[]}`, `{"status":"success","has_more":false}`}, "\n") + "\n"
 
 	root, _, captured := newSearchTestRoot(t, ndjson)
-	root.SetArgs([]string{"search-label-names", "-d", "prom-uid", "--metric", "up"})
+	root.SetArgs([]string{"search-label-values", "job", "-d", "prom-uid"})
 	require.NoError(t, root.Execute())
 
 	_, query := captured()
-	assert.Equal(t, "alpha", query.Get("sort_by"), "sort_by=score requires a term; omitting TERM should fall back to alpha")
+	assert.Equal(t, "alpha", query.Get("sort_by"), "sort_by=score requires EXPR or --search-deprecated; omitting both should fall back to alpha")
 }
 
 // TestSearchCmds_RejectBeforeAnyRequest proves inputs that would widen the
 // search, or that both servers always reject, fail in gcx before any request
-// is sent. An empty TERM matters most: Prometheus treats it as no filter and
-// returns every name.
+// is sent. An empty EXPR or term matters most: Prometheus treats it as no
+// filter and returns every name.
 func TestSearchCmds_RejectBeforeAnyRequest(t *testing.T) {
 	tests := []struct {
 		name    string
 		args    []string
 		wantErr string
 	}{
-		{name: "metric-names: empty TERM", args: []string{"search-metric-names", ""}, wantErr: `invalid TERM ""`},
-		{name: "metric-names: blank TERM", args: []string{"search-metric-names", "  "}, wantErr: `invalid TERM "  ": value is empty or blank`},
-		{name: "metric-names: empty TERM among others", args: []string{"search-metric-names", "up", ""}, wantErr: `invalid TERM ""`},
-		{name: "label-names: empty TERM", args: []string{"search-label-names", ""}, wantErr: `invalid TERM ""`},
-		{name: "label-values: empty TERM", args: []string{"search-label-values", "job", ""}, wantErr: `invalid TERM ""`},
+		{name: "metric-names: empty EXPR", args: []string{"search-metric-names", ""}, wantErr: `invalid EXPR ""`},
+		{name: "metric-names: blank EXPR", args: []string{"search-metric-names", "  "}, wantErr: `invalid EXPR "  ": value is empty or blank`},
+		{name: "metric-names: two EXPR", args: []string{"search-metric-names", "up", "http"}, wantErr: "accepts at most one EXPR, received 2"},
+		{name: "metric-names: EXPR and --search-deprecated", args: []string{"search-metric-names", "up", "--search-deprecated", "http"}, wantErr: "EXPR cannot be used with --search-deprecated"},
+		{name: "metric-names: empty --search-deprecated", args: []string{"search-metric-names", "--search-deprecated", ""}, wantErr: `invalid --search-deprecated ""`},
+		{name: "metric-names: empty --search-deprecated among others", args: []string{"search-metric-names", "--search-deprecated", "up", "--search-deprecated", ""}, wantErr: `invalid --search-deprecated ""`},
+		{name: "label-names: empty EXPR", args: []string{"search-label-names", ""}, wantErr: `invalid EXPR ""`},
+		{name: "label-values: empty EXPR", args: []string{"search-label-values", "job", ""}, wantErr: `invalid EXPR ""`},
+		{name: "label-values: two EXPR", args: []string{"search-label-values", "job", "pro", "node"}, wantErr: "accepts at most one EXPR, received 2"},
 		{name: "label-values: blank LABEL", args: []string{"search-label-values", " "}, wantErr: "invalid LABEL: value is empty or blank"},
-		{name: "explicit --sort-by=score without TERM", args: []string{"search-label-names", "--metric", "up", "--sort-by", "score"}, wantErr: "--sort-by=score requires a search TERM"},
+		{name: "explicit --sort-by=score without EXPR", args: []string{"search-label-values", "job", "--sort-by", "score"}, wantErr: "--sort-by=score requires EXPR or --search-deprecated"},
 	}
 
 	for _, tc := range tests {
@@ -617,24 +708,23 @@ func TestSearchCmds_RejectBeforeAnyRequest(t *testing.T) {
 	}
 }
 
-// TestSearchLabelNamesCmd_MatchAloneScopes proves --match on its own is an
-// accepted scope, like --metric, and reaches the request unchanged.
-func TestSearchLabelNamesCmd_MatchAloneScopes(t *testing.T) {
+// TestSearchLabelNamesCmd_MatchScopes proves --match reaches the request
+// unchanged.
+func TestSearchLabelNamesCmd_MatchScopes(t *testing.T) {
 	ndjson := strings.Join([]string{`{"results":[]}`, `{"status":"success","has_more":false}`}, "\n") + "\n"
 
 	root, _, captured := newSearchTestRoot(t, ndjson)
-	root.SetArgs([]string{"search-label-names", "-d", "prom-uid", "--match", `{job="api"}`})
+	root.SetArgs([]string{"search-label-names", "jo", "-d", "prom-uid", "--match", `{job="api"}`})
 	require.NoError(t, root.Execute())
 
 	_, query := captured()
 	assert.Equal(t, []string{`{job="api"}`}, query["match[]"])
-	assert.Equal(t, "alpha", query.Get("sort_by"))
+	assert.Equal(t, "jo", query.Get("search"))
 	assert.False(t, query.Has("search[]"))
 }
 
 // TestSearchCmds_TimeRangeReachesRequest proves the time flags reach the
-// request as Unix seconds, and that omitting them sends no range, which
-// leaves the server searching only the last hour.
+// request as Unix seconds, and that omitting them sends the last hour.
 func TestSearchCmds_TimeRangeReachesRequest(t *testing.T) {
 	ndjson := strings.Join([]string{`{"results":[]}`, `{"status":"success","has_more":false}`}, "\n") + "\n"
 
@@ -663,12 +753,19 @@ func TestSearchCmds_TimeRangeReachesRequest(t *testing.T) {
 
 	t.Run("no time flags", func(t *testing.T) {
 		root, _, captured := newSearchTestRoot(t, ndjson)
+		before := time.Now().Unix()
 		root.SetArgs([]string{"search-label-names", "job", "-d", "prom-uid"})
 		require.NoError(t, root.Execute())
+		after := time.Now().Unix()
 
 		_, query := captured()
-		assert.False(t, query.Has("start"))
-		assert.False(t, query.Has("end"))
+		start, err := strconv.ParseInt(query.Get("start"), 10, 64)
+		require.NoError(t, err)
+		end, err := strconv.ParseInt(query.Get("end"), 10, 64)
+		require.NoError(t, err)
+		assert.Equal(t, int64(3600), end-start)
+		assert.GreaterOrEqual(t, end, before)
+		assert.LessOrEqual(t, end, after)
 	})
 }
 
@@ -683,7 +780,7 @@ func TestSearchCmds_EmptyResultIsEmptyArray(t *testing.T) {
 	assert.NotContains(t, stdout.String(), "null")
 }
 
-func TestSearchLabelValuesCmd_NoTermAllowedWithMetric(t *testing.T) {
+func TestSearchLabelValuesCmd_NoExpressionAllowedWithMetric(t *testing.T) {
 	ndjson := strings.Join([]string{`{"results":[]}`, `{"status":"success","has_more":false}`}, "\n") + "\n"
 
 	root, _, captured := newSearchTestRoot(t, ndjson)
@@ -697,7 +794,7 @@ func TestSearchLabelValuesCmd_NoTermAllowedWithMetric(t *testing.T) {
 
 // TestSearchLabelValuesCmd_LabelAloneListsEveryValue proves LABEL alone is
 // sufficient for search-label-values — unlike label-names/metric-names,
-// LABEL already scopes the request to a bounded set of values, so no TERM
+// LABEL already scopes the request to a bounded set of values, so no EXPR
 // or metric scope is required on top of it.
 func TestSearchLabelValuesCmd_LabelAloneListsEveryValue(t *testing.T) {
 	ndjson := strings.Join([]string{
@@ -712,14 +809,14 @@ func TestSearchLabelValuesCmd_LabelAloneListsEveryValue(t *testing.T) {
 	_, query := captured()
 	assert.Empty(t, query["search[]"], "no fuzzy term should be sent")
 	assert.Empty(t, query["match[]"], "no metric scope should be sent")
-	assert.Equal(t, "alpha", query.Get("sort_by"), "sort_by=score requires a term; omitting it should fall back to alpha")
+	assert.Equal(t, "alpha", query.Get("sort_by"), "sort_by=score requires EXPR or --search-deprecated; omitting both should fall back to alpha")
 }
 
-// TestSearchLabelValuesCmd_SortDirAllowedWithNoTerm proves --sort-dir is
-// accepted when TERM is omitted: sort_by silently downgrades from its
+// TestSearchLabelValuesCmd_SortDirAllowedWithNoExpression proves --sort-dir is
+// accepted when EXPR is omitted: sort_by silently downgrades from its
 // score default to alpha before the sort-dir/sort-by=score incompatibility
 // is checked, so the two are never in conflict here.
-func TestSearchLabelValuesCmd_SortDirAllowedWithNoTerm(t *testing.T) {
+func TestSearchLabelValuesCmd_SortDirAllowedWithNoExpression(t *testing.T) {
 	ndjson := strings.Join([]string{`{"results":[]}`, `{"status":"success","has_more":false}`}, "\n") + "\n"
 
 	root, _, captured := newSearchTestRoot(t, ndjson)
@@ -847,47 +944,54 @@ func TestSearchMetricNamesCmd_ExposesHasMoreAsListMeta(t *testing.T) {
 	assert.NotEmpty(t, stderr.String(), "expected a truncation hint on stderr")
 }
 
-// TestSearchMetricNamesCmd_LimitZeroTruncatedIsCapBoundedNotContinuable
-// proves that when --limit 0 ("give me everything") still comes back
-// truncated (has_more=true) — a server-side cap Mimir applied despite the
-// unlimited request, or a stream cut short — the hint is the cap variant
-// ("refine filters", no continuation), never a suggestion to pass a larger
-// --limit: the user already asked for unlimited, so a positive number is
-// strictly narrower advice than what they requested.
-func TestSearchMetricNamesCmd_LimitZeroTruncatedIsCapBoundedNotContinuable(t *testing.T) {
+// TestSearchMetricNamesCmd_NoLimitSendsNoLimitAndStaysContinuable proves
+// that without --limit gcx sends no limit, so the server default applies, and
+// that a real has_more=true page from that default is continuable: the hint
+// suggests a larger --limit, not the safety-cap "refine filters" variant.
+func TestSearchMetricNamesCmd_NoLimitSendsNoLimitAndStaysContinuable(t *testing.T) {
 	ndjson := strings.Join([]string{
 		`{"results":[{"name":"up"}]}`,
 		`{"status":"success","has_more":true}`,
 	}, "\n") + "\n"
 
-	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/bootdata" || r.URL.Path == "/apis/iam.grafana.app/v0alpha1/whoami" {
-			http.Error(w, `{"message":"not a cloud stack"}`, http.StatusNotFound)
-			return
-		}
-		w.Header().Set("Content-Type", "application/x-ndjson; charset=utf-8")
-		_, _ = w.Write([]byte(ndjson))
-	}))
-	defer srv.Close()
-
-	loader := &providers.ConfigLoader{}
-	loader.SetConfigFile(writeSearchTestConfig(t, srv.URL))
-
-	root := &cobra.Command{Use: "test"}
-	root.AddCommand(dsprometheus.SearchMetricNamesCmd(loader))
-
-	var stdout, stderr bytes.Buffer
-	root.SetOut(&stdout)
-	root.SetErr(&stderr)
-	root.SetArgs([]string{"search-metric-names", "up", "-d", "prom-uid", "-o", "json", "--limit", "0"})
+	root, stdout, captured := newSearchTestRoot(t, ndjson)
+	root.SetArgs([]string{"search-metric-names", "up", "-d", "prom-uid", "-o", "json"})
 
 	require.NoError(t, root.Execute())
 
-	assert.Contains(t, stdout.String(), `"cap": 1`)
-	assert.NotContains(t, stdout.String(), `"continue"`)
-	assert.Contains(t, stderr.String(), "safety cap")
-	assert.Contains(t, stderr.String(), "Refine filters")
-	assert.NotContains(t, stderr.String(), "--limit", "a --limit 0 request that still got capped must not suggest any specific --limit value")
+	_, query := captured()
+	_, sent := query["limit"]
+	assert.False(t, sent, "limit must be omitted without --limit")
+	assert.Contains(t, stdout.String(), `"truncated": true`)
+	assert.NotContains(t, stdout.String(), `"cap"`)
+	var out struct {
+		ListMeta struct {
+			Continue string `json:"continue"`
+		} `json:"list_meta"`
+	}
+	require.NoError(t, json.Unmarshal(stdout.Bytes(), &out))
+	if runtime.GOOS == "windows" {
+		assert.True(t, strings.HasSuffix(out.ListMeta.Continue, "'--limit' '2'"), out.ListMeta.Continue)
+	} else {
+		assert.True(t, strings.HasSuffix(out.ListMeta.Continue, " --limit 2"), out.ListMeta.Continue)
+	}
+}
+
+// TestSearchCmds_DeprecatedFlagAliasesSetNewParams proves --fuzz-alg and
+// --fuzz-threshold still set the values that --algorithm and --threshold set.
+func TestSearchCmds_DeprecatedFlagAliasesSetNewParams(t *testing.T) {
+	ndjson := strings.Join([]string{`{"results":[]}`, `{"status":"success"}`}, "\n") + "\n"
+
+	root, _, captured := newSearchTestRoot(t, ndjson)
+	root.SetArgs([]string{"search-metric-names", "up", "-d", "prom-uid", "--fuzz-alg", "subsequence", "--fuzz-threshold", "85"})
+
+	require.NoError(t, root.Execute())
+
+	_, query := captured()
+	assert.Equal(t, "subsequence", query.Get("algorithm"))
+	assert.Equal(t, "subsequence", query.Get("fuzz_alg"))
+	assert.Equal(t, "85", query.Get("threshold"))
+	assert.Equal(t, "85", query.Get("fuzz_threshold"))
 }
 
 // TestSearchMetricNamesCmd_IncompleteStreamWithPositiveLimitIsCapBounded
@@ -1025,4 +1129,34 @@ func TestSearchMetricNamesCmd_EmitsWarningsToStderr(t *testing.T) {
 			assert.Contains(t, stderr.String(), tc.wantWarning)
 		})
 	}
+}
+
+// TestListAndSearchCmds_PointToEachOther proves each list command names its
+// search command, and each search command names its list command, on the
+// datasources path.
+func TestListAndSearchCmds_PointToEachOther(t *testing.T) {
+	tests := []struct {
+		cmd  *cobra.Command
+		want []string
+	}{
+		{cmd: dsprometheus.LabelsCmd(nil), want: []string{"'gcx datasources prometheus search-label-names'", "'gcx datasources prometheus search-label-values'"}},
+		{cmd: dsprometheus.SearchMetricNamesCmd(nil), want: []string{"'gcx metrics list-names'"}},
+		{cmd: dsprometheus.SearchLabelNamesCmd(nil), want: []string{"'gcx datasources prometheus labels'"}},
+		{cmd: dsprometheus.SearchLabelValuesCmd(nil), want: []string{"'gcx datasources prometheus labels --label LABEL'"}},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.cmd.Name(), func(t *testing.T) {
+			for _, want := range tc.want {
+				assert.Contains(t, tc.cmd.Long, want)
+			}
+		})
+	}
+}
+
+// TestLabelsCmdWithDefault_HasNoSearchPointer proves a labels command with a
+// fixed datasource, such as the billing one, does not point to a search
+// command that searches another datasource.
+func TestLabelsCmdWithDefault_HasNoSearchPointer(t *testing.T) {
+	assert.NotContains(t, dsprometheus.LabelsCmdWithDefault(nil, "billing-uid").Long, "search")
 }

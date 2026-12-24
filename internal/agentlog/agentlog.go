@@ -141,14 +141,14 @@ func StripArgValues(args []string, boolFlags map[string]struct{}, subCmds map[st
 			consumeNext = false
 			continue
 		}
+		if isShortFlag && len(arg) > 2 && arg[2] != '=' {
+			// -fVALUE: an equals sign within VALUE is not a separator.
+			out = append(out, arg[:2]+"<value>")
+			continue
+		}
 		if before, _, ok := strings.Cut(arg, "="); ok {
 			// --flag=value or -f=value
 			out = append(out, before+"=<value>")
-			continue
-		}
-		if isShortFlag && len(arg) > 2 {
-			// -fVALUE: value directly attached, no separator
-			out = append(out, "-"+string(arg[1])+"<value>")
 			continue
 		}
 		// Bare --flag or -f: consume the next token unless it is a boolean flag.

@@ -30,11 +30,30 @@ func BuildListLimitCommand(argv []string, limit int) string {
 	return shellJoin(args)
 }
 
-// BuildListContinueCommand returns the original argv with any --limit flag
-// stripped and extraFlag appended, for commands whose continuation is a flag
-// such as --all rather than a larger --limit.
-func BuildListContinueCommand(argv []string, extraFlag string) string {
-	return shellJoin(append(stripFlag(argv, "--limit"), extraFlag))
+// RewriteCommand returns a shell command derived from argv with valueFlags
+// (each consuming its next argument unless written --flag=value) and
+// boolFlags removed, then appendArgs added.
+func RewriteCommand(argv, valueFlags, boolFlags, appendArgs []string) string {
+	args := append([]string(nil), argv...)
+	for _, flag := range valueFlags {
+		args = stripFlag(args, flag)
+	}
+	for _, flag := range boolFlags {
+		args = stripBoolFlag(args, flag)
+	}
+	args = append(args, appendArgs...)
+	return shellJoin(args)
+}
+
+func stripBoolFlag(argv []string, flag string) []string {
+	out := make([]string, 0, len(argv))
+	for _, arg := range argv {
+		if arg == flag || strings.HasPrefix(arg, flag+"=") {
+			continue
+		}
+		out = append(out, arg)
+	}
+	return out
 }
 
 func stripFlag(argv []string, flag string) []string {

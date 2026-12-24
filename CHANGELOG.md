@@ -1,3 +1,162 @@
+## v1.12.0 (2026-12-17)
+
+### New commands and improvements
+
+- Add `gcx dashboards install` to install a dashboard from grafana.com (`--grafana-com`) or a file, filling in its inputs (#2043)
+- Add `gcx cloud access-policies list`, `get`, `create`, `update` and `delete`; `gcx cloud login` and `gcx login` now request the `accesspolicies` scopes, and `gcx cloud orgs list` shows each org ID (#2026)
+- Add `gcx kg derivations list`, `get`, `push` and `delete` (experimental); `push` checks references against the stack's schemas first (#2084)
+- Add `gcx kg kpi list` and `kg kpi query` (experimental) to read KPIs from the Knowledge Graph (#2085)
+- `gcx docs get` and `outline` accept a shorthand query, scoped with `--product`; `outline` lists child pages (#1319)
+- Suggest corrections for mistyped commands and flags, and return them as `error.corrections` in structured errors; invalid invocations still exit 2 (#901)
+- Pages (experimental):
+  - `drafts create --runtime html` starts an HTML Page, which pushes without a build (#2100)
+  - Push images to React Pages, and push a draft's files in one build (#2108, #2092)
+  - `drafts pull` takes the link of a draft started in Grafana (#2124)
+  - `drafts publish` merges a version published since the draft started, instead of refusing (#2110)
+  - Add `drafts serve` to open a draft's build in a local browser (#2096)
+  - `drafts snapshot` explains why a capture failed, and `--name` keeps captures apart (#2094)
+  - Keep a page's extra-package lockfile on push, and its style pack when copied to another stack (#2093, #2095)
+- `gcx dev serve` only answers requests for a loopback address, an IP address or the hostname passed to `--address`, rejects cross-site requests, and stops other sites framing the preview (#2073, #2106)
+- OAuth bearers are only sent to the configured proxy origin, and namespace discovery refuses cross-origin redirects (#2072, #2106)
+- `resources pull` and `dev serve` dashboard saves write a temporary file and rename it, so a failed write keeps the old file; a symlink at a pulled file's path is replaced by a regular file (#2080, #2105, #2106)
+- Log messages keep the text after a malformed escape sequence and drop bidi control characters (#2081, #2104, #2106)
+- k6 Kubernetes manifests keep the script's indentation (#2071)
+- Document the `--json` output shape of list commands, list the extensions guide, and edit the resources and guides docs (#2064, #2078, #2087, #2091, #2099)
+
+
+## v1.11.0 (2026-12-14)
+
+### Breaking changes
+
+- `gcx k6 load-tests create` with OAuth now sends its request to the k6 Cloud
+  API (`https://api.k6.io` by default, or the stack's `providers.k6.api-domain`
+  setting), with your k6 token. It used to go through the Grafana stack's k6
+  plugin proxy. If your network only allows the Grafana stack, also allow the k6
+  API domain. `gcx k6 schedules create` and `update` now reject invalid load
+  test IDs, start times and recurrence or cron input before sending a request.
+  (#1288)
+- `gcx error-tracking` (experimental) uses Error Tracking's four statuses:
+  `open`, `regressed`, `resolved` and `ignored`.
+  `errors list --status unresolved` is gone; `errors list` now defaults to open
+  and regressed, and `--status` repeats. `errors update` reopens an error with
+  `--status open` instead of `unresolved`. `--from` now needs `--to`. (#1976)
+- Invalid flag values now exit 2, the usage error code, instead of 1 in
+  `gcx irm` alert group and incident filters (#1760), `gcx agento11y`, including
+  `--limit` and `conversations list-annotations` (#2023), `gcx cloud login` and
+  `gcx instrumentation check` (#1990), `gcx resources` with a bad `--limit` or a
+  missing `--filename`, `gcx resources pull` with an empty `--path`,
+  `gcx docs get`, and `gcx api` with a bad `--method` (#1986). Cancelling the
+  grafana.com consent page in `gcx cloud login` now exits 5 instead of 1
+  (#1986). Update scripts that check for exit 1.
+- "No … found." notices from `gcx slo` and `gcx synthetic-monitoring` commands,
+  including `checks timeline`, now go to stderr instead of stdout. (#1776,
+  #1834)
+- `gcx alert` and `gcx synthetic-monitoring` JSON output shows empty rule,
+  instance, probe and check lists as `[]` instead of `null`. (#1989)
+- `gcx resources list-types` now applies `--jq` and `--json`. It used to ignore
+  them. (#2027)
+- These inputs are now rejected: out-of-range timestamps and relative offsets
+  (#1877), non-positive `gcx synthetic-monitoring` windows (#1990), a negative
+  `--limit` in `gcx dashboards search` and `list-versions`, a non-positive
+  `--concurrency` in `gcx dashboards snapshot`, NaN dashboard render times and
+  fractional `gcx kg --since` day counts (#1986).
+
+### New commands and improvements
+
+- Add `gcx ext` extensions (experimental), installable third-party commands via go-plugin
+- Add `gcx alert alertmanager-imports` (experimental) and import config from a datasource
+- Add k6 Cloud API commands, incl. run diagnostics and metrics; run traces and artifacts are experimental
+- Add Faro session recording list and export
+- Add `--dropped-logs` (experimental) and Adaptive Logs sampling info to logs queries
+- Add `--trace`/`--span` flags to find logs for a trace, and `--level` for patterns
+- Add `--draft` to `dashboards create` and `--include-drafts` to list
+- `dashboards create` and `update` use the manifest's `apiVersion` when the server serves it, and otherwise fall back to the preferred version with a warning; `dev import`, `dev generate` and `dev scaffold` use `dashboard.grafana.app/v2` (#2057)
+- Pages (experimental): add `catalog list-versions` and copy speaker notes across stacks
+- Fix Pages `speaker-notes get` and `update` with `--context` to use that stack's draft
+- Fix `pages push` for large drafts and no-change push URLs
+- Add explore links for postgres, mysql, influxdb and infinity queries
+- Read SQL queries from files and stdin; describe SQL table constraints
+- Add `--filter` and `--limit` to Athena discovery commands
+- Honour `--limit` for SQL datasources; keep row limits on multiline ClickHouse
+- Error tracking: upload bundles with source maps, wait on release names, show assignment changes
+- Read cluster-scoped resource types
+- Grant creator permissions when creating dashboards and folders
+- Keep list metadata with `--jq`; warn about invalid `--json` field paths
+- Spill agent output before the host truncates it
+- Show the agent field-selection hint only for large output
+- Add IRM escalation step and route position updates
+- Fix oncall `resolution-notes list` with `--alert-group` and `--limit`
+- Fix SLO status for grouped SLOs
+- Fix `watchers` webhook version on updates; manage severity and limit
+- Fix `login` to preserve stacks used by other contexts
+- Fix login hanging when a pasted redirect URL fails token exchange
+- Honour configured org across Grafana clients
+- Fix Prometheus range query resolution and `+Inf`/`-Inf` decoding
+- Fix `--insecure-log-http-payload` in the shared HTTP client
+- Fix `panel-units` lint rule to accept Grafana custom units
+- Retry transient "data source not found" in app o11y services list
+- Fix state history read from annotations in alerts
+- Add the `kg-tune-insights` skill for always-on insights; KG timeline fields in `inspect`
+- Capture guessed commands and flags as `parse_error` telemetry events
+- Remove experimental `synth suggestions list` command
+- `resources pull datasources` keeps `basicAuthUser`, `withCredentials` and secure placeholders (#1814)
+- `resources pull` and other local writes stay within the selected directory, refusing symlinks that lead outside it (#2069)
+- Strip terminal escape sequences from log messages, and keep literal escape text escaped in log values (#2070)
+- `install.sh` stops when no SHA-256 tool is available, instead of installing without verifying the checksum, and names the packages that provide one (#2068, #2079)
+- Small correctness fixes across slo, synth, faro, alert, loki, irm, adaptive
+- Update docs, skills and Kubernetes/Docker dependencies
+
+### extsdk
+
+- [extsdk] Add the Go extension SDK (experimental) for building gcx extensions with go-plugin
+- [extsdk] Send stack requests from the gcx process via `ExperimentalDo` (experimental)
+
+
+## v1.10.0 (2026-12-07)
+
+### Breaking changes
+
+- `gcx kg stats` no longer prints the top-level `insights.byName` map. It
+  repeated the per-name counts that are already under each category. Read them
+  from `insights.byCategory.<category>.byName` instead, for example
+  `gcx kg stats --jq '.insights.byCategory[].byName'`. (#1941)
+- `gcx kg suppressions upsert` now rejects unknown or mis-cased field names,
+  such as `matchlabels` instead of `matchLabels`, and input with more than one
+  YAML document. It used to drop those fields and upload the suppression
+  without them. It also rejects a suppression with an empty `name` before it
+  sends any request, including with `--dry-run`. Correct the field names
+  (they are case-sensitive), split multi-document files, and give every
+  suppression a `name`. (#1835)
+
+### New commands and improvements
+
+- **New:** `gcx org` commands to manage users, service accounts, and roles
+- **New:** Error Tracking area (experimental) with an `error-tracking` skill
+- **New:** `gcx assistant github-account` (experimental) links a GitHub account
+- **New:** Pages (experimental): read/write speaker notes and copy a page across stacks
+- **New:** `kg-tune-insights` skill for tuning Knowledge Graph insights
+- **New:** Traces exceptions table for the Drilldown Exceptions tab
+- **New:** SQL datasource query results render with `-o graph`
+- **New:** `kg suppressions upsert` accepts `kg suppressions list -o yaml` output
+- **Knowledge Graph fixes:**
+  - `kg entities list` follows pages and suggests the right type
+  - `kg stats` excludes catalog records from entity totals and breaks down insights by category
+  - Empty drill-down config answers read as no configs
+  - `suppressions upsert --dry-run` compares `managedBy`
+  - `kg graph query` help states the 5-hop maximum
+- **Pages fixes:**
+  - Pulling a published page fetches its whole project
+  - A draft that fails to start now archives its conversation
+- **Other fixes:**
+  - `login` refuses a Grafana token passed as the server URL
+  - Database Observability reads native Alloy database identities
+  - k6 keeps v6 run identities and results
+  - Faro `create`/`update` accept the one-element list from `apps get`
+  - Linter expands v2 dashboard variables in PromQL rules
+- **Docs:** rebuilt architecture and CLI design guides, new guides for org users and service accounts, adaptive telemetry, and AI agent usage; user reference docs moved under `docs/sources`
+- **Skills:** Packslip discovery metadata published for skills
+
+
 ## v1.9.1 (2026-11-26)
 
 - `gcx api` can now stream server-sent event (SSE) responses.

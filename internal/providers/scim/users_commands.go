@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/grafana/gcx/cmd/gcx/fail"
 	"github.com/grafana/gcx/internal/gcxerrors"
 	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/grafana/gcx/internal/providers"
@@ -66,10 +65,10 @@ func (o *usersOptions) setup(flags *pflag.FlagSet, action string) {
 
 func (o *usersOptions) Validate(cmd *cobra.Command, action string, args []string) error {
 	if strings.TrimSpace(o.TokenFile) == "" {
-		return fail.NewCommandUsageError(cmd, "--token-file must name a file or -", nil)
+		return gcxerrors.NewCommandUsageError(cmd, "--token-file must name a file or -", nil)
 	}
 	if len(args) != 0 && (strings.TrimSpace(args[0]) == "" || args[0] == "." || args[0] == ".." || strings.ContainsAny(args[0], "/\\")) {
-		return fail.NewCommandUsageError(cmd, "SCIM user ID must be a non-empty path segment", nil)
+		return gcxerrors.NewCommandUsageError(cmd, "SCIM user ID must be a non-empty path segment", nil)
 	}
 	changed := false
 	for _, name := range []string{"user-name", "external-id", "email", "display-name"} {
@@ -77,18 +76,18 @@ func (o *usersOptions) Validate(cmd *cobra.Command, action string, args []string
 			changed = true
 			value, _ := cmd.Flags().GetString(name)
 			if strings.TrimSpace(value) == "" {
-				return fail.NewCommandUsageError(cmd, "--"+name+" must not be empty", nil)
+				return gcxerrors.NewCommandUsageError(cmd, "--"+name+" must not be empty", nil)
 			}
 		}
 	}
 	if action == "create" && (strings.TrimSpace(o.UserName) == "" || strings.TrimSpace(o.ExternalID) == "") {
-		return fail.NewCommandUsageError(cmd, "create requires --user-name and --external-id", nil)
+		return gcxerrors.NewCommandUsageError(cmd, "create requires --user-name and --external-id", nil)
 	}
 	if action == "update" && !changed {
-		return fail.NewCommandUsageError(cmd, "set at least one SCIM user attribute flag", nil)
+		return gcxerrors.NewCommandUsageError(cmd, "set at least one SCIM user attribute flag", nil)
 	}
 	if action == "list" && cmd.Flags().Changed("filter") && strings.TrimSpace(o.Filter) == "" {
-		return fail.NewCommandUsageError(cmd, "--filter must not be empty", nil)
+		return gcxerrors.NewCommandUsageError(cmd, "--filter must not be empty", nil)
 	}
 	return o.IO.Validate()
 }

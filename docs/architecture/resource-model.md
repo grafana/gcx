@@ -50,9 +50,21 @@ Dot-qualified input first tries `resource.version.group`. If that is not served,
 
 [`NewDefaultRegistry`](../../internal/resources/discovery/registry.go) discovers server types and adds adapters through `adapter.RegisterAll`. Its per-server HTTP discovery cache has a ten-minute default TTL. `NewStaticRegistry` supports adapter-only use without discovery. Static descriptors and aliases enter the same indexes without constructing clients.
 
-Discovery excludes ignored groups, non-namespaced resources, and subresources. Partially exposed groups retain their group/preferred version but expose only allowlisted names. Preserve these filters so new server kinds cannot bypass an explicit exposure policy.
+Discovery excludes ignored groups and subresources. It keeps cluster-scoped kinds (see [Cluster-scoped kinds](#cluster-scoped-kinds)). Partially exposed groups retain their group/preferred version but expose only allowlisted names. Preserve these filters so new server kinds cannot bypass an explicit exposure policy.
 
 `Registration.GroupAliases` accepts historical groups for an exact kind/version. GVK normalization is shared by matching and routing. Resource name aliases are separate. Old group inputs can warn on stderr; canonical descriptors govern output.
+
+### Cluster-scoped kinds
+
+Discovery keeps kinds that the server reports as cluster-scoped (`Namespaced: false`). `RegistryIndex` sets `Descriptor.ClusterScoped` for them. The zero value means namespaced, so descriptors that providers register statically stay namespaced. `Descriptor.Scope()` returns `Namespaced` or `Cluster`. `list-types` shows it in wide, JSON and YAML output, and JSON and YAML keep every cluster-scoped kind, also when no OpenAPI schema resolves for it. gcx has no allowlist for these kinds: the app manifest of each app controls which kinds the server exposes.
+
+gcx supports only `get` on cluster-scoped kinds:
+
+- `NamespacedClient` sends their requests without a namespace. It does not refuse writes: `adapter.CheckMutation()` refuses `push`, `edit` and `delete` with `resources.ClusterScopedOperationError` before any request.
+- They are not part of a stack backup. Without a selector, `pull` and `dev import` set `PullRequest.ExcludeClusterScoped`, so the puller skips them. `pull` refuses a selector that names one before any read.
+- A refusal for a selector (`pull`, `edit`, `delete`) is a `UsageError` (exit 2). A cluster-scoped manifest in a `push` or `delete --path` batch is a resource failure (exit 4).
+
+The namespace of the current context does not apply to cluster-scoped kinds.
 
 ## Native bindings and typed adapters
 
@@ -177,10 +189,10 @@ Limits belong where work is scheduled, independently of HTTP rate limiting. File
 
 [`FSReader`](../../internal/resources/local/reader.go) walks paths, schedules bounded reads, and records source paths/formats. Extensions select JSON or YAML (`.json`, `.yaml`, `.yml`), without content sniffing. Each file represents one resource; multi-document YAML reads only the first and warns. Error listeners receive read and identity diagnostics.
 
-[`FSWriter`](../../internal/resources/local/writer.go) writes sequentially with one selected encoder. The default pull layout is `{plural}.{version}.{group}/{name}.{ext}` under the output directory, using descriptor plurals passed to `GroupResourcesByKind` by [pull](../../cmd/gcx/resources/pull.go). Source format does not override the pull encoder. [Codecs](../../internal/format/codec.go) share JSON marshaling hooks. Source format supports save-back; push does not rewrite files. See [title-based filenames](../sources/resources/manage-resources.md#name-pulled-files-by-title) for title selection and collision handling.
+[`FSWriter`](../../internal/resources/local/writer.go) writes sequentially with one selected encoder. Files and directories are created through `os.Root`, and each file is written to a temporary file then renamed into place, so links below the output root cannot redirect writes outside it. In parent directories, relative links that stay inside the root still work and absolute links are refused; a link at the file itself is replaced by a regular file, never written through, keeping the mode of an in-root link target, and read-only files are refused. The selected root itself may be a symlink. The default pull layout is `{plural}.{version}.{group}/{name}.{ext}` under the output directory, using descriptor plurals passed to `GroupResourcesByKind` by [pull](../../cmd/gcx/resources/pull.go). Source format does not override the pull encoder. [Codecs](../../internal/format/codec.go) share JSON marshaling hooks. Source format supports save-back; push does not rewrite files. See [title-based filenames](../sources/resources/manage-resources.md#name-pulled-files-by-title) for title selection and collision handling.
 
 ### Local preview and save-back
 
-[`dev serve`](../../cmd/gcx/resources/serve.go) pairs local file reading and watching with the [preview server](../../internal/server/server.go). Dashboard reads serve local specs, and saves write back to `SourcePath()` in source format (objects without a source path cannot be saved back).
+[`dev serve`](../../cmd/gcx/resources/serve.go) pairs local file reading and watching with the [preview server](../../internal/server/server.go). Dashboard reads serve local specs, and saves replace `SourcePath()` in source format the same way, following a symlink at that path (objects without a source path cannot be saved back).
 
-The preview proxy uses the selected REST transport (Token, Basic, and mTLS; OAuth is rejected until rotating-token persistence is wired through a source-aware config handle) and strips browser authorization and `Origin` headers. See [transport boundaries](config-and-clients.md) before changing proxy authentication.
+The preview proxy uses the selected REST transport (Token, Basic, and mTLS; OAuth is rejected until rotating-token persistence is wired through a source-aware config handle) and strips browser authorization and `Origin` headers. All routes validate the request Host, reject cross-site and same-site `Sec-Fetch-Site` values other than query-free page navigations to the preview itself, and require browser `Origin` headers to match the request scheme, host and port before credentials are used; wildcard binds accept localhost and literal IP hosts. Responses set `frame-ancestors 'self'`. These checks assume a loopback bind; `gcx dev serve` warns at startup when `--address` is not loopback. See [transport boundaries](config-and-clients.md) before changing proxy authentication.

@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/fatih/color"
@@ -180,6 +181,24 @@ func TestProbesCreateOutputContract(t *testing.T) {
 				assert.Equal(t, "probe-auth-token-abc", doc["token"],
 					"one-time token must be a structured field agents can capture")
 			}
+		})
+	}
+}
+
+func TestProbesCreateRejectsInvalidLabels(t *testing.T) {
+	for _, label := range []string{"=prod", "  =prod", "env"} {
+		t.Run(label, func(t *testing.T) {
+			var added atomic.Bool
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				added.Store(true)
+				writeJSON(w, probes.CreateResponse{Token: "tok"})
+			}))
+			t.Cleanup(srv.Close)
+
+			stdout, _, err := runProbes(t, srv.URL, false, "", "create", "--name", "my-probe", "--labels", label)
+			require.ErrorContains(t, err, "expected key=value")
+			assert.Empty(t, stdout)
+			assert.False(t, added.Load(), "an invalid label must not reach the API")
 		})
 	}
 }
@@ -392,4 +411,16 @@ func TestProbesDeployRejectsMultipleTokenSources(t *testing.T) {
 		"--token-env", "PROBE_TOKEN",
 	)
 	require.EqualError(t, err, "use only one of --token-file, --token-env, or --token")
+}
+
+// TestProbesListEmptyJSON pins that a tenant with no probes encodes as an
+// empty JSON array rather than null.
+func TestProbesListEmptyJSON(t *testing.T) {
+	srv := newProbeServer(t, &probeAPIState{})
+
+	stdout, _, err := runProbes(t, srv.URL, false, "", "list", "-o", "json")
+	require.NoError(t, err)
+	doc, ok := decodeSingleJSONValue(t, stdout).([]any)
+	require.True(t, ok, "empty list must encode as a JSON array, got: %q", stdout)
+	assert.Empty(t, doc)
 }

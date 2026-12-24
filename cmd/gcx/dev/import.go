@@ -24,6 +24,7 @@ import (
 	"github.com/grafana/gcx/internal/strcase"
 	"github.com/grafana/grafana-foundation-sdk/go/cog/plugins"
 	"github.com/grafana/grafana-foundation-sdk/go/dashboard"
+	"github.com/grafana/grafana-foundation-sdk/go/dashboardv2"
 	"github.com/grafana/grafana-foundation-sdk/go/dashboardv2beta1"
 	"github.com/grafana/grafana-foundation-sdk/go/folderv1beta1"
 	"github.com/spf13/cobra"
@@ -41,7 +42,8 @@ var convertersMap = map[string]resourceConverter{
 	"Dashboard.dashboard.grafana.app/v0alpha1": dashboardv1Converter,
 	"Dashboard.dashboard.grafana.app/v1":       dashboardv1Converter,
 	"Dashboard.dashboard.grafana.app/v1beta1":  dashboardv1Converter,
-	"Dashboard.dashboard.grafana.app/v2beta1":  dashboardv2Converter,
+	"Dashboard.dashboard.grafana.app/v2beta1":  dashboardv2beta1Converter,
+	"Dashboard.dashboard.grafana.app/v2":       dashboardv2Converter,
 	"Folder.folder.grafana.app/v1":             folderConverter,
 }
 
@@ -120,9 +122,12 @@ func importCmd() *cobra.Command {
 				return err
 			}
 
+			// Cluster-scoped kinds are not part of an as-code project, so an
+			// import without a selector skips them, as pull does.
 			res, err := resources.FetchResources(ctx, resources.FetchRequest{
-				Config:      cfg,
-				StopOnError: true,
+				Config:               cfg,
+				StopOnError:          true,
+				ExcludeClusterScoped: true,
 			}, args)
 			if err != nil {
 				return err
@@ -370,6 +375,25 @@ func dashboardv1Converter(resource *model.Resource) (string, error) {
 }
 
 func dashboardv2Converter(resource *model.Resource) (string, error) {
+	spec, err := resource.Spec()
+	if err != nil {
+		return "", err
+	}
+
+	marshalled, err := json.Marshal(spec)
+	if err != nil {
+		return "", err
+	}
+
+	object := dashboardv2.Dashboard{}
+	if err = json.Unmarshal(marshalled, &object); err != nil {
+		return "", err
+	}
+
+	return dashboardv2.DashboardConverter(object), nil
+}
+
+func dashboardv2beta1Converter(resource *model.Resource) (string, error) {
 	spec, err := resource.Spec()
 	if err != nil {
 		return "", err

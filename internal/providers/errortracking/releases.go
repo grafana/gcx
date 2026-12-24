@@ -252,7 +252,7 @@ func writeRelease(w io.Writer, r releaseStatus) error {
 	return nil
 }
 
-const releaseLegend = "each section is its own query, so an error can show in more than one; RELEASE is the error's latest release, and since means since this release's first event, from any release; new leaves out errors someone already reviewed"
+const releaseLegend = "each section is its own query, so an error can show in more than one; RELEASE is the error's latest release, and since means since this release's first event, from any release; new means the New label: open, first seen in the last 7 days and not reviewed"
 
 func newReleasesStatusCommand(loader *providers.ConfigLoader) *cobra.Command {
 	opts := &releasesStatusOpts{}
@@ -262,11 +262,12 @@ func newReleasesStatusCommand(loader *providers.ConfigLoader) *cobra.Command {
 		Long: `Show one release (the newest by default): its first and last event, the
 errors that regressed since its first event, the errors new since then, and
 the errors last seen in it. Each section is its own query, so an error can
-show in more than one; new leaves out errors someone reviewed, and RELEASE
+show in more than one; new means the New label (open, first seen in the last
+7 days and not reviewed), so it reaches back 7 days at most, and RELEASE
 shows each error's latest release because since counts events from any
 release. Each section lists at most --limit errors, says "first 3" when it is
-cut and points at the errors list command that shows the rest; a project
-with no releases prints nothing and says so on stderr.`,
+cut and points at the errors list command that shows the rest; a project with
+no releases prints nothing and says so on stderr.`,
 		Example: `  # The newest release of a project.
   gcx error-tracking releases status --project 314
 
@@ -304,10 +305,10 @@ with no releases prints nothing and says so on stderr.`,
 			if st.Regressed, err = c.section(ctx, project, url.Values{"status": {"regressed"}, "regressedFrom": {start}, "sort": {"lastSeen"}}, opts.Limit); err != nil {
 				return err
 			}
-			if st.New, err = c.section(ctx, project, url.Values{"status": {"unresolved"}, "reviewed": {"false"}, "firstSeenFrom": {start}, "sort": {"lastSeen"}}, opts.Limit); err != nil {
+			if st.New, err = c.section(ctx, project, url.Values{"isNew": {"true"}, "firstSeenFrom": {start}, "sort": {"lastSeen"}}, opts.Limit); err != nil {
 				return err
 			}
-			if st.LastSeen, err = c.section(ctx, project, url.Values{"status": {"all"}, "release": {rel.Release}, "sort": {"lastSeen"}}, opts.Limit); err != nil {
+			if st.LastSeen, err = c.section(ctx, project, url.Values{"release": {rel.Release}, "sort": {"lastSeen"}}, opts.Limit); err != nil {
 				return err
 			}
 			var hints []hint

@@ -99,6 +99,10 @@ type, direction or scope value that does not exist matches nothing, and a
 property a node lacks, or a list index past the end such as nodes(p)[4] on a
 shorter path, returns null. Neither is an error.
 
+Datastores. A datastore may be a Service that CONTROLS a Database node, or a
+Service with no Database node whose service_type names its engine (for
+example redis). Check both before ruling a node out.
+
 Insights. The graph holds entities, their properties and relationships, not
 health: no row carries insights (Saturation, Anomaly, Amend, Failure, Error).
 An entity's active insights come from 'gcx kg entities list --type <type>
@@ -151,18 +155,14 @@ if several entities match, it fails with one command per candidate.`,
 }
 
 type graphQueryOpts struct {
-	IO              cmdio.Options
-	query           string
-	from, to, since string
-	flags           *pflag.FlagSet
-	request         CypherQueryRequest
+	IO      cmdio.Options
+	query   string
+	window  queryWindowFlags
+	request CypherQueryRequest
 }
 
 func (o *graphQueryOpts) setup(flags *pflag.FlagSet) {
-	o.flags = flags
-	flags.StringVar(&o.from, "from", "", "Start time (RFC3339, Unix seconds, or relative like 'now-1h'); requires --to")
-	flags.StringVar(&o.to, "to", "", "End time (RFC3339, Unix seconds, or relative like 'now'); requires --from")
-	flags.StringVar(&o.since, "since", "", "Positive duration ending now (e.g. 1h, 30m, 7d); defaults to 1h; mutually exclusive with --from/--to")
+	o.window.setup(flags)
 	o.IO.RegisterCustomCodec("table", &CypherRowsTableCodec{})
 	o.IO.DefaultFormat("table")
 	o.IO.BindFlags(flags)
@@ -175,48 +175,74 @@ func (o *graphQueryOpts) Validate() error {
 	if strings.TrimSpace(o.query) == "" {
 		return errors.New("cypher query must not be blank; for example: RETURN 1 AS value LIMIT 1")
 	}
+	start, end, err := o.window.resolve()
+	if err != nil {
+		return err
+	}
+	o.request = CypherQueryRequest{Query: o.query, Start: start.UnixMilli(), End: end.UnixMilli()}
+	return nil
+}
+
+// queryWindowFlags are the --from/--to and --since flags of a windowed graph
+// read.
+type queryWindowFlags struct {
+	flags           *pflag.FlagSet
+	from, to, since string
+}
+
+func (w *queryWindowFlags) setup(flags *pflag.FlagSet) {
+	w.flags = flags
+	flags.StringVar(&w.from, "from", "", "Start time (RFC3339, Unix seconds, or relative like 'now-1h'); requires --to")
+	flags.StringVar(&w.to, "to", "", "End time (RFC3339, Unix seconds, or relative like 'now'); requires --from")
+	flags.StringVar(&w.since, "since", "", "Positive duration ending now (e.g. 1h, 30m, 7d); defaults to 1h; mutually exclusive with --from/--to")
+}
+
+// resolve turns --from/--to or --since into a window, the last hour by
+// default. It rejects empty, overlapping and inverted values.
+func (w *queryWindowFlags) resolve() (time.Time, time.Time, error) {
+	fail := func(err error) (time.Time, time.Time, error) { return time.Time{}, time.Time{}, err }
+	flags, from, to, since := w.flags, w.from, w.to, w.since
 	for _, name := range []string{"from", "to", "since"} {
-		if o.flags.Changed(name) && strings.TrimSpace(o.flags.Lookup(name).Value.String()) == "" {
-			return fmt.Errorf("--%s must not be empty; use --since 1h or both --from and --to", name)
+		if flags.Changed(name) && strings.TrimSpace(flags.Lookup(name).Value.String()) == "" {
+			return fail(fmt.Errorf("--%s must not be empty; use --since 1h or both --from and --to", name))
 		}
 	}
-	if o.since != "" && (o.from != "" || o.to != "") {
-		return errors.New("--since is mutually exclusive with --from/--to")
+	if since != "" && (from != "" || to != "") {
+		return fail(errors.New("--since is mutually exclusive with --from/--to"))
 	}
 	now := time.Now()
 	start, end := now.Add(-time.Hour), now
-	if o.from != "" || o.to != "" {
-		if o.from == "" || o.to == "" {
-			return errors.New("--from and --to must be supplied together")
+	if from != "" || to != "" {
+		if from == "" || to == "" {
+			return fail(errors.New("--from and --to must be supplied together"))
 		}
 		var err error
-		start, err = shared.ParseTime(o.from, now)
+		start, err = shared.ParseTime(from, now)
 		if err != nil {
-			return fmt.Errorf("invalid --from: %w", err)
+			return fail(fmt.Errorf("invalid --from: %w", err))
 		}
-		end, err = shared.ParseTime(o.to, now)
+		end, err = shared.ParseTime(to, now)
 		if err != nil {
-			return fmt.Errorf("invalid --to: %w", err)
+			return fail(fmt.Errorf("invalid --to: %w", err))
 		}
 	}
-	if o.since != "" {
-		duration, err := shared.ParseDuration(o.since)
+	if since != "" {
+		duration, err := shared.ParseDuration(since)
 		if err != nil {
-			return fmt.Errorf("invalid --since: %w", err)
+			return fail(fmt.Errorf("invalid --since: %w", err))
 		}
 		if duration <= 0 {
-			return errors.New("--since must be positive; for example --since 1h")
+			return fail(errors.New("--since must be positive; for example --since 1h"))
 		}
 		start = now.Add(-duration)
 	}
 	if start.UnixMilli() <= 0 || end.UnixMilli() <= 0 {
-		return errors.New("time window must have positive epoch milliseconds")
+		return fail(errors.New("time window must have positive epoch milliseconds"))
 	}
 	if start.UnixMilli() >= end.UnixMilli() {
-		return errors.New("time window must start before end (--from equal to --to is rejected); for an instant, use a short window around it")
+		return fail(errors.New("time window must start before end (--from equal to --to is rejected); for an instant, use a short window around it"))
 	}
-	o.request = CypherQueryRequest{Query: o.query, Start: start.UnixMilli(), End: end.UnixMilli()}
-	return nil
+	return start, end, nil
 }
 
 // CypherRowsTableCodec renders projected columns without collapsing graph values or rows.

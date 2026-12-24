@@ -320,6 +320,12 @@ func runLogin(cmd *cobra.Command, flags *loginOpts, args []string) error {
 		if err := signupTargetConflict(cfg, contextName); err != nil {
 			return err
 		}
+	} else if existing := cfg.Contexts[contextName]; contextName != "" && (existing == nil || existing.Stack == "") {
+		// Refuse before the browser opens. persistContext repeats the check for
+		// a name derived from the server after authentication.
+		if sharing := login.ContextsSharingStack(cfg, contextName); len(sharing) > 0 {
+			return login.StackSharedError(contextName, sharing)
+		}
 	}
 	// Every gate between here and login.Run — mutation planning, auto-local
 	// credential policy, binding verification, the server-override preflight —
@@ -1482,6 +1488,12 @@ func runCloudOAuth(ctx context.Context, opts *login.Options) error {
 	}
 	result, err := flow.Run(ctx)
 	if err != nil {
+		// A Cancel on the consent page is not a failure. Return it unwrapped so
+		// the error converter maps it to "Operation cancelled" (exit 5); a
+		// DetailedError here would be returned as-is and exit 1.
+		if errors.Is(err, internalauth.ErrBrowserCancelled) {
+			return err
+		}
 		return gcxerrors.DetailedError{
 			Summary: "Grafana Cloud authentication failed",
 			Parent:  err,

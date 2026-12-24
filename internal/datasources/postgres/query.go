@@ -19,7 +19,9 @@ const (
 )
 
 type queryOpts struct {
-	dsquery.SharedOpts
+	dsquery.SQLQueryOpts
+
+	Share dsquery.ExploreLinkOpts
 
 	Datasource string
 	Limit      int
@@ -29,6 +31,7 @@ func (opts *queryOpts) setup(flags *pflag.FlagSet) {
 	cmdio.RegisterCSV(&opts.IO)
 	opts.Setup(flags, true)
 	flags.StringVarP(&opts.Datasource, "datasource", "d", "", "Datasource UID (required unless datasources.postgres is configured)")
+	opts.Share.Setup(flags, "executed query")
 	flags.IntVar(&opts.Limit, "limit", defaultLimit, fmt.Sprintf("Max rows to return; requests above %d are capped, with a warning (0 disables enforcement)", maxLimit))
 }
 
@@ -36,7 +39,7 @@ func (opts *queryOpts) Validate() error {
 	if opts.Limit < 0 {
 		return fmt.Errorf("--limit must be >= 0, got %d", opts.Limit)
 	}
-	return opts.SharedOpts.Validate()
+	return opts.SQLQueryOpts.Validate()
 }
 
 // QueryCmd returns the `query` subcommand for a PostgreSQL datasource parent.
@@ -48,9 +51,15 @@ func QueryCmd(loader *providers.ConfigLoader) *cobra.Command {
 		Short: "Execute a SQL query against a PostgreSQL datasource",
 		Long: `Execute a SQL query against a PostgreSQL datasource.
 
-EXPR is the SQL query to execute, passed as a positional argument or via --expr.
+EXPR is the SQL query to execute, passed as a positional argument, via --expr,
+or via --filename. Use --filename - to read SQL from stdin.
+File input executes verbatim without the default row limit and cannot be combined
+with --limit. Put any row limit in the SQL file itself.
 Datasource is resolved from -d flag or datasources.postgres in your context.
-Server-side macros ($__timeFilter, $__timeGroup, etc.) are supported.`,
+Server-side macros ($__timeFilter, $__timeGroup, etc.) are supported.
+
+Use --share-link to print the equivalent Grafana Explore URL, or --open to open
+it in your browser after the query succeeds.`,
 		Example: `
   # Simple query
   gcx datasources postgres query 'SELECT count(*) FROM orders'
@@ -61,18 +70,28 @@ Server-side macros ($__timeFilter, $__timeGroup, etc.) are supported.`,
   # Output as JSON
   gcx datasources postgres query -d UID 'SELECT 1' -o json
 
+  # Read a long query from a file
+  gcx datasources postgres query -d UID --filename ./query.sql -o json
+
   # Disable limit enforcement
-  gcx datasources postgres query 'SELECT * FROM big_table' --limit 0`,
+  gcx datasources postgres query 'SELECT * FROM big_table' --limit 0
+
+  # Print the equivalent Grafana Explore URL on stderr
+  gcx datasources postgres query -d UID 'SELECT 1' --share-link`,
 		Args: cobra.RangeArgs(0, 1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := opts.ValidateInputFlags(cmd); err != nil {
+				return err
+			}
 			if err := opts.Validate(); err != nil {
 				return err
 			}
 
-			expr, err := opts.ResolveExpr(args, 0)
+			expr, err := opts.ResolveExpr(cmd, args, 0)
 			if err != nil {
 				return err
 			}
+			opts.Limit = opts.RowLimit(opts.Limit)
 
 			ctx := cmd.Context()
 
@@ -81,7 +100,7 @@ Server-side macros ($__timeFilter, $__timeGroup, etc.) are supported.`,
 				return err
 			}
 
-			datasourceUID, _, err := dsquery.ResolveValidateAndSaveDatasource(ctx, loader, opts.Datasource, cfgCtx, cfg, "postgres")
+			datasourceUID, dsType, err := dsquery.ResolveValidateAndSaveDatasource(ctx, loader, opts.Datasource, cfgCtx, cfg, "postgres")
 			if err != nil {
 				return err
 			}
@@ -117,7 +136,23 @@ Server-side macros ($__timeFilter, $__timeGroup, etc.) are supported.`,
 				return fmt.Errorf("query failed: %w", err)
 			}
 
-			return opts.IO.Encode(cmd.OutOrStdout(), resp)
+			exploreURL := QueryExploreURL(cfg.GrafanaURL, dsquery.ExploreQuery{
+				DatasourceUID:  datasourceUID,
+				DatasourceType: dsType,
+				Expr:           sql,
+				From:           opts.From,
+				To:             opts.To,
+				OrgID:          dsquery.OrgID(cfgCtx),
+			})
+			unavailableMsg, failedOpenMsg := dsquery.ExploreMessages("query")
+
+			return dsquery.EncodeAndHandleExplore(cmd, func() error {
+				return opts.IO.Encode(cmd.OutOrStdout(), resp)
+			}, opts.Share, dsquery.ExploreLink{
+				URL:            exploreURL,
+				UnavailableMsg: unavailableMsg,
+				FailedOpenMsg:  failedOpenMsg,
+			})
 		},
 	}
 

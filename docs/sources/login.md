@@ -9,7 +9,7 @@ description: Create or re-authenticate a gcx context with gcx login, and trouble
 keywords:
   - gcx
   - Grafana CLI
-weight: 7
+weight: 6
 ---
 
 # Log in to `gcx`
@@ -437,6 +437,9 @@ Scope the access policy to what you manage. `stacks:read` is the required baseli
 | `metrics:write`, `logs:write`, `traces:write` | Synthetic Monitoring (`gcx sm`). These write verbs are needed to mint the Synthetic Monitoring token. |
 | `stacks:write` | Creating or updating stacks |
 | `stacks:delete` | Deleting stacks (`gcx cloud stacks delete`) |
+| `accesspolicies:read` | Listing and getting access policies (`gcx cloud access-policies list`, `get`) |
+| `accesspolicies:write` | Creating or updating access policies |
+| `accesspolicies:delete` | Deleting access policies (`gcx cloud access-policies delete`) |
 | `set:alloy-data-write`, `metrics:read` | Instrumentation Hub setup (`gcx instrumentation setup`). These are for the token you add to the Helm command it prints, not the `gcx` Cloud credential. |
 
 `gcx fleet` and `gcx instrumentation` need no scope here. Fleet Management reaches its API through the `grafana-collector-app` plugin proxy on your stack, so your Grafana login alone is enough. Refer to the [Fleet via collector-app proxy RFC](https://github.com/grafana/gcx/tree/main/docs/rfcs).
@@ -608,7 +611,7 @@ This section defines the terms that the troubleshooting entries use. For the int
 
 ### Contexts
 
-A context binds together a named *stack entry* (server URL, Grafana credentials, provider config) and, optionally, a named *cloud entry* (grafana.com credentials, shareable across contexts) in your `gcx` config file. `gcx login` creates a stack named after the context plus the binding; `gcx cloud login` creates or reuses a cloud entry and binds it. Commands run against the *current* context unless you pass `--context` to target another one. The model and on-disk format mirror `kubectl` kubeconfig. Refer to [Configuration, clients, and transport](https://github.com/grafana/gcx/blob/main/docs/architecture/config-and-clients.md) for the full layout.
+A context binds together a named *stack entry* (server URL, Grafana credentials, provider config) and, optionally, a named *cloud entry* (grafana.com credentials, shareable across contexts) in your `gcx` config file. `gcx login` creates a stack named after the context plus the binding, and refuses when another context already uses a stack of that name; `gcx cloud login` creates or reuses a cloud entry and binds it. Commands run against the *current* context unless you pass `--context` to target another one. The model and on-disk format mirror `kubectl` kubeconfig. Refer to [Configuration, clients, and transport](https://github.com/grafana/gcx/blob/main/docs/architecture/config-and-clients.md) for the full layout.
 
 ### Grafana Cloud versus self-managed
 

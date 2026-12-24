@@ -60,6 +60,8 @@ func (c *queryTableCodec) Encode(w io.Writer, data any) error {
 		return tempo.FormatTraceTable(w, resp)
 	case *querysql.QueryResponse:
 		return querysql.FormatTable(w, resp)
+	case *querysql.TableConstraints:
+		return querysql.FormatConstraintsTable(w, resp, false)
 	case []clickhouse.TableInfo:
 		return clickhouse.FormatListTablesTable(w, resp)
 	case []clickhouse.ColumnInfo:
@@ -108,7 +110,7 @@ func (c *queryWideCodec) Encode(w io.Writer, data any) error {
 	case *loki.QueryResponse:
 		return loki.FormatQueryTableWide(w, resp)
 	case *loki.PatternsResponse:
-		return loki.FormatPatternsTable(w, resp)
+		return loki.FormatPatternsTableWide(w, resp)
 	case *tempo.SearchResponse:
 		return tempo.FormatSearchTable(w, resp)
 	case *tempo.ExceptionsResult:
@@ -121,6 +123,8 @@ func (c *queryWideCodec) Encode(w io.Writer, data any) error {
 		return tempo.FormatTraceWide(w, resp)
 	case *querysql.QueryResponse:
 		return querysql.FormatWideTable(w, resp)
+	case *querysql.TableConstraints:
+		return querysql.FormatConstraintsTable(w, resp, true)
 	case athena.StringList:
 		return athena.FormatStringList(w, resp.Items, resp.Header)
 	case bigquery.StringList:
@@ -261,6 +265,11 @@ func (c *queryYAMLCodec) Encode(w io.Writer, data any) error {
 	// RFC3339 strings before serializing so the output is human-readable.
 	if resp, ok := data.(*influxdb.QueryResponse); ok {
 		return c.inner.Encode(w, influxdb.FormatQueryJSON(resp))
+	}
+	// The default yaml codec sorts keys. A gcx.list envelope keeps its order:
+	// type, schema_version, metadata, items.
+	if cmdio.IsListPage(data) {
+		return cmdio.WriteListPageYAML(w, data)
 	}
 	return c.inner.Encode(w, data)
 }

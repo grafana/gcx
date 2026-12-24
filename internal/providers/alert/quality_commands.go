@@ -23,7 +23,10 @@ func qualityCommands(loader GrafanaConfigLoader) *cobra.Command {
 		Long: `Check alert rules against the Alert Advisor policy (AlertRuleQualityPolicy).
 
 These commands are read-only. A non-compliant rule misses at least one
-annotation or label the policy requires. Use 'list' to see them.`,
+annotation or label the policy requires. Use 'list' to see them.
+
+Alert Advisor is a Grafana Enterprise feature, so these commands need an
+Enterprise instance with the alerting.ruleQuality feature toggle enabled.`,
 	}
 	cmd.AddCommand(newQualityListCommand(loader))
 	agent.MarkExperimental(cmd)
@@ -36,7 +39,6 @@ type qualityListOpts struct {
 	Team        string
 	Group       string
 	RuleName    string
-	Search      string
 	Labels      []string
 	Missing     string
 	Enforcement string
@@ -50,14 +52,13 @@ func (o *qualityListOpts) setup(flags *pflag.FlagSet) {
 	o.IO.DefaultFormat("table")
 	o.IO.BindFlags(flags)
 
-	flags.StringVar(&o.Folder, "folder", "", "Only rules in this folder UID.")
+	flags.StringVar(&o.Folder, "folder", "", "Only rules in the folder with this full path (exact match).")
 	flags.StringVar(&o.Team, "team", "", "Only rules in folders owned by this team UID.")
 	flags.StringVar(&o.Group, "group", "", "Only rules in this rule group.")
-	flags.StringVar(&o.RuleName, "rule-name", "", "Only rules with this title.")
-	flags.StringVar(&o.Search, "search", "", "Free-text search over rule, folder and group names. Case sensitivity is the endpoint's.")
-	flags.StringArrayVar(&o.Labels, "label", nil, "Label matcher, e.g. team=payments. Repeatable. Matcher syntax, case sensitivity and how repeated matchers combine are the endpoint's.")
-	flags.StringVar(&o.Missing, "missing", "", "Only rules missing this annotation or label key.")
-	flags.StringVar(&o.Enforcement, "enforcement", "", "Only rules with enforced findings (enforced) or only detect-only ones (detect-only).")
+	flags.StringVar(&o.RuleName, "rule-name", "", "Only rules whose title contains this text, ignoring case.")
+	flags.StringArrayVar(&o.Labels, "label", nil, "Label matcher, e.g. team=payments. Supports =, !=, =~ and !~. Repeatable, all matchers must match.")
+	flags.StringVar(&o.Missing, "missing", "", "Only rules missing this field, as annotation:<key> or label:<key>.")
+	flags.StringVar(&o.Enforcement, "enforcement", "", "Only rules with at least one enforced finding (enforced) or at least one detect-only finding (detect-only).")
 	flags.IntVar(&o.Limit, "limit", 0, fmt.Sprintf("Rules per page (max %d, default %d when omitted). Use --all for every rule.", qualityMaxLimit, qualityDefaultLimit))
 	flags.BoolVar(&o.All, "all", false, "Return every matching rule by paging through the endpoint.")
 }
@@ -69,7 +70,7 @@ func (o *qualityListOpts) Validate(flags *pflag.FlagSet) error {
 	// An explicitly empty filter, such as an unset shell variable, would silently widen the query.
 	for name, val := range map[string]string{
 		"folder": o.Folder, "team": o.Team, "group": o.Group, "rule-name": o.RuleName,
-		"search": o.Search, "missing": o.Missing, "enforcement": o.Enforcement,
+		"missing": o.Missing, "enforcement": o.Enforcement,
 	} {
 		if flags.Changed(name) && val == "" {
 			return fmt.Errorf("--%s must not be empty", name)
@@ -77,6 +78,9 @@ func (o *qualityListOpts) Validate(flags *pflag.FlagSet) error {
 	}
 	if slices.Contains(o.Labels, "") {
 		return errors.New("--label must not be empty")
+	}
+	if o.Missing != "" && !strings.HasPrefix(o.Missing, "annotation:") && !strings.HasPrefix(o.Missing, "label:") {
+		return errors.New("--missing must be annotation:<key> or label:<key>")
 	}
 	if flags.Changed("limit") && o.Limit == 0 {
 		return errors.New("--limit 0 is not supported, use --all to return every rule")
@@ -96,16 +100,19 @@ func (o *qualityListOpts) Validate(flags *pflag.FlagSet) error {
 }
 
 func (o *qualityListOpts) query() QualityQuery {
+	limit := o.Limit
+	if limit == 0 {
+		limit = qualityDefaultLimit
+	}
 	return QualityQuery{
 		Folder:      o.Folder,
 		Team:        o.Team,
 		Group:       o.Group,
 		RuleName:    o.RuleName,
-		Search:      o.Search,
 		Labels:      o.Labels,
 		Missing:     o.Missing,
 		Enforcement: o.Enforcement,
-		Limit:       o.Limit,
+		Limit:       limit,
 	}
 }
 
@@ -122,8 +129,9 @@ manager kind and findings. A finding is a missing annotation or label, and is
 enforced when it blocks rule writes (marked with a trailing "!" in the table).
 Rules are ordered most missing fields first.
 
-Without --limit the endpoint returns its default page (50 rules). Use --all to
-page through every matching rule.`,
+Without --limit gcx returns the first 50 rules. Use --all to page through every
+matching rule. The score and the Total and NonCompliant counts ignore filters,
+Matched counts the rules that pass them.`,
 		Example: `  # List the first page of non-compliant rules
   gcx alert quality list
 
@@ -183,9 +191,9 @@ func qualityListMeta(list *QualityList, limit int) *cmdio.ListMeta {
 		limit = qualityDefaultLimit
 	}
 	n := len(list.Rules)
-	meta := cmdio.PagedListMeta(n, limit, n >= limit && int64(n) < list.NonCompliant, 0)
+	meta := cmdio.PagedListMeta(n, limit, n >= limit && int64(n) < list.Matched, 0)
 	if meta != nil {
-		meta.Continue = cmdio.BuildListContinueCommand(os.Args, "--all")
+		meta.Continue = cmdio.RewriteCommand(os.Args, []string{"--limit"}, nil, []string{"--all"})
 	}
 	return meta
 }
@@ -218,7 +226,8 @@ func (c *qualityTableCodec) Encode(w io.Writer, v any) error {
 		score = fmt.Sprintf("%.1f / 10", *list.ComplianceScore)
 	}
 	fmt.Fprintf(w, "Compliance score: %s\n", score)
-	fmt.Fprintf(w, "Non-compliant rules: %d of %d\n\n", list.NonCompliant, list.Total)
+	fmt.Fprintf(w, "Non-compliant rules before filters: %d of %d\n", list.NonCompliant, list.Total)
+	fmt.Fprintf(w, "Matching the filters: %d\n\n", list.Matched)
 
 	return qualityTable().Codec(string(c.Format())).Encode(w, list.Rules)
 }

@@ -40,3 +40,23 @@ func TestBuildBurnRateQuery(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildCombinedSLIQuery(t *testing.T) {
+	q, err := definitions.BuildCombinedSLIQuery("uuid-1", "28d")
+	if err != nil {
+		t.Fatalf("BuildCombinedSLIQuery() error = %v", err)
+	}
+
+	for _, want := range []string{
+		`grafana_slo_success_rate_5m{grafana_slo_uuid="uuid-1"}`,
+		`grafana_slo_total_rate_5m{grafana_slo_uuid="uuid-1"}`,
+		"[28d:5m]",
+		"+Inf",
+		"sum_over_time",
+		"clamp_max",
+	} {
+		if !strings.Contains(q, want) {
+			t.Errorf("expected %q in combined SLI query, got: %s", want, q)
+		}
+	}
+}

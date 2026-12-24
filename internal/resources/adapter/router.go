@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"github.com/grafana/gcx/internal/resources"
+	"github.com/grafana/gcx/internal/shared"
 	"golang.org/x/sync/errgroup"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -149,7 +150,7 @@ func (r *ResourceClientRouter) GetMultiple(
 
 	res := make([]unstructured.Unstructured, len(names))
 	g, ctx := errgroup.WithContext(ctx)
-	g.SetLimit(10)
+	g.SetLimit(shared.DefaultMaxConcurrency)
 	for i, name := range names {
 		g.Go(func() error {
 			obj, err := a.Get(ctx, name, opts)
@@ -178,6 +179,24 @@ func (r *ResourceClientRouter) List(
 		return a.List(ctx, opts)
 	}
 	return r.dynamic.List(ctx, desc, opts)
+}
+
+// ListForPull implements remote.PullLister. It uses the adapter's complete
+// listing when it offers one, and List otherwise.
+func (r *ResourceClientRouter) ListForPull(
+	ctx context.Context, desc resources.Descriptor, opts metav1.ListOptions,
+) (*unstructured.UnstructuredList, error) {
+	a, err := r.getAdapter(ctx, desc.GroupVersionKind())
+	if err != nil {
+		return nil, err
+	}
+	if a == nil {
+		return r.dynamic.List(ctx, desc, opts)
+	}
+	if lister, ok := a.(PullLister); ok {
+		return lister.ListForPull(ctx, opts)
+	}
+	return a.List(ctx, opts)
 }
 
 // Delete implements remote.DeleteClient.

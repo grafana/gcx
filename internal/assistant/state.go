@@ -1,7 +1,6 @@
 package assistant
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -13,6 +12,7 @@ import (
 type State struct {
 	// LastContextID is the context ID of the last chat session.
 	LastContextID string `yaml:"last-context-id,omitempty"`
+	LastAgentID   string `yaml:"last-agent-id,omitempty"`
 }
 
 // statePath returns the path to the assistant state file.
@@ -69,26 +69,4 @@ func (s *State) Save() error {
 	}
 
 	return nil
-}
-
-// SaveLastContextID saves the last context ID to state.
-func SaveLastContextID(contextID string) error {
-	state, err := LoadState()
-	if err != nil {
-		state = &State{}
-	}
-	state.LastContextID = contextID
-	return state.Save()
-}
-
-// GetLastContextID returns the last context ID from state.
-func GetLastContextID() (string, error) {
-	state, err := LoadState()
-	if err != nil {
-		return "", err
-	}
-	if state.LastContextID == "" {
-		return "", errors.New("no previous chat session found")
-	}
-	return state.LastContextID, nil
 }

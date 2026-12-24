@@ -8,7 +8,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/grafana/gcx/cmd/gcx/fail"
 	"github.com/grafana/gcx/internal/format"
 	"github.com/grafana/gcx/internal/gcxerrors"
 	cmdio "github.com/grafana/gcx/internal/output"
@@ -39,7 +38,7 @@ func (o *settingsUpdateOptions) setup(flags *pflag.FlagSet) {
 }
 func (o *settingsUpdateOptions) Validate(cmd *cobra.Command) error {
 	if !cmd.Flags().Changed("user-sync") && !cmd.Flags().Changed("group-sync") && !cmd.Flags().Changed("reject-non-provisioned") {
-		return fail.NewCommandUsageError(cmd, "set at least one SCIM setting flag", nil)
+		return gcxerrors.NewCommandUsageError(cmd, "set at least one SCIM setting flag", nil)
 	}
 	return o.IO.Validate()
 }
