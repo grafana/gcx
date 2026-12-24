@@ -29,7 +29,6 @@ const (
 	paramTeam         = "team"
 	paramGroup        = "group"
 	paramRuleName     = "ruleName"
-	paramSearch       = "search"
 	paramLabel        = "label"
 	paramMissingField = "missingField"
 	paramEnforcement  = "enforcement"
@@ -47,7 +46,6 @@ type QualityQuery struct {
 	Team        string
 	Group       string
 	RuleName    string
-	Search      string
 	Labels      []string
 	Missing     string
 	Enforcement string
@@ -63,7 +61,6 @@ func (q QualityQuery) values() url.Values {
 		paramTeam:         q.Team,
 		paramGroup:        q.Group,
 		paramRuleName:     q.RuleName,
-		paramSearch:       q.Search,
 		paramMissingField: q.Missing,
 		paramEnforcement:  q.Enforcement,
 	} {

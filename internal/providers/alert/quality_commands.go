@@ -36,7 +36,6 @@ type qualityListOpts struct {
 	Team        string
 	Group       string
 	RuleName    string
-	Search      string
 	Labels      []string
 	Missing     string
 	Enforcement string
@@ -54,7 +53,6 @@ func (o *qualityListOpts) setup(flags *pflag.FlagSet) {
 	flags.StringVar(&o.Team, "team", "", "Only rules in folders owned by this team UID, directly or through an ancestor.")
 	flags.StringVar(&o.Group, "group", "", "Only rules in this exact, case-sensitive group name.")
 	flags.StringVar(&o.RuleName, "rule-name", "", "Only rules whose title contains this text, ignoring case.")
-	flags.StringVar(&o.Search, "search", "", "Match every word in the rule title, ignoring case. Double quotes group a phrase.")
 	flags.StringArrayVar(&o.Labels, "label", nil, "Label matcher (e.g. team=payments or env=~prod.*). Repeatable; all must match. Matching is case-sensitive by default.")
 	flags.StringVar(&o.Missing, "missing", "", "Only rules missing this field, as annotation:<key> or label:<key> (case-sensitive).")
 	flags.StringVar(&o.Enforcement, "enforcement", "", "Only rules with enforced findings (enforced) or only detect-only ones (detect-only).")
@@ -69,7 +67,7 @@ func (o *qualityListOpts) Validate(flags *pflag.FlagSet) error {
 	// An explicitly empty filter, such as an unset shell variable, would silently widen the query.
 	for name, val := range map[string]string{
 		"folder": o.Folder, "team": o.Team, "group": o.Group, "rule-name": o.RuleName,
-		"search": o.Search, "missing": o.Missing, "enforcement": o.Enforcement,
+		"missing": o.Missing, "enforcement": o.Enforcement,
 	} {
 		if flags.Changed(name) && strings.TrimSpace(val) == "" {
 			return fmt.Errorf("--%s must not be empty", name)
@@ -109,7 +107,6 @@ func (o *qualityListOpts) query() QualityQuery {
 		Team:        o.Team,
 		Group:       o.Group,
 		RuleName:    o.RuleName,
-		Search:      o.Search,
 		Labels:      o.Labels,
 		Missing:     o.Missing,
 		Enforcement: o.Enforcement,

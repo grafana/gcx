@@ -101,7 +101,6 @@ func TestQualityListFlagsMapToQuery(t *testing.T) {
 		"--team", "t1",
 		"--group", "g1",
 		"--rule-name", "r1",
-		"--search", "latency",
 		"--label", "team=payments",
 		"--label", "env=~prod.*",
 		"--missing", "annotation:runbook_url",
@@ -114,7 +113,6 @@ func TestQualityListFlagsMapToQuery(t *testing.T) {
 	assert.Equal(t, "t1", got.Get("team"))
 	assert.Equal(t, "g1", got.Get("group"))
 	assert.Equal(t, "r1", got.Get("ruleName"))
-	assert.Equal(t, "latency", got.Get("search"))
 	assert.Equal(t, []string{"team=payments", "env=~prod.*"}, got["label"])
 	assert.Equal(t, "annotation:runbook_url", got.Get("missingField"))
 	assert.False(t, got.Has("missing"))
@@ -327,7 +325,7 @@ func TestQualityListContinuationPreservesParsedFilters(t *testing.T) {
 	setAgentMode(t, true)
 
 	saved := os.Args
-	os.Args = []string{"gcx", "list", "--search", "--limit", "--label", "team=payments", "--label", "env=prod", "--limit", "1", "--"}
+	os.Args = []string{"gcx", "list", "--rule-name", "--limit", "--label", "team=payments", "--label", "env=prod", "--limit", "1", "--"}
 	t.Cleanup(func() { os.Args = saved })
 
 	var queries []url.Values
@@ -514,11 +512,9 @@ func TestQualityListFlagValidation(t *testing.T) {
 		"empty team":      {"list", "--team="},
 		"empty group":     {"list", "--group", ""},
 		"empty rule name": {"list", "--rule-name", ""},
-		"empty search":    {"list", "--search", ""},
 		"empty missing":   {"list", "--missing", ""},
 		"empty enforce":   {"list", "--enforcement", ""},
 		"empty label":     {"list", "--label", ""},
-		"blank search":    {"list", "--search", "  "},
 		"blank label":     {"list", "--label", "  "},
 		"bare missing":    {"list", "--missing", "runbook_url"},
 		"unknown kind":    {"list", "--missing", "tag:owner"},
