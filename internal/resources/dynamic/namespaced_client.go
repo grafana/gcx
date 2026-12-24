@@ -20,6 +20,12 @@ import (
 // default. Override via WithMaxConcurrentGetRequests.
 const defaultMaxConcurrentGetRequests = shared.DefaultMaxConcurrency
 
+// defaultListPageSize bounds each page requested by List when opts.Limit == 0.
+// client-go's pager defaults to 500, which works for small Kubernetes objects but
+// causes large Grafana resources (such as full dashboard specs) to spike server
+// memory and OOM memory-constrained Grafana instances.
+const defaultListPageSize int64 = 100
+
 // NamespacedClient is a dynamic client with a namespace and a discovery registry.
 // It sends requests for cluster-scoped descriptors without the namespace.
 // It does not refuse writes to them: callers run adapter.CheckMutation first.
@@ -71,7 +77,8 @@ func NewNamespacedClient(namespace string, client dynamic.Interface, opts ...Nam
 // (including its Continue token) is returned as-is. This enables callers
 // to detect truncated results and display pagination hints.
 //
-// When opts.Limit == 0, the client-go pager fetches all pages transparently.
+// When opts.Limit == 0, the client-go pager fetches all pages transparently
+// using defaultListPageSize items per page.
 func (c *NamespacedClient) List(
 	ctx context.Context, desc resources.Descriptor, opts metav1.ListOptions,
 ) (*unstructured.UnstructuredList, error) {
@@ -83,6 +90,7 @@ func (c *NamespacedClient) List(
 	pager := pager.New(func(ctx context.Context, opts metav1.ListOptions) (runtime.Object, error) {
 		return c.resource(desc).List(ctx, opts)
 	})
+	pager.PageSize = defaultListPageSize
 
 	res := unstructured.UnstructuredList{
 		Items: make([]unstructured.Unstructured, 0),
