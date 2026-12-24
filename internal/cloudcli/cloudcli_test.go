@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/grafana/gcx/internal/cloudcli"
+	"github.com/grafana/gcx/internal/gcxerrors"
 )
 
 type fakeRunner struct {
@@ -25,27 +26,44 @@ func (f *fakeRunner) Run(_ context.Context, _ string, args ...string) ([]byte, [
 }
 
 func TestEnsure_MissingBinaryReturnsActionableError(t *testing.T) {
-	tool := cloudcli.New("az", "Azure CLI", "https://example.com/install").
-		WithRunner(&fakeRunner{lookErr: errors.New("not found")})
-
-	err := tool.Ensure()
-	if err == nil {
-		t.Fatal("expected error when binary is missing")
+	tests := []struct {
+		name      string
+		tool      cloudcli.Tool
+		wantLogin string // expected sign-in suggestion; "" means none
+	}{
+		{"az", cloudcli.New("az", "Azure CLI", "az login", "https://example.com/install"), "Sign in with `az login`, then re-run this command"},
+		{"gcloud uses auth login", cloudcli.New("gcloud", "Google Cloud CLI", "gcloud auth login", "https://example.com/install"), "Sign in with `gcloud auth login`, then re-run this command"},
+		{"no login command", cloudcli.New("aws", "AWS CLI", "", "https://example.com/install"), ""},
 	}
-	if got := err.Error(); got == "" {
-		t.Fatal("expected non-empty error message")
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			err := tc.tool.WithRunner(&fakeRunner{lookErr: errors.New("not found")}).Ensure()
+			de, ok := errors.AsType[gcxerrors.DetailedError](err)
+			if !ok {
+				t.Fatalf("expected DetailedError, got %T (%v)", err, err)
+			}
+			var gotLogin string
+			for _, s := range de.Suggestions {
+				if strings.HasPrefix(s, "Sign in with") {
+					gotLogin = s
+				}
+			}
+			if gotLogin != tc.wantLogin {
+				t.Fatalf("sign-in suggestion = %q, want %q (all: %v)", gotLogin, tc.wantLogin, de.Suggestions)
+			}
+		})
 	}
 }
 
 func TestEnsure_PresentBinaryReturnsNil(t *testing.T) {
-	tool := cloudcli.New("az", "Azure CLI", "").WithRunner(&fakeRunner{})
+	tool := cloudcli.New("az", "Azure CLI", "az login", "").WithRunner(&fakeRunner{})
 	if err := tool.Ensure(); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }
 
 func TestRunJSON_DecodesStdout(t *testing.T) {
-	tool := cloudcli.New("az", "Azure CLI", "").
+	tool := cloudcli.New("az", "Azure CLI", "az login", "").
 		WithRunner(&fakeRunner{stdout: []byte(`{"id":"abc"}`)})
 
 	var out struct {
@@ -60,7 +78,7 @@ func TestRunJSON_DecodesStdout(t *testing.T) {
 }
 
 func TestRunJSON_WrapsRunErrorWithStderr(t *testing.T) {
-	tool := cloudcli.New("az", "Azure CLI", "").
+	tool := cloudcli.New("az", "Azure CLI", "az login", "").
 		WithRunner(&fakeRunner{stderr: []byte("AuthorizationFailed"), runErr: errors.New("exit 1")})
 
 	err := tool.RunJSON(context.Background(), nil, "ad", "app", "create")
@@ -70,7 +88,7 @@ func TestRunJSON_WrapsRunErrorWithStderr(t *testing.T) {
 }
 
 func TestRunJSON_ErrorRedactsSecretArgs(t *testing.T) {
-	tool := cloudcli.New("az", "Azure CLI", "").
+	tool := cloudcli.New("az", "Azure CLI", "az login", "").
 		WithRunner(&fakeRunner{stderr: []byte("boom"), runErr: errors.New("exit 1")})
 
 	err := tool.RunJSON(context.Background(), nil,

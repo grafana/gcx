@@ -27,16 +27,19 @@ type Runner interface {
 
 // Tool describes a required cloud CLI binary and how to run it.
 type Tool struct {
-	Bin     string // "az", "aws", "gcloud"
-	Name    string // human name, e.g. "Azure CLI"
-	DocsURL string // install docs surfaced when the binary is missing
+	Bin      string // "az", "aws", "gcloud"
+	Name     string // human name, e.g. "Azure CLI"
+	LoginCmd string // full sign-in command suggested to the user, e.g. "az login" or "gcloud auth login"; no sign-in hint when empty
+	DocsURL  string // install docs surfaced when the binary is missing
 
 	runner Runner
 }
 
-// New constructs a Tool backed by the real os/exec runner.
-func New(bin, name, docsURL string) Tool {
-	return Tool{Bin: bin, Name: name, DocsURL: docsURL, runner: execRunner{}}
+// New constructs a Tool backed by the real os/exec runner. loginCmd is the
+// complete command a user runs to sign in (it differs per CLI, e.g. "az login"
+// but "gcloud auth login"), so it is supplied rather than derived from bin.
+func New(bin, name, loginCmd, docsURL string) Tool {
+	return Tool{Bin: bin, Name: name, LoginCmd: loginCmd, DocsURL: docsURL, runner: execRunner{}}
 }
 
 // WithRunner returns a copy of the Tool using the supplied runner. Intended
@@ -57,13 +60,14 @@ func (t Tool) r() Runner {
 // A missing CLI means the user's cloud credentials are unavailable to gcx.
 func (t Tool) Ensure() error {
 	if err := t.r().LookPath(t.Bin); err != nil {
+		suggestions := []string{fmt.Sprintf("Install the %s: %s", t.Name, t.DocsURL)}
+		if t.LoginCmd != "" {
+			suggestions = append(suggestions, fmt.Sprintf("Sign in with `%s`, then re-run this command", t.LoginCmd))
+		}
 		return gcxerrors.DetailedError{
-			Summary: fmt.Sprintf("%s (%q) was not found on your PATH", t.Name, t.Bin),
-			Details: "gcx uses your local cloud CLI session to obtain credentials. Without it, gcx cannot authenticate to your cloud provider.",
-			Suggestions: []string{
-				fmt.Sprintf("Install the %s: %s", t.Name, t.DocsURL),
-				fmt.Sprintf("Sign in with `%s login`, then re-run this command", t.Bin),
-			},
+			Summary:     fmt.Sprintf("%s (%q) was not found on your PATH", t.Name, t.Bin),
+			Details:     "gcx uses your local cloud CLI session to obtain credentials. Without it, gcx cannot authenticate to your cloud provider.",
+			Suggestions: suggestions,
 		}
 	}
 	return nil
