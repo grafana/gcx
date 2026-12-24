@@ -9,9 +9,9 @@ Add an experimental `gcx feedback send` command that lets a person or an agent s
 
 ## Motivation
 
-Agents run a large share of gcx commands, and when they hit friction the team usually doesn't hear about it. A command doesn't exist, an error doesn't say what to do next, or a flag name is a guess that fails. The agent works around it or gives up, and the session ends.
+Agents run a large share of gcx commands, and when they hit friction the team usually doesn't hear about it. The agent works around it or gives up, and the session ends.
 
-[Usage statistics](../sources/anonymous-usage-statistics.md) tell us that a command failed, but by design they carry no free text, so they can't say what the agent was trying to do or what would have helped. Today that context reaches the team only when someone goes back through an agent transcript and writes it up by hand, as in #384, #425 and #519.
+[Usage statistics](../sources/anonymous-usage-statistics.md) already show unknown commands and flags. By design they carry no free text, so they miss commands that succeed but return the wrong thing (#425, #519), the reason a command failed, and agents that give up on gcx and use curl or a script. Today that context reaches the team only when someone goes back through an agent transcript and writes it up by hand, as in #384, #425 and #519.
 
 Several other CLIs now let the agent report this directly, with a feedback command that takes a note plus a few named fields. This RFC proposes the same for gcx.
 
@@ -34,15 +34,15 @@ The receiver is a separate service. This RFC records the contract the client dep
 
 ## User experience
 
-An agent tries to list alerts for one team and finds no label filter. It sends:
+An agent queries logs to find a service's labels and gets results without any. It sends:
 
 ```shell
-gcx feedback send "alerts list can't filter by label" \
-  --field type=feature \
-  --field command="alerts list" \
-  --field task="find the alerts owned by one team" \
-  --field expected="a --label flag" \
-  --field actual="unknown flag: --label"
+gcx feedback send "logs query returned no stream labels" \
+  --field type=bug \
+  --field command="logs query" \
+  --field task="find out which labels a service's logs have" \
+  --field expected="stream labels on each result" \
+  --field actual="stream is null, exit code 0"
 ```
 
 and gcx prints `✔ Feedback sent`. In agent mode the same invocation emits one JSON value, the shared single-mutation result:

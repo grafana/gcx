@@ -96,13 +96,13 @@ only when usage statistics are enabled. No login or configured context is needed
   # Read the note from stdin and classify it
   cat notes.md | gcx feedback send - --field type=friction
 
-  # Describe a missing feature with named fields
-  gcx feedback send "alerts list can't filter by label" \
-    --field type=feature \
-    --field command="alerts list" \
-    --field task="find the alerts owned by one team" \
-    --field expected="a --label flag" \
-    --field actual="unknown flag: --label"
+  # Describe a wrong result with named fields
+  gcx feedback send "logs query returned no stream labels" \
+    --field type=bug \
+    --field command="logs query" \
+    --field task="find out which labels a service's logs have" \
+    --field expected="stream labels on each result" \
+    --field actual="stream is null, exit code 0"
 
   # Preview the exact payload without sending it
   gcx feedback send "..." --dry-run`,
