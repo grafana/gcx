@@ -71,9 +71,10 @@ func (g *queryGuard) check(ctx context.Context, datasourceUID, expr string, isRa
 	stats, cancel := g.statsFunc(ctx, datasourceUID)
 	defer cancel()
 
-	// An instant query has no window of its own; it runs over the same
-	// now-1m..now the request builder sends.
-	if !isRange {
+	// An instant query without an evaluation time has no window of its own; it
+	// runs over the same now-1m..now the request builder sends. An instant
+	// query at --time carries its own one-minute window ending at that time.
+	if !isRange && (start.IsZero() || end.IsZero()) {
 		start, end = now.Add(-time.Minute), now
 	}
 	d := lokiguard.Assess(ctx, lokiguard.Query{LogQL: expr, Start: start, End: end}, policy.guardPolicy(), stats)

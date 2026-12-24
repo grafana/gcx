@@ -34,8 +34,9 @@ scalars on supported Tempo backends. Wrap each metrics subquery in parentheses.
 
 Instant vs range is deduced from time flags: no time flags = instant query,
 --since or --from/--to = range query. Use --instant to force an instant query
-even when a time range is provided. If no time flags are set, gcx queries the
-last hour by default.
+even when a time range is provided. Use --time T to run an instant query
+evaluated at a specific moment instead of the current clock. If no time flags
+are set, gcx queries the last hour by default.
 Use --share-link to print the equivalent Grafana Explore URL, or --open to
 open it in your browser after the query succeeds. There is no
 --drilldown-link here: every TraceQL metrics query uses a pipeline stage
@@ -47,6 +48,9 @@ represent — use 'tempo query' for Drilldown links.`,
 
   # Instant query with explicit time range
   gcx datasources tempo metrics '{ } | rate()' --instant --since 1h
+
+  # Instant query evaluated at a specific time
+  gcx datasources tempo metrics '{ } | rate()' --time 2026-12-21T20:12:00Z
 
   # Range query with explicit bounds, step, and an Explore share link
   gcx datasources tempo metrics '{ } | rate()' --from now-1h --to now --step 30s --share-link
@@ -146,6 +150,7 @@ represent — use 'tempo query' for Drilldown links.`,
 	cmdio.RegisterCSV(&shared.IO)
 	shared.Setup(cmd.Flags(), true)
 	shared.SetupErrorOnEmptyFlag(cmd.Flags())
+	shared.SetupInstantFlag(cmd.Flags())
 	cmd.Flags().StringVarP(&datasource, "datasource", "d", "", "Datasource UID (required unless datasources.tempo is configured)")
 	cmd.Flags().BoolVar(&instant, "instant", false, "Run an instant query over the selected time range instead of a range query")
 	share.Setup(cmd.Flags(), "executed query")
@@ -155,19 +160,31 @@ represent — use 'tempo query' for Drilldown links.`,
 
 func buildMetricsRequest(expr string, shared *dsquery.SharedOpts, instantFlag bool, now time.Time) (tempo.MetricsRequest, error) {
 	// Infer instant from time flag absence, consistent with how metrics query (Prometheus) works.
-	instant := instantFlag || !shared.IsRange()
+	instant := instantFlag || shared.Time != "" || !shared.IsRange()
 
 	if instant && shared.Step != "" {
 		return tempo.MetricsRequest{}, errors.New("--step is not supported with --instant")
 	}
 
-	start, end, _, err := shared.ParseTimes(now)
-	if err != nil {
-		return tempo.MetricsRequest{}, err
-	}
-	if start.IsZero() && end.IsZero() {
-		end = now
-		start = now.Add(-defaultTraceMetricsWindow)
+	var start, end time.Time
+	if shared.Time != "" {
+		t, err := dsquery.ParseTime(shared.Time, now)
+		if err != nil {
+			return tempo.MetricsRequest{}, fmt.Errorf("invalid --time value: %w", err)
+		}
+		// An instant query at --time covers the same default lookback window,
+		// ending at the requested evaluation time.
+		start, end = t.Add(-defaultTraceMetricsWindow), t
+	} else {
+		var err error
+		start, end, _, err = shared.ParseTimes(now)
+		if err != nil {
+			return tempo.MetricsRequest{}, err
+		}
+		if start.IsZero() && end.IsZero() {
+			end = now
+			start = now.Add(-defaultTraceMetricsWindow)
+		}
 	}
 
 	step := shared.Step

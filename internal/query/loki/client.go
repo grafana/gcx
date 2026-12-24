@@ -146,10 +146,10 @@ func queryBody(datasourceUID string, req QueryRequest, queryType string, maxLine
 		"supportingQueryType": "gcx",
 	}
 	from, to := "now-1m", "now"
-	if req.IsRange() {
+	if !req.Start.IsZero() && !req.End.IsZero() {
 		from = strconv.FormatInt(req.Start.UnixMilli(), 10)
 		to = strconv.FormatInt(req.End.UnixMilli(), 10)
-		if req.Step > 0 {
+		if req.IsRange() && req.Step > 0 {
 			query["intervalMs"] = req.Step.Milliseconds()
 		}
 	}

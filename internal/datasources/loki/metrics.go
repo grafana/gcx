@@ -34,7 +34,8 @@ Unlike 'logs query' which returns log lines, 'logs metrics' returns
 time-series data with table, graph, JSON, and CSV formatters.
 
 Instant vs range is deduced from time flags: no time flags = instant query,
---since or --from/--to = range query.
+--since or --from/--to = range query. Use --time T to run an instant query
+evaluated at a specific moment instead of the current clock.
 Use --share-link to print the equivalent Grafana Explore URL, or --open to
 open it in your browser after the query succeeds. There is no
 --drilldown-link here: every metric LogQL expression is wrapped in an
@@ -54,6 +55,9 @@ syntax error. Self-hosted Grafana targets are not guarded.`,
 
   # Count of error logs
   gcx datasources loki metrics 'count_over_time({job="varlogs"} |= "error" [5m])' --since 1h
+
+  # Instant query evaluated at a specific time
+  gcx datasources loki metrics 'sum(count_over_time({job="varlogs"}[1h]))' --time 2026-12-21T20:12:00Z
 
   # Print a Grafana Explore share link for the query
   gcx datasources loki metrics 'rate({job="varlogs"}[5m])' --share-link
@@ -93,16 +97,28 @@ syntax error. Self-hosted Grafana targets are not guarded.`,
 				return err
 			}
 
+			// --time evaluates an instant query at a specific moment, over the
+			// same one-minute window the no-flag instant query sends for [now-1m, now].
+			instant := shared.Time != ""
+			if instant {
+				t, err := dsquery.ParseTime(shared.Time, now)
+				if err != nil {
+					return fmt.Errorf("invalid --time value: %w", err)
+				}
+				start, end = t.Add(-time.Minute), t
+			}
+
 			client, err := loki.NewClient(cfg)
 			if err != nil {
 				return fmt.Errorf("failed to create client: %w", err)
 			}
 
 			req := loki.QueryRequest{
-				Query: expr,
-				Start: start,
-				End:   end,
-				Step:  step,
+				Query:   expr,
+				Start:   start,
+				End:     end,
+				Step:    step,
+				Instant: instant,
 			}
 
 			if err := guardQuery(ctx, cfgCtx, cfg, client, cmd.ErrOrStderr(), force, datasourceUID, expr, req.IsRange(), start, end, now); err != nil {
@@ -113,12 +129,17 @@ syntax error. Self-hosted Grafana targets are not guarded.`,
 			if err != nil {
 				return fmt.Errorf("metric query failed: %w", err)
 			}
+			exploreFrom, exploreTo := shared.From, shared.To
+			if instant {
+				exploreFrom = start.Format(time.RFC3339)
+				exploreTo = end.Format(time.RFC3339)
+			}
 			exploreURL := MetricsExploreURL(cfg.GrafanaURL, dsquery.ExploreQuery{
 				DatasourceUID:  datasourceUID,
 				DatasourceType: dsType,
 				Expr:           expr,
-				From:           shared.From,
-				To:             shared.To,
+				From:           exploreFrom,
+				To:             exploreTo,
 				Instant:        !req.IsRange(),
 				Step:           step,
 				OrgID:          dsquery.OrgID(cfgCtx),
@@ -152,6 +173,7 @@ syntax error. Self-hosted Grafana targets are not guarded.`,
 	cmdio.RegisterCSV(&shared.IO)
 	shared.Setup(cmd.Flags(), true)
 	shared.SetupErrorOnEmptyFlag(cmd.Flags())
+	shared.SetupInstantFlag(cmd.Flags())
 	cmd.Flags().StringVarP(&datasource, "datasource", "d", "", "Datasource UID (required unless datasources.loki is configured)")
 	cmd.Flags().BoolVar(&force, "force", false, "Run the query even if the Grafana Cloud cost guardrail would refuse it")
 	share.Setup(cmd.Flags(), "executed query")
