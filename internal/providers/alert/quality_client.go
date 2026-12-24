@@ -14,30 +14,26 @@ import (
 	"github.com/grafana/gcx/internal/providers"
 )
 
-// This is the Grafana Alert Advisor rule quality API, part of Grafana Enterprise.
-//
-// Route and query parameter names of the non-compliant rules endpoint.
 const (
 	qualityAPIPrefix = "/apis/alertrulequality.alerting.grafana.app/v0alpha1"
 	qualityRoutePath = "non-compliant-rules"
 
 	// qualityMaxLimit is the endpoint's page size cap.
 	qualityMaxLimit = 500
-	// qualityDefaultLimit is the page size gcx sends when --limit is unset, since the endpoint returns every rule without a limit.
+	// qualityDefaultLimit is the endpoint's page size when no limit is sent.
 	qualityDefaultLimit = 50
 
-	paramLimit       = "limit"
-	paramOffset      = "offset"
-	paramFolder      = "folder"
-	paramTeam        = "team"
-	paramGroup       = "group"
-	paramRuleName    = "ruleName"
-	paramLabel       = "label"
-	paramMissing     = "missingField"
-	paramEnforcement = "enforcement"
+	paramLimit        = "limit"
+	paramOffset       = "offset"
+	paramFolder       = "folder"
+	paramTeam         = "team"
+	paramGroup        = "group"
+	paramRuleName     = "ruleName"
+	paramLabel        = "label"
+	paramMissingField = "missingField"
+	paramEnforcement  = "enforcement"
 )
 
-// Enforcement filter values.
 const (
 	QualityEnforced   = "enforced"
 	QualityDetectOnly = "detect-only"
@@ -61,12 +57,12 @@ type QualityQuery struct {
 func (q QualityQuery) values() url.Values {
 	v := url.Values{}
 	for param, val := range map[string]string{
-		paramFolder:      q.Folder,
-		paramTeam:        q.Team,
-		paramGroup:       q.Group,
-		paramRuleName:    q.RuleName,
-		paramMissing:     q.Missing,
-		paramEnforcement: q.Enforcement,
+		paramFolder:       q.Folder,
+		paramTeam:         q.Team,
+		paramGroup:        q.Group,
+		paramRuleName:     q.RuleName,
+		paramMissingField: q.Missing,
+		paramEnforcement:  q.Enforcement,
 	} {
 		if val != "" {
 			v.Set(param, val)
@@ -111,12 +107,19 @@ func (c *Client) ListNonCompliantRules(ctx context.Context, q QualityQuery) (*Qu
 	if err != nil {
 		return nil, fmt.Errorf("failed to read response: %w", err)
 	}
-	// A missing field must fail instead of decoding to a zero value.
 	var keys map[string]json.RawMessage
 	if err := json.Unmarshal(body, &keys); err != nil {
 		return nil, fmt.Errorf("failed to decode response: %w", err)
 	}
-	for _, k := range []string{"rules", "nonCompliant", "total", "matched"} {
+	// Older responses omit matched. Its presence does not guarantee support for every filter.
+	if matched := keys["matched"]; len(matched) == 0 || string(matched) == "null" {
+		return nil, &gcxerrors.DetailedError{
+			Summary:     gcxerrors.SummaryEndpointNotAvailable,
+			Details:     "The alert quality response lacks a matched count.",
+			Suggestions: []string{"Use a Grafana instance that supports alert quality filters and pagination"},
+		}
+	}
+	for _, k := range []string{"rules", "nonCompliant", "total"} {
 		if _, ok := keys[k]; !ok {
 			return nil, fmt.Errorf("list non-compliant rules: response lacks the %q field, the endpoint may differ from what this command expects", k)
 		}
@@ -128,24 +131,24 @@ func (c *Client) ListNonCompliantRules(ctx context.Context, q QualityQuery) (*Qu
 	return &list, nil
 }
 
-// qualityStatusError wraps a non-2xx response with the operation. A 404 gets
-// a hint, since it usually means the feature or the experimental APIs are off.
 func qualityStatusError(resp *http.Response) error {
 	err := fmt.Errorf("list non-compliant rules: %w", providers.HandleErrorResponse(resp))
 	if resp.StatusCode != http.StatusNotFound {
 		return err
 	}
 	return &gcxerrors.DetailedError{
-		Summary:     gcxerrors.SummaryEndpointNotAvailable,
-		Details:     err.Error(),
-		Parent:      err,
-		Suggestions: []string{"Check that this is Grafana Enterprise with the alerting.ruleQuality feature toggle enabled"},
+		Summary: gcxerrors.SummaryEndpointNotAvailable,
+		Details: err.Error(),
+		Parent:  err,
+		Suggestions: []string{
+			"Use a Grafana Enterprise or Grafana Cloud instance that supports alert quality filters and pagination",
+			"Check that the alerting.ruleQuality feature toggle is enabled on the instance",
+		},
 	}
 }
 
 // ListAllNonCompliantRules pages through the endpoint in pages of the cap size
-// and returns every matching rule. Score and counts come from the first page,
-// except that Matched is taken from the last page.
+// and returns every matching rule. Score and counts come from the first page.
 // q.Limit and q.Offset are ignored.
 func (c *Client) ListAllNonCompliantRules(ctx context.Context, q QualityQuery) (*QualityList, error) {
 	q.Limit = qualityMaxLimit
@@ -169,11 +172,6 @@ func (c *Client) ListAllNonCompliantRules(ctx context.Context, q QualityQuery) (
 		}
 		// Only a short page ends the loop.
 		if len(page.Rules) < q.Limit {
-			// A matched count above what was fetched means the endpoint stopped early.
-			if int64(len(all.Rules)) < page.Matched {
-				return nil, fmt.Errorf("list non-compliant rules: fetched %d of %d matching rules, the endpoint returned a short page, use --limit and a narrower filter", len(all.Rules), page.Matched)
-			}
-			all.Matched = page.Matched
 			return all, nil
 		}
 		prevFirst = page.Rules[0].RuleUID
