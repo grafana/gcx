@@ -63,6 +63,8 @@ var frozenListMetaRefs = map[string]int{ //nolint:gochecknoglobals // Frozen rat
 	"internal/providers/accesspolicies/policies.go":              3,
 	"internal/providers/agento11y/eval/reviewqueues/commands.go": 6,
 	"internal/providers/agento11y/scores/commands.go":            5,
+	"internal/providers/alert/quality_commands.go":               3,
+	"internal/providers/alert/quality_types.go":                  1,
 	"internal/providers/assistant/changereview/commands.go":      2,
 	"internal/providers/errortracking/client.go":                 6,
 	"internal/providers/errortracking/errors.go":                 1,
