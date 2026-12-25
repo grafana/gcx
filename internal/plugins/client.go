@@ -83,7 +83,7 @@ func (c *Client) Get(ctx context.Context, id string) (*Plugin, error) {
 		return nil, ErrNotInstalled
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("get plugin %q returned HTTP %d: %s", id, resp.StatusCode, bytes.TrimSpace(body))
+		return nil, newAPIError("get plugin", id, resp.StatusCode, body)
 	}
 
 	var p Plugin
@@ -107,8 +107,8 @@ func (c *Client) IsInstalled(ctx context.Context, id string) (bool, error) {
 
 // Install installs a plugin via POST /api/plugins/{id}/install. version may be
 // empty to install the latest available version. Requires plugin-admin
-// permissions; the server error is surfaced when not permitted (e.g. an
-// Enterprise plugin without a license).
+// permissions; a failure is returned as *APIError (e.g. 403 when not permitted,
+// or an Enterprise plugin without a license).
 func (c *Client) Install(ctx context.Context, id, version string) error {
 	payload, err := json.Marshal(map[string]string{"version": version})
 	if err != nil {
@@ -134,7 +134,7 @@ func (c *Client) Install(ctx context.Context, id, version string) error {
 	}
 
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusAccepted {
-		return fmt.Errorf("install plugin %q returned HTTP %d: %s", id, resp.StatusCode, bytes.TrimSpace(body))
+		return newAPIError("install plugin", id, resp.StatusCode, body)
 	}
 	return nil
 }

@@ -2,8 +2,10 @@ package plugins_test
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/grafana/gcx/internal/config"
@@ -60,8 +62,13 @@ func TestGet_ErrorOnNon200(t *testing.T) {
 		_, _ = w.Write([]byte(`{"message":"forbidden"}`))
 	}))
 
-	if _, err := c.Get(context.Background(), "x"); err == nil {
-		t.Fatal("expected error on HTTP 403")
+	_, err := c.Get(context.Background(), "x")
+	apiErr, ok := errors.AsType[*plugins.APIError](err)
+	if !ok {
+		t.Fatalf("expected *plugins.APIError, got %T (%v)", err, err)
+	}
+	if apiErr.HTTPStatusCode() != http.StatusForbidden || apiErr.APIUserMessage() != "forbidden" {
+		t.Fatalf("got status %d message %q, want 403 %q", apiErr.HTTPStatusCode(), apiErr.APIUserMessage(), "forbidden")
 	}
 }
 
@@ -87,12 +94,53 @@ func TestInstall(t *testing.T) {
 }
 
 func TestInstall_ErrorSurfaced(t *testing.T) {
+	tests := []struct {
+		name        string
+		status      int
+		body        string
+		wantMessage string
+	}{
+		{"json message", http.StatusForbidden, `{"message":"permission denied"}`, "permission denied"},
+		{"json error field", http.StatusInternalServerError, `{"error":"license required"}`, "license required"},
+		{"message wins over error", http.StatusBadRequest, `{"message":"m","error":"e"}`, "m"},
+		{"plain text body", http.StatusBadGateway, "  upstream down \n", "upstream down"},
+		{"empty body", http.StatusForbidden, "", ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+
+			err := c.Install(context.Background(), "grafana-azurecosmosdb-datasource", "")
+			apiErr, ok := errors.AsType[*plugins.APIError](err)
+			if !ok {
+				t.Fatalf("expected *plugins.APIError, got %T (%v)", err, err)
+			}
+			if apiErr.HTTPStatusCode() != tc.status {
+				t.Fatalf("status = %d, want %d", apiErr.HTTPStatusCode(), tc.status)
+			}
+			if apiErr.APIUserMessage() != tc.wantMessage {
+				t.Fatalf("message = %q, want %q", apiErr.APIUserMessage(), tc.wantMessage)
+			}
+			if apiErr.APIServiceName() != "Plugins" {
+				t.Fatalf("service = %q, want Plugins", apiErr.APIServiceName())
+			}
+			if !strings.Contains(err.Error(), `install plugin "grafana-azurecosmosdb-datasource"`) {
+				t.Fatalf("error should name the operation and plugin, got %q", err.Error())
+			}
+		})
+	}
+}
+
+func TestGet_NotFoundStaysErrNotInstalled(t *testing.T) {
 	c := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusInternalServerError)
-		_, _ = w.Write([]byte(`{"message":"license required"}`))
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"message":"Plugin not found"}`))
 	}))
 
-	if err := c.Install(context.Background(), "grafana-azurecosmosdb-datasource", ""); err == nil {
-		t.Fatal("expected error to be surfaced from failed install")
+	if _, err := c.Get(context.Background(), "x"); !errors.Is(err, plugins.ErrNotInstalled) {
+		t.Fatalf("404 must stay ErrNotInstalled, got %v", err)
 	}
 }
