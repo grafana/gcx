@@ -10,6 +10,7 @@ import (
 	"io"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/grafana/grafana-app-sdk/logging"
 )
@@ -128,6 +129,11 @@ func EnsureUniqueName(base string, taken func(name string) (bool, error)) (strin
 	return "", fmt.Errorf("could not find a unique name for %q after %d attempts", base, maxAttempts)
 }
 
+// undoStepTimeout bounds each undo step. Rollback detaches from the caller's
+// cancellation (see Rollback.Run), so without a bound a hung cloud CLI call
+// would block the revert forever.
+const undoStepTimeout = 30 * time.Second
+
 // Rollback accumulates undo steps registered as artifacts are created, and runs
 // them in reverse (LIFO) order. Steps are best-effort: a failing step is logged
 // and does not stop the remaining steps.
@@ -175,24 +181,37 @@ func (r *Rollback) Descriptions() []string {
 // step is both logged (Info/Warn, audit trail) and narrated to progress (stderr,
 // visible without -v) as it is reverted, so the user can see exactly what is
 // being undone. progress may be nil to suppress narration.
-func (r *Rollback) Run(ctx context.Context, log logging.Logger, progress io.Writer) {
+//
+// The steps run on a context detached from ctx's cancellation (values such as
+// the logger are kept), each bounded by undoStepTimeout. Rollback is most
+// needed when the run was interrupted (Ctrl-C cancels ctx), and with the
+// cancelled ctx every cloud call would fail immediately, leaving the created
+// artifacts behind.
+//
+// Run returns how many steps failed. When it is non-zero the final line says
+// artifacts were left behind instead of claiming the revert completed, so the
+// caller can point the user at a cleanup command.
+func (r *Rollback) Run(ctx context.Context, log logging.Logger, progress io.Writer) int {
 	r.mu.Lock()
 	steps := slices.Clone(r.steps)
 	r.mu.Unlock()
 
 	if len(steps) == 0 {
-		return
+		return 0
 	}
 	if log != nil {
 		log.Info("rolling back created artifacts", "steps", len(steps))
 	}
 	narrate(progress, fmt.Sprintf("Reverting %d change(s):", len(steps)))
 
+	failed := 0
+	detached := context.WithoutCancel(ctx)
 	for _, s := range slices.Backward(steps) {
 		if log != nil {
 			log.Info("rollback step", "step", s.desc)
 		}
-		if err := s.undo(ctx); err != nil {
+		if err := runUndo(detached, s); err != nil {
+			failed++
 			if log != nil {
 				log.Warn("rollback step failed", "step", s.desc, "error", err.Error())
 			}
@@ -206,9 +225,21 @@ func (r *Rollback) Run(ctx context.Context, log logging.Logger, progress io.Writ
 	}
 
 	if log != nil {
-		log.Info("rollback complete", "steps", len(steps))
+		log.Info("rollback complete", "steps", len(steps), "failed", failed)
 	}
-	narrate(progress, "Revert complete.")
+	if failed > 0 {
+		narrate(progress, fmt.Sprintf("Revert finished with %d of %d step(s) failed; some artifacts were left behind.", failed, len(steps)))
+	} else {
+		narrate(progress, "Revert complete.")
+	}
+	return failed
+}
+
+// runUndo runs one undo step with its own timeout.
+func runUndo(ctx context.Context, s step) error {
+	ctx, cancel := context.WithTimeout(ctx, undoStepTimeout)
+	defer cancel()
+	return s.undo(ctx)
 }
 
 // Progressf writes a human-readable progress line to w, appending a newline. It
