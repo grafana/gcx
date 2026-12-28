@@ -344,7 +344,37 @@ func TestTagValues(t *testing.T) {
 			},
 		},
 		{
-			name: "no scope",
+			name: "no scope uses any-scope attribute",
+			req:  tempo.TagValuesRequest{Tag: "service.name"},
+			handler: func(w http.ResponseWriter, r *http.Request) {
+				assert.Contains(t, r.URL.Path, "/api/v2/search/tag/.service.name/values")
+				writeJSON(t, w, tempo.TagValuesResponse{
+					TagValues: []tempo.TagValue{{Type: "string", Value: "frontend"}},
+				})
+			},
+		},
+		{
+			name: "no scope keeps scoped intrinsic",
+			req:  tempo.TagValuesRequest{Tag: "span:name"},
+			handler: func(w http.ResponseWriter, r *http.Request) {
+				assert.Contains(t, r.URL.Path, "/api/v2/search/tag/span:name/values")
+				writeJSON(t, w, tempo.TagValuesResponse{
+					TagValues: []tempo.TagValue{{Type: "string", Value: "GET"}},
+				})
+			},
+		},
+		{
+			name: "scope with any-scope tag does not double the dot",
+			req:  tempo.TagValuesRequest{Tag: ".http.method", Scope: "span"},
+			handler: func(w http.ResponseWriter, r *http.Request) {
+				assert.Contains(t, r.URL.Path, "/api/v2/search/tag/span.http.method/values")
+				writeJSON(t, w, tempo.TagValuesResponse{
+					TagValues: []tempo.TagValue{{Type: "string", Value: "GET"}},
+				})
+			},
+		},
+		{
+			name: "no scope keeps intrinsic",
 			req:  tempo.TagValuesRequest{Tag: "status"},
 			handler: func(w http.ResponseWriter, r *http.Request) {
 				assert.Contains(t, r.URL.Path, "/api/v2/search/tag/status/values")

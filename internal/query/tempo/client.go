@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -430,17 +431,30 @@ func isLLMContentType(contentType string) bool {
 	return mediaType == AcceptLLM || mediaType == AcceptLLM+"+json"
 }
 
-// traceQLIdentifier constructs a fully-qualified TraceQL identifier.
-// If tag already contains a known scope prefix (e.g. "resource.service.name"), it is returned as-is.
-// Otherwise, if scope is provided, it prepends the scope (e.g. scope="resource", tag="service.name" -> "resource.service.name").
+// traceQLIdentifier constructs a TraceQL identifier for Tempo's v2 tag-values
+// endpoint, which rejects a bare attribute name such as "service.name".
+//
+//   - A tag with a scope prefix ("resource.service.name"), a leading dot
+//     (".service.name") or an intrinsic name ("status", "span:name") is kept.
+//   - With a scope, the scope is prepended ("resource" + "service.name").
+//   - Without a scope, a leading dot selects the attribute in any scope.
 func traceQLIdentifier(tag, scope string) string {
-	if scope == "" {
-		return tag
-	}
 	for _, s := range tagScopes {
 		if strings.HasPrefix(tag, s+".") {
 			return tag
 		}
 	}
-	return scope + "." + tag
+	if scope != "" {
+		return scope + "." + strings.TrimPrefix(tag, ".")
+	}
+	if strings.HasPrefix(tag, ".") || isTraceQLIntrinsic(tag) {
+		return tag
+	}
+	return "." + tag
+}
+
+// isTraceQLIntrinsic reports whether tag names a TraceQL intrinsic.
+// Scoped intrinsics ("span:name", "trace:id") all contain a colon.
+func isTraceQLIntrinsic(tag string) bool {
+	return strings.Contains(tag, ":") || slices.Contains(traceQLIntrinsics, tag)
 }
