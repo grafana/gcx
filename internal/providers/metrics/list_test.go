@@ -291,3 +291,36 @@ func TestListCmd_RejectsNegativeLimit(t *testing.T) {
 	assert.Contains(t, err.Error(), "--limit")
 	assert.Empty(t, captured)
 }
+
+func TestListCmd_TimeRange(t *testing.T) {
+	tests := []struct {
+		name      string
+		args      []string
+		wantStart string
+		wantEnd   string
+	}{
+		{
+			name: "no range sends no start or end",
+		},
+		{
+			name:      "range is sent in Unix seconds",
+			args:      []string{"--from", "2026-01-01T00:00:00Z", "--to", "2026-01-02T00:00:00Z"},
+			wantStart: "1767225600",
+			wantEnd:   "1767312000",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			captured, _, _, err := runListCmd(t, []string{"up"}, tc.args...)
+			require.NoError(t, err)
+
+			query, ok := captured[listNamesPath]
+			require.True(t, ok, "expected a request to %s, got %v", listNamesPath, captured)
+			assert.Equal(t, tc.wantStart, query.Get("start"))
+			assert.Equal(t, tc.wantEnd, query.Get("end"))
+			assert.Equal(t, tc.wantStart != "", query.Has("start"))
+			assert.Equal(t, tc.wantEnd != "", query.Has("end"))
+		})
+	}
+}

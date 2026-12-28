@@ -2,6 +2,7 @@ package prometheus
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/grafana/gcx/internal/agent"
 	dsquery "github.com/grafana/gcx/internal/datasources/query"
@@ -14,6 +15,8 @@ import (
 )
 
 type labelsOpts struct {
+	dsquery.TimeRangeOpts
+
 	IO          cmdio.Options
 	Datasource  string
 	Label       string
@@ -41,6 +44,7 @@ func (opts *labelsOpts) setup(flags *pflag.FlagSet) {
 	flags.StringVar(&opts.Metric, "metric", "", "Only results from series of this metric (narrows every --match selector); mutually exclusive with --metric-regex")
 	flags.StringVar(&opts.MetricRegex, "metric-regex", "", `Only results from series whose metric name matches this regex (narrows every --match selector). Used exactly as given. To match all metric names which contain "kube" use ".*kube.*". Mutually exclusive with --metric`)
 	flags.StringArrayVar(&opts.Match, "match", nil, "Series selector(s) to scope results; repeatable (repeated selectors combine as a union, per the Prometheus match[] API)")
+	opts.SetupTimeFlags(flags)
 }
 
 // selectors returns the match[] selectors to send. When --metric or
@@ -67,10 +71,17 @@ func (opts *labelsOpts) validationError(cmd *cobra.Command, err error) error {
 }
 
 func (opts *labelsOpts) Validate() error {
-	return opts.IO.Validate()
+	if err := opts.IO.Validate(); err != nil {
+		return err
+	}
+	return opts.ValidateTimeRange()
 }
 
-const labelsDescription = "List all labels or get values for a specific label from a Prometheus datasource."
+const labelsDescription = `List all labels or get values for a specific label from a Prometheus datasource.
+
+Without --from/--to or --since, no time range is sent and the backend uses its
+default window. On Prometheus that is all stored data, which can include
+series that stopped long ago.`
 
 // LabelsLong returns the Long help of the labels command.
 // labelNamesSearchCmd and labelValuesSearchCmd are the search commands on the
@@ -122,6 +133,12 @@ func LabelsCmdWithDefault(loader *providers.ConfigLoader, defaultDS string) *cob
 	# Scope with an arbitrary series selector
 	gcx datasources prometheus labels -d UID --match '{job="api"}'
 
+	# Only labels on series seen in the last hour
+	gcx datasources prometheus labels -d UID --since 1h
+
+	# Get label values for a past incident window
+	gcx datasources prometheus labels -d UID --label job --from 2026-01-01T10:00:00Z --to 2026-01-01T12:00:00Z
+
 	# Output as JSON
 	gcx datasources prometheus labels -d UID -o json`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -166,8 +183,13 @@ func LabelsCmdWithDefault(loader *providers.ConfigLoader, defaultDS string) *cob
 				return fmt.Errorf("failed to create client: %w", err)
 			}
 
+			start, end, err := opts.ParseTimeRange(time.Now())
+			if err != nil {
+				return err
+			}
+
 			if opts.Label != "" {
-				resp, err := client.LabelValues(ctx, datasourceUID, opts.Label, selectors)
+				resp, err := client.LabelValues(ctx, datasourceUID, opts.Label, selectors, start, end)
 				if err != nil {
 					return fmt.Errorf("failed to get label values: %w", err)
 				}
@@ -175,7 +197,7 @@ func LabelsCmdWithDefault(loader *providers.ConfigLoader, defaultDS string) *cob
 				return opts.IO.Encode(cmd.OutOrStdout(), resp)
 			}
 
-			resp, err := client.Labels(ctx, datasourceUID, selectors)
+			resp, err := client.Labels(ctx, datasourceUID, selectors, start, end)
 			if err != nil {
 				return fmt.Errorf("failed to get labels: %w", err)
 			}

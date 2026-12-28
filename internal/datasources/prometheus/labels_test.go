@@ -374,3 +374,65 @@ func TestLabelsCmd_InvalidMetricRegexFailsBeforeAnyRequest(t *testing.T) {
 		})
 	}
 }
+
+func TestLabelsCmd_TimeRange(t *testing.T) {
+	const (
+		from        = "2026-01-01T00:00:00Z"
+		to          = "2026-01-02T00:00:00Z"
+		fromSeconds = "1767225600"
+		toSeconds   = "1767312000"
+	)
+
+	tests := []struct {
+		name      string
+		args      []string
+		path      string
+		wantStart string
+		wantEnd   string
+	}{
+		{
+			name: "labels without a range send no start or end",
+			path: labelsPath,
+		},
+		{
+			name:      "labels send the range in Unix seconds",
+			args:      []string{"--from", from, "--to", to},
+			path:      labelsPath,
+			wantStart: fromSeconds,
+			wantEnd:   toSeconds,
+		},
+		{
+			name: "label values without a range send no start or end",
+			args: []string{"--label", "job"},
+			path: labelValuesPath,
+		},
+		{
+			name:      "label values send the range in Unix seconds",
+			args:      []string{"--label", "job", "--since", "24h", "--to", to},
+			path:      labelValuesPath,
+			wantStart: fromSeconds,
+			wantEnd:   toSeconds,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			captured, err := runLabelsCmd(t, tc.args...)
+			require.NoError(t, err)
+
+			query, ok := captured[tc.path]
+			require.True(t, ok, "expected a request to %s, got %v", tc.path, captured)
+			assert.Equal(t, tc.wantStart, query.Get("start"))
+			assert.Equal(t, tc.wantEnd, query.Get("end"))
+			assert.Equal(t, tc.wantStart != "", query.Has("start"))
+			assert.Equal(t, tc.wantEnd != "", query.Has("end"))
+		})
+	}
+}
+
+func TestLabelsCmd_InvalidTimeRangeFails(t *testing.T) {
+	captured, err := runLabelsCmd(t, "--from", "now-1h")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "--to is required")
+	assert.Empty(t, captured)
+}

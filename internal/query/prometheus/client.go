@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"time"
 
 	"github.com/grafana/gcx/internal/config"
 	"github.com/grafana/gcx/internal/httputils"
@@ -121,8 +122,9 @@ func (c *Client) Query(ctx context.Context, datasourceUID string, req QueryReque
 }
 
 // Labels returns all label names. Optional match selectors scope the result
-// to labels present on matching series.
-func (c *Client) Labels(ctx context.Context, datasourceUID string, match []string) (*LabelsResponse, error) {
+// to labels present on matching series. A zero start or end omits that bound,
+// leaving it to the backend's default.
+func (c *Client) Labels(ctx context.Context, datasourceUID string, match []string, start, end time.Time) (*LabelsResponse, error) {
 	apiPath := c.buildLabelsPath(datasourceUID)
 
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, c.restConfig.Host+apiPath, nil)
@@ -131,6 +133,7 @@ func (c *Client) Labels(ctx context.Context, datasourceUID string, match []strin
 	}
 
 	addMatchParams(httpReq, match)
+	addRangeParams(httpReq, start, end)
 
 	resp, err := c.httpClient.Do(httpReq)
 	if err != nil {
@@ -156,8 +159,9 @@ func (c *Client) Labels(ctx context.Context, datasourceUID string, match []strin
 }
 
 // LabelValues returns values for a specific label. Optional match selectors
-// scope the result to values present on matching series.
-func (c *Client) LabelValues(ctx context.Context, datasourceUID, labelName string, match []string) (*LabelsResponse, error) {
+// scope the result to values present on matching series. A zero start or end
+// omits that bound, leaving it to the backend's default.
+func (c *Client) LabelValues(ctx context.Context, datasourceUID, labelName string, match []string, start, end time.Time) (*LabelsResponse, error) {
 	apiPath := c.buildLabelValuesPath(datasourceUID, labelName)
 
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, c.restConfig.Host+apiPath, nil)
@@ -166,6 +170,7 @@ func (c *Client) LabelValues(ctx context.Context, datasourceUID, labelName strin
 	}
 
 	addMatchParams(httpReq, match)
+	addRangeParams(httpReq, start, end)
 
 	resp, err := c.httpClient.Do(httpReq)
 	if err != nil {
@@ -236,6 +241,21 @@ func addMatchParams(httpReq *http.Request, match []string) {
 	q := httpReq.URL.Query()
 	for _, m := range match {
 		q.Add("match[]", m)
+	}
+	httpReq.URL.RawQuery = q.Encode()
+}
+
+// addRangeParams sets start and end in Unix seconds. A zero bound is omitted.
+func addRangeParams(httpReq *http.Request, start, end time.Time) {
+	if start.IsZero() && end.IsZero() {
+		return
+	}
+	q := httpReq.URL.Query()
+	if !start.IsZero() {
+		q.Set("start", strconv.FormatInt(start.Unix(), 10))
+	}
+	if !end.IsZero() {
+		q.Set("end", strconv.FormatInt(end.Unix(), 10))
 	}
 	httpReq.URL.RawQuery = q.Encode()
 }
