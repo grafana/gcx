@@ -131,7 +131,7 @@ func TestClient_LabelValues_Query(t *testing.T) {
 	client, err := loki.NewClient(cfg)
 	require.NoError(t, err)
 
-	resp, err := client.LabelValues(context.Background(), "loki-uid", "app", `{app="backstage"}`)
+	resp, err := client.LabelValues(context.Background(), "loki-uid", "app", `{app="backstage"}`, time.Time{}, time.Time{})
 	require.NoError(t, err)
 
 	assert.Equal(t, "/api/datasources/uid/loki-uid/resources/label/app/values", capturedPath)
@@ -152,7 +152,7 @@ func TestClient_LabelValues_NoQuery(t *testing.T) {
 	client, err := loki.NewClient(cfg)
 	require.NoError(t, err)
 
-	_, err = client.LabelValues(context.Background(), "loki-uid", "app", "")
+	_, err = client.LabelValues(context.Background(), "loki-uid", "app", "", time.Time{}, time.Time{})
 	require.NoError(t, err)
 
 	assert.Empty(t, capturedRawQuery)

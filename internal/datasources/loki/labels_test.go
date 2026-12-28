@@ -175,3 +175,72 @@ func TestLabelsCmd_RejectsExplicitlyEmptyFlagValues(t *testing.T) {
 		})
 	}
 }
+
+func TestLabelsCmd_TimeRange(t *testing.T) {
+	const (
+		from      = "2026-01-01T00:00:00Z"
+		to        = "2026-01-02T00:00:00Z"
+		fromNanos = "1767225600000000000"
+		toNanos   = "1767312000000000000"
+	)
+
+	tests := []struct {
+		name      string
+		args      []string
+		path      string
+		wantStart string
+		wantEnd   string
+	}{
+		{
+			name: "labels without a range send no start or end",
+			path: labelsPath,
+		},
+		{
+			name:      "labels send the range in Unix nanoseconds",
+			args:      []string{"--from", from, "--to", to},
+			path:      labelsPath,
+			wantStart: fromNanos,
+			wantEnd:   toNanos,
+		},
+		{
+			name: "label values without a range send no start or end",
+			args: []string{"--label", "job"},
+			path: labelValuesPath,
+		},
+		{
+			name:      "label values send the range in Unix nanoseconds",
+			args:      []string{"--label", "job", "--from", from, "--to", to},
+			path:      labelValuesPath,
+			wantStart: fromNanos,
+			wantEnd:   toNanos,
+		},
+		{
+			name:      "since ends the range at --to",
+			args:      []string{"--since", "24h", "--to", to},
+			path:      labelsPath,
+			wantStart: fromNanos,
+			wantEnd:   toNanos,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			captured, err := runLabelsCmd(t, tc.args...)
+			require.NoError(t, err)
+
+			query, ok := captured[tc.path]
+			require.True(t, ok, "expected a request to %s, got %v", tc.path, captured)
+			assert.Equal(t, tc.wantStart, query.Get("start"))
+			assert.Equal(t, tc.wantEnd, query.Get("end"))
+			assert.Equal(t, tc.wantStart != "", query.Has("start"))
+			assert.Equal(t, tc.wantEnd != "", query.Has("end"))
+		})
+	}
+}
+
+func TestLabelsCmd_InvalidTimeRangeFailsBeforeAnyRequest(t *testing.T) {
+	requests, err := runLabelsCmdRequests(t, "--from", "now-1h")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "--to is required")
+	assert.Empty(t, requests)
+}

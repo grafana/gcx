@@ -216,12 +216,7 @@ func (c *Client) LabelsInRange(ctx context.Context, datasourceUID, query string,
 	if query != "" {
 		q.Set("query", query)
 	}
-	if !start.IsZero() {
-		q.Set("start", strconv.FormatInt(start.UnixNano(), 10))
-	}
-	if !end.IsZero() {
-		q.Set("end", strconv.FormatInt(end.UnixNano(), 10))
-	}
+	setRangeParams(q, start, end)
 	httpReq.URL.RawQuery = q.Encode()
 
 	resp, err := c.httpClient.Do(httpReq)
@@ -249,7 +244,9 @@ func (c *Client) LabelsInRange(ctx context.Context, datasourceUID, query string,
 
 // LabelValues returns the values a label takes. An optional query (LogQL
 // stream selector) scopes the result to matching streams; empty means unscoped.
-func (c *Client) LabelValues(ctx context.Context, datasourceUID, labelName, query string) (*LabelsResponse, error) {
+// A zero start or end is omitted, leaving that bound to the backend's default
+// label window.
+func (c *Client) LabelValues(ctx context.Context, datasourceUID, labelName, query string, start, end time.Time) (*LabelsResponse, error) {
 	apiPath := c.buildLabelValuesPath(datasourceUID, labelName)
 
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, c.restConfig.Host+apiPath, nil)
@@ -257,11 +254,12 @@ func (c *Client) LabelValues(ctx context.Context, datasourceUID, labelName, quer
 		return nil, fmt.Errorf("failed to create request: %w", err)
 	}
 
+	q := httpReq.URL.Query()
 	if query != "" {
-		q := httpReq.URL.Query()
 		q.Set("query", query)
-		httpReq.URL.RawQuery = q.Encode()
 	}
+	setRangeParams(q, start, end)
+	httpReq.URL.RawQuery = q.Encode()
 
 	resp, err := c.httpClient.Do(httpReq)
 	if err != nil {
@@ -286,7 +284,9 @@ func (c *Client) LabelValues(ctx context.Context, datasourceUID, labelName, quer
 	return &result, nil
 }
 
-func (c *Client) Series(ctx context.Context, datasourceUID string, matchers []string) (*SeriesResponse, error) {
+// Series returns the streams matching any of the matchers. A zero start or end
+// is omitted, leaving that bound to the backend's default window.
+func (c *Client) Series(ctx context.Context, datasourceUID string, matchers []string, start, end time.Time) (*SeriesResponse, error) {
 	apiPath := c.buildSeriesPath(datasourceUID)
 
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, c.restConfig.Host+apiPath, nil)
@@ -294,13 +294,12 @@ func (c *Client) Series(ctx context.Context, datasourceUID string, matchers []st
 		return nil, fmt.Errorf("failed to create request: %w", err)
 	}
 
-	if len(matchers) > 0 {
-		q := httpReq.URL.Query()
-		for _, matcher := range matchers {
-			q.Add("match[]", matcher)
-		}
-		httpReq.URL.RawQuery = q.Encode()
+	q := httpReq.URL.Query()
+	for _, matcher := range matchers {
+		q.Add("match[]", matcher)
 	}
+	setRangeParams(q, start, end)
+	httpReq.URL.RawQuery = q.Encode()
 
 	resp, err := c.httpClient.Do(httpReq)
 	if err != nil {
@@ -403,6 +402,17 @@ func summarizePatterns(patterns []Pattern) {
 		// Break ties by text so backend ordering cannot make identical results awkward to diff.
 		return patterns[i].Pattern < patterns[j].Pattern
 	})
+}
+
+// setRangeParams sets start and end in Unix nanoseconds. A zero bound is
+// omitted.
+func setRangeParams(q url.Values, start, end time.Time) {
+	if !start.IsZero() {
+		q.Set("start", strconv.FormatInt(start.UnixNano(), 10))
+	}
+	if !end.IsZero() {
+		q.Set("end", strconv.FormatInt(end.UnixNano(), 10))
+	}
 }
 
 func (c *Client) buildLabelsPath(datasourceUID string) string {

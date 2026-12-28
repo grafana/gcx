@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"time"
 
 	"github.com/grafana/gcx/internal/agent"
 	dsquery "github.com/grafana/gcx/internal/datasources/query"
@@ -16,6 +17,8 @@ import (
 )
 
 type seriesOpts struct {
+	dsquery.TimeRangeOpts
+
 	IO         cmdio.Options
 	Datasource string
 	Matchers   []string
@@ -28,6 +31,7 @@ func (opts *seriesOpts) setup(flags *pflag.FlagSet) {
 
 	flags.StringVarP(&opts.Datasource, "datasource", "d", "", "Datasource UID (required unless datasources.loki is configured)")
 	flags.StringArrayVarP(&opts.Matchers, "match", "M", nil, "LogQL stream selector (required, e.g., '{job=\"varlogs\"}')")
+	opts.SetupTimeFlags(flags)
 }
 
 func (opts *seriesOpts) Validate() error {
@@ -37,7 +41,7 @@ func (opts *seriesOpts) Validate() error {
 	if len(opts.Matchers) == 0 {
 		return errors.New("at least one --match selector is required")
 	}
-	return nil
+	return opts.ValidateTimeRange()
 }
 
 func SeriesCmd(loader *providers.ConfigLoader) *cobra.Command {
@@ -46,7 +50,10 @@ func SeriesCmd(loader *providers.ConfigLoader) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "series",
 		Short: "List log streams",
-		Long:  "List log streams (series) from a Loki datasource using LogQL stream selectors. At least one --match selector is required.",
+		Long: `List log streams (series) from a Loki datasource using LogQL stream selectors. At least one --match selector is required.
+
+Without --from/--to or --since, no time range is sent and Loki uses its
+default window, which is the last 6 hours.`,
 		Example: `
 	# List series matching a selector (use datasource UID, not name)
 	gcx datasources loki series -d UID --match '{job="varlogs"}'
@@ -56,6 +63,9 @@ func SeriesCmd(loader *providers.ConfigLoader) *cobra.Command {
 
 	# Multiple matchers (OR logic)
 	gcx datasources loki series -d UID --match '{job="varlogs"}' --match '{namespace="default"}'
+
+	# Streams seen in the last 24 hours
+	gcx datasources loki series -d UID --match '{job="varlogs"}' --since 24h
 
 	# Output as JSON
 	gcx datasources loki series -d UID --match '{job="varlogs"}' -o json`,
@@ -81,7 +91,12 @@ func SeriesCmd(loader *providers.ConfigLoader) *cobra.Command {
 				return fmt.Errorf("failed to create client: %w", err)
 			}
 
-			resp, err := client.Series(ctx, datasourceUID, opts.Matchers)
+			start, end, err := opts.ParseTimeRange(time.Now())
+			if err != nil {
+				return err
+			}
+
+			resp, err := client.Series(ctx, datasourceUID, opts.Matchers, start, end)
 			if err != nil {
 				return fmt.Errorf("failed to get series: %w", err)
 			}
