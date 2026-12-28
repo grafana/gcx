@@ -343,7 +343,7 @@ func TestListCmd_BadTimeFlagsFail(t *testing.T) {
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tc.wantErr)
 			var usageErr *gcxerrors.UsageError
-			assert.ErrorAs(t, err, &usageErr, "time flag errors are usage errors (exit 2)")
+			require.ErrorAs(t, err, &usageErr, "time flag errors are usage errors (exit 2)")
 			assert.Empty(t, captured)
 		})
 	}

@@ -114,13 +114,13 @@ func TestSeriesCmd_InvalidTimeRangeFails(t *testing.T) {
 }
 
 func TestSeriesCmd_BadTimeFlagsFailBeforeAnyRequest(t *testing.T) {
-	for _, tc := range badTimeFlagCases {
+	for _, tc := range badTimeFlagCases() {
 		t.Run(tc.name, func(t *testing.T) {
 			requests, _, err := execSeriesCmd(t, tc.args...)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tc.wantErr)
 			var usageErr *gcxerrors.UsageError
-			assert.ErrorAs(t, err, &usageErr, "time flag errors are usage errors (exit 2)")
+			require.ErrorAs(t, err, &usageErr, "time flag errors are usage errors (exit 2)")
 			assert.Empty(t, requests, "no request of any kind, including config loading, should be made")
 		})
 	}

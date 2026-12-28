@@ -247,27 +247,31 @@ func TestLabelsCmd_InvalidTimeRangeFailsBeforeAnyRequest(t *testing.T) {
 }
 
 func TestLabelsCmd_BadTimeFlagsFailBeforeAnyRequest(t *testing.T) {
-	for _, tc := range badTimeFlagCases {
+	for _, tc := range badTimeFlagCases() {
 		t.Run(tc.name, func(t *testing.T) {
 			requests, err := runLabelsCmdRequests(t, tc.args...)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tc.wantErr)
 			var usageErr *gcxerrors.UsageError
-			assert.ErrorAs(t, err, &usageErr, "time flag errors are usage errors (exit 2)")
+			require.ErrorAs(t, err, &usageErr, "time flag errors are usage errors (exit 2)")
 			assert.Empty(t, requests, "no request of any kind, including config loading, should be made")
 		})
 	}
 }
 
-// badTimeFlagCases are time flags that must fail before any request: an
-// explicitly empty value (unset shell variable) or an unparsable time.
-var badTimeFlagCases = []struct {
+type badTimeFlagCase struct {
 	name    string
 	args    []string
 	wantErr string
-}{
-	{name: "empty since", args: []string{"--since", ""}, wantErr: "invalid --since: value is empty"},
-	{name: "empty from", args: []string{"--from", "", "--to", "now"}, wantErr: "invalid --from: value is empty"},
-	{name: "invalid from", args: []string{"--from", "not-a-time", "--to", "now"}, wantErr: "invalid --from time"},
-	{name: "from without to", args: []string{"--from", "now-1h"}, wantErr: "--to is required"},
+}
+
+// badTimeFlagCases are time flags that must fail before any request: an
+// explicitly empty value (unset shell variable) or an unparsable time.
+func badTimeFlagCases() []badTimeFlagCase {
+	return []badTimeFlagCase{
+		{name: "empty since", args: []string{"--since", ""}, wantErr: "invalid --since: value is empty"},
+		{name: "empty from", args: []string{"--from", "", "--to", "now"}, wantErr: "invalid --from: value is empty"},
+		{name: "invalid from", args: []string{"--from", "not-a-time", "--to", "now"}, wantErr: "invalid --from time"},
+		{name: "from without to", args: []string{"--from", "now-1h"}, wantErr: "--to is required"},
+	}
 }

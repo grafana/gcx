@@ -214,7 +214,7 @@ func TestLabelsCmd_BadTimeFlagsFailBeforeAnyRequest(t *testing.T) {
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tc.wantErr)
 			var usageErr *gcxerrors.UsageError
-			assert.ErrorAs(t, err, &usageErr, "time flag errors are usage errors (exit 2)")
+			require.ErrorAs(t, err, &usageErr, "time flag errors are usage errors (exit 2)")
 			assert.Empty(t, requests, "no request of any kind, including config loading, should be made")
 		})
 	}

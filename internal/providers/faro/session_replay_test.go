@@ -338,7 +338,7 @@ func TestSessionReplayGetRejectsDirectorySaveTarget(t *testing.T) {
 	err := cmd.Execute()
 	require.ErrorContains(t, err, "replay output path")
 	var usageErr *gcxerrors.UsageError
-	assert.ErrorAs(t, err, &usageErr)
+	require.ErrorAs(t, err, &usageErr)
 }
 
 func TestSessionReplayURLWithoutGrafanaHost(t *testing.T) {
