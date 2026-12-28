@@ -1,6 +1,6 @@
 services:
   mysql:
-    image: mysql:9.7@sha256:c9e48b0c008f1936d4139d1c0dcd5950a9dbe57d4d40f383013cde432fa6d6aa
+    image: mysql:9.7@sha256:5f4a2cb7e07ec00c119d129fea05b4f6013017ff1967eec9754c33dbb076be96
     container_name: gcx-mysql
     restart: unless-stopped
     environment:
@@ -60,7 +60,7 @@ services:
       - grafana
 
   influxdb:
-    image: influxdb:1.13@sha256:1af977b298d63558897aeab3533e4f4e4d31dc9755da0b9b625fb3a4e56da332
+    image: influxdb:1.13@sha256:7b414818d71c9dc71eef4338a86d1778535d55647489c35e3994fa4aa164c6a1
     container_name: gcx-influxdb
     restart: unless-stopped
     ports:
@@ -76,7 +76,7 @@ services:
       - grafana
 
   postgres:
-    image: postgres:17@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
+    image: postgres:17@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57
     container_name: gcx-postgres
     restart: unless-stopped
     ports:
