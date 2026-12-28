@@ -1,7 +1,6 @@
 package root_test
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/grafana/gcx/cmd/gcx/fail"
@@ -176,10 +175,9 @@ func TestValidateArgs_DoesNotCorrectLeafFlagValue(t *testing.T) {
 			args := append([]string{"dashboards"}, tt.args...)
 			err := root.ValidateArgs(rootCmd, args)
 			if tt.correction == "" {
-				require.NoError(t, err)
-				rootCmd.SetArgs(args)
-				flag, _, _ := strings.Cut(tt.args[0], "=")
-				require.ErrorContains(t, rootCmd.Execute(), flag)
+				usage := asUsageError(t, err)
+				require.ErrorContains(t, err, `unknown command "xyzzy"`)
+				assert.Empty(t, usage.Corrections)
 				return
 			}
 
@@ -189,4 +187,43 @@ func TestValidateArgs_DoesNotCorrectLeafFlagValue(t *testing.T) {
 			assert.Equal(t, tt.correction, usage.Corrections[0].Command)
 		})
 	}
+}
+
+func TestValidateArgs_UnknownSubcommandWithLeafFlag(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		args    []string
+		unknown string
+	}{
+		{"flag after unknown command", []string{"label-values", "-d", "x", "job"}, "label-values"},
+		{"flag before unknown command", []string{"-d", "foo", "bar"}, "bar"},
+		{"long flag after unknown command", []string{"xyzzy", "--datasource", "x"}, "xyzzy"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			rootCmd := &cobra.Command{Use: "gcx"}
+			group := &cobra.Command{Use: "metrics"}
+			labels := &cobra.Command{Use: "labels", Run: func(_ *cobra.Command, _ []string) {}}
+			labels.Flags().StringP("datasource", "d", "", "Datasource UID")
+			group.AddCommand(labels)
+			rootCmd.AddCommand(group)
+
+			err := root.ValidateArgs(rootCmd, append([]string{"metrics"}, tt.args...))
+			require.ErrorContains(t, err, `unknown command "`+tt.unknown+`" for "gcx metrics"`)
+			require.ErrorContains(t, err, "Available Commands:")
+			assert.NotContains(t, err.Error(), "flag")
+		})
+	}
+}
+
+func TestValidateArgs_LeafFlagBeforeKnownCommandDefersToCobra(t *testing.T) {
+	rootCmd := &cobra.Command{Use: "gcx"}
+	group := &cobra.Command{Use: "metrics"}
+	labels := &cobra.Command{Use: "labels", Run: func(_ *cobra.Command, _ []string) {}}
+	labels.Flags().Bool("verbose", false, "Verbose output")
+	group.AddCommand(labels)
+	rootCmd.AddCommand(group)
+
+	// The group cannot tell that --verbose takes no value, so "labels" looks
+	// like the flag's value. Cobra's flag error is the accurate one here.
+	require.NoError(t, root.ValidateArgs(rootCmd, []string{"metrics", "--verbose", "labels", "job"}))
 }
