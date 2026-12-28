@@ -195,6 +195,7 @@ func (c *Client) Tags(ctx context.Context, datasourceUID string, req TagsRequest
 	if req.Query != "" {
 		q.Set("q", req.Query)
 	}
+	setRangeParams(q, req.Start, req.End)
 	httpReq.URL.RawQuery = q.Encode()
 
 	resp, err := c.httpClient.Do(httpReq)
@@ -234,6 +235,7 @@ func (c *Client) TagValues(ctx context.Context, datasourceUID string, req TagVal
 	if req.Query != "" {
 		q.Set("q", req.Query)
 	}
+	setRangeParams(q, req.Start, req.End)
 	httpReq.URL.RawQuery = q.Encode()
 
 	if req.LLMFormat {
@@ -408,6 +410,16 @@ func (c *Client) Diff(ctx context.Context, datasourceUID string, req DiffRequest
 	}
 
 	return result, nil
+}
+
+// setRangeParams sets start and end in Unix seconds. A zero bound is omitted.
+func setRangeParams(q url.Values, start, end time.Time) {
+	if !start.IsZero() {
+		q.Set("start", strconv.FormatInt(start.Unix(), 10))
+	}
+	if !end.IsZero() {
+		q.Set("end", strconv.FormatInt(end.Unix(), 10))
+	}
 }
 
 func (c *Client) buildResourcePath(datasourceUID, resourcePath string) string {

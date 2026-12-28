@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"testing"
 
 	cmdtempo "github.com/grafana/gcx/internal/datasources/tempo"
@@ -67,4 +68,120 @@ current-context: default
 	assert.Contains(t, stdout.String(), `"string": [`)
 	assert.Contains(t, stdout.String(), `"frontend"`)
 	assert.Empty(t, stderr.String())
+}
+
+const (
+	tempoTagsPath      = "/api/datasources/proxy/uid/tempo-uid/api/v2/search/tags"
+	tempoTagValuesPath = "/api/datasources/proxy/uid/tempo-uid/api/v2/search/tag/service.name/values"
+)
+
+// runTempoLabelsCmd executes the labels command against a capture server and
+// returns the request query values recorded per path.
+func runTempoLabelsCmd(t *testing.T, args ...string) (map[string]url.Values, error) {
+	t.Helper()
+
+	captured := map[string]url.Values{}
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/bootdata" || r.URL.Path == "/apis/iam.grafana.app/v0alpha1/whoami" {
+			http.Error(w, `{"message":"not a cloud stack"}`, http.StatusNotFound)
+			return
+		}
+		captured[r.URL.Path] = r.URL.Query()
+		w.Header().Set("Content-Type", "application/json")
+		body := `{"scopes":[{"name":"resource","tags":["service.name"]}]}`
+		if r.URL.Path == tempoTagValuesPath {
+			body = `{"tagValues":[{"type":"string","value":"frontend"}]}`
+		}
+		_, err := w.Write([]byte(body))
+		assert.NoError(t, err)
+	}))
+	defer srv.Close()
+
+	cfgFile := writeTempoTestConfig(t, `
+contexts:
+  default:
+    grafana:
+      server: "`+srv.URL+`"
+      token: "test-token"
+      org-id: 1
+      tls:
+        insecure-skip-verify: true
+current-context: default
+`)
+
+	loader := &providers.ConfigLoader{}
+	loader.SetConfigFile(cfgFile)
+
+	root := &cobra.Command{Use: "test"}
+	root.AddCommand(cmdtempo.LabelsCmd(loader))
+
+	var stdout, stderr bytes.Buffer
+	root.SetOut(&stdout)
+	root.SetErr(&stderr)
+	root.SetArgs(append([]string{"labels", "-d", "tempo-uid", "-o", "json"}, args...))
+
+	err := root.Execute()
+	return captured, err
+}
+
+func TestLabelsCmd_TimeRange(t *testing.T) {
+	const (
+		from        = "2026-01-01T00:00:00Z"
+		to          = "2026-01-02T00:00:00Z"
+		fromSeconds = "1767225600"
+		toSeconds   = "1767312000"
+	)
+
+	tests := []struct {
+		name      string
+		args      []string
+		path      string
+		wantStart string
+		wantEnd   string
+	}{
+		{
+			name: "tags without a range send no start or end",
+			path: tempoTagsPath,
+		},
+		{
+			name:      "tags send the range in Unix seconds",
+			args:      []string{"--from", from, "--to", to},
+			path:      tempoTagsPath,
+			wantStart: fromSeconds,
+			wantEnd:   toSeconds,
+		},
+		{
+			name: "tag values without a range send no start or end",
+			args: []string{"-l", "service.name"},
+			path: tempoTagValuesPath,
+		},
+		{
+			name:      "tag values send the range in Unix seconds",
+			args:      []string{"-l", "service.name", "--since", "24h", "--to", to},
+			path:      tempoTagValuesPath,
+			wantStart: fromSeconds,
+			wantEnd:   toSeconds,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			captured, err := runTempoLabelsCmd(t, tc.args...)
+			require.NoError(t, err)
+
+			query, ok := captured[tc.path]
+			require.True(t, ok, "expected a request to %s, got %v", tc.path, captured)
+			assert.Equal(t, tc.wantStart, query.Get("start"))
+			assert.Equal(t, tc.wantEnd, query.Get("end"))
+			assert.Equal(t, tc.wantStart != "", query.Has("start"))
+			assert.Equal(t, tc.wantEnd != "", query.Has("end"))
+		})
+	}
+}
+
+func TestLabelsCmd_InvalidTimeRangeFails(t *testing.T) {
+	captured, err := runTempoLabelsCmd(t, "--to", "now")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "--from is required")
+	assert.Empty(t, captured)
 }
