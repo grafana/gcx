@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"time"
@@ -42,6 +43,21 @@ type searchCursorKey struct {
 	Datasource string `json:"datasource"`
 	Endpoint   string `json:"endpoint"`
 	Label      string `json:"label,omitempty"`
+}
+
+// withoutUserinfo returns rawURL without its user name and password, because
+// the key is saved to disk and a URL from GRAFANA_SERVER can hold a password.
+// A URL that does not parse gives "", so that its userinfo is never saved.
+func withoutUserinfo(rawURL string) string {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return ""
+	}
+	if u.User == nil {
+		return rawURL
+	}
+	u.User = nil
+	return u.String()
 }
 
 type savedSearchCursor struct {

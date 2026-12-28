@@ -118,7 +118,7 @@ func TestSearchCmds_CursorModeRejectsSearchInputs(t *testing.T) {
 		args    []string
 		wantErr string
 		// usage is true for the errors of the command's own validation. The
-		// root command converts the argument and flag group errors.
+		// root command converts the argument errors.
 		usage bool
 	}{
 		{"EXPR with --next", []string{"search-metric-names", "up", "--next"}, "EXPR cannot be used with --cursor or --next", false},
@@ -132,7 +132,8 @@ func TestSearchCmds_CursorModeRejectsSearchInputs(t *testing.T) {
 		{"deprecated alias", []string{"search-metric-names", "--next", "--fuzz-alg", "subsequence"}, "--fuzz-alg cannot be used", true},
 		{"explicit default", []string{"search-metric-names", "--next", "--sort-by", "score"}, "--sort-by cannot be used", true},
 		{"empty cursor", []string{"search-metric-names", "--cursor", ""}, "invalid --cursor: value is empty", true},
-		{"both", []string{"search-metric-names", "--cursor", "c1", "--next"}, "[cursor next]", false},
+		{"both", []string{"search-metric-names", "--cursor", "c1", "--next"}, "--cursor cannot be used with --next", true},
+		{"both with an empty cursor", []string{"search-metric-names", "--cursor", "", "--next"}, "--cursor cannot be used with --next", true},
 	}
 
 	for _, tc := range tests {
@@ -163,6 +164,57 @@ func TestSearchCmds_AgentModeHintNamesTheCursor(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, stderr, `"command":"test search-metric-names -d prom-uid --output=json --cursor c1"`)
 	assert.NotContains(t, stderr, "--next")
+}
+
+// TestSearchCmds_AgentModeSearchKeepsTheSavedCursors proves a new search in
+// agent mode does not save, replace or delete a cursor, because its output
+// gives --cursor. An explicit --next in agent mode still moves the cursor.
+func TestSearchCmds_AgentModeSearchKeepsTheSavedCursors(t *testing.T) {
+	p := newPagedSearch(t,
+		[]string{`{"results":[{"name":"up"}]}`, `{"status":"success","has_more":true,"next_cursor":"a1"}`},
+		[]string{`{"results":[{"name":"up"}]}`, `{"status":"success","has_more":true,"next_cursor":"c1"}`},
+		[]string{`{"results":[{"name":"go"}]}`, `{"status":"success","has_more":true,"next_cursor":"a2"}`},
+		[]string{`{"results":[{"name":"go"}]}`, `{"status":"success","has_more":false}`},
+		[]string{`{"results":[{"name":"up2"}]}`, `{"status":"success","has_more":true,"next_cursor":"c2"}`},
+	)
+	path := filepath.Join(os.Getenv("XDG_STATE_HOME"), "gcx", "search-cursors.json")
+
+	agent.SetFlag(true)
+	_, stderr, err := p.run("search-metric-names", "up", "-d", "prom-uid", "-o", "json")
+	require.NoError(t, err)
+	assert.Contains(t, stderr, "--cursor a1")
+	for _, name := range []string{path, path + ".lock"} {
+		_, err := os.Stat(name)
+		require.ErrorIs(t, err, os.ErrNotExist, "an agent-mode search creates no state files")
+	}
+	_, _, err = p.run("search-metric-names", "-d", "prom-uid", "--next")
+	var usage *gcxerrors.UsageError
+	require.ErrorAs(t, err, &usage)
+	assert.Contains(t, usage.Suggestions[0], "In agent mode a new search saves no cursor")
+
+	agent.SetFlag(false)
+	_, _, err = p.run("search-metric-names", "up", "-d", "prom-uid")
+	require.NoError(t, err)
+	before, err := os.ReadFile(path)
+	require.NoError(t, err)
+
+	agent.SetFlag(true)
+	for _, expr := range []string{"go", "gone"} {
+		_, stderr, err = p.run("search-metric-names", expr, "-d", "prom-uid")
+		require.NoError(t, err)
+		assert.NotContains(t, stderr, "could not", expr)
+	}
+	after, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, string(before), string(after), "a new search with more results and one without keep the saved cursor")
+
+	_, _, err = p.run("search-metric-names", "-d", "prom-uid", "--next")
+	require.NoError(t, err)
+	assert.Equal(t, url.Values{"cursor": []string{"c1"}}, p.lastQuery())
+	agent.SetFlag(false)
+	_, _, err = p.run("search-metric-names", "-d", "prom-uid", "--next")
+	require.NoError(t, err)
+	assert.Equal(t, url.Values{"cursor": []string{"c2"}}, p.lastQuery(), "--next in agent mode saves the next cursor")
 }
 
 func TestSearchCmds_CursorSaveFailureIsAWarning(t *testing.T) {
@@ -683,6 +735,32 @@ func TestSearchCmds_CursorKeyHasServerAndOrg(t *testing.T) {
 	assert.Len(t, p.queries, 1, "a --next without a saved cursor sends no request")
 
 	writeConfig(p.serverURL, 1)
+	_, _, err = p.run("search-metric-names", "-d", "prom-uid", "--next")
+	require.NoError(t, err)
+	assert.Equal(t, url.Values{"cursor": []string{"c1"}}, p.lastQuery())
+}
+
+// TestSearchCmds_CursorFileHasNoUserinfo proves a password in the server URL
+// is not written to the cursors file, and that --next still finds the
+// cursor.
+func TestSearchCmds_CursorFileHasNoUserinfo(t *testing.T) {
+	p := newPagedSearch(t,
+		[]string{`{"results":[{"name":"up"}]}`, `{"status":"success","has_more":true,"next_cursor":"c1"}`},
+	)
+	server := strings.Replace(p.serverURL, "https://", "https://test-user:test-pw@", 1)
+	grafana := fmt.Sprintf("\n    grafana:\n      server: %q\n      token: \"test-token\"\n      org-id: 1\n      tls:\n        insecure-skip-verify: true", server)
+	p.configFile = filepath.Join(t.TempDir(), "config.yaml")
+	p.contextName = "a"
+	require.NoError(t, os.WriteFile(p.configFile, []byte("contexts:\n  a:"+grafana+"\ncurrent-context: a\n"), 0o600))
+
+	_, _, err := p.run("search-metric-names", "up", "-d", "prom-uid")
+	require.NoError(t, err)
+	data, err := os.ReadFile(filepath.Join(os.Getenv("XDG_STATE_HOME"), "gcx", "search-cursors.json"))
+	require.NoError(t, err)
+	assert.NotContains(t, string(data), "test-user")
+	assert.NotContains(t, string(data), "test-pw")
+	assert.Contains(t, string(data), `"server": "`+p.serverURL+`"`)
+
 	_, _, err = p.run("search-metric-names", "-d", "prom-uid", "--next")
 	require.NoError(t, err)
 	assert.Equal(t, url.Values{"cursor": []string{"c1"}}, p.lastQuery())

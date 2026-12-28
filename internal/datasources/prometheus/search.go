@@ -118,7 +118,6 @@ func (opts *searchOpts) setup(cmd *cobra.Command, withMetric bool) {
 	flags.IntVar(&opts.Limit, "limit", 0, "Maximum results to return; must be 1 or more. Without --limit the server default applies, and the server rejects a value above its configured maximum")
 	flags.StringVar(&opts.Cursor, "cursor", "", "Get the next page of a search: give the cursor from the continue command of the previous page. The cursor holds the search terms and filters")
 	flags.BoolVar(&opts.Next, "next", false, "Get the next page of the most recent search in this context, datasource and command (and LABEL, for label values). It fails when that search had no more results")
-	cmd.MarkFlagsMutuallyExclusive("cursor", "next")
 	// Operators use --next. --cursor stays for agents, which can run
 	// searches in parallel that would overwrite one saved cursor, and for a
 	// state directory that cannot be written. The continue command in the
@@ -162,6 +161,12 @@ func (opts *searchOpts) cursorMode() bool {
 }
 
 func (opts *searchOpts) validateCursorMode(cmd *cobra.Command) error {
+	// Cobra's MarkFlagsMutuallyExclusive error is not a usage error, so it
+	// would exit 1. This check runs first, so that an empty --cursor with
+	// --next names the conflict.
+	if opts.Next && cmd.Flags().Changed("cursor") {
+		return errors.New("--cursor cannot be used with --next: pass one of them")
+	}
 	if err := rejectExplicitlyEmptyFlags(cmd, "cursor"); err != nil {
 		return err
 	}
@@ -363,7 +368,7 @@ func resolveClient(cmd *cobra.Command, loader *providers.ConfigLoader, datasourc
 		return searchCursorKey{}, nil, fmt.Errorf("failed to create client: %w", err)
 	}
 
-	key := searchCursorKey{Server: cfg.GrafanaURL, Host: cfg.Host, OrgID: cfg.OrgID, Datasource: datasourceUID}
+	key := searchCursorKey{Server: withoutUserinfo(cfg.GrafanaURL), Host: withoutUserinfo(cfg.Host), OrgID: cfg.OrgID, Datasource: datasourceUID}
 	if cfgCtx != nil {
 		key.Context = cfgCtx.Name
 	}
@@ -454,12 +459,9 @@ func runSearch[T any](cmd *cobra.Command, loader *providers.ConfigLoader, opts *
 		return nil
 	}
 
-	// --cursor does not read or change the saved cursors: the cursor can hold
-	// another LABEL or other include flags than the ones given, and agents
-	// run --cursor searches in parallel.
-	withCursorFlag := opts.cursorMode() && !opts.Next
+	savesCursor := opts.savesCursor()
 	var saveErr error
-	if !withCursorFlag {
+	if savesCursor {
 		// The cursor changes only after the page is written, so a failed
 		// write does not make --next skip the page.
 		saveErr = updateSavedCursor(cmd, opts, key, resp, saved)
@@ -467,7 +469,7 @@ func runSearch[T any](cmd *cobra.Command, loader *providers.ConfigLoader, opts *
 
 	w := cmd.ErrOrStderr()
 	retryForm := func(c string) string {
-		if saveErr == nil && !withCursorFlag && !agent.IsAgentMode() {
+		if saveErr == nil && savesCursor && !agent.IsAgentMode() {
 			return searchContinuation(cmd, opts, target.label, datasourceUID, "--next")
 		}
 		return searchContinuation(cmd, opts, target.label, datasourceUID, "--cursor", c)
@@ -499,6 +501,25 @@ func runSearch[T any](cmd *cobra.Command, loader *providers.ConfigLoader, opts *
 		emitSearchDiagnostics(w, resp.Warnings, meta)
 	}
 	return nil
+}
+
+// savesCursor reports whether the page saves or deletes the saved cursor for
+// --next.
+func (opts *searchOpts) savesCursor() bool {
+	switch {
+	case opts.Next:
+		return true
+	case opts.cursorMode():
+		// --cursor does not read or change the saved cursors: the cursor can
+		// hold another LABEL or other include flags than the ones given, and
+		// agents run --cursor searches in parallel.
+		return false
+	default:
+		// In agent mode the output gives --cursor and never --next. A new
+		// search would only replace or delete the cursor of an operator, and
+		// warn when the state directory cannot be written.
+		return !agent.IsAgentMode()
+	}
 }
 
 // updateSavedCursor saves or deletes the saved cursor of key for --next
@@ -591,6 +612,9 @@ func searchCallError(cmd *cobra.Command, opts *searchOpts, failure string, err e
 func noSavedCursorError(cmd *cobra.Command, reason string) error {
 	err := gcxerrors.NewCommandUsageError(cmd, "no saved search cursor for --next: "+reason, nil)
 	err.Suggestions = append([]string{"Run the search without --next first: " + cmd.UseLine()}, err.Suggestions...)
+	if agent.IsAgentMode() {
+		err.Suggestions = append([]string{"In agent mode a new search saves no cursor: run the continue command of the page, which gives --cursor"}, err.Suggestions...)
+	}
 	return err
 }
 

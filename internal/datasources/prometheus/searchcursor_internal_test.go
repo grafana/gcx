@@ -69,6 +69,18 @@ func TestModifySearchCursors_ConcurrentWritersKeepEachOthersCursors(t *testing.T
 	assert.False(t, ok, "a writer of another key does not bring back the deleted cursor")
 }
 
+func TestWithoutUserinfo(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://user:pw@example.com/grafana": "https://example.com/grafana",
+		"https://user@example.com":            "https://example.com",
+		"https://example.com/grafana":         "https://example.com/grafana",
+		"":                                    "",
+		"https://user:pw@example.com/%zz":     "",
+	} {
+		assert.Equal(t, want, withoutUserinfo(in), in)
+	}
+}
+
 // TestSaveSearchCursor_IfCursor proves a save for a page of --next replaces
 // only the cursor that the page continued.
 func TestSaveSearchCursor_IfCursor(t *testing.T) {
