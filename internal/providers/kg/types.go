@@ -80,15 +80,15 @@ type SampleSearchRequest struct {
 
 // SearchResult is a single search result item.
 type SearchResult struct {
-	ID                 int               `json:"id,omitempty"`
-	Name               string            `json:"name"`
-	Type               string            `json:"type"`
-	EntityType         string            `json:"entityType,omitempty"`
-	Active             bool              `json:"active,omitempty"`
-	Scope              map[string]string `json:"scope,omitempty"`
-	Properties         map[string]any    `json:"properties,omitempty"`
-	Assertion          map[string]any    `json:"assertion,omitempty"`
-	ConnectedAssertion map[string]any    `json:"connectedAssertion,omitempty"`
+	ID                 int                 `json:"id,omitempty"`
+	Name               string              `json:"name"`
+	Type               string              `json:"type"`
+	EntityType         string              `json:"entityType,omitempty"`
+	Active             bool                `json:"active,omitempty"`
+	Scope              kgquery.ScopeLabels `json:"scope,omitempty"`
+	Properties         map[string]any      `json:"properties,omitempty"`
+	Assertion          map[string]any      `json:"assertion,omitempty"`
+	ConnectedAssertion map[string]any      `json:"connectedAssertion,omitempty"`
 }
 
 // GraphEntity is the rich entity returned by entity get/lookup endpoints.
@@ -99,7 +99,7 @@ type GraphEntity struct {
 	Type                 string                 `json:"type"`
 	Name                 string                 `json:"name"`
 	Active               bool                   `json:"active,omitempty"`
-	Scope                map[string]string      `json:"scope,omitempty"`
+	Scope                kgquery.ScopeLabels    `json:"scope,omitempty"`
 	Properties           map[string]any         `json:"properties,omitempty"`
 	ConnectedEntityTypes map[string]int         `json:"connectedEntityTypes,omitempty"`
 	Assertion            *GraphAssertionSummary `json:"assertion,omitempty"`
@@ -124,12 +124,12 @@ type GraphAssertion struct {
 
 // AssertionTimeline is an entity's assertion timeline returned by /search/assertions.
 type AssertionTimeline struct {
-	Type                        string            `json:"type"`
-	Name                        string            `json:"name"`
-	Scope                       map[string]string `json:"scope,omitempty"`
-	TimeWindow                  *TimeCriteria     `json:"timeWindow,omitempty"`
-	AllAssertions               []any             `json:"allAssertions,omitempty"`
-	InboundClientErrorsBreached bool              `json:"inboundClientErrorsBreached,omitempty"`
+	Type                        string              `json:"type"`
+	Name                        string              `json:"name"`
+	Scope                       kgquery.ScopeLabels `json:"scope,omitempty"`
+	TimeWindow                  *TimeCriteria       `json:"timeWindow,omitempty"`
+	AllAssertions               []any               `json:"allAssertions,omitempty"`
+	InboundClientErrorsBreached bool                `json:"inboundClientErrorsBreached,omitempty"`
 }
 
 // EntityMetricValue is a single data point in an entity metric series.
