@@ -303,3 +303,30 @@ func TestValidateArgs_ShorthandBundle(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateArgs_HelpFlagKeepsCobraHelp(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		args    []string
+		unknown string
+	}{
+		{"help before unknown tokens", []string{"--help", "xyzzy", "abcdefgh"}, ""},
+		{"help after unknown command", []string{"xyzzy", "--help"}, ""},
+		{"short help", []string{"-h", "xyzzy", "abc"}, ""},
+		{"help after typo", []string{"lables", "--help"}, "lables"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			rootCmd := &cobra.Command{Use: "gcx"}
+			group := &cobra.Command{Use: "metrics"}
+			group.AddCommand(&cobra.Command{Use: "labels", Run: func(_ *cobra.Command, _ []string) {}})
+			rootCmd.AddCommand(group)
+
+			err := root.ValidateArgs(rootCmd, append([]string{"metrics"}, tt.args...))
+			if tt.unknown == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, `unknown command "`+tt.unknown+`" for "gcx metrics"`)
+		})
+	}
+}

@@ -60,9 +60,9 @@ func ValidateArgs(rootCmd *cobra.Command, args []string) error {
 		return nil
 	}
 
-	parsed := parseGroupFlags(cmd, remaining)
+	parseErr := cmd.ParseFlags(remaining)
 	var unknown string
-	if parsed {
+	if parseErr == nil {
 		positionals := cmd.Flags().Args()
 		if len(positionals) == 0 {
 			return nil
@@ -78,6 +78,11 @@ func ValidateArgs(rootCmd *cobra.Command, args []string) error {
 		}
 	}
 	candidates := subcommandCandidates(cmd, unknown)
+	// Cobra adds the help flag only when it executes, so pflag reports help
+	// as an error here. Show Cobra's help unless a typo correction helps more.
+	if errors.Is(parseErr, pflag.ErrHelp) && len(candidates) == 0 {
+		return nil
+	}
 
 	suggestions := []string{}
 	corrections := []gcxerrors.Correction{}
@@ -306,10 +311,6 @@ func wrapArgumentErrors(cmd *cobra.Command) {
 func traverseArgs(rootCmd *cobra.Command, args []string) (*cobra.Command, []string, bool) {
 	cmd, remaining, err := rootCmd.Traverse(args)
 	return cmd, remaining, err == nil
-}
-
-func parseGroupFlags(cmd *cobra.Command, args []string) bool {
-	return cmd.ParseFlags(args) == nil
 }
 
 func formatUnknownGroupCommand(cmd *cobra.Command, unknown string, candidates []*cobra.Command) string {
