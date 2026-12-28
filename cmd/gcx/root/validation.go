@@ -70,13 +70,14 @@ func ValidateArgs(rootCmd *cobra.Command, args []string) error {
 		unknown = positionals[0]
 	} else {
 		// A leaf flag can prevent the group from parsing its arguments.
-		// Only check the first token that could be a subcommand.
-		unknown = firstGroupPositional(cmd.Flags(), remaining)
+		// Report the first token that could be a subcommand: an unknown
+		// subcommand is the real problem, not the leaf flag.
+		unknown = firstGroupPositional(cmd, remaining)
+		if unknown == "" {
+			return nil
+		}
 	}
 	candidates := subcommandCandidates(cmd, unknown)
-	if !parsed && len(candidates) == 0 {
-		return nil
-	}
 
 	suggestions := []string{}
 	corrections := []gcxerrors.Correction{}
@@ -114,25 +115,44 @@ func ValidateArgs(rootCmd *cobra.Command, args []string) error {
 // firstGroupPositional follows Cobra's rule for a flag the group cannot
 // resolve. A long flag or single shorthand with no equals sign takes the
 // next token unless the group knows it has a value when used on its own.
-func firstGroupPositional(flags *pflag.FlagSet, args []string) string {
+//
+// It returns "" when that skipped value is a subcommand name. The flag is then
+// most likely a leaf's boolean flag put before its subcommand, and Cobra's
+// flag error describes it better than an unknown-command error.
+func firstGroupPositional(cmd *cobra.Command, args []string) string {
+	flags := cmd.Flags()
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
+		takesValue := false
 		switch {
 		case arg == "--":
 			return ""
 		case strings.HasPrefix(arg, "--") && !strings.Contains(arg, "="):
-			if flag := flags.Lookup(arg[2:]); flag == nil || flag.NoOptDefVal == "" {
-				i++
-			}
+			flag := flags.Lookup(arg[2:])
+			takesValue = flag == nil || flag.NoOptDefVal == ""
 		case strings.HasPrefix(arg, "-") && len(arg) == 2:
-			if flag := flags.ShorthandLookup(arg[1:]); flag == nil || flag.NoOptDefVal == "" {
-				i++
-			}
+			flag := flags.ShorthandLookup(arg[1:])
+			takesValue = flag == nil || flag.NoOptDefVal == ""
 		case !strings.HasPrefix(arg, "-"):
 			return arg
 		}
+		if takesValue && i+1 < len(args) {
+			i++
+			if isSubcommandName(cmd, args[i]) {
+				return ""
+			}
+		}
 	}
 	return ""
+}
+
+func isSubcommandName(cmd *cobra.Command, name string) bool {
+	for _, sub := range cmd.Commands() {
+		if sub.IsAvailableCommand() && (sub.Name() == name || sub.HasAlias(name)) {
+			return true
+		}
+	}
+	return false
 }
 
 // substituteCommand preserves every explicit flag and positional argument.
