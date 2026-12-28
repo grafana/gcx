@@ -4,6 +4,8 @@
 
 **PR**: [grafana/gcx#1873](https://github.com/grafana/gcx/pull/1873)
 
+> **Implementation note:** [#2039](https://github.com/grafana/gcx/pull/2039) adds a `Host.HTTP` callback, which sends a request to the same stack from the gcx process, so extensions still never receive credentials. The SDK exposes it as experimental.
+
 ## Context
 
 gcx commands are mostly non-interactive, and there is some interest in extending gcx's feature set to build richer experiences in the TUI.

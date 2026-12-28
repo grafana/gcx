@@ -13,6 +13,7 @@ For discussions, join `#gcx` on [Grafana Community Slack](https://grafana.slack.
   - [Rules and code conventions](#rules-and-code-conventions)
   - [Submitting a pull request](#submitting-a-pull-request)
   - [Using AI to contribute](#using-ai-to-contribute)
+  - [Agent skills](#agent-skills)
   - [Code ownership](#code-ownership)
 - [Making changes](#making-changes)
   - [Development environment](#development-environment)
@@ -80,6 +81,16 @@ Before we can merge your PR, the required CI checks need to pass and a code owne
 You're welcome to use AI tools when contributing. Please make sure you understand, review, and test the changes you submit, just as you would with any contribution.
 
 The repository's [`contribute`](.agents/skills/contribute/SKILL.md) skill can help your agent find the relevant guidance. Contributor skills live in `.agents/skills`; `.claude/skills` is a relative symlink to that directory, so both tools read the same files without a sync command. Edit skills in `.agents/skills` and preserve the symlink. As with `CLAUDE.md`, your Git checkout needs symlink support. You can use whichever development tools and planning approach work for you.
+
+### Agent skills
+
+gcx bundles a fixed set of agent skills in `claude-plugin/skills/`. Where a skill lives follows three rules:
+
+- **gcx bundles only skills that teach an agent how to use gcx itself:** its commands, flags and output.
+- **Prefer the CLI over a skill.** Guidance about using a command belongs in its help, examples or error hints.
+- **Everything else goes to [grafana/skills](https://github.com/grafana/skills),** with the authoring team as codeowner.
+
+A shrink-only allowlist, [`internal/skills/testdata/bundled_skill_allowlist.txt`](internal/skills/testdata/bundled_skill_allowlist.txt), enforces this in `TestBundledSkillsAreAllowlisted`. Removing a skill is free: delete its directory and its allowlist line, and follow the [skill lifecycle](claude-plugin/README.md#skill-lifecycle). The set is frozen: gcx accepts no new bundled skills, and new skills go to grafana/skills. Edits to existing skills need no allowlist change.
 
 ### Code ownership
 

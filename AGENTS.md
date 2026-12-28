@@ -44,6 +44,7 @@ The project's architecture, design, and Go conventions live in the documents abo
 - **Skill placement follows the audience.** Portable user workflows live in `claude-plugin/skills/` (embedded in the binary); repo-only contributor workflows live in `.agents/skills/`.
 - **`.claude/skills` is a Git-tracked relative symlink to `../.agents/skills`.** Edit files in `.agents/skills/`; never replace the symlink with a copy. `mise run validate-skills` checks the link and front matter.
 - **Skills only reference commands and flags that exist.** CI validates every `gcx` invocation in both skill trees against the real command tree.
+- **The bundled skill set is frozen.** `internal/skills/testdata/bundled_skill_allowlist.txt` only shrinks; new skills go to [grafana/skills](https://github.com/grafana/skills); edits and removals are fine (see [CONTRIBUTING.md § Agent skills](CONTRIBUTING.md#agent-skills)).
 - **Bundled skills are registered for their whole lifecycle.** Register each in `claude-plugin/skills-catalog.yaml` and append to `internal/skills/testdata/shipped_skills.txt`. Never delete a retired name from either file (see [skill lifecycle](claude-plugin/README.md#skill-lifecycle)).
 
 ## Mandatory Checklists

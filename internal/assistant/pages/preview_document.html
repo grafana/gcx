@@ -1,0 +1,29 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-pages-bootstrap'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<style>html,body,#root{margin:0;min-height:100%;width:100%}*{box-sizing:border-box}</style></head><body><div id="root"></div>
+<script nonce="pages-bootstrap">
+let diagnosticsPort, startupError;
+const reportError = message => { startupError = String(message).slice(0,4096); diagnosticsPort?.postMessage({type:'error',message:startupError}); };
+window.addEventListener('error', event => reportError(event.message));
+window.addEventListener('unhandledrejection', event => reportError(event.reason));
+// As in Grafana: a link never navigates this frame. Fragment links scroll.
+document.addEventListener('click', event => {
+  if(event.defaultPrevented) return;
+  const anchor = event.target.closest?.('a,area');
+  if(!anchor || !(anchor.hasAttribute('href') || anchor.hasAttribute('xlink:href'))) return;
+  event.preventDefault();
+  const href = anchor.getAttribute('href') ?? '';
+  if(!href.startsWith('#')) { diagnosticsPort?.postMessage({type:'open-link',url:href}); return; }
+  if(event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  let id;
+  try { id = decodeURIComponent(href.slice(1)); } catch { return; }
+  if(!id) { window.scrollTo(0, 0); return; }
+  const target = document.getElementById(id) || document.getElementsByName(id)[0];
+  target?.scrollIntoView();
+});
+window.addEventListener('message', event => {
+  if(event.source !== parent || event.data?.type !== "grafana-pages:init" || event.data.version !== 1 || event.ports.length !== 1 || diagnosticsPort) return;
+  diagnosticsPort = event.ports[0];
+  if(startupError) reportError(startupError);
+});
+const bundle=__PAGES_BUNDLE__;const style=document.createElement('style');style.textContent=bundle.css;document.head.append(style);const script=document.createElement('script');script.nonce="pages-bootstrap";script.textContent=bundle.javascript;document.body.append(script);</script></body></html>

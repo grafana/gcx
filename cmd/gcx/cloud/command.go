@@ -14,6 +14,7 @@ import (
 	"github.com/grafana/gcx/internal/auth"
 	"github.com/grafana/gcx/internal/config"
 	"github.com/grafana/gcx/internal/gcxerrors"
+	"github.com/grafana/gcx/internal/providers/accesspolicies"
 	"github.com/grafana/gcx/internal/providers/stacks"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -67,6 +68,7 @@ func Command() *cobra.Command {
 		Short: "Manage your Grafana Cloud resources",
 	}
 
+	cmd.AddCommand(accesspolicies.NewCommand())
 	cmd.AddCommand(stacks.NewCommand())
 	cmd.AddCommand(orgsCommand())
 	cmd.AddCommand(loginCmd())

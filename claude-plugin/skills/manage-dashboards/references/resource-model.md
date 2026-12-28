@@ -127,6 +127,10 @@ metadata:
 
 Resources can have multiple API versions (e.g. v1alpha1, v1beta1, v1). gcx uses
 the **preferred version** by default (typically the latest stable version).
+For dashboards that is `dashboard.grafana.app/v2` on current Grafana; older
+Grafana without v2 gets its own preferred version. `gcx dashboards create` and
+`gcx dashboards update` send a manifest to the version in its `apiVersion` when
+the server serves it, and `gcx resources push` always uses that version.
 
 ## Discovery System
 

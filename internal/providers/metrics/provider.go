@@ -45,7 +45,7 @@ func (p *Provider) descriptor() signals.Descriptor {
   gcx metrics query -d abc123 'up' -o json`,
 			},
 			{
-				Build:     dsprometheus.LabelsCmd,
+				Build:     labelsCmd,
 				TokenCost: "small",
 				LLMHint:   "gcx metrics labels -d abc123 -o json",
 				Example: `
@@ -60,6 +60,9 @@ func (p *Provider) descriptor() signals.Descriptor {
 
   # Get values a label takes on a metric
   gcx metrics labels -d UID --metric http_requests_total --label job
+
+  # List labels present on metrics whose name matches a regex
+  gcx metrics labels -d UID --metric-regex '.*http_requests.*'
 
   # Scope with an arbitrary series selector
   gcx metrics labels -d UID --match '{job="api"}'
@@ -89,7 +92,7 @@ func (p *Provider) descriptor() signals.Descriptor {
 			{
 				Build:     listCmd,
 				TokenCost: "small",
-				LLMHint:   `gcx metrics list-names -d abc123 --contains request -o json`,
+				LLMHint:   `gcx metrics list-names -d abc123 --match '{job="api"}' -o json`,
 			},
 		},
 		ExtraCommands: []signals.CommandBuilder{BillingCommands, CardinalityCommands, SearchCommands},
@@ -142,6 +145,12 @@ func (p *Provider) Commands() []*cobra.Command {
 
 // queryCmd is a thin wrapper used by expr_test.go.
 func queryCmd(loader *providers.ConfigLoader) *cobra.Command { return dsprometheus.QueryCmd(loader) }
+
+func labelsCmd(loader *providers.ConfigLoader) *cobra.Command {
+	c := dsprometheus.LabelsCmd(loader)
+	c.Long = dsprometheus.LabelsLong("gcx metrics search label-names", "gcx metrics search label-values")
+	return c
+}
 
 func (p *Provider) Validate(_ map[string]string) error { return nil }
 

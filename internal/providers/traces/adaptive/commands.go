@@ -1,6 +1,7 @@
 package traces
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"strings"
 
 	auth "github.com/grafana/gcx/internal/auth/adaptive"
+	"github.com/grafana/gcx/internal/docs"
 	"github.com/grafana/gcx/internal/format"
 	"github.com/grafana/gcx/internal/gcxerrors"
 	cmdio "github.com/grafana/gcx/internal/output"
@@ -28,6 +30,7 @@ func Commands(loader *providers.ConfigLoader) *cobra.Command {
 	h := &tracesHelper{loader: loader}
 	cmd.AddCommand(h.policiesCommand())
 	cmd.AddCommand(h.recommendationsCommand())
+	cmd.AddCommand(h.configCommand())
 	return cmd
 }
 
@@ -654,4 +657,257 @@ func ReadPolicyFromReader(reader io.Reader) (*Policy, error) {
 	}
 
 	return &policy, nil
+}
+
+// ===========================================================================
+// config (singleton)
+// ===========================================================================
+
+func (h *tracesHelper) configCommand() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "config",
+		Short: "Manage the Adaptive Traces tenant configuration.",
+	}
+	cmd.AddCommand(
+		h.configGetCommand(),
+		h.configUpdateCommand(),
+	)
+	return cmd
+}
+
+// ---------------------------------------------------------------------------
+// config get
+// ---------------------------------------------------------------------------
+
+type configGetOpts struct {
+	IO cmdio.Options
+}
+
+func (o *configGetOpts) setup(flags *pflag.FlagSet) {
+	o.IO.DefaultFormat("yaml")
+	o.IO.BindFlags(flags)
+}
+
+func (o *configGetOpts) Validate() error {
+	return o.IO.Validate()
+}
+
+func (h *tracesHelper) configGetCommand() *cobra.Command {
+	opts := &configGetOpts{}
+	cmd := &cobra.Command{
+		Use:   "get",
+		Short: "Get the Adaptive Traces tenant configuration.",
+		Long: "Get the Adaptive Traces tenant configuration document. Human output defaults to YAML " +
+			"so you can edit it and pass it back to `gcx traces adaptive config update`. Fields " +
+			"pass through as the API returns them, including fields this gcx version does not know.",
+		Example: `  # Show the tenant configuration
+  gcx traces adaptive config get
+
+  # Save the configuration to a file for editing
+  gcx traces adaptive config get -o yaml > config.yaml
+
+  # Return the configuration as JSON
+  gcx traces adaptive config get -o json`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := opts.Validate(); err != nil {
+				return err
+			}
+
+			ctx := cmd.Context()
+
+			client, err := h.newClient(ctx)
+			if err != nil {
+				return err
+			}
+
+			cfg, err := client.GetConfig(ctx)
+			if err != nil {
+				return explainConfigError("get config", err)
+			}
+
+			return opts.IO.Encode(cmd.OutOrStdout(), cfg)
+		},
+	}
+	opts.setup(cmd.Flags())
+	return cmd
+}
+
+// ---------------------------------------------------------------------------
+// config update
+// ---------------------------------------------------------------------------
+
+type configUpdateOpts struct {
+	IO   cmdio.Options
+	File string
+}
+
+func (o *configUpdateOpts) setup(flags *pflag.FlagSet) {
+	o.IO.RegisterCustomCodec("text", &configUpdateTextCodec{})
+	o.IO.DefaultFormat("text")
+	o.IO.BindFlags(flags)
+	flags.StringVarP(&o.File, "filename", "f", "", "File containing the full configuration document (use - for stdin)")
+}
+
+func (o *configUpdateOpts) Validate(cmd *cobra.Command) error {
+	if o.File == "" {
+		return gcxerrors.NewCommandUsageError(cmd, "--filename/-f is required (use - to read from stdin)", nil)
+	}
+	return o.IO.Validate()
+}
+
+func (h *tracesHelper) configUpdateCommand() *cobra.Command {
+	opts := &configUpdateOpts{}
+	cmd := &cobra.Command{
+		Use:   "update",
+		Short: "Replace the Adaptive Traces tenant configuration from a file.",
+		Long: "Replace the Adaptive Traces tenant configuration with the document in --filename. " +
+			"Every writable field missing from the file is reset to its default, so run `gcx traces " +
+			"adaptive config get -o yaml` first, edit the result, and pass the complete document back. " +
+			"The API ignores fields it does not know, so a misspelled field resets the real one, and it " +
+			"ignores read-only fields such as anomaly_rate_limit_bytes_per_sec and head_sampling. The " +
+			"command does not prompt and has no --dry-run preview.",
+		Example: `  # Replace the configuration with an edited copy of the current one
+  gcx traces adaptive config get -o yaml > config.yaml
+  gcx traces adaptive config update -f config.yaml
+
+  # Read the replacement document from stdin
+  cat config.yaml | gcx traces adaptive config update -f -
+
+  # Return the update result as JSON
+  gcx traces adaptive config update -f config.yaml -o json`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := opts.Validate(cmd); err != nil {
+				return err
+			}
+
+			cfg, err := readConfigFromFile(opts.File, cmd.InOrStdin())
+			if err != nil {
+				return err
+			}
+
+			ctx := cmd.Context()
+
+			client, err := h.newClient(ctx)
+			if err != nil {
+				return err
+			}
+
+			if err := client.UpdateConfig(ctx, cfg); err != nil {
+				return explainConfigError("update config", err)
+			}
+
+			result := cmdio.NewSingleMutation("updated", cmdio.MutationTarget{Kind: "config"})
+			return opts.IO.Encode(cmd.OutOrStdout(), result)
+		},
+	}
+	opts.setup(cmd.Flags())
+	return cmd
+}
+
+// explainConfigError adds recovery steps to the API's 404 for a stack that has
+// no Adaptive Traces tenant. Other errors pass through unchanged.
+func explainConfigError(operation string, err error) error {
+	if !errors.Is(err, errTenantNotFound) {
+		return err
+	}
+	return &gcxerrors.DetailedError{
+		Summary: gcxerrors.SummaryResourceNotFound,
+		Details: operation + ": the Adaptive Traces API has no tenant for this stack, which usually " +
+			"means Adaptive Traces is not set up for it (HTTP 404)",
+		Suggestions: []string{
+			"Check that the current context targets the intended stack: gcx config view",
+			"Set up Adaptive Traces for the stack in Grafana Cloud, then retry",
+		},
+		DocsLink: docs.AdaptiveTraces,
+		Parent:   err,
+	}
+}
+
+// configUpdateTextCodec renders the human summary of a config update on stdout.
+// Agent mode and explicit -o json/yaml encode the SingleMutation instead.
+type configUpdateTextCodec struct{}
+
+func (c *configUpdateTextCodec) Format() format.Format { return "text" }
+
+func (c *configUpdateTextCodec) Encode(w io.Writer, v any) error {
+	if _, ok := v.(cmdio.SingleMutation); !ok {
+		return fmt.Errorf("adaptive-traces: config update text codec: expected mutation result, got %T", v)
+	}
+	cmdio.Success(w, "Updated Adaptive Traces tenant configuration")
+	return nil
+}
+
+func (c *configUpdateTextCodec) Decode(_ io.Reader, _ any) error {
+	return errors.New("text format does not support decoding")
+}
+
+// maxConfigFileSize is the maximum size of a config file (512 KiB). The config
+// document holds a sampling percentage, feature flags, and a list of
+// user-defined condition rules — generous headroom for ~1.5k–2k condition
+// entries while still rejecting accidentally-piped large payloads early.
+const maxConfigFileSize = 512 << 10
+
+// errEmptyConfigPayload names the recovery for an update with no document:
+// start from the current configuration instead of sending nothing.
+var errEmptyConfigPayload = errors.New("config payload is empty; save the current document with " +
+	"`gcx traces adaptive config get -o yaml > config.yaml`, edit it, and pass it with -f")
+
+func readConfigFromFile(filePath string, stdin io.Reader) (Config, error) {
+	source := filePath
+	var reader io.Reader
+	if filePath == "-" {
+		source = "stdin"
+		reader = stdin
+	} else {
+		f, err := os.Open(filePath)
+		if err != nil {
+			return nil, fmt.Errorf("opening file %s: %w", filePath, err)
+		}
+		defer f.Close()
+		reader = f
+	}
+
+	cfg, err := ReadConfigFromReader(reader)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", source, err)
+	}
+	return cfg, nil
+}
+
+// ReadConfigFromReader decodes a Config from an io.Reader (YAML or JSON). Exported for testing.
+func ReadConfigFromReader(reader io.Reader) (Config, error) {
+	// Read one byte past the cap so an oversized payload fails instead of being
+	// truncated: a cut-off document can still parse as valid YAML, and sending
+	// it would drop every field past the cut.
+	data, err := io.ReadAll(io.LimitReader(reader, maxConfigFileSize+1))
+	if err != nil {
+		return nil, fmt.Errorf("reading input: %w", err)
+	}
+	if len(data) > maxConfigFileSize {
+		return nil, fmt.Errorf("config payload exceeds the %d KiB limit", maxConfigFileSize>>10)
+	}
+
+	if len(bytes.TrimSpace(data)) == 0 {
+		return nil, errEmptyConfigPayload
+	}
+
+	// `config get` writes YAML through encoding/json, which prints small and
+	// large floats with an exponent (1e-07). Promote those back to numbers so a
+	// get-edit-update round trip does not turn them into strings, as the
+	// resource manifest reader does for unstructured documents.
+	//
+	// The strict YAML codec rejects every document that is not a mapping,
+	// including a bare null, so a successful decode always yields a non-nil map.
+	var cfg Config
+	yamlCodec := &format.YAMLCodec{PromoteExponentFloats: true}
+	if err := yamlCodec.Decode(bytes.NewReader(data), &cfg); err != nil {
+		// A document holding only comments or `---` has no body to decode.
+		if errors.Is(err, io.EOF) {
+			return nil, errEmptyConfigPayload
+		}
+		return nil, fmt.Errorf("decoding input: %w", err)
+	}
+	return cfg, nil
 }

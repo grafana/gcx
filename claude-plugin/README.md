@@ -123,7 +123,11 @@ never remove names or regenerate it from the current bundle during retirement.
 `TestBundledCatalog` requires the catalog to retain every snapshot name, even after
 its directory disappears, and requires new bundled names to enter the snapshot.
 It also checks catalog/content consistency and replacement existence against the
-embedded release. These checks run only in tests so a packaging mismatch cannot
+embedded release. `TestBundledSkillsAreAllowlisted` is separate: it checks the
+bundle against `internal/skills/testdata/bundled_skill_allowlist.txt`, which only
+shrinks (see [CONTRIBUTING.md](../CONTRIBUTING.md#agent-skills)). Removing a skill
+means retiring it in the catalog, keeping it in `shipped_skills.txt`, and deleting
+it from that allowlist. These checks run only in tests so a packaging mismatch cannot
 block uninstall.
 
 For the `.agents` installer, commands reconcile the catalog with the selected

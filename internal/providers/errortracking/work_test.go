@@ -150,7 +150,7 @@ func TestErrorsUpdate(t *testing.T) {
 		{name: "a bad error ID", exit: gcxerrors.ExitUsageError, args: []string{"errors", "update", "x", "--project", "314", "--status", "resolved"}, err: `<error> "x" must be a positive error ID`},
 		{name: "a bad second error ID", exit: gcxerrors.ExitUsageError, args: []string{"errors", "update", "42", "0", "--project", "314", "--status", "resolved"}, err: `<error> "0" must be a positive error ID`},
 		{name: "no error ID", args: []string{"errors", "update", "--project", "314", "--status", "resolved"}, exit: gcxerrors.ExitUsageError, err: "requires at least 1 arg(s), only received 0"},
-		{name: "a bad value still gets gcx's own flag error", args: update("--status", "resolved", "--rate-events", "x"), exit: gcxerrors.ExitUsageError, err: `invalid argument "x" for "--rate-events" flag`},
+		{name: "a bad value still gets gcx's own flag error", args: update("--status", "resolved", "--rate-events", "x"), exit: gcxerrors.ExitUsageError, err: "invalid value for --rate-events: expected int"},
 	}
 	bad := [][]string{
 		{},

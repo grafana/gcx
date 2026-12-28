@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/grafana/gcx/internal/agent"
+	"github.com/grafana/gcx/internal/config"
 	"github.com/grafana/gcx/internal/extensions"
 	"github.com/grafana/gcx/internal/extensions/extensionpb"
 	"github.com/hashicorp/go-hclog"
@@ -581,20 +582,72 @@ func TestRun(t *testing.T) {
 		{name: "streamed gcx output", args: []string{"stream", "stream"}, stdout: "streamed\n"},
 		{name: "streamed gcx failure", args: []string{"stream-fail", "denied"}, code: 1, stderr: "Error: denied\nSuggestion: log in again\nError: denied\n"},
 		{name: "output before returning", args: []string{"flood"}, code: 1, stdout: strings.Repeat("x", 2<<20) + "END\n", stderr: "Error: after output\n"},
+		{name: "stack request", args: []string{"http", "", "/api/health", ""}, stdout: "200 -1 GET  yes \n"},
+		{name: "stack request with a body", args: []string{"http", "post", "/api/health", `{"x":1}`}, stdout: "200 -1 POST application/json yes {\"x\":1}\n"},
+		{name: "stack request body defaults to POST", args: []string{"http", "", "/api/health", "{}"}, stdout: "200 -1 POST application/json yes {}\n"},
+		{name: "stack redirect", args: []string{"http", "", "/moved", ""}, stdout: "200 -1 GET  yes \n"},
+		{name: "stack redirect to another host", args: []string{"http", "", "/elsewhere", ""}, stdout: "302 -1 \n"},
+		{name: "stack error status", args: []string{"http", "", "/missing", ""}, stdout: "404 -1 {\"message\":\"not found\"}\n"},
+		{name: "stack stream", args: []string{"http-stream", "/events"}, stdout: "streamed data: 1\nhttp: invalid Read on closed Body\n"},
+		{name: "stack request method", args: []string{"http", "FETCH", "/api/health", ""}, code: 1, stderr: "Error: method \"FETCH\" is not one of GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS, TRACE\n"},
+		{name: "empty stack path", args: []string{"http", "", "", ""}, code: 1, stderr: "Error: path is empty\n"},
+		{name: "absolute stack URL", args: []string{"http", "", "https://example.com/api/health", ""}, code: 1, stderr: "Error: path \"https://example.com/api/health\" is not relative to the stack\n"},
 	}
+	stack := fakeStack(t)
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 			code, err := ext.Run(t.Context(), extensions.RunOptions{
 				Args: tt.args, GCX: gcx, Context: "prod", ConfigFile: "/tmp/gcx.yaml",
 				Interactive: true, ContextName: "prod", Server: "https://example.grafana.net",
-				Stdout: &stdout, Stderr: &stderr,
+				Stdout: &stdout, Stderr: &stderr, GrafanaConfig: stack,
 			})
 			require.NoError(t, err)
 			assert.Equal(t, tt.code, code)
 			assert.Equal(t, tt.stdout, stdout.String())
 			assert.Equal(t, tt.stderr, stderr.String())
 		})
+	}
+}
+
+// fakeStack serves a Grafana stack that requires a bearer token, and returns
+// a loader for its config.
+func fakeStack(t *testing.T) func(context.Context) (config.NamespacedRESTConfig, error) {
+	t.Helper()
+	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("a redirect reached another host")
+	}))
+	t.Cleanup(other.Close)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer test-token" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		switch r.URL.Path {
+		case "/api/health":
+			body, _ := io.ReadAll(r.Body)
+			_, _ = fmt.Fprintf(w, "%s %s %s %s", r.Method, r.Header.Get("Content-Type"), r.Header.Get("X-Test"), body)
+		case "/moved":
+			http.Redirect(w, r, "/api/health", http.StatusFound)
+		case "/elsewhere":
+			w.Header().Set("Location", other.URL)
+			w.WriteHeader(http.StatusFound)
+		case "/events":
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = w.Write([]byte("data: 1\n\n"))
+			_ = http.NewResponseController(w).Flush()
+			<-r.Context().Done()
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"message":"not found"}`))
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return func(context.Context) (config.NamespacedRESTConfig, error) {
+		cfg := config.NamespacedRESTConfig{}
+		cfg.Host = srv.URL
+		cfg.BearerToken = "test-token"
+		return cfg, nil
 	}
 }
 

@@ -225,3 +225,46 @@ func TestValidateSkillName(t *testing.T) {
 		})
 	}
 }
+
+const bundledSkillAllowlist = "testdata/bundled_skill_allowlist.txt"
+
+// TestBundledSkillsAreAllowlisted freezes the set of bundled skills. The
+// allowlist only shrinks: a new skill directory fails the test, and an entry
+// whose skill is gone must be removed. It is
+// separate from shipped_skills.txt, which is an append-only lifecycle record.
+func TestBundledSkillsAreAllowlisted(t *testing.T) {
+	t.Parallel()
+	data, err := os.ReadFile(bundledSkillAllowlist)
+	require.NoError(t, err)
+	allowed := map[string]bool{}
+	for line := range strings.SplitSeq(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		allowed[line] = true
+	}
+	require.NotEmpty(t, allowed)
+
+	source := claudeplugin.SkillsFS()
+	entries, err := fs.ReadDir(source, ".")
+	require.NoError(t, err)
+	bundled := map[string]bool{}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		if _, err := fs.Stat(source, path.Join(entry.Name(), "SKILL.md")); err != nil {
+			continue
+		}
+		bundled[entry.Name()] = true
+		if !allowed[entry.Name()] {
+			t.Errorf("claude-plugin/skills/%s is not in %s. gcx bundles only skills that teach an agent how to use gcx itself; new skills go to https://github.com/grafana/skills. The bundled set is frozen; see CONTRIBUTING.md, \"Agent skills\".", entry.Name(), bundledSkillAllowlist)
+		}
+	}
+	for name := range allowed {
+		if !bundled[name] {
+			t.Errorf("%s lists %q, but claude-plugin/skills/%s/SKILL.md does not exist. The allowlist only shrinks: remove the stale entry. Keep the name in shipped_skills.txt and the catalog.", bundledSkillAllowlist, name, name)
+		}
+	}
+}

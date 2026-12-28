@@ -114,7 +114,7 @@ func (o *versionsListOpts) setup(flags *pflag.FlagSet) {
 	o.IO.BindFlags(flags)
 
 	flags.Int64Var(&o.Limit, "limit", 0, "Maximum number of revisions to return (0 = all)")
-	flags.StringVar(&o.APIVersion, "api-version", "", "API version to use (e.g. dashboard.grafana.app/v1); defaults to server preferred version")
+	flags.StringVar(&o.APIVersion, "api-version", "", "API version to use (e.g. dashboard.grafana.app/v2); defaults to server preferred version")
 }
 
 func (o *versionsListOpts) Validate() error {
@@ -203,7 +203,7 @@ func (o *versionsRestoreOpts) setup(flags *pflag.FlagSet) {
 
 	flags.BoolVar(&o.Force, "force", false, "Skip confirmation prompt")
 	flags.StringVar(&o.Message, "message", "", `Commit message for the restored revision (default: "Restored from version N")`)
-	flags.StringVar(&o.APIVersion, "api-version", "", "API version to use (e.g. dashboard.grafana.app/v1); defaults to server preferred version")
+	flags.StringVar(&o.APIVersion, "api-version", "", "API version to use (e.g. dashboard.grafana.app/v2); defaults to server preferred version")
 }
 
 func (o *versionsRestoreOpts) Validate() error {

@@ -48,6 +48,10 @@ gcx dev generate internal/monitoring/cpu-alert.go --type alertrule
 
 - Filename is normalized to snake_case: `my-dashboard.go` → `my_dashboard.go`
 - Function name is CamelCase: `my-dashboard` → `MyDashboard()`
+- Dashboard stubs use the SDK's `dashboardv2` package and render
+  `dashboard.grafana.app/v2` manifests, which need grafana-foundation-sdk
+  v0.0.13 or later. In a project pinned to an older SDK, upgrade it in
+  `go.mod` before building
 - Package name is derived from the parent directory
 
 ## After Generation: Building Real Dashboards
@@ -59,7 +63,7 @@ for the full builder API reference to customize your dashboards and alerts.
 
 ```go
 import (
-    dashboard "github.com/grafana/grafana-foundation-sdk/go/dashboardv2beta1"
+    dashboard "github.com/grafana/grafana-foundation-sdk/go/dashboardv2"
     "github.com/grafana/grafana-foundation-sdk/go/prometheus"
     "github.com/grafana/grafana-foundation-sdk/go/timeseries"
 )
@@ -71,12 +75,12 @@ builder := dashboard.NewDashboardBuilder("My Dashboard").
     Panel("requests-panel",
         dashboard.NewPanelBuilder().
             Title("Request Rate").
-            Visualization(timeseries.NewVisualizationBuilder()).
+            Visualization(timeseries.NewVisualizationV2Builder()).
             Data(
                 dashboard.NewQueryGroupBuilder().
                     Target(
                         dashboard.NewTargetBuilder().Query(
-                            prometheus.NewDataqueryBuilder().
+                            prometheus.NewQueryV2Builder().
                                 Expr(`rate(http_requests_total[$__rate_interval])`).
                                 LegendFormat("{{method}} {{status}}"),
                         ),

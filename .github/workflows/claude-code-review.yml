@@ -191,11 +191,8 @@ jobs:
 
       - name: Get Vault secrets
         id: get-secrets
-        uses: grafana/shared-workflows/actions/get-vault-secrets@a53fc80bc30b0a16a262520465db899fa3af08b7 # get-vault-secrets/v1.3.2
+        uses: grafana/shared-workflows/actions/get-vault-secrets@9db747257befb42b5a69e806d2eb3f722110e0e0 # get-vault-secrets/v2.2.1
         with:
-          # Keep the secret on the step output instead of exporting it into
-          # $GITHUB_ENV for every later step (incl. claude-code-action).
-          export_env: false
           repo_secrets: |
             ANTHROPIC_API_KEY=anthropic-api-key:api_key
 

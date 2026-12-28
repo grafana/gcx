@@ -171,6 +171,20 @@ func TestResolveDatasource_TypePopulated(t *testing.T) {
 		assert.Equal(t, "prometheus", resolved.Type)
 	})
 
+	t.Run("canonical cloud knowledgegraph match", func(t *testing.T) {
+		restCfg := testDatasourceRESTConfig(t, []map[string]any{
+			{"uid": "kg-cross-stack", "name": "Other stack KG", "type": "grafana-knowledgegraph-datasource"},
+			{"uid": "grafanacloud-knowledgegraph", "name": "grafanacloud-ops-knowledgegraph", "type": "grafana-knowledgegraph-datasource"},
+		})
+
+		resolved, err := dsquery.ResolveDatasource(context.Background(), "", &config.Context{
+			StackEntry: &config.StackConfig{Slug: "ops"},
+		}, restCfg, "knowledgegraph")
+		require.NoError(t, err)
+		assert.Equal(t, "grafanacloud-knowledgegraph", resolved.UID)
+		assert.Equal(t, "grafana-knowledgegraph-datasource", resolved.Type)
+	})
+
 	t.Run("explicit flag does not populate Type", func(t *testing.T) {
 		resolved, err := dsquery.ResolveDatasource(
 			context.Background(),
@@ -287,6 +301,7 @@ func TestNormalizeKind(t *testing.T) {
 		{"grafana-bigquery-datasource", "bigquery"},
 		{"startree-pinot-datasource", "pinot"},
 		{"synthetic-monitoring-datasource", "synthetic-monitoring"},
+		{"grafana-knowledgegraph-datasource", "knowledgegraph"},
 		{"grafana-amazonprometheus-datasource", "prometheus"},
 		{"grafana-azureprometheus-datasource", "prometheus"},
 		{"cloudwatch", "cloudwatch"},

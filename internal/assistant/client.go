@@ -14,8 +14,9 @@ import (
 // DefaultAgentID is the default agent to use if not specified.
 const DefaultAgentID = "grafana_assistant_cli"
 
-// Client is a client for interacting with the Grafana Assistant via A2A API.
+// Client sends prompts and reads conversations from Grafana Assistant.
 type Client struct {
+	direct         bool
 	grafanaURL     string
 	baseURL        string
 	token          string
@@ -46,6 +47,7 @@ func New(opts ClientOptions) *Client {
 	}
 
 	return &Client{
+		direct:         opts.APIEndpoint != "",
 		grafanaURL:     grafanaURL,
 		baseURL:        baseURL,
 		token:          opts.Token,
@@ -97,25 +99,14 @@ func (c *Client) ListChats(ctx context.Context, opts ListChatsOptions) ([]Chat, 
 	return FetchChats(ctx, c.baseURL, token, opts, c.httpClient)
 }
 
-// ValidateCLIContext validates that contextID refers to an existing chat the caller can access.
-// It returns an optional notice when continuing a conversation not started from the CLI.
-func (c *Client) ValidateCLIContext(ctx context.Context, contextID string) (string, error) {
-	chat, err := c.GetChat(ctx, contextID)
-	if err != nil {
-		return "", fmt.Errorf("failed to validate context: %w", err)
-	}
-	return ValidateResumableChatSource(contextID, chat)
-}
-
-// UnsupportedEngineError reports that a prompt targets a chat whose engine gcx
-// cannot continue over A2A: today every engine but legacy, including aisdk.
+// UnsupportedEngineError reports a conversation the selected transport cannot resume.
 type UnsupportedEngineError struct {
 	ContextID string
 	Engine    string
 }
 
 func (e *UnsupportedEngineError) Error() string {
-	return fmt.Sprintf("context %s uses chat engine %q, which gcx cannot continue yet", e.ContextID, e.Engine)
+	return fmt.Sprintf("context %s uses chat engine %q, which this connection cannot continue", e.ContextID, e.Engine)
 }
 
 // ValidateResumableChatSource reports whether chat can be resumed and returns an
@@ -124,24 +115,22 @@ func ValidateResumableChatSource(contextID string, chat *Chat) (string, error) {
 	if chat == nil {
 		return "", fmt.Errorf("context %s not found or not accessible", contextID)
 	}
-	// The Assistant's A2A endpoint runs turns on legacy chats only. On an
-	// aisdk chat the turn "succeeds" but is stored apart from the chat: the
-	// agent sees none of its history and the reply never shows in the UI.
-	// Allow only engines known to work, so a new engine fails the same way.
-	// Relax once the Assistant runs A2A turns on aisdk chats.
+	// An agent reply must land in the same transcript as the prompt.
 	switch chat.Engine {
 	case "", "legacy":
 	default:
 		return "", &UnsupportedEngineError{ContextID: contextID, Engine: chat.Engine}
 	}
-	if chat.Source != "" && chat.Source != "cli" {
+	return chatSourceNotice(contextID, chat.Source), nil
+}
+
+func chatSourceNotice(contextID, source string) string {
+	if source != "" && source != "cli" {
 		return fmt.Sprintf(
 			"Continuing a %s conversation (id: %s). Message history is shared; agent behavior may differ from the CLI assistant.",
-			chat.Source,
-			contextID,
-		), nil
+			source, contextID)
 	}
-	return "", nil
+	return ""
 }
 
 // GetBaseURL returns the computed base URL for API requests.

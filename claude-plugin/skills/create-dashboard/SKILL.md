@@ -93,22 +93,27 @@ gcx resources search "<service-or-team>" --resource dashboards.dashboard.grafana
 
 # Use the hybrid search hit's resource.name as the dashboard UID.
 # For a dashboard text search result, use metadata.name.
-# Pin the API version. Without --api-version the server returns its preferred
-# version, which may use a different spec shape (elements/layout/variables
-# instead of panels/templating) — the jq recipes below would then silently
-# return nothing.
-gcx dashboards get <similar-dashboard-uid> --api-version dashboard.grafana.app/v1beta1 -o json > /tmp/similar-dashboard.json
+# gcx returns the server's preferred version: dashboard.grafana.app/v2 on
+# current Grafana. Check apiVersion before extracting fields.
+gcx dashboards get <similar-dashboard-uid> -o json > /tmp/similar-dashboard.json
+jq -r .apiVersion /tmp/similar-dashboard.json
 ```
 
 If global search is unavailable, find similar dashboards with `gcx dashboards search "<service-or-team>" --limit 5 -o json`.
 
-Extract useful patterns:
+Extract useful patterns from a `dashboard.grafana.app/v2` dashboard:
 
 ```bash
 jq -r '.. | objects | select(.expr?) | .expr' /tmp/similar-dashboard.json | sort -u
-jq '.spec.templating.list[]? | {name,type,query,current}' /tmp/similar-dashboard.json
-jq '.spec.panels[]? | {id,title,type,gridPos}' /tmp/similar-dashboard.json
+jq '.spec.variables[]? | {kind, name: .spec.name, query: .spec.query}' /tmp/similar-dashboard.json
+jq '.spec.elements | to_entries[] | {key, title: .value.spec.title, viz: .value.spec.vizConfig.group}' /tmp/similar-dashboard.json
+jq '.spec.layout.kind' /tmp/similar-dashboard.json
 ```
+
+An older Grafana without v2 returns `v0alpha1`, `v1beta1` or `v1`, which use
+the classic shape: variables in `.spec.templating.list[]` and panels in
+`.spec.panels[]` (with `id`, `title`, `type` and `gridPos`). The `.expr`
+recipe works for every version.
 
 If local repository scans are appropriate under project rules, look for existing
 dashboard builders/manifests and follow their style instead of creating a new
@@ -191,11 +196,17 @@ Start from the live schema instead of guessing fields:
 gcx resources list-types dashboards -o json > /tmp/dashboard-schema.json
 ```
 
-Note: the server returns the schema of its *preferred* dashboard API version,
-which may use a different spec shape (`elements`/`layout`/`variables`), while
-the template below uses the classic `v1beta1` shape (`panels`/`templating`).
-Both versions are accepted on push — just author consistently against one
-version and don't mix fields between them.
+The output is keyed by the server's *preferred* dashboard API version. On
+current Grafana that is `v2`: write new manifests as
+`dashboard.grafana.app/v2` with the template below. Tabs and rows layouts
+(`TabsLayout`, `RowsLayout`) exist only in v2. If the preferred version is
+not `v2`, the server has no v2: author against the schema it returned, set
+`apiVersion` to that version, and use the classic `panels`/`templating` shape.
+Never mix fields from different versions in one manifest.
+
+`gcx resources push` and `gcx dashboards create` send a manifest to the
+version named in its `apiVersion`, so a v2 manifest pushed to a server without
+v2 is rejected.
 
 `gcx resources list-examples` is useful for resource types that ship examples, but
 current dashboard authoring should not depend on an example being available.
@@ -205,7 +216,7 @@ Use a stable slug-like `metadata.name` for the dashboard resource name/UID and a
 human-readable `spec.title` for the displayed title.
 
 ```yaml
-apiVersion: dashboard.grafana.app/v1beta1
+apiVersion: dashboard.grafana.app/v2
 kind: Dashboard
 metadata:
   name: <stable-dashboard-slug>
@@ -214,11 +225,94 @@ metadata:
 spec:
   title: "<Human readable dashboard title>"
   tags: [gcx]
-  timezone: browser
-  schemaVersion: 36
-  templating:
-    list: []
-  panels: []
+  annotations: []
+  cursorSync: "Off"
+  links: []
+  preload: false
+  timeSettings:
+    timezone: browser
+    from: now-6h
+    to: now
+    autoRefresh: ""
+    autoRefreshIntervals: [5s, 10s, 30s, 1m, 5m, 15m, 30m, 1h, 2h, 1d]
+    hideTimepicker: false
+    fiscalYearStartMonth: 0
+  variables: []
+  elements:
+    request-rate:
+      kind: Panel
+      spec:
+        id: 1
+        title: Request rate
+        description: Requests per second by method.
+        links: []
+        data:
+          kind: QueryGroup
+          spec:
+            queries:
+              - kind: PanelQuery
+                spec:
+                  refId: A
+                  hidden: false
+                  query:
+                    kind: DataQuery
+                    group: prometheus
+                    version: v0
+                    datasource:
+                      name: <prometheus-datasource-uid>
+                    spec:
+                      expr: sum by (method) (rate(http_requests_total{service="<service>"}[$__rate_interval]))
+            transformations: []
+            queryOptions: {}
+        vizConfig:
+          kind: VizConfig
+          group: timeseries
+          version: ""
+          spec:
+            options: {}
+            fieldConfig:
+              defaults:
+                unit: reqps
+              overrides: []
+  layout:
+    kind: GridLayout
+    spec:
+      items:
+        - kind: GridLayoutItem
+          spec:
+            x: 0
+            y: 0
+            width: 12
+            height: 8
+            element:
+              kind: ElementReference
+              name: request-rate
+```
+
+Panels live in the `elements` map; the `layout` places them by key through
+`ElementReference`. To group panels, replace the `GridLayout` with a
+`RowsLayout` (collapsible rows) or a `TabsLayout` (tabs). Each row or tab
+holds its own layout, and the two can nest:
+
+```yaml
+  layout:
+    kind: TabsLayout
+    spec:
+      tabs:
+        - kind: TabsLayoutTab
+          spec:
+            title: Overview
+            layout:
+              kind: RowsLayout
+              spec:
+                rows:
+                  - kind: RowsLayoutRow
+                    spec:
+                      title: Traffic
+                      layout:
+                        kind: GridLayout
+                        spec:
+                          items: [] # GridLayoutItem entries as above
 ```
 
 Folder placement is the `grafana.app/folder` **metadata annotation** shown

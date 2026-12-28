@@ -65,9 +65,8 @@ func ErrorToDetailedError(err error) *gcxerrors.DetailedError {
 
 	// Try to convert the error for common error categories
 	errorConverters := []func(err error) (*gcxerrors.DetailedError, bool){
-		convertAlreadyReported,             // Command already rendered a complete diagnostic report
-		convertUnknownFieldSelectionErrors, // --json unknown-field validation
-		convertJQRuntimeErrors,             // --jq runtime failures — includes output shape summary
+		convertAlreadyReported, // Command already rendered a complete diagnostic report
+		convertJQRuntimeErrors, // --jq runtime failures — includes output shape summary
 		convertSavedMutationErrors,
 		convertPartialFailureErrors,
 		convertUsageErrors,
@@ -100,6 +99,7 @@ func ErrorToDetailedError(err error) *gcxerrors.DetailedError {
 		convertSMConfigErrors,                       // Synthetic Monitoring config errors
 		convertCloudConfigErrors,                    // Cloud config / fleet / setup errors
 		convertStacksErrors,                         // Stacks management GCOM errors
+		convertAccessPolicyErrors,                   // Access policy GCOM errors
 		convertFleetHTTPErrors,                      // Fleet Management HTTP errors; 404 splits resource from endpoint
 		convertInstrumentationErrors,                // Instrumentation RMW conflict errors
 		convertInstrumentationMutualExclusiveErrors, // setup: mutually exclusive flag pairs
@@ -142,6 +142,7 @@ func convertUsageErrors(err error) (*gcxerrors.DetailedError, bool) {
 		Summary:     gcxerrors.SummaryInvalidCommandUsage,
 		Details:     details,
 		Suggestions: usageErr.Suggestions,
+		Corrections: usageErr.Corrections,
 		ExitCode:    new(gcxerrors.ExitUsageError),
 	}, true
 }
@@ -1603,27 +1604,6 @@ func adaptiveMetricsScopeFromError(msg string) string {
 	default:
 		return ""
 	}
-}
-
-// convertUnknownFieldSelectionErrors converts UnknownFieldSelectionError (from
-// the --json field validator) into a structured DetailedError with exit code 2
-// (ExitUsageError). The suggestion directs users to run the command with
-// --json list to discover valid field names.
-func convertUnknownFieldSelectionErrors(err error) (*gcxerrors.DetailedError, bool) {
-	var fieldErr cmdoutput.UnknownFieldSelectionError
-	if !errors.As(err, &fieldErr) {
-		return nil, false
-	}
-
-	exitCode := gcxerrors.ExitUsageError
-	return &gcxerrors.DetailedError{
-		Summary:  gcxerrors.SummaryInvalidCommandUsage,
-		Details:  fieldErr.Error(),
-		ExitCode: &exitCode,
-		Suggestions: []string{
-			"Run the command with --json list to enumerate valid field names",
-		},
-	}, true
 }
 
 // convertJQRuntimeErrors converts JQRuntimeError (a --jq expression failed

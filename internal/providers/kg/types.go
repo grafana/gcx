@@ -374,6 +374,12 @@ type LLMSummaryRequest struct {
 	HideAssertionsPresentMoreThanPercentageOfTime int         `json:"hideAssertionsPresentMoreThanPercentageOfTime"`
 	IncludeSuggestions                            bool        `json:"includeSuggestions"`
 	IncludeRcaPatterns                            bool        `json:"includeRcaPatterns"`
+	// IncludeHealthStates asks for each insight timeline's healthStates, and
+	// IncludeTimelineFields for its onset, until, peakSeverity and presence;
+	// the two are independent. A server that predates them ignores both and
+	// returns healthStates only.
+	IncludeHealthStates   bool `json:"includeHealthStates"`
+	IncludeTimelineFields bool `json:"includeTimelineFields"`
 }
 
 // CypherInsight is a single insight on a Cypher search entity.

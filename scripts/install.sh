@@ -221,8 +221,7 @@ verify_checksum() {
     elif command -v shasum >/dev/null 2>&1; then
         actual=$(shasum -a 256 "$archive_path" | cut -d' ' -f1)
     else
-        warn "Neither sha256sum nor shasum found. Skipping checksum verification."
-        return 0
+        err "Neither sha256sum nor shasum found. Install coreutils (sha256sum) or perl's shasum, then rerun the installer."
     fi
 
     if [ "$actual" != "$expected" ]; then

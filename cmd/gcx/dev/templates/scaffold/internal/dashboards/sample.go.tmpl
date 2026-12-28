@@ -3,7 +3,7 @@ package dashboards
 import (
 	"fmt"
 
-	dashboard "github.com/grafana/grafana-foundation-sdk/go/dashboardv2beta1"
+	dashboard "github.com/grafana/grafana-foundation-sdk/go/dashboardv2"
 	"github.com/grafana/grafana-foundation-sdk/go/resource"
 	"github.com/grafana/grafana-foundation-sdk/go/testdata"
 	"github.com/grafana/grafana-foundation-sdk/go/timeseries"
@@ -12,12 +12,12 @@ import (
 func randomWalkPanel(panelId int, seriesCount int64) *dashboard.PanelBuilder {
 	return dashboard.NewPanelBuilder().
 		Title(fmt.Sprintf("New panel %d", panelId)).
-		Visualization(timeseries.NewVisualizationBuilder()).
+		Visualization(timeseries.NewVisualizationV2Builder()).
 		Data(
 			dashboard.NewQueryGroupBuilder().
 				Target(
 					dashboard.NewTargetBuilder().Query(
-						testdata.NewQueryBuilder().
+						testdata.NewQueryV2Builder().
 							ScenarioId("random_walk").
 							SeriesCount(seriesCount),
 					),

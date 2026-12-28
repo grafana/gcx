@@ -7,6 +7,9 @@ import (
 	"strings"
 
 	"github.com/grafana/gcx/cmd/gcx/fail"
+	"github.com/grafana/gcx/internal/agent"
+	"github.com/grafana/gcx/internal/gcxerrors"
+	"github.com/grafana/gcx/internal/suggest"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 )
@@ -57,28 +60,130 @@ func ValidateArgs(rootCmd *cobra.Command, args []string) error {
 		return nil
 	}
 
-	if !parseGroupFlags(cmd, remaining) {
+	parsed := parseGroupFlags(cmd, remaining)
+	var unknown string
+	if parsed {
+		positionals := cmd.Flags().Args()
+		if len(positionals) == 0 {
+			return nil
+		}
+		unknown = positionals[0]
+	} else {
+		// A leaf flag can prevent the group from parsing its arguments.
+		// Only check the first token that could be a subcommand.
+		unknown = firstGroupPositional(cmd.Flags(), remaining)
+	}
+	candidates := subcommandCandidates(cmd, unknown)
+	if !parsed && len(candidates) == 0 {
 		return nil
 	}
 
-	positionals := cmd.Flags().Args()
-	if len(positionals) == 0 {
-		return nil
+	suggestions := []string{}
+	corrections := []gcxerrors.Correction{}
+	for _, sub := range candidates {
+		if corrected, ok := substituteCommand(args, unknown, sub.Name()); ok {
+			invocation, safe := correctionCommand(sub, corrected)
+			if !safe {
+				continue
+			}
+			suggestions = append(suggestions, fmt.Sprintf("Did you mean '%s'?", invocation))
+			corrections = append(corrections, gcxerrors.Correction{
+				Command: invocation,
+				Hint:    sub.Annotations[agent.AnnotationLLMHint],
+			})
+		}
 	}
 
 	commandPath := strings.TrimSpace(cmd.CommandPath())
-	suggestions := []string{}
 	if commandPath != "" {
-		for _, name := range cmd.SuggestionsFor(positionals[0]) {
-			suggestions = append(suggestions, fmt.Sprintf("Did you mean '%s %s'?", commandPath, name))
+		if len(corrections) == 0 {
+			for _, name := range cmd.SuggestionsFor(unknown) {
+				suggestions = append(suggestions, fmt.Sprintf("Did you mean '%s %s'?", commandPath, name))
+			}
 		}
 		suggestions = append(suggestions, fmt.Sprintf("Run '%s --help' for full usage and examples", commandPath))
 	}
 
 	return &fail.UsageError{
-		Message:     formatUnknownGroupCommand(cmd, positionals[0]),
+		Message:     formatUnknownGroupCommand(cmd, unknown, candidates),
 		Suggestions: suggestions,
+		Corrections: corrections,
 	}
+}
+
+// firstGroupPositional follows Cobra's rule for a flag the group cannot
+// resolve. A long flag or single shorthand with no equals sign takes the
+// next token unless the group knows it has a value when used on its own.
+func firstGroupPositional(flags *pflag.FlagSet, args []string) string {
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		switch {
+		case arg == "--":
+			return ""
+		case strings.HasPrefix(arg, "--") && !strings.Contains(arg, "="):
+			if flag := flags.Lookup(arg[2:]); flag == nil || flag.NoOptDefVal == "" {
+				i++
+			}
+		case strings.HasPrefix(arg, "-") && len(arg) == 2:
+			if flag := flags.ShorthandLookup(arg[1:]); flag == nil || flag.NoOptDefVal == "" {
+				i++
+			}
+		case !strings.HasPrefix(arg, "-"):
+			return arg
+		}
+	}
+	return ""
+}
+
+// substituteCommand preserves every explicit flag and positional argument.
+// If the typo occurs more than once, its location is ambiguous and no
+// complete correction is emitted.
+func substituteCommand(args []string, unknown, candidate string) ([]string, bool) {
+	index := -1
+	for i, arg := range args {
+		if arg != unknown {
+			continue
+		}
+		if index >= 0 {
+			return nil, false
+		}
+		index = i
+	}
+	if index < 0 {
+		return nil, false
+	}
+	corrected := append([]string(nil), args...)
+	corrected[index] = candidate
+	return corrected, true
+}
+
+// subcommandCandidates fuzzy-matches an unknown token against the group's
+// available subcommand names and aliases, returning the matched subcommands
+// best-first (deduplicated when a name and alias hit the same command).
+func subcommandCandidates(cmd *cobra.Command, unknown string) []*cobra.Command {
+	vocabulary := []string{}
+	byToken := map[string]*cobra.Command{}
+	for _, sub := range cmd.Commands() {
+		if !sub.IsAvailableCommand() || sub.Name() == "help" {
+			continue
+		}
+		for _, token := range append([]string{sub.Name()}, sub.Aliases...) {
+			vocabulary = append(vocabulary, token)
+			byToken[strings.ToLower(token)] = sub
+		}
+	}
+
+	candidates := []*cobra.Command{}
+	seen := map[*cobra.Command]bool{}
+	for _, token := range suggest.Candidates(unknown, vocabulary) {
+		sub := byToken[strings.ToLower(token)]
+		if sub == nil || seen[sub] {
+			continue
+		}
+		seen[sub] = true
+		candidates = append(candidates, sub)
+	}
+	return candidates
 }
 
 func trimLeadingRootFlags(rootCmd *cobra.Command, args []string) ([]string, bool) {
@@ -134,7 +239,7 @@ func parseGroupFlags(cmd *cobra.Command, args []string) bool {
 	return cmd.ParseFlags(args) == nil
 }
 
-func formatUnknownGroupCommand(cmd *cobra.Command, unknown string) string {
+func formatUnknownGroupCommand(cmd *cobra.Command, unknown string, candidates []*cobra.Command) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "unknown command %q for %q\n\n", unknown, cmd.CommandPath())
 	fmt.Fprintln(&b, "Usage:")
@@ -143,6 +248,14 @@ func formatUnknownGroupCommand(cmd *cobra.Command, unknown string) string {
 		fmt.Fprint(&b, " [flags]")
 	}
 	fmt.Fprintln(&b)
+
+	if len(candidates) > 0 {
+		fmt.Fprintln(&b)
+		fmt.Fprintln(&b, "Did you mean this?")
+		for _, sub := range candidates {
+			fmt.Fprintf(&b, "  %s\n", sub.Name())
+		}
+	}
 
 	if cmd.HasAvailableSubCommands() {
 		fmt.Fprintln(&b)

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/grafana/gcx/internal/config"
+	"github.com/grafana/gcx/internal/gcxerrors"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/assert"
@@ -254,6 +255,25 @@ func pflagError(t *testing.T, args ...string) error {
 	return err
 }
 
+// The flag-error hook wraps the usage error built by flagUsageError, so the
+// classification must still reach the pflag error through Unwrap.
+func TestFlagFailureTelemetryInfoThroughUsageError(t *testing.T) {
+	rootCmd := parseFailureTestTree()
+	get, _, err := rootCmd.Find([]string{"dashboards", "get"})
+	require.NoError(t, err)
+
+	unknown := &flagParseError{cmd: get, err: flagUsageError(get, pflagError(t, "--frmat=json"), []string{"dashboards", "get", "--frmat=json"})}
+	info := flagFailureTelemetryInfo(unknown, "")
+	require.NotNil(t, info.ParseError)
+	assert.Equal(t, parseErrorUnknownFlag, info.ParseError.Kind)
+	assert.Equal(t, "frmat", info.ParseError.Flags)
+
+	invalid := &flagParseError{cmd: get, err: flagUsageError(get, pflagError(t, "--limit=abc"), nil)}
+	info = flagFailureTelemetryInfo(invalid, "")
+	require.NotNil(t, info.ParseError)
+	assert.Equal(t, parseErrorInvalidArgs, info.ParseError.Kind)
+}
+
 func TestFlagFailureTelemetryInfo(t *testing.T) {
 	rootCmd := parseFailureTestTree()
 	dashboards, _, err := rootCmd.Find([]string{"dashboards"})
@@ -403,4 +423,28 @@ func TestLevenshtein(t *testing.T) {
 	for _, tt := range tests {
 		assert.Equal(t, tt.want, levenshtein(tt.a, tt.b), "%s vs %s", tt.a, tt.b)
 	}
+}
+
+func TestFlagErrorHookKeepsSuggestionsAndParseTelemetry(t *testing.T) {
+	t.Setenv(config.ConfigFileEnvVar, filepath.Join(t.TempDir(), "no-config.yaml"))
+	rootCmd := newCommand("test", nil)
+	rootCmd.Use = "gcx"
+	leaf := &cobra.Command{Use: "parse-probe", Run: func(*cobra.Command, []string) {}}
+	leaf.Flags().String("format", "", "Output format")
+	rootCmd.AddCommand(leaf)
+	parseErr := leaf.ParseFlags([]string{"--formt", "json"})
+	require.Error(t, parseErr)
+	err := rootCmd.FlagErrorFunc()(leaf, parseErr)
+	var usageErr *gcxerrors.UsageError
+	require.ErrorAs(t, err, &usageErr)
+	assert.Contains(t, usageErr.Suggestions, "Did you mean '--format'?")
+	var flagErr *flagParseError
+	require.ErrorAs(t, err, &flagErr)
+	assert.Same(t, leaf, flagErr.cmd)
+	info := parseFailureTelemetryInfo(rootCmd, []string{"parse-probe", "--formt", "json"}, err)
+	require.NotNil(t, info.ParseError)
+	assert.Equal(t, ParseFailure{
+		Kind: parseErrorUnknownFlag, Parent: "parse-probe", Attempted: "parse-probe",
+		Flags: "formt", Nearest: "format", Distance: 1,
+	}, *info.ParseError)
 }

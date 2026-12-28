@@ -258,7 +258,7 @@ To try changes before the next release, build and install from the [`main` branc
 go install github.com/grafana/gcx/cmd/gcx@main
 ```
 
-Builds from `main` are unreleased. Use them at your own risk because commands and flags can change and the build can break. To return to the [latest stable release](https://github.com/grafana/gcx/releases/latest) with Go, rerun the install command with `@latest`.
+Builds from `main` are unreleased: commands and flags can change, and a build can break. To return to the [latest stable release](https://github.com/grafana/gcx/releases/latest), rerun the install command with `@latest`.
 
 ## Shell completion
 

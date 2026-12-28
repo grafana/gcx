@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/grafana/gcx/cmd/gcx/root"
@@ -588,8 +589,8 @@ func bundled(file, body, bundle string) string {
 func TestUpsertBundles(t *testing.T) {
 	e := newUpsertEnv(t)
 	const (
-		mainJS = "var t={pay(){}};t.pay();"
-		appJS  = "function a(){}a();"
+		mainJS = `var t={release:"v1 a/b",pay(){}};t.pay();`
+		appJS  = `function a(){return"v1 a/b"}a();`
 	)
 	e.runCases(t, []upsertCase{
 		{name: "a map with its bundle next to it goes up as one archive with both", calls: sent(),
@@ -609,6 +610,16 @@ func TestUpsertBundles(t *testing.T) {
 				assert.Equal(t, []tarEntry{{"app.js.map", appMap}, {"app.js", appJS}, {"vendor.js.map", vendorMap}}, untgz(t, e.body))
 				assert.JSONEq(t, e.mutation(`[`+bundled("app.js.map", appMap, appJS)+`,`+entry("vendor.js.map", vendorMap)+`]`,
 					nativeList("skipped", "dist/._app.js", "dist/lone.js")), out)
+			}},
+		{name: "a warning says when no uploaded bundle contains the release", calls: sent(),
+			write: map[string]string{"main.js": "var t={pay(){}};t.pay();"},
+			check: func(t *testing.T, out string, _ error) {
+				t.Helper()
+				e.asArchive(t)
+				assert.JSONEq(t, e.mutation(`[`+bundled("main.js.map", okMap, "var t={pay(){}};t.pay();")+`]`, ""), out)
+				assert.Equal(t, "warn: None of the uploaded bundles contains release v1 a/b. "+
+					"An event carries the release only if the app's code sets it, so frames from this build stay minified "+
+					"unless the build writes the release into the bundle. Ignore this if the app sets its release at runtime.\n", e.stderr.String())
 			}},
 		{name: "text shows the bundle size", format: "text", calls: sent(),
 			write: map[string]string{"main.js": mainJS},
@@ -792,8 +803,8 @@ func TestUpsertBundles(t *testing.T) {
 func TestUpsertUnreadableBundles(t *testing.T) {
 	e := newUpsertEnv(t)
 	const (
-		mainJS = "var t={pay(){}};t.pay();"
-		appJS  = "function a(){}a();"
+		mainJS = `var t={release:"v1 a/b",pay(){}};t.pay();`
+		appJS  = `function a(){return"v1 a/b"}a();`
 	)
 	e.runCases(t, []upsertCase{
 		{name: "bundles that cannot be read are skipped, and the map still goes up", files: []string{"dist"}, calls: sent(),
@@ -841,8 +852,8 @@ func TestUpsertUnreadableBundles(t *testing.T) {
 func TestUpsertBundleOrder(t *testing.T) {
 	e := newUpsertEnv(t)
 	const (
-		mainJS = "var t={pay(){}};t.pay();"
-		appJS  = "function a(){}a();"
+		mainJS = `var t={release:"v1 a/b",pay(){}};t.pay();`
+		appJS  = `function a(){return"v1 a/b"}a();`
 	)
 	e.runCases(t, []upsertCase{
 		{name: "a bundle whose comment names the map wins over the bundle next to the map", files: []string{"maps", "js"}, calls: sent(),
@@ -902,7 +913,7 @@ func TestUpsertBundleOrder(t *testing.T) {
 
 func TestUpsertBundleComments(t *testing.T) {
 	e := newUpsertEnv(t)
-	const appJS = "function a(){}a();\n"
+	const appJS = "function a(){return\"v1 a/b\"}a();\n"
 	rows := []struct {
 		name, bundle string
 		taken        bool
@@ -1418,5 +1429,31 @@ func TestSourcemapsStatus(t *testing.T) {
 		}, args: status("v1"), calls: []string{project, route}, exit: gcxerrors.ExitGeneralError,
 			err: "release is required"},
 		{name: "an empty release sends nothing", args: status(" "), exit: gcxerrors.ExitUsageError, err: "--release must not be empty"},
+		{name: "a waiting map is shown at once without --wait", setup: func(f *fakeET) {
+			f.reply(route, 200, waitingBody)
+		}, args: status("v1", "-o", "json"), calls: []string{project, route}, json: `{"items":[{"file":"main.js.map","names":"waiting"}]}`},
+		{name: "--wait asks again until no map is waiting", setup: func(f *fakeET) {
+			var asked atomic.Int32
+			f.handle(route, func(w http.ResponseWriter, _ *http.Request) {
+				body := `{"files":[{"file":"main.js.map","names":"ready"}]}`
+				if asked.Add(1) == 1 {
+					body = waitingBody
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, err := io.WriteString(w, body)
+				assert.NoError(f.t, err)
+			})
+		}, args: status("v1", "--wait", "300ms", "-o", "json"), calls: []string{project, route, route}, json: `{"items":[{"file":"main.js.map","names":"ready"}]}`},
+		{name: "--wait asks once more at the end, then fails when a map is still waiting", setup: func(f *fakeET) {
+			f.reply(route, 200, waitingBody)
+		}, args: status("v1", "--wait", "300ms"), calls: []string{project, route, route}, exit: gcxerrors.ExitGeneralError,
+			err: "Source maps of release v1 in project Checkout API (ID 314) are still waiting for their names after 300ms"},
+		{name: "--wait fails when a map's names failed", setup: func(f *fakeET) {
+			f.reply(route, 200, nameStatusBody)
+		}, args: status("v1", "--wait", "10m"), calls: []string{project, route}, exit: gcxerrors.ExitGeneralError,
+			err: "Source maps of release v1 in project Checkout API (ID 314) have no method names: bad.js.map (the parser crashed)"},
+		{name: "a negative --wait sends nothing", args: status("v1", "--wait", "-1s"), exit: gcxerrors.ExitUsageError, err: "invalid --wait -1s: must be >= 0"},
 	})
 }
+
+const waitingBody = `{"files":[{"file":"main.js.map","names":"waiting"}]}`

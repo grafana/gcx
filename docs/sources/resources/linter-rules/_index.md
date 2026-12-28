@@ -5,11 +5,11 @@ labels:
     - cloud
     - enterprise
     - oss
-description: Built-in gcx lint rules and the restrictions on custom rules.
+description: Built-in gcx lint rules.
 keywords:
   - gcx
   - Grafana CLI
-weight: 100
+weight: 3
 ---
 
 # Linter rules
@@ -21,16 +21,4 @@ Run `gcx dev lint list-rules` to list the rules bundled with your installed vers
 - [Valid PromQL targets](./dashboard/target-valid-promql/)
 - [Uneditable dashboards](./dashboard/uneditable-dashboard/)
 
-## Custom rules
-
-Custom rules are loaded via `gcx dev lint run --rules <path>`. They run inside a
-restricted OPA capabilities sandbox. The following built-in
-OPA functions are **not available** in custom rules:
-
-| Disallowed builtin | Reason |
-| ------------------ | ------ |
-| `http.send` | Network exfiltration vector |
-| `net.*` (all `net.` prefixed builtins) | Network exfiltration vector |
-| `opa.runtime` | Runtime introspection / environment disclosure |
-
-No flag is provided to re-enable these functions. Bundled rules are unaffected.
+To turn rules on or off, or to write and run your own rules, refer to [Lint resources](../lint-resources/).

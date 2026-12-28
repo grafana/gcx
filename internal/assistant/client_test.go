@@ -316,3 +316,52 @@ func TestNew_CustomAgentID(t *testing.T) {
 		t.Errorf("GetAgentID() = %q, want %q", c.GetAgentID(), "lodestone")
 	}
 }
+
+func TestValidateResumableChatSource(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		source     string
+		engine     string
+		wantNotice bool
+		wantErr    bool
+	}{
+		{name: "cli", source: "cli"},
+		{name: "assistant", source: "assistant", wantNotice: true},
+		{name: "a2a", source: "a2a", wantNotice: true},
+		{name: "slack", source: "slack", wantNotice: true},
+		{name: "legacy engine", source: "assistant", engine: "legacy", wantNotice: true},
+		{name: "aisdk engine refused", source: "assistant", engine: "aisdk", wantErr: true},
+		{name: "aisdk cli chat refused", source: "cli", engine: "aisdk", wantErr: true},
+		{name: "unknown engine refused", source: "cli", engine: "future", wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			notice, err := assistant.ValidateResumableChatSource("chat-id", &assistant.Chat{
+				ID:     "chat-id",
+				Source: tt.source,
+				Engine: tt.engine,
+			})
+
+			if tt.wantErr {
+				if err == nil {
+					t.Fatal("expected error, got nil")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if tt.wantNotice && notice == "" {
+				t.Fatal("expected notice for non-cli source")
+			}
+			if !tt.wantNotice && notice != "" {
+				t.Fatalf("expected empty notice, got %q", notice)
+			}
+		})
+	}
+}

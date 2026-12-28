@@ -1592,6 +1592,47 @@ current-context: prod
 	assert.NotEqual(t, "https://prod.grafana.net", restCfg.Host)
 }
 
+// TestConfigLoader_LoadStoredGrafanaConfig_IgnoresEnvOverrides pins that the
+// stored loader keeps the process's GRAFANA_* variables, meant for the active
+// context, away from a second named context. org-id is set for the same reason
+// as in TestConfigLoader_LoadGrafanaConfig_ContextOverrideBeforeEnvVars.
+func TestConfigLoader_LoadStoredGrafanaConfig_IgnoresEnvOverrides(t *testing.T) {
+	cfgFile := writeConfigFile(t, `
+version: 1
+stacks:
+  prod:
+    grafana:
+      server: https://prod.grafana.net
+      token: prod-token
+      org-id: 1
+contexts:
+  prod:
+    stack: prod
+current-context: prod
+`)
+	t.Setenv("GRAFANA_TOKEN", "env-token")
+	t.Setenv("GRAFANA_SERVER", "https://staging.grafana.net")
+
+	loader := &providers.ConfigLoader{}
+	loader.SetConfigFile(cfgFile)
+	loader.SetContextName("prod")
+
+	stored, err := loader.LoadStoredGrafanaConfig(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, "https://prod.grafana.net", stored.Host)
+	assert.Equal(t, "prod-token", stored.BearerToken)
+
+	withEnv, err := loader.LoadGrafanaConfig(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, "https://staging.grafana.net", withEnv.Host, "the active context still takes the environment")
+	assert.Equal(t, "env-token", withEnv.BearerToken)
+
+	loader.SetContextName("bogus")
+	_, err = loader.LoadStoredGrafanaConfig(context.Background())
+	var ctxErr *internalconfig.ContextNotFoundError
+	require.ErrorAs(t, err, &ctxErr, "the named context must still exist")
+}
+
 func TestConfigLoader_LoadCloudConfig_ContextOverrideBeforeEnvVars(t *testing.T) {
 	wantStack := cloud.StackInfo{ID: 7, Slug: "staging-stack", Name: "Staging"}
 	srv := newMockGCOMServer(t, wantStack)

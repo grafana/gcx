@@ -4,12 +4,16 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
+
+	"github.com/grafana/gcx/internal/gcxerrors"
+	"github.com/grafana/gcx/internal/providers"
 )
 
 const (
@@ -18,6 +22,7 @@ const (
 	recommendationsPath      = "/adaptive-traces/api/v1/recommendations"
 	recommendationApplyFmt   = recommendationsPath + "/%s/apply"
 	recommendationDismissFmt = recommendationsPath + "/%s/dismiss"
+	configPath               = "/adaptive-traces/api/v1/config"
 )
 
 // Client is an HTTP client for the Adaptive Traces API.
@@ -199,6 +204,87 @@ func (c *Client) DismissRecommendation(ctx context.Context, id string) error {
 	}
 
 	return nil
+}
+
+// GetConfig returns the Adaptive Traces tenant configuration.
+func (c *Client) GetConfig(ctx context.Context) (Config, error) {
+	resp, err := c.doRequest(ctx, http.MethodGet, configPath, nil)
+	if err != nil {
+		return nil, fmt.Errorf("getting config: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("adaptive-traces: get config: %w", configErrorResponse(resp))
+	}
+
+	var cfg Config
+	if err := json.NewDecoder(resp.Body).Decode(&cfg); err != nil {
+		return nil, fmt.Errorf("decoding config: %w", err)
+	}
+	if cfg == nil {
+		cfg = Config{}
+	}
+	return cfg, nil
+}
+
+// UpdateConfig replaces the Adaptive Traces tenant configuration with a PUT.
+// The API resets every writable field missing from cfg to its default, so cfg
+// must be the complete desired document.
+func (c *Client) UpdateConfig(ctx context.Context, cfg Config) error {
+	// OTTL conditions are full of < and >; HTML escaping would turn each into a
+	// six-byte \u003c sequence and push a payload under gcx's cap over the API's.
+	var body bytes.Buffer
+	enc := json.NewEncoder(&body)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(cfg); err != nil {
+		return fmt.Errorf("marshalling config: %w", err)
+	}
+
+	resp, err := c.doRequest(ctx, http.MethodPut, configPath, &body)
+	if err != nil {
+		return fmt.Errorf("updating config: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
+		return fmt.Errorf("adaptive-traces: update config: %w", configErrorResponse(resp))
+	}
+
+	return nil
+}
+
+// maxConfigErrorBodyBytes caps how much of a failed config response is read.
+const maxConfigErrorBodyBytes = 1 << 20
+
+// codeTenantNotFound is the error code the API returns, with a 404, for a stack
+// that has no Adaptive Traces tenant.
+const codeTenantNotFound = "tenant_not_found"
+
+// errTenantNotFound matches a config response carrying codeTenantNotFound.
+var errTenantNotFound = errors.New("the Adaptive Traces API has no tenant for this stack")
+
+// configErrorResponse returns the shared typed HTTP error for a failed config
+// request. When the API reports a missing tenant, the error also matches
+// errTenantNotFound; the error code is the stable signal, not the message text.
+func configErrorResponse(resp *http.Response) error {
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxConfigErrorBodyBytes))
+	if err != nil {
+		return fmt.Errorf("%w (could not read body: %w)", providers.FormatError(resp.StatusCode, nil), err)
+	}
+
+	statusErr := providers.FormatError(resp.StatusCode, body)
+	if typed, ok := errors.AsType[*gcxerrors.HTTPStatusError](statusErr); ok {
+		typed.ContentType = resp.Header.Get("Content-Type")
+	}
+
+	var apiErr struct {
+		Code string `json:"code"`
+	}
+	if resp.StatusCode == http.StatusNotFound && json.Unmarshal(body, &apiErr) == nil && apiErr.Code == codeTenantNotFound {
+		return fmt.Errorf("%w: %w", errTenantNotFound, statusErr)
+	}
+	return statusErr
 }
 
 func (c *Client) doRequest(ctx context.Context, method, path string, body io.Reader) (*http.Response, error) {

@@ -27,8 +27,8 @@ func newRegexNameMatcher(pattern string) (*promlabels.Matcher, error) {
 	return m, nil
 }
 
-// resolveNameMatcher builds the __name__ matcher for the search commands'
-// --metric / --metric-regex flags, which are mutually exclusive. It returns
+// resolveNameMatcher builds the __name__ matcher for the labels and search
+// commands' --metric / --metric-regex flags, which are mutually exclusive. It returns
 // (nil, "", nil) when neither is set.
 func resolveNameMatcher(metric, metricRegex string) (*promlabels.Matcher, string, error) {
 	switch {
@@ -51,9 +51,8 @@ func resolveNameMatcher(metric, metricRegex string) (*promlabels.Matcher, string
 // always narrows. A nil nameMatcher validates match's syntax and returns it
 // unchanged. Repeated match selectors remain a union: the Prometheus/Mimir
 // API returns results from series matching any match[] parameter. flagName
-// names the offending flag in error messages (e.g. "metric" for the labels
-// command's or search commands' --metric, "metric-regex" for the search
-// commands' --metric-regex).
+// names the offending flag in error messages (e.g. "metric" for --metric,
+// "metric-regex" for --metric-regex).
 func foldNameMatcherSelector(flagName string, nameMatcher *promlabels.Matcher, match []string) ([]string, error) {
 	parser := promparser.NewParser(promparser.Options{})
 
@@ -69,7 +68,16 @@ func foldNameMatcherSelector(flagName string, nameMatcher *promlabels.Matcher, m
 		return match, nil
 	}
 
+	// The Prometheus API rejects a match[] selector whose matchers all match
+	// the empty string, such as {__name__=~".*"}. Every series has a
+	// non-empty metric name, so __name__!="" makes such a selector valid and
+	// does not change the result.
+	nonEmptyName := promlabels.MustNewMatcher(promlabels.MatchNotEqual, model.MetricNameLabel, "")
+
 	if len(match) == 0 {
+		if nameMatcher.Matches("") {
+			return []string{"{" + nameMatcher.String() + "," + nonEmptyName.String() + "}"}, nil
+		}
 		return []string{"{" + nameMatcher.String() + "}"}, nil
 	}
 
@@ -83,7 +91,11 @@ func foldNameMatcherSelector(flagName string, nameMatcher *promlabels.Matcher, m
 		// A selector may already constrain __name__ (a bare metric name or an
 		// explicit matcher).
 		redundant := false
+		matchesEmpty := nameMatcher.Matches("")
 		for _, m := range matchers {
+			if !m.Matches("") {
+				matchesEmpty = false
+			}
 			if m.Name != model.MetricNameLabel {
 				continue
 			}
@@ -112,10 +124,12 @@ func foldNameMatcherSelector(flagName string, nameMatcher *promlabels.Matcher, m
 				}
 				continue
 			}
-			// Both are regexes: whether their languages intersect is
-			// undecidable in general, so only an exact duplicate is treated
-			// as redundant. Anything else is folded in as an additional
-			// __name__ matcher — valid PromQL, ANDed with the existing one.
+			// m is a regex or a negative matcher. gcx does not test whether
+			// both matchers can match one name: for two regexes that test
+			// needs an intersection of their automata, which gcx does not
+			// build. So only an exact duplicate is treated as redundant.
+			// Anything else is folded in as an additional __name__ matcher —
+			// valid PromQL, ANDed with the existing one.
 			if m.Type == nameMatcher.Type && m.Value == nameMatcher.Value {
 				redundant = true
 			}
@@ -124,12 +138,15 @@ func foldNameMatcherSelector(flagName string, nameMatcher *promlabels.Matcher, m
 		// Brace-joining is safe despite Pattern 14's no-string-formatting rule:
 		// every part is a canonical Matcher.String() rendering, and
 		// promql-builder cannot express a matcher-only selector.
-		parts := make([]string, 0, len(matchers)+1)
+		parts := make([]string, 0, len(matchers)+2)
 		for _, m := range matchers {
 			parts = append(parts, m.String())
 		}
 		if !redundant {
 			parts = append(parts, nameMatcher.String())
+		}
+		if matchesEmpty {
+			parts = append(parts, nonEmptyName.String())
 		}
 
 		folded = append(folded, "{"+strings.Join(parts, ",")+"}")

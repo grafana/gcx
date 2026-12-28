@@ -1,0 +1,46 @@
+# Bundled skill allowlist. This list only shrinks.
+#
+# gcx bundles only skills that teach an agent how to use gcx itself (commands,
+# flags, output). Guidance about using a command belongs in its help, examples
+# or error hints. Everything else belongs in https://github.com/grafana/skills.
+# See CONTRIBUTING.md, "Agent skills".
+#
+# - Removing a skill is free: delete its directory and its line here. Retire it in
+#   claude-plugin/skills-catalog.yaml and keep it in shipped_skills.txt, as
+#   claude-plugin/README.md describes.
+# - Adding a skill means adding a line here, and the PR must link a positive eval
+#   result: the skill improves on the no-skill baseline, with no drop in pass rate
+#   and no worse cost-adjusted score.
+# - Edits to a skill already listed need no change here.
+#
+# One directory name under claude-plugin/skills/ per line, sorted. This is not
+# shipped_skills.txt: that file is an append-only lifecycle record and never
+# drops names.
+agento11y
+agento11y-instrument
+agento11y-prod-setup
+agento11y-test-starter
+create-dashboard
+debug-with-grafana
+diagnose-entity-graph
+error-tracking
+gcx
+gcx-demo
+gcx-observability
+generate-resource-stubs
+grafana-pages
+import-dashboards
+investigate-alert
+kg-tune-insights
+manage-dashboards
+map-source-code
+oncall-triage
+scaffold-project
+setup-gcx
+slo-check-status
+slo-investigate
+slo-manage
+slo-optimize
+synth-check-status
+synth-investigate-check
+synth-manage-checks

@@ -181,7 +181,7 @@ func TestNewCommand_ParsingFailuresAreUsageErrors(t *testing.T) {
 		want string
 	}{
 		{"unknown flag", []string{"dashboards", "get", "uid", "--nonesuch"}, "unknown flag: --nonesuch"},
-		{"invalid typed flag", []string{"dashboards", "get", "uid", "--limit", "abc"}, `invalid argument "abc" for "--limit" flag`},
+		{"invalid typed flag", []string{"dashboards", "get", "uid", "--limit", "abc"}, "invalid value for --limit: expected int"},
 		{"missing flag value", []string{"dashboards", "get", "uid", "--limit"}, "flag needs an argument: --limit"},
 		{"missing argument", []string{"dashboards", "get"}, "accepts 1 arg(s), received 0"},
 		{"extra argument", []string{"dashboards", "get", "uid", "extra"}, "accepts 1 arg(s), received 2"},
@@ -654,7 +654,7 @@ func TestF1_NewFlagInvalidBoolValueReportsParseError(t *testing.T) {
 	err := rootCmd.Execute()
 	require.Error(t, err)
 	require.NotContains(t, err.Error(), "--log-http-payload has been renamed")
-	require.Contains(t, err.Error(), "invalid syntax")
+	require.Contains(t, err.Error(), "invalid value for --insecure-log-http-payload: expected bool")
 }
 
 func TestF1_HelpTextMentionsCredentials(t *testing.T) {

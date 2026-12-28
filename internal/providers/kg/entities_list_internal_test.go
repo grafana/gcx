@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -37,6 +38,7 @@ type fakeKG struct {
 
 	mu          sync.Mutex
 	searchReq   []SearchRequest
+	llmReq      []map[string]any
 	countCalls  int
 	schemaCalls int
 }
@@ -58,8 +60,16 @@ func (f *fakeKG) handler(t *testing.T) http.HandlerFunc {
 		case strings.HasSuffix(r.URL.Path, "/v1/entity"):
 			w.WriteHeader(http.StatusNoContent)
 		case strings.HasSuffix(r.URL.Path, "/llm-summary"):
+			body, err := io.ReadAll(r.Body)
+			assert.NoError(t, err)
 			var req LLMSummaryRequest
-			assert.NoError(t, json.NewDecoder(r.Body).Decode(&req))
+			assert.NoError(t, json.Unmarshal(body, &req))
+			// The raw body pins the JSON keys the server reads.
+			var raw map[string]any
+			assert.NoError(t, json.Unmarshal(body, &raw))
+			f.mu.Lock()
+			f.llmReq = append(f.llmReq, raw)
+			f.mu.Unlock()
 			var graph []any
 			for _, e := range f.entities[req.EntityKeys[0].Type] {
 				if e.Name == req.EntityKeys[0].Name {

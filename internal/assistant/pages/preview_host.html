@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{.Title}} · local preview</title>
+<style nonce="{{.Nonce}}">
+  :root { color-scheme: {{.ColorMode}}; font: 13px/1.4 system-ui, sans-serif; }
+  body { margin: 0; display: flex; flex-direction: column; height: 100vh; background: {{if eq .ColorMode "dark"}}#111217{{else}}#f4f5f5{{end}}; color: {{if eq .ColorMode "dark"}}#ccccdc{{else}}#24292e{{end}}; }
+  header { display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: baseline; padding: 8px 16px; border-bottom: 1px solid #8884; }
+  header strong { font-weight: 600; }
+  #status[data-state="error"] { color: #e0226e; font-weight: 600; }
+  #status[data-state="ready"] { color: #1a7f37; }
+  iframe { flex: 1; width: 100%; border: 0; }
+</style>
+</head>
+<body>
+<header>
+  <strong>{{.Title}}</strong>
+  <span>Local preview of build {{.Release}}. Queries, native panels and Grafana actions need Grafana: snapshot the draft to see it with live data.</span>
+  <span id="status" role="status">Starting…</span>
+</header>
+<iframe id="page" sandbox="allow-scripts" title="{{.Title}}"></iframe>
+<script nonce="{{.Nonce}}">
+(() => {
+  const config = {{.Config}};
+  const frame = document.getElementById('page');
+  const status = document.getElementById('status');
+  const show = (state, text) => { status.dataset.state = state; status.textContent = text; };
+  // The terminal running gcx prints what the page reports.
+  const report = (kind, message) => fetch('/events', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Preview-Token': config.token },
+    body: JSON.stringify({ kind, message: String(message ?? '').slice(0, 4096) }),
+  }).catch(() => {});
+  const context = config.context;
+  let port;
+  const unavailable = (what) => `${what} isn't available in a local preview, which has no Grafana. Snapshot the draft to see it with data.`;
+  const reply = (message) => {
+    switch (message?.type) {
+      case 'ready':
+        show('ready', 'Ready');
+        report('ready', '');
+        return;
+      case 'error':
+        show('error', `Error: ${message.message}`);
+        report('error', message.message);
+        return;
+      case 'query-subscribe':
+        port.postMessage({ type: 'query-error', id: message.id, error: { message: unavailable('Live data') } });
+        report('query', message.binding || message.query?.title || 'a query');
+        return;
+      case 'range':
+        context.range = message.range;
+        port.postMessage({ type: 'context', context });
+        return;
+      case 'timezone':
+        context.timezone = message.timezone;
+        port.postMessage({ type: 'context', context });
+        return;
+      case 'open-link':
+        report('link', message.url);
+        return;
+      case 'pong':
+      case 'cancel':
+      case 'refresh':
+        return;
+    }
+    if (typeof message?.id === 'number') {
+      port.postMessage({ type: 'result', id: message.id, error: unavailable(message.type) });
+      report('unavailable', message.type);
+    }
+  };
+  frame.addEventListener('load', () => {
+    const channel = new MessageChannel();
+    port = channel.port1;
+    port.onmessage = (event) => reply(event.data);
+    // The frame's origin is opaque, so it can only be addressed with '*'.
+    frame.contentWindow.postMessage({ type: 'grafana-pages:init', version: 1, context }, '*', [channel.port2]);
+  }, { once: true });
+  frame.srcdoc = config.document;
+})();
+</script>
+</body>
+</html>

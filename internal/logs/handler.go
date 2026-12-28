@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"reflect"
 	"strconv"
-	"strings"
 	"sync"
 	"unicode"
 	"unicode/utf8"
@@ -19,6 +18,7 @@ import (
 
 const (
 	ansiEsc = '\u001b'
+	ansiCSI = '\u009b'
 	errKey  = "err"
 )
 
@@ -109,10 +109,12 @@ func (h *handler) Handle(_ context.Context, r slog.Record) error {
 
 	// Message
 	if rep == nil {
-		buf.WriteString(r.Message)
+		buf.WriteString(prepareMessage(r.Message))
 		buf.WriteByte(' ')
 	} else if a := rep(nil /* groups */, slog.String(slog.MessageKey, r.Message)); a.Key != "" {
-		h.appendValue(buf, a.Value, false)
+		msg := &bytes.Buffer{}
+		h.appendValue(msg, a.Value, false)
+		buf.WriteString(prepareMessage(msg.String()))
 		buf.WriteByte(' ')
 	}
 
@@ -268,28 +270,78 @@ func (h *handler) appendValue(buf *bytes.Buffer, v slog.Value, quote bool) {
 
 func prepareString(s string, quote bool) string {
 	if quote {
-		// trim ANSI escape sequences
-		var inEscape bool
-		s = cut(s, func(r rune) bool {
-			if r == ansiEsc {
-				inEscape = true
-			} else if inEscape && unicode.IsLetter(r) {
-				inEscape = false
-				return true
-			}
-
-			return inEscape
-		})
+		s = stripANSI(s)
 	}
 
 	switch {
 	case quote && needsQuoting(s):
 		s = strconv.Quote(s)
-		s = strings.ReplaceAll(s, `\x1b`, string(ansiEsc))
 		return s
 	default:
 		return s
 	}
+}
+
+// stripANSI removes ANSI escape sequences, whether introduced by ESC or by the
+// single-byte CSI.
+func stripANSI(s string) string {
+	const (
+		text = iota
+		escape
+		csi
+		csiIntermediate
+	)
+	state := text
+	return cut(s, func(r rune) bool {
+		switch state {
+		case escape:
+			// An escape is ESC, optional intermediate bytes, then one final
+			// byte; anything else ends it and is checked as ordinary text.
+			switch {
+			case r == '[':
+				state = csi
+				return true
+			case r >= 0x21 && r <= 0x2f: // intermediate byte, e.g. ESC ( B
+				return true
+			case r >= 0x30 && r <= 0x7e:
+				state = text
+				return true
+			}
+			state = text
+		case csi, csiIntermediate:
+			// Parameter bytes can't follow an intermediate byte, so one ends
+			// the sequence rather than swallowing the text after it.
+			switch {
+			case r >= 0x30 && r <= 0x3f && state == csi: // parameter byte
+				return true
+			case r >= 0x20 && r <= 0x2f: // intermediate byte
+				state = csiIntermediate
+				return true
+			case r >= 0x40 && r <= 0x7e: // final byte
+				state = text
+				return true
+			}
+			state = text
+		}
+		switch r {
+		case ansiEsc:
+			state = escape
+			return true
+		case ansiCSI:
+			state = csi
+			return true
+		}
+		return false
+	})
+}
+
+// prepareMessage sanitises a log message without quoting it, since messages
+// can carry server text: escape sequences, bidi controls and control
+// characters other than newlines and tabs are dropped.
+func prepareMessage(s string) string {
+	return cut(stripANSI(s), func(r rune) bool {
+		return unicode.IsControl(r) && r != '\n' && r != '\t' || unicode.Is(unicode.Bidi_Control, r)
+	})
 }
 
 func appendString(buf *bytes.Buffer, s string, quote bool) {
@@ -299,10 +351,9 @@ func appendString(buf *bytes.Buffer, s string, quote bool) {
 func cut(s string, f func(r rune) bool) string {
 	var res []rune
 	for i := 0; i < len(s); {
+		// Invalid bytes decode to U+FFFD and are kept, so text after them
+		// isn't lost.
 		r, size := utf8.DecodeRuneInString(s[i:])
-		if r == utf8.RuneError {
-			break
-		}
 		if !f(r) {
 			res = append(res, r)
 		}
@@ -337,8 +388,6 @@ func needsQuoting(s string) bool {
 }
 
 // Copied from log/slog/json_handler.go.
-//
-// safeSet is extended by the ANSI escape code "\u001b".
 //
 //nolint:gochecknoglobals
 var safeSet = [utf8.RuneSelf]bool{
@@ -438,7 +487,6 @@ var safeSet = [utf8.RuneSelf]bool{
 	'}':      true,
 	'~':      true,
 	'\u007f': true,
-	'\u001b': true,
 }
 
 // Err is just a shortcut to `slog.Any("err", err)`.

@@ -6,10 +6,14 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"slices"
 	"testing"
 
 	dsprometheus "github.com/grafana/gcx/internal/datasources/prometheus"
+	"github.com/grafana/gcx/internal/gcxerrors"
 	"github.com/grafana/gcx/internal/providers"
+	promlabels "github.com/prometheus/prometheus/model/labels"
+	promparser "github.com/prometheus/prometheus/promql/parser"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -92,6 +96,22 @@ const (
 	labelValuesPath = "/api/datasources/uid/prom-uid/resources/api/v1/label/job/values"
 )
 
+// requireLabelsErrorClass asserts how the error maps to an exit code. With
+// --metric-regex, a validation error is a usage error, exit 2, with the
+// labels command's help suggestion. Without it, the error stays plain, exit
+// 1, as in the releases before --metric-regex.
+func requireLabelsErrorClass(t *testing.T, err error, args []string) {
+	t.Helper()
+	var usage *gcxerrors.UsageError
+	if !slices.Contains(args, "--metric-regex") {
+		assert.NotErrorAs(t, err, &usage, args)
+		return
+	}
+	require.ErrorAs(t, err, &usage, args)
+	require.NotEmpty(t, usage.Suggestions)
+	assert.Contains(t, usage.Suggestions[0], "labels --help")
+}
+
 func TestLabelsCmd_MatchSelectors(t *testing.T) {
 	tests := []struct {
 		name      string
@@ -153,6 +173,48 @@ func TestLabelsCmd_MatchSelectors(t *testing.T) {
 			path:      labelValuesPath,
 			wantMatch: []string{`{cluster="prod",__name__="http_requests_total"}`},
 		},
+		{
+			name:      "metric-regex alone becomes a __name__ regex selector, used exactly as given",
+			args:      []string{"--metric-regex", "kube"},
+			path:      labelsPath,
+			wantMatch: []string{`{__name__=~"kube"}`},
+		},
+		{
+			name:      "metric-regex folds into every match selector",
+			args:      []string{"--metric-regex", "http_.*", "--match", `{cluster="prod"}`, "--match", `{region=~"eu-.*"}`},
+			path:      labelsPath,
+			wantMatch: []string{`{cluster="prod",__name__=~"http_.*"}`, `{region=~"eu-.*",__name__=~"http_.*"}`},
+		},
+		{
+			name:      "metric-regex keeps a consistent __name__ equality in the selector",
+			args:      []string{"--metric-regex", "http_.*", "--match", `http_requests_total{job="api"}`},
+			path:      labelsPath,
+			wantMatch: []string{`{job="api",__name__="http_requests_total",__name__=~"http_.*"}`},
+		},
+		{
+			name:      "label values path gets the folded metric-regex selector",
+			args:      []string{"--label", "job", "--metric-regex", "http_.*"},
+			path:      labelValuesPath,
+			wantMatch: []string{`{__name__=~"http_.*"}`},
+		},
+		{
+			name:      "metric-regex that matches the empty string gets a non-empty name matcher",
+			args:      []string{"--metric-regex", ".*"},
+			path:      labelsPath,
+			wantMatch: []string{`{__name__=~".*",__name__!=""}`},
+		},
+		{
+			name:      "label values path gets the non-empty name matcher too",
+			args:      []string{"--label", "job", "--metric-regex", "kube.*|"},
+			path:      labelValuesPath,
+			wantMatch: []string{`{__name__=~"kube.*|",__name__!=""}`},
+		},
+		{
+			name:      "a non-empty matcher in the selector needs no added matcher",
+			args:      []string{"--metric-regex", ".*", "--match", `{job="api"}`, "--match", `{job=~".*"}`},
+			path:      labelsPath,
+			wantMatch: []string{`{job="api",__name__=~".*"}`, `{job=~".*",__name__=~".*",__name__!=""}`},
+		},
 	}
 
 	for _, tc := range tests {
@@ -164,8 +226,31 @@ func TestLabelsCmd_MatchSelectors(t *testing.T) {
 			require.True(t, ok, "expected a request to %s, got %v", tc.path, captured)
 			assert.Equal(t, tc.wantMatch, query["match[]"])
 			assert.Len(t, captured, 1, "expected no other API requests")
+			// The Prometheus API rejects a match[] selector whose matchers
+			// all match the empty string.
+			parser := promparser.NewParser(promparser.Options{})
+			for _, sel := range query["match[]"] {
+				matchers, err := parser.ParseMetricSelector(sel)
+				require.NoError(t, err)
+				assert.True(t, slices.ContainsFunc(matchers, func(m *promlabels.Matcher) bool { return !m.Matches("") }), sel)
+			}
 		})
 	}
+}
+
+func TestLabelsCmd_MetricRegexEscapingRoundTrip(t *testing.T) {
+	pattern := `http\.requests"total`
+	captured, err := runLabelsCmd(t, "--metric-regex", pattern)
+	require.NoError(t, err)
+
+	match := captured[labelsPath]["match[]"]
+	require.Equal(t, []string{`{__name__=~"http\\.requests\"total"}`}, match)
+
+	matchers, err := promparser.NewParser(promparser.Options{}).ParseMetricSelector(match[0])
+	require.NoError(t, err)
+	require.Len(t, matchers, 1)
+	assert.Equal(t, promlabels.MatchRegexp, matchers[0].Type)
+	assert.Equal(t, pattern, matchers[0].Value)
 }
 
 // TestLabelsCmd_TableOutputThroughCodec proves the registered shared codec
@@ -179,11 +264,13 @@ func TestLabelsCmd_TableOutputThroughCodec(t *testing.T) {
 }
 
 func TestLabelsCmd_RejectsExplicitlyEmptyFlagValues(t *testing.T) {
-	for _, flag := range []string{"metric", "label"} {
+	for _, flag := range []string{"metric", "metric-regex", "label"} {
 		t.Run(flag, func(t *testing.T) {
-			captured, err := runLabelsCmd(t, "--"+flag, "")
+			args := []string{"--" + flag, ""}
+			captured, err := runLabelsCmd(t, args...)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "invalid --"+flag)
+			requireLabelsErrorClass(t, err, args)
 			assert.Empty(t, captured, "no request should be made for an empty --%s", flag)
 		})
 	}
@@ -208,6 +295,10 @@ func TestLabelsCmd_InvalidMatchSelectorFailsBeforeAnyRequest(t *testing.T) {
 			name: "without metric",
 			args: []string{"--match", `{cluster="prod"`},
 		},
+		{
+			name: "with metric-regex",
+			args: []string{"--metric-regex", "up.*", "--match", `{cluster="prod"`},
+		},
 	}
 
 	for _, tc := range tests {
@@ -215,6 +306,7 @@ func TestLabelsCmd_InvalidMatchSelectorFailsBeforeAnyRequest(t *testing.T) {
 			captured, err := runLabelsCmd(t, tc.args...)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "invalid --match selector")
+			requireLabelsErrorClass(t, err, tc.args)
 			assert.Empty(t, captured)
 		})
 	}
@@ -237,6 +329,10 @@ func TestLabelsCmd_ContradictoryMetricFailsBeforeAnyRequest(t *testing.T) {
 			name: "negative equality excludes the metric",
 			args: []string{"--metric", "up", "--match", `{__name__!="up"}`},
 		},
+		{
+			name: "metric-regex excludes the selector's metric",
+			args: []string{"--metric-regex", "http_.*", "--match", `up{job="api"}`},
+		},
 	}
 
 	for _, tc := range tests {
@@ -244,6 +340,36 @@ func TestLabelsCmd_ContradictoryMetricFailsBeforeAnyRequest(t *testing.T) {
 			captured, err := runLabelsCmd(t, tc.args...)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "the intersection matches nothing")
+			requireLabelsErrorClass(t, err, tc.args)
+			assert.Empty(t, captured)
+		})
+	}
+}
+
+func TestLabelsCmd_InvalidMetricRegexFailsBeforeAnyRequest(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    []string
+		wantErr string
+	}{
+		{
+			name:    "both --metric and --metric-regex",
+			args:    []string{"--metric", "up", "--metric-regex", "up.*"},
+			wantErr: "--metric and --metric-regex are mutually exclusive",
+		},
+		{
+			name:    "regex does not compile",
+			args:    []string{"--metric-regex", "("},
+			wantErr: `invalid --metric-regex pattern "("`,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			captured, err := runLabelsCmd(t, tc.args...)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.wantErr)
+			requireLabelsErrorClass(t, err, tc.args)
 			assert.Empty(t, captured)
 		})
 	}

@@ -13,7 +13,7 @@ keywords:
   - Grafana CLI
   - observability as code
   - telemetry
-weight: 3
+weight: 2
 ---
 
 # Lint resources with `gcx`
@@ -57,8 +57,6 @@ gcx dev lint run --disable-all --enable-category idiomatic ./resources
 gcx dev lint run --disable-all --enable uneditable-dashboard ./resources
 ```
 
-You can modify the severity level of a rule by updating the `custom.severity` annotation. Valid values are `warning` and `error`.
-
 ## Define custom linting rules
 
 Custom and built-in rules are defined in [Rego](https://www.openpolicyagent.org/docs/policy-language), the policy language used by [Open Policy Agent (OPA)](https://www.openpolicyagent.org/). This ensures that resources comply with policies specific to your environment.
@@ -101,6 +99,8 @@ report contains violation if {
 }
 ```
 
+To set the rule's severity, update its `custom.severity` annotation. Valid values are `warning` and `error`.
+
 Refer to the existing [Built-in rules](https://github.com/grafana/gcx/tree/main/internal/linter/bundle/gcx/rules) for inspiration to write custom ones.
 
 ### Rules for other resources
@@ -111,3 +111,21 @@ You can create rules for other resource types than dashboards, or in categories 
 # Creates a new "alertrule" linter rule, categorized under "bug":
 gcx dev lint new alertrule custom-rule -c bug
 ```
+
+### Run custom rules
+
+To run your custom rules with the built-in rules, pass their path with `--rules`:
+
+```shell
+gcx dev lint run --rules ./custom-rules ./resources
+```
+
+Custom rules run in a restricted OPA sandbox. The following built-in OPA functions aren't available in custom rules, and no flag turns them back on:
+
+| Disallowed function | Reason |
+| ------------------ | ------ |
+| `http.send` | Network exfiltration vector |
+| `net.*` (all `net.` prefixed functions) | Network exfiltration vector |
+| `opa.runtime` | Runtime introspection and environment disclosure |
+
+Built-in rules aren't affected.

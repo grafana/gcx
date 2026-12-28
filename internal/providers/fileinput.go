@@ -23,6 +23,16 @@ import (
 // and silently produces an empty object, so unwrap the envelope first. See
 // issue #1185.
 func ReadFileOrStdin(file string, stdin io.Reader, out any) error {
+	return readFileOrStdin(file, stdin, out, yaml.Unmarshal)
+}
+
+// ReadFileOrStdinStrict is ReadFileOrStdin, but it rejects keys that the
+// target does not declare, so a misspelt field fails instead of being dropped.
+func ReadFileOrStdinStrict(file string, stdin io.Reader, out any) error {
+	return readFileOrStdin(file, stdin, out, yaml.UnmarshalStrict)
+}
+
+func readFileOrStdin(file string, stdin io.Reader, out any, unmarshal func([]byte, any, ...yaml.JSONOpt) error) error {
 	if file == "" {
 		return errors.New("--filename is required (use - to read from stdin)")
 	}
@@ -55,7 +65,7 @@ func ReadFileOrStdin(file string, stdin io.Reader, out any) error {
 		data = spec
 	}
 
-	if err := yaml.Unmarshal(data, out); err != nil {
+	if err := unmarshal(data, out); err != nil {
 		return fmt.Errorf("failed to parse input: %w", err)
 	}
 	return nil

@@ -175,12 +175,12 @@ const customRuleTestTemplate = `package custom.gcx.rules.{{.ResourceType}}.{{.Ca
 import data.gcx.utils
 import data.custom.gcx.rules.{{.ResourceType}}.{{.Category}}["{{.Name}}"] as rule
 
-test_dashboard_v1_with_timezone_utc_is_accepted if {
+test_dashboard_v2_with_timezone_utc_is_accepted if {
 	resource := {
 	    "kind": "Dashboard",
-	    "apiVersion": "dashboard.grafana.app/v1beta1",
+	    "apiVersion": "dashboard.grafana.app/v2",
 	    "metadata": {"name": "test-dashboard"},
-	    "spec": {"timezone": "utc"}
+	    "spec": {"timeSettings": {"timezone": "utc"}}
 	}
 
 	report := rule.report with input as resource
@@ -188,12 +188,12 @@ test_dashboard_v1_with_timezone_utc_is_accepted if {
 	assert_reports_match(report, set())
 }
 
-test_dashboard_v1_with_timezone_browser_is_rejected if {
+test_dashboard_v2_with_timezone_browser_is_rejected if {
 	resource := {
 	    "kind": "Dashboard",
-	    "apiVersion": "dashboard.grafana.app/v1beta1",
+	    "apiVersion": "dashboard.grafana.app/v2",
 	    "metadata": {"name": "test-dashboard"},
-	    "spec": {"timezone": "browser"}
+	    "spec": {"timeSettings": {"timezone": "browser"}}
 	}
 
 	report := rule.report with input as resource

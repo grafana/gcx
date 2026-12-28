@@ -305,6 +305,25 @@ func TestLintNew_HumanDefaultByteIdentical(t *testing.T) {
 	require.FileExists(t, filepath.Join(filepath.Dir(ruleFile), "my_rule_test.rego"))
 }
 
+// TestLintNew_ScaffoldedTestsPass runs the tests of a scaffolded rule: they
+// exercise the rule against a dashboard.grafana.app/v2 manifest.
+func TestLintNew_ScaffoldedTestsPass(t *testing.T) {
+	disableColor(t)
+	setAgentMode(t, false)
+	dir := t.TempDir()
+
+	_, err := runCommand(t, newCmd(), "dashboard", "my-rule", "-o", dir)
+	require.NoError(t, err)
+	ruleDir := filepath.Join(dir, "rules", "custom", "gcx", "rules", "dashboard", "idiomatic", "my-rule")
+	testSource, err := os.ReadFile(filepath.Join(ruleDir, "my_rule_test.rego"))
+	require.NoError(t, err)
+	require.Contains(t, string(testSource), `"apiVersion": "dashboard.grafana.app/v2"`)
+
+	stdout, err := runCommand(t, testCmd(), ruleDir)
+	require.NoError(t, err)
+	require.Equal(t, "PASS: 2/2\n", stdout)
+}
+
 func TestLintNew_AgentModeArtifactReceipt(t *testing.T) {
 	setAgentMode(t, true)
 	dir := t.TempDir()

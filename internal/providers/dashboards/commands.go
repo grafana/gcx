@@ -33,6 +33,7 @@ func commands() []*cobra.Command {
 	dashCmd.AddCommand(newCreateCommand(loader))
 	dashCmd.AddCommand(newUpdateCommand(loader))
 	dashCmd.AddCommand(newDeleteCommand(loader))
+	dashCmd.AddCommand(newInstallCommand(loader))
 	dashCmd.AddCommand(search.Commands(loader))
 	dashCmd.AddCommand(versions.ListVersionsCommand(loader))
 	dashCmd.AddCommand(versions.Commands(loader))

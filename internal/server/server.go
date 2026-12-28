@@ -7,6 +7,7 @@ import (
 	"html/template"
 	"io/fs"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -58,6 +59,7 @@ func New(config Config, context *config.Context, resources *resources.Resources)
 // makeOriginChecker returns a CheckOrigin function that allows only loopback
 // origins and the configured listen address. All other origins are rejected to
 // prevent cross-site WebSocket hijacking of the livereload endpoint.
+// checkRequestOrigin runs first and is stricter, so it is the real gate.
 func makeOriginChecker(listenAddr string) func(r *http.Request) bool {
 	return func(r *http.Request) bool {
 		origin := r.Header.Get("Origin")
@@ -87,6 +89,74 @@ func makeOriginChecker(listenAddr string) func(r *http.Request) bool {
 		}
 		return false
 	}
+}
+
+func checkRequestOrigin(listenAddr string, logger logging.Logger) func(http.Handler) http.Handler {
+	listenAddr = strings.Trim(listenAddr, "[]")
+	listenIP := net.ParseIP(listenAddr)
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			host, _, err := net.SplitHostPort(r.Host)
+			if err != nil {
+				host = strings.Trim(r.Host, "[]")
+			}
+			ip := net.ParseIP(host)
+			allowed := strings.EqualFold(host, "localhost") || (ip != nil && ip.IsLoopback())
+			switch {
+			case listenAddr == "" || (listenIP != nil && listenIP.IsUnspecified()):
+				allowed = allowed || ip != nil
+			case listenIP != nil:
+				allowed = allowed || (ip != nil && listenIP.Equal(ip))
+			default:
+				allowed = allowed || strings.EqualFold(host, listenAddr)
+			}
+			if !allowed {
+				logger.Warn("rejected request with untrusted host", "host", logValue(r.Host), "listen", listenAddr)
+				http.Error(w, fmt.Sprintf("untrusted request host %q: open the preview through a loopback address or the host passed to --address", r.Host), http.StatusForbidden)
+				return
+			}
+			// Browsers omit Origin on cross-site GETs, but send Sec-Fetch-Site.
+			// A link to the preview page is let through so it opens, but only
+			// without a query: the page loads proxied Grafana routes with the
+			// configured credentials, so another site must not choose its
+			// parameters. frame-ancestors stops other sites framing it.
+			switch site := r.Header.Get("Sec-Fetch-Site"); site {
+			case "cross-site", "same-site":
+				if isPreviewNavigation(r) {
+					break
+				}
+				logger.Warn("rejected cross-origin request", "path", logValue(r.URL.Path), "sec-fetch-site", logValue(site))
+				http.Error(w, "cross-origin request blocked: open the preview URL directly", http.StatusForbidden)
+				return
+			}
+			if origin := r.Header.Get("Origin"); origin != "" {
+				scheme := "http"
+				if r.TLS != nil {
+					scheme = "https"
+				}
+				u, err := url.Parse(origin)
+				if err != nil || u.User != nil || u.Scheme != scheme || !strings.EqualFold(u.Host, r.Host) || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+					logger.Warn("rejected cross-origin request", "path", logValue(r.URL.Path), "origin", logValue(origin))
+					http.Error(w, "cross-origin request blocked: open the preview URL directly", http.StatusForbidden)
+					return
+				}
+			}
+			w.Header().Set("Content-Security-Policy", "frame-ancestors 'self'")
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+// logValue drops line breaks from request values before they are logged.
+func logValue(s string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(s, "\n", ""), "\r", "")
+}
+
+func isPreviewNavigation(r *http.Request) bool {
+	return r.Method == http.MethodGet && r.URL.RawQuery == "" &&
+		r.Header.Get("Sec-Fetch-Mode") == "navigate" &&
+		r.Header.Get("Sec-Fetch-Dest") == "document" &&
+		(r.URL.Path == "/" || strings.HasPrefix(r.URL.Path, "/gcx/"))
 }
 
 func (s *Server) Start(ctx context.Context) error {
@@ -146,6 +216,7 @@ func (s *Server) Start(ctx context.Context) error {
 	}
 
 	r := chi.NewRouter()
+	r.Use(checkRequestOrigin(s.config.ListenAddr, logging.FromContext(ctx)))
 
 	// Log HTTP requests/responses at debug level
 	r.Use(middleware.RequestLogger(&middleware.DefaultLogFormatter{
@@ -155,8 +226,7 @@ func (s *Server) Start(ctx context.Context) error {
 	// Inject the logger in HTTP requests context
 	r.Use(func(h http.Handler) http.Handler {
 		fn := func(w http.ResponseWriter, r *http.Request) {
-			//nolint:contextcheck
-			r = r.WithContext(logging.Context(r.Context(), logging.FromContext(ctx)))
+			r = r.WithContext(logging.Context(r.Context(), logging.FromContext(ctx))) //nolint:contextcheck // Keep request cancellation while using the server logger.
 			h.ServeHTTP(w, r)
 		}
 

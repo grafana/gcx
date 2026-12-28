@@ -204,12 +204,12 @@ func doRequest(ctx context.Context, cfg config.NamespacedRESTConfig, method, pat
 		req.Header.Set("Content-Type", "application/json")
 	}
 
-	for _, h := range headers {
-		parts := strings.SplitN(h, ":", 2)
-		if len(parts) != 2 {
-			return nil, fmt.Errorf("invalid header format %q: expected key:value (e.g. Content-Type:application/json)", h)
+	for i, h := range headers {
+		name, value, ok := strings.Cut(h, ":")
+		if !ok {
+			return nil, fmt.Errorf("invalid header %d of %d: expected Key: value (e.g. Content-Type: application/json)", i+1, len(headers))
 		}
-		req.Header.Set(strings.TrimSpace(parts[0]), strings.TrimSpace(parts[1]))
+		req.Header.Set(strings.TrimSpace(name), strings.TrimSpace(value))
 	}
 
 	return httpClient.Do(req)

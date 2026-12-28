@@ -3,10 +3,12 @@ package traces_test
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
+	"github.com/grafana/gcx/internal/gcxerrors"
 	traces "github.com/grafana/gcx/internal/providers/traces/adaptive"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -403,6 +405,159 @@ func TestClient_ApplyRecommendation(t *testing.T) {
 			err := client.ApplyRecommendation(context.Background(), tc.id)
 			if tc.wantErr {
 				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+}
+
+// ---------------------------------------------------------------------------
+// GetConfig
+// ---------------------------------------------------------------------------
+
+func TestClient_GetConfig(t *testing.T) {
+	tests := []struct {
+		name    string
+		handler http.HandlerFunc
+		want    traces.Config
+		wantErr string
+		// wantStatus and wantServerMessage describe the typed HTTP error.
+		wantStatus        int
+		wantServerMessage string
+	}{
+		{
+			name: "success",
+			handler: func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, http.MethodGet, r.Method)
+				assert.Equal(t, "/adaptive-traces/api/v1/config", r.URL.Path)
+				assert.Equal(t, "Basic NDI6dGVzdC10b2tlbg==", r.Header.Get("Authorization"))
+				writeJSON(w, map[string]any{
+					"default_sampling_percentage": 10.0,
+					"feature_flags":               map[string]any{"recommendations_enabled": true},
+				})
+			},
+			want: traces.Config{
+				"default_sampling_percentage": 10.0,
+				"feature_flags":               map[string]any{"recommendations_enabled": true},
+			},
+		},
+		{
+			name: "null body returns empty config",
+			handler: func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte("null"))
+			},
+			want: traces.Config{},
+		},
+		{
+			name: "server error",
+			handler: func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusInternalServerError)
+				writeJSON(w, map[string]string{"error": "boom"})
+			},
+			wantErr:           "adaptive-traces: get config: request failed with status 500: boom",
+			wantStatus:        http.StatusInternalServerError,
+			wantServerMessage: "boom",
+		},
+		{
+			name: "missing tenant",
+			handler: func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusNotFound)
+				writeJSON(w, map[string]string{"code": "tenant_not_found", "error": "Tenant not found"})
+			},
+			wantErr:           "adaptive-traces: get config: the Adaptive Traces API has no tenant for this stack: request failed with status 404: Tenant not found",
+			wantStatus:        http.StatusNotFound,
+			wantServerMessage: "Tenant not found",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(tc.handler)
+			defer srv.Close()
+
+			client := newTestClient(srv)
+			got, err := client.GetConfig(context.Background())
+			if tc.wantErr != "" {
+				require.EqualError(t, err, tc.wantErr)
+				var statusErr *gcxerrors.HTTPStatusError
+				require.ErrorAs(t, err, &statusErr)
+				assert.Equal(t, tc.wantStatus, statusErr.Status)
+				assert.Equal(t, tc.wantServerMessage, statusErr.ServerMessage)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+// ---------------------------------------------------------------------------
+// UpdateConfig
+// ---------------------------------------------------------------------------
+
+func TestClient_UpdateConfig(t *testing.T) {
+	tests := []struct {
+		name    string
+		input   traces.Config
+		handler http.HandlerFunc
+		wantErr string
+	}{
+		{
+			name:  "200 sends full payload via PUT",
+			input: traces.Config{"default_sampling_percentage": 25.0},
+			handler: func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, http.MethodPut, r.Method)
+				assert.Equal(t, "/adaptive-traces/api/v1/config", r.URL.Path)
+				assert.Equal(t, "application/json", r.Header.Get("Content-Type"))
+				body, err := io.ReadAll(r.Body)
+				assert.NoError(t, err)
+				var sent map[string]any
+				assert.NoError(t, json.Unmarshal(body, &sent))
+				assert.Equal(t, map[string]any{"default_sampling_percentage": 25.0}, sent)
+				writeJSON(w, sent)
+			},
+		},
+		{
+			name:  "conditions are sent without HTML escaping",
+			input: traces.Config{"span_pruning_conditions": []any{`attributes["http.status_code"] >= 500 and name != "<root>"`}},
+			handler: func(w http.ResponseWriter, r *http.Request) {
+				body, err := io.ReadAll(r.Body)
+				assert.NoError(t, err)
+				assert.Contains(t, string(body), `>= 500 and name != \"<root>\"`)
+				assert.NotContains(t, string(body), `\u003c`)
+				w.WriteHeader(http.StatusOK)
+			},
+		},
+		{
+			name:  "204 no content",
+			input: traces.Config{"default_sampling_percentage": 7.5},
+			handler: func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, http.MethodPut, r.Method)
+				assert.Equal(t, "/adaptive-traces/api/v1/config", r.URL.Path)
+				w.WriteHeader(http.StatusNoContent)
+			},
+		},
+		{
+			name:  "server error",
+			input: traces.Config{},
+			handler: func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusBadRequest)
+				writeJSON(w, map[string]string{"error": "invalid"})
+			},
+			wantErr: "adaptive-traces: update config: request failed with status 400: invalid",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(tc.handler)
+			defer srv.Close()
+
+			client := newTestClient(srv)
+			err := client.UpdateConfig(context.Background(), tc.input)
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
 				return
 			}
 			require.NoError(t, err)

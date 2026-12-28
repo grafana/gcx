@@ -1,7 +1,9 @@
 package assistant //nolint:testpackage // exercises the unexported stream emitter directly
 
 import (
+	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -109,7 +111,7 @@ func runStream(t *testing.T, em *streamEmitter, client *assistant.Client) error 
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	streamOpts := assistant.StreamOptions{Timeout: 30, OnEvent: em.onEvent()}
-	result := client.ChatWithApproval(t.Context(), "hello", streamOpts, em.approvalHandler(nil))
+	result := client.ChatWithApproval(t.Context(), "hello", streamOpts, em.approvalHandler(strings.NewReader("")))
 	return em.finish(result, 30)
 }
 
@@ -449,7 +451,7 @@ func TestFinishTerminalWriteFailureSurfaces(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			setAgentMode(t, tt.agentMode)
 			home := t.TempDir()
-			t.Setenv("HOME", home) // keep SaveLastContextID away from the real home
+			t.Setenv("HOME", home) // keep saved conversation state away from the real home
 			t.Setenv("USERPROFILE", home)
 			em := newStreamEmitter(&failingWriter{err: writeErr}, &bytes.Buffer{}, &tt.opts)
 
@@ -571,4 +573,94 @@ func TestFinishPersistsContextIDDespiteWriteFailure(t *testing.T) {
 	require.ErrorIs(t, err, writeErr, "the write error stays the honest outcome")
 	assert.Equal(t, "ctx-42", saved, "context ID must persist despite the write failure")
 	assert.Empty(t, stdout.String(), "broken stdout carries no further output")
+}
+
+func TestInputRequiredSavesConversation(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	em := newStreamEmitter(&stdout, &stderr, &promptOpts{jsonOut: true, noStream: true})
+	var saved string
+	em.saveContextID = func(id string) error { saved = id; return nil }
+	requireEmittedGeneralError(t, em.finish(assistant.StreamResult{ContextID: "chat", InputRequired: true, Response: "Which service?"}, 30))
+	require.Equal(t, "chat", saved)
+	require.JSONEq(t, `{"contextId":"chat","status":"input-required","response":"Which service?"}`, stdout.String())
+}
+
+func TestPromptHTTPFailureAfterStreamStart(t *testing.T) {
+	for _, tc := range []struct{ status, code int }{
+		{http.StatusUnauthorized, gcxerrors.ExitAuthFailure},
+		{http.StatusForbidden, gcxerrors.ExitAuthFailure},
+		{http.StatusInternalServerError, gcxerrors.ExitGeneralError},
+	} {
+		t.Run(http.StatusText(tc.status), func(t *testing.T) {
+			setAgentMode(t, true)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case strings.HasSuffix(r.URL.Path, "/agent-card.json"):
+					fmt.Fprintln(w, `{"capabilities":{"extensions":[{"uri":"https://grafana.com/extensions/chat-execution/v1","params":{"create":true}}]}}`)
+				case strings.HasSuffix(r.URL.Path, "/chats"):
+					fmt.Fprintln(w, `{"data":{"id":"35e66d55-7fa4-4575-923d-90f1fb07baaa","engine":"aisdk"}}`)
+				default:
+					assert.True(t, strings.HasSuffix(r.URL.Path, "/execution"))
+					http.Error(w, "unavailable", tc.status)
+				}
+			}))
+			defer server.Close()
+			var stdout bytes.Buffer
+			em := newStreamEmitter(&stdout, &bytes.Buffer{}, &promptOpts{})
+			client := assistant.New(assistant.ClientOptions{APIEndpoint: server.URL, HTTPClient: server.Client()})
+			result, err := client.Prompt(t.Context(), "hello", assistant.StreamOptions{OnEvent: em.onEvent()}, nil, nil)
+			require.NoError(t, err)
+			requireEmittedCode(t, em.finish(result, 30), tc.code)
+			lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")
+			require.Len(t, lines, 2)
+			var end streamEndEvent
+			require.NoError(t, json.Unmarshal([]byte(lines[1]), &end))
+			require.False(t, end.OK)
+			require.NotNil(t, end.Error)
+			require.Equal(t, tc.code, end.Error.ExitCode)
+		})
+	}
+}
+
+func TestUnknownStreamPreservesScannerError(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		mode streamMode
+	}{
+		{"ndjson", modeJSONStream},
+		{"agent", modeAgent},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client, _ := newSSEFixture(t, "data: "+strings.Repeat("x", 1<<20)+"\n")
+			var out bytes.Buffer
+			em := &streamEmitter{mode: tc.mode, w: &out, errW: &bytes.Buffer{}}
+			requireEmittedGeneralError(t, runStream(t, em, client))
+			if tc.mode == modeAgent {
+				var end streamEndEvent
+				require.NoError(t, json.Unmarshal(out.Bytes(), &end))
+				require.NotNil(t, end.Error)
+				require.Equal(t, "unknown", end.Error.Reason)
+				require.Contains(t, end.Error.Summary, bufio.ErrTooLong.Error())
+			} else {
+				var event assistant.StreamEvent
+				require.NoError(t, json.Unmarshal(out.Bytes(), &event))
+				require.Equal(t, "error", event.Type)
+				require.Contains(t, event.Error, bufio.ErrTooLong.Error())
+			}
+		})
+	}
+}
+
+func TestUnconfirmedStop(t *testing.T) {
+	for _, mode := range []streamMode{modeJSONStream, modeJSONDoc, modeHuman, modeAgent} {
+		var out, stderr bytes.Buffer
+		em := &streamEmitter{mode: mode, w: &out, errW: &stderr}
+		err := em.finish(assistant.StreamResult{ContextID: "chat", Cause: context.Canceled, ErrorMessage: "Check conversation chat before retrying"}, 30)
+		require.Error(t, err)
+		require.Contains(t, out.String()+stderr.String(), "Check conversation chat")
+		require.NotContains(t, out.String(), `"canceled"`)
+		if mode == modeAgent {
+			requireEmittedCode(t, err, gcxerrors.ExitCancelled)
+		}
+	}
 }

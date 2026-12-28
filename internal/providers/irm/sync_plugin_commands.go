@@ -1,0 +1,105 @@
+package irm
+
+import (
+	"io"
+
+	"github.com/grafana/gcx/internal/agent"
+	"github.com/grafana/gcx/internal/gcxerrors"
+	cmdio "github.com/grafana/gcx/internal/output"
+	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
+)
+
+type syncPluginOpts struct {
+	IO cmdio.Options
+}
+
+func newPluginCommand(loader OnCallConfigLoader) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "plugin",
+		Short: "[experimental] Manage the IRM plugin.",
+		Long: `This command is experimental. It may be removed, or its subcommands, flags and
+responses may change without following the normal semantic versioning conventions.
+
+Request operations on the IRM plugin. This group is a temporary bridge. It can
+be removed when IRM keeps its internal copy of the Grafana users and teams
+current without a caller-triggered synchronization.`,
+		Annotations: map[string]string{
+			agent.AnnotationStability: agent.StabilityExperimental,
+		},
+	}
+	cmd.AddCommand(newSyncPluginCommand(loader))
+	return cmd
+}
+
+func (o *syncPluginOpts) setup(flags *pflag.FlagSet) {
+	// The result is a SingleMutation document through the codec system: the
+	// text codec prints the human one-liner, and agent mode or an explicit
+	// -o json/yaml gets the structured document.
+	o.IO.RegisterCustomCodec("text", &mutationResultTextCodec[cmdio.SingleMutation]{
+		render: func(w io.Writer, _ cmdio.SingleMutation) {
+			cmdio.Success(w, "Requested a sync of the IRM plugin. The IRM copy can still be out of date.")
+		},
+	})
+	o.IO.DefaultFormat("text")
+	o.IO.BindFlags(flags)
+}
+
+func (o *syncPluginOpts) Validate() error {
+	return o.IO.Validate()
+}
+
+func newSyncPluginCommand(loader OnCallConfigLoader) *cobra.Command {
+	opts := &syncPluginOpts{}
+	cmd := &cobra.Command{
+		Use:   "sync",
+		Short: "[experimental] Request a refresh of the IRM copy of Grafana users and teams.",
+		Long: `This command is experimental. It may be removed, or its subcommands, flags and
+responses may change without following the normal semantic versioning conventions.
+
+Request a refresh of the IRM copy of the Grafana users and teams.
+
+This command is a temporary bridge for a backend synchronization
+constraint. It can change or be removed when IRM keeps its internal copy current
+without a caller-triggered synchronization.
+
+IRM mirrors the Grafana users and teams, and refreshes that copy on a
+schedule. Until the refresh lands, an IRM object that references a new team or
+a new user fails with "Object does not exist".
+
+Run this command after you create a Grafana team or user, before you create
+the IRM objects that reference it.
+
+IRM can return success before it updates its copy. If the IRM create returns
+"Object does not exist", wait before you retry the create.`,
+		Args: cobra.NoArgs,
+		Annotations: map[string]string{
+			agent.AnnotationStability:      agent.StabilityExperimental,
+			agent.AnnotationRequiredAction: "plugins.app:access",
+		},
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := opts.Validate(); err != nil {
+				return gcxerrors.NewCommandUsageError(cmd, err.Error(), err)
+			}
+
+			ctx := cmd.Context()
+			client, _, err := loader.LoadOnCallClient(ctx)
+			if err != nil {
+				return err
+			}
+
+			if err := client.SyncPlugin(ctx); err != nil {
+				return err
+			}
+
+			// A successful request can leave the IRM copy unchanged.
+			result := cmdio.NewSingleMutation("sync-requested", cmdio.MutationTarget{
+				Kind: "Plugin",
+				Name: "grafana-irm-app",
+			})
+			return opts.IO.Encode(cmd.OutOrStdout(), result)
+		},
+	}
+	opts.setup(cmd.Flags())
+	return cmd
+}

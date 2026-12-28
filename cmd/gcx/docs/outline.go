@@ -4,10 +4,12 @@ import (
 	"errors"
 	"fmt"
 	goio "io"
+	"net/url"
 	"strconv"
 	"strings"
 
 	"github.com/grafana/gcx/internal/format"
+	"github.com/grafana/gcx/internal/gcxerrors"
 	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/grafana/gcx/internal/style"
 	"github.com/grafana/mcp-doc-server/pkg/grafanadocs"
@@ -16,21 +18,30 @@ import (
 )
 
 type outlineOpts struct {
-	IO  cmdio.Options
-	url string
+	IO      cmdio.Options
+	url     string
+	product string
 }
 
 func (o *outlineOpts) setup(flags *pflag.FlagSet) {
 	o.IO.DefaultFormat("text")
 	o.IO.RegisterCustomCodec("text", &outlineTextCodec{})
 	o.IO.BindFlags(flags)
+	flags.StringVar(&o.product, "product", "", "Scope shorthand resolution to a product (case-insensitive; matches exact, then prefix, then substring; empty = all products; ignored when the argument is a full URL)")
 }
 
 func (o *outlineOpts) Validate() error {
 	if strings.TrimSpace(o.url) == "" {
-		return errors.New("url is required")
+		return &gcxerrors.UsageError{Message: "url or query is required"}
 	}
 	return o.IO.Validate()
+}
+
+func (o *outlineOpts) validateExplicitFlags(cmd *cobra.Command) error {
+	if cmd.Flags().Changed("product") && strings.TrimSpace(o.product) == "" && !isURLInput(o.url) {
+		return &gcxerrors.UsageError{Message: "--product must not be empty"}
+	}
+	return nil
 }
 
 // outlineHeading is the JSON-serializable form of a heading.
@@ -40,10 +51,17 @@ type outlineHeading struct {
 	Line  int    `json:"line"`
 }
 
-// outlineResult wraps the heading list with the source URL.
+// childPage is a page nested under the outlined directory page.
+type childPage struct {
+	Title string `json:"title"`
+	URL   string `json:"url"`
+}
+
+// outlineResult wraps the heading list with the source URL and any child pages.
 type outlineResult struct {
-	URL      string           `json:"url"`
-	Headings []outlineHeading `json:"headings"`
+	URL        string           `json:"url"`
+	Headings   []outlineHeading `json:"headings"`
+	ChildPages []childPage      `json:"child_pages"`
 }
 
 func toOutlineHeadings(headings []grafanadocs.Heading) []outlineHeading {
@@ -54,35 +72,95 @@ func toOutlineHeadings(headings []grafanadocs.Heading) []outlineHeading {
 	return out
 }
 
-func outlineCommand(fetch docFetcher) *cobra.Command {
+func outlineCommand(loader *indexLoader, fetch docFetcher) *cobra.Command {
 	opts := &outlineOpts{}
 	cmd := &cobra.Command{
-		Use:   "outline <url>",
+		Use:   "outline <url-or-query>",
 		Short: "Show the heading outline of a documentation page.",
 		Long: "List the headings of a documentation page so you can target a " +
-			"section with 'gcx docs get --section'.",
-		Example: `  gcx docs outline https://grafana.com/docs/tempo/latest/traceql/construct-traceql-queries/`,
-		Args:    cobra.ExactArgs(1),
+			"section with 'gcx docs get --section'. The argument can be a full URL " +
+			"or a shorthand query resolved via the docs index. For directory pages, " +
+			"direct child pages from the index are included in the output. Outlining downloads the docs index (up to ~10 MiB) on first use.",
+		Example: `  # Outline by full URL
+  gcx docs outline https://grafana.com/docs/tempo/latest/traceql/construct-traceql-queries/
+
+  # Outline by shorthand query
+  gcx docs outline traceql`,
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			opts.url = args[0]
 			if err := opts.Validate(); err != nil {
 				return err
 			}
+			if err := opts.validateExplicitFlags(cmd); err != nil {
+				return err
+			}
+			rawInput := opts.url
+			resolved, err := resolveIfShorthand(cmd, loader, opts.url, opts.product)
+			if err != nil {
+				return err
+			}
+			emitShorthandResolutionHint(cmd.ErrOrStderr(), "outline", rawInput, resolved)
+			opts.url = resolved
 			doc, err := fetch(cmd.Context(), opts.url)
 			if err != nil {
 				return cleanFetchErr(opts.url, err)
 			}
-			return opts.IO.Encode(cmd.OutOrStdout(), outlineResult{
-				URL:      doc.URL,
-				Headings: toOutlineHeadings(grafanadocs.Outline(doc)),
-			})
+			// Child pages come from the docs index. If it can't be loaded,
+			// still return the headings of the page that was fetched.
+			children := []childPage{}
+			if idx, err := loader.get(cmd.Context()); err != nil {
+				// err reads "loading docs index: <cause>"; the warning says that
+				// part in words, so it gives only the cause.
+				if cause := errors.Unwrap(err); cause != nil {
+					err = cause
+				}
+				cmdio.EmitWarn(cmd.ErrOrStderr(), "showing headings only; the docs index, which lists child pages, couldn't be loaded: "+
+					strings.ReplaceAll(err.Error(), "grafanadocs: ", ""))
+			} else {
+				children = findChildPages(idx, doc.URL)
+			}
+			result := outlineResult{
+				URL:        doc.URL,
+				Headings:   toOutlineHeadings(grafanadocs.Outline(doc)),
+				ChildPages: children,
+			}
+			return opts.IO.Encode(cmd.OutOrStdout(), result)
 		},
 	}
 	opts.setup(cmd.Flags())
 	return cmd
 }
 
-// outlineTextCodec renders headings as a styled LVL/HEADING/LINE table.
+// findChildPages returns index entries that are direct children of the given
+// page URL. Query strings, fragments, a ".md" suffix, and extra trailing
+// slashes on pageURL are ignored, matching what FetchDoc accepts.
+func findChildPages(idx *grafanadocs.Index, pageURL string) []childPage {
+	base := pageURL
+	if u, err := url.Parse(pageURL); err == nil {
+		u.RawQuery = ""
+		u.ForceQuery = false
+		u.Fragment = ""
+		u.RawFragment = ""
+		base = u.String()
+	}
+	base = strings.TrimRight(base, "/")
+	base = strings.TrimSuffix(base, ".md")
+	prefix := strings.TrimRight(base, "/") + "/"
+
+	children := []childPage{}
+	for _, e := range idx.Entries {
+		trimmed := strings.TrimSuffix(strings.TrimRight(e.URL, "/"), ".md")
+		rest, ok := strings.CutPrefix(trimmed, prefix)
+		if ok && rest != "" && !strings.Contains(rest, "/") {
+			children = append(children, childPage{Title: e.Title, URL: e.URL})
+		}
+	}
+	return children
+}
+
+// outlineTextCodec renders headings as a styled LVL/HEADING/LINE table,
+// followed by a CHILD PAGES table when child pages are present.
 type outlineTextCodec struct{}
 
 func (c *outlineTextCodec) Format() format.Format { return "text" }
@@ -96,7 +174,20 @@ func (c *outlineTextCodec) Encode(w goio.Writer, v any) error {
 	for _, h := range res.Headings {
 		t.Row(strconv.Itoa(h.Level), h.Text, strconv.Itoa(h.Line))
 	}
-	return t.Render(w)
+	if err := t.Render(w); err != nil {
+		return err
+	}
+	if len(res.ChildPages) > 0 {
+		if _, err := fmt.Fprintln(w); err != nil {
+			return err
+		}
+		ct := style.NewTable("TITLE", "URL")
+		for _, c := range res.ChildPages {
+			ct.Row(c.Title, c.URL)
+		}
+		return ct.Render(w)
+	}
+	return nil
 }
 
 func (c *outlineTextCodec) Decode(_ goio.Reader, _ any) error {

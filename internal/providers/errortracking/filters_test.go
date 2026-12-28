@@ -75,8 +75,8 @@ func TestFilters(t *testing.T) {
 				t.Helper()
 				assert.NotContains(t, rendered(t, err), "service account token")
 			}},
-		{name: "--reviewed takes a bool", args: list("--reviewed=maybe"), exit: gcxerrors.ExitUsageError, err: `invalid argument "maybe" for "--reviewed" flag`},
-		{name: "--assigned takes a bool", args: list("--assigned=yes"), exit: gcxerrors.ExitUsageError, err: `invalid argument "yes" for "--assigned" flag`},
+		{name: "--reviewed takes a bool", args: list("--reviewed=maybe"), exit: gcxerrors.ExitUsageError, err: "invalid value for --reviewed: expected bool"},
+		{name: "--assigned takes a bool", args: list("--assigned=yes"), exit: gcxerrors.ExitUsageError, err: "invalid value for --assigned: expected bool"},
 		{name: "a service account token is refused before --assigned is sent", setup: func(f *fakeET) { f.useToken(serviceAccountToken) },
 			args: list("--assigned=false"), exit: gcxerrors.ExitAuthFailure,
 			check: refusedBeforeRequest("errors list --assigned needs a signed-in Grafana user", "the errors: gcx error-tracking errors list --project 314")},

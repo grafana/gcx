@@ -4,10 +4,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httputil"
-	"os"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/grafana/gcx/internal/config"
@@ -15,6 +15,7 @@ import (
 	"github.com/grafana/gcx/internal/grafanameta"
 	"github.com/grafana/gcx/internal/httputils"
 	"github.com/grafana/gcx/internal/resources"
+	"github.com/grafana/gcx/internal/resources/local"
 	"github.com/grafana/gcx/internal/server/grafana"
 	"github.com/grafana/grafana-app-sdk/logging"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -208,19 +209,12 @@ func (c *DashboardProxy) dashboardJSONPostHandler() http.HandlerFunc {
 		// Reset the generation to 0.
 		object.SetGeneration(0)
 
-		file, err := os.OpenFile(resource.SourcePath(), os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0644)
-		if err != nil {
-			httputils.Error(r, w, err.Error(), err, http.StatusInternalServerError)
-			return
-		}
-		defer file.Close()
-
 		var codec format.Encoder = format.NewJSONCodec()
 		if resource.SourceFormat() == format.YAML {
 			codec = format.NewYAMLCodec()
 		}
 
-		if err := codec.Encode(file, object); err != nil {
+		if err := local.ReplaceFile(resource.SourcePath(), func(file io.Writer) error { return codec.Encode(file, object) }); err != nil {
 			httputils.Error(r, w, err.Error(), err, http.StatusInternalServerError)
 			return
 		}

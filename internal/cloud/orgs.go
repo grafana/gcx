@@ -15,6 +15,7 @@ var ErrUserOAuthRequired = errors.New("cloud organisation listing requires a use
 // OrgMembership is a Cloud organisation membership of the authenticated user.
 // Membership does not imply permission to create stacks.
 type OrgMembership struct {
+	ID   int    `json:"id,omitempty" yaml:"id,omitempty"`
 	Slug string `json:"slug" yaml:"slug"`
 	Role string `json:"role" yaml:"role"`
 }
@@ -44,6 +45,7 @@ func (c *GCOMClient) ListOrgs(ctx context.Context) ([]OrgMembership, error) {
 		return nil, newGCOMHTTPError(resp, body)
 	}
 	var rows []struct {
+		ID    int    `json:"id"`
 		Login string `json:"login"`
 		Role  string `json:"role"`
 	}
@@ -58,7 +60,7 @@ func (c *GCOMClient) ListOrgs(ctx context.Context) ([]OrgMembership, error) {
 		if row.Login == "" {
 			return nil, fmt.Errorf("gcom client: organisation membership at index %d has no slug", i)
 		}
-		result = append(result, OrgMembership{Slug: row.Login, Role: row.Role})
+		result = append(result, OrgMembership{ID: row.ID, Slug: row.Login, Role: row.Role})
 	}
 	return result, nil
 }

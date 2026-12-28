@@ -84,7 +84,7 @@ Search for the shared implementation before writing one:
 ```bash
 rg -n "LoadContextAndConfig" internal/datasources/query/
 rg -n "func NewClient" internal/query/grafanaquery/
-rg -n "BindListLimit|AttachListMeta" internal/output/
+rg -n "BindListLimit|NewListPage|EncodeList" internal/output/
 rg -n "ConfirmDestructive" internal/providers/
 ```
 
@@ -116,14 +116,14 @@ Never state proposed or conventional guidance as law.
 | Error summaries from the closed vocabulary | **Law, scoped to `cmd/gcx/fail/`** converters — not a constraint on arbitrary command error text |
 | Exit codes | Run the invalid invocation through the CLI. Verify the [outcome code](../../../../docs/design/errors.md#map-the-outcome-to-an-exit-code) and diagnostic location. |
 | `Args:` on every leaf | Strong convention; no CI check |
-| `list_meta` truncation metadata | See [bounded results](../../../../docs/design/output.md#shape-and-bound-structured-results) for the opt-in envelope and released bare-array contracts. |
+| `gcx.list` envelope for new list commands | **Required for new and reshaped list commands** (`output.NewListPage`, `output.EncodeList`). `list_meta` is deprecated and ratchet-capped. See [bounded lists](../../../../docs/design/output.md#disclose-bounded-lists-with-list_meta). |
 | Empty array serialized as `[]` not `null` | Convention with local test precedent; no doc rule |
 
 **Disclose partial results.** A caller handed a partial result with no signal reads a page as the whole inventory — wrong but plausible
 instead of big but correct. The trigger is the mechanism (a `--limit`, a slice, an
 early paging stop, a source cap), never a guess about whether truncation is
-"likely". *Where* to disclose depends on the output shape: an envelope carries
-`list_meta`, but a **released bare array gets the stderr hint only** — wrapping it
+"likely". *Where* to disclose depends on the output shape: a new list command writes the
+`gcx.list` envelope (`list_meta` is deprecated), but a **released bare array gets the stderr hint only** — wrapping it
 in an envelope is a breaking output change belonging to a deliberate
 compatibility migration, not a feature PR. For shared helpers and the shape table, see [self-review.md](self-review.md) T3.
 

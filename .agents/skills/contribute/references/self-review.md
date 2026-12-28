@@ -158,17 +158,21 @@ See [bounded results](../../../../docs/design/output.md#shape-and-bound-structur
 
 | Output shape | Disclosure |
 |---|---|
-| Envelope (items + sibling keys) | `list_meta` in the payload, via the shared helpers |
-| Released bare array | Preserve the array and emit a stderr hint. Coordinate an envelope migration with consumers. |
-| New command, your choice of shape | choose an envelope, so the signal has somewhere to live |
+| New or reshaped list command | The `gcx.list` envelope: `{type, schema_version, metadata, items}` via the shared helpers |
+| Other envelope (items + sibling keys) shipped with `list_meta` | Deprecated. Keep it as is; don't add new uses (ratchet-capped). |
+| Released bare array | Preserve the array and emit a stderr hint (`NewListMetadata` + `EmitListPageHint`). Coordinate an envelope migration with consumers. |
+| Report (several bounded sections, or a bound that isn't the items) | Stays outside `gcx.list`; its own `truncated` field plus the hint |
 
-**The shared mechanism** (for the envelope case): `internal/output/listmeta.go` —
+**The shared mechanism** (for the envelope case): `internal/output/listpage.go` —
 `BindListLimit` to bind the flag, the constructor matching your source shape
-(`TruncateCompleteList` for cheaply-complete sources, `PagedListMeta` or
-`TruncatePagedList` for paginated ones), `AttachListMeta` to finalize, and
-`EmitListTruncationHint` after the payload.
+(`CompleteList` for cheaply-complete sources, `PagedList` or `OverFetchedList`
+for paginated ones, `TruncatedList` for a fixed cut), `NewListPage` with the
+command's `FilterFlags`, `EncodeList` to write it (the `display` argument keeps
+table and CSV codecs working), and `EmitListPageHint` after the payload.
+`counts.total` is the count after the command's filters; sort and scope flags
+are not filters. Pass default-active filters through `ListOptions.Applied`.
 
-The shared metadata helpers are opt-in. Bind an unlimited mode only if the source can honor it. A capped source discloses its ceiling through `ListMeta.Cap` and a continuation hint.
+Bind an unlimited mode only if the source can honor it. A capped source discloses its ceiling through `limits.hardcap` and the hint.
 
 Also check the zero-result path: a field your success schema declares as an
 array must not serialize as `null` when empty, in the machine formats your

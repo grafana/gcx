@@ -271,8 +271,7 @@ func SubmitApproval(ctx context.Context, baseURL, token, approvalID, chatID, ten
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusAccepted && resp.StatusCode != http.StatusNoContent {
-		respBody, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("failed to submit approval: HTTP %d: %s", resp.StatusCode, string(respBody))
+		return promptHTTPError("submit approval", resp)
 	}
 
 	return nil

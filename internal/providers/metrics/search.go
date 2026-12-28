@@ -39,46 +39,46 @@ Prometheus (requires --enable-feature=search-api) and self-hosted Mimir
 }
 
 // The leaves reuse the datasources/prometheus constructors, keeping their
-// flags, validation and annotations, and only rewrite the name, examples and
-// LLM hint to the metrics path.
+// flags, validation and annotations, and only rewrite the name, Long help,
+// examples and LLM hint to the metrics path.
 
 func searchMetricNamesCmd(loader *providers.ConfigLoader) *cobra.Command {
 	c := dsprometheus.SearchMetricNamesCmd(loader)
-	c.Use = "metric-names TERM..."
+	c.Use = "metric-names [EXPR]"
 	c.Example = `
-  # Fuzzy search metric names (configured default datasource)
-  gcx metrics search metric-names http
+  # Search metric names (configured default datasource)
+  gcx metrics search metric-names 'query AND inflight'
 
   # Search metric names seen in the last 7 days (default: the last hour)
-  gcx metrics search metric-names http --since 7d
+  gcx metrics search metric-names 'query AND inflight' --since 7d
 
-  # Refine fuzzy search algorithm
-  gcx metrics search metric-names http --fuzz-alg=subsequence --fuzz-threshold=85
+  # Refine search algorithm
+  gcx metrics search metric-names 'query AND inflight' --algorithm=subsequence --threshold=85
 
   # Limit result sets and control ordering
-  gcx metrics search metric-names http --limit=10 --sort-by=alpha
+  gcx metrics search metric-names '(query OR ingest) AND inflight' --limit=10 --sort-by=alpha --sort-dir=dsc
 
   # Include relevance score and metric metadata
   gcx metrics search metric-names http --include-score --include-metadata
 
+  # Match either term on older servers that ignore EXPR
+  gcx metrics search metric-names --search-deprecated http --search-deprecated grpc
+
   # Output as JSON
   gcx metrics search metric-names http -o json`
-	c.Annotations[agent.AnnotationLLMHint] = "gcx metrics search metric-names TERM -o json"
+	c.Annotations[agent.AnnotationLLMHint] = "gcx metrics search metric-names EXPR --algorithm=substring_left -o json"
 	return c
 }
 
 func searchLabelNamesCmd(loader *providers.ConfigLoader) *cobra.Command {
-	c := dsprometheus.SearchLabelNamesCmd(loader)
-	c.Use = "label-names [TERM...]"
+	c := dsprometheus.SearchLabelNamesCmdFor(loader, "gcx metrics labels")
+	c.Use = "label-names [EXPR]"
 	c.Example = `
-  # Fuzzy search label names (configured default datasource)
+  # Search label names (configured default datasource)
   gcx metrics search label-names job
 
-  # Show label names available on a given metric
-  gcx metrics search label-names --metric http_requests_total
-
-  # Show label names on series matching a selector
-  gcx metrics search label-names --match '{job="api"}'
+  # Search for label names on series matching a selector
+  gcx metrics search label-names job --match '{job="api"}'
 
   # Search for label names on a given metric
   gcx metrics search label-names namespace --metric http_requests_total
@@ -91,19 +91,20 @@ func searchLabelNamesCmd(loader *providers.ConfigLoader) *cobra.Command {
 
   # Output as JSON
   gcx metrics search label-names job -o json`
-	c.Annotations[agent.AnnotationLLMHint] = "gcx metrics search label-names TERM -o json"
+	c.Annotations[agent.AnnotationLLMHint] = "gcx metrics search label-names EXPR --algorithm=substring_left -o json"
 	return c
 }
 
 func searchLabelValuesCmd(loader *providers.ConfigLoader) *cobra.Command {
 	c := dsprometheus.SearchLabelValuesCmd(loader)
-	c.Use = "label-values LABEL [TERM...]"
+	c.Use = "label-values LABEL [EXPR]"
+	c.Long = dsprometheus.SearchLabelValuesLong("gcx metrics labels")
 	c.Example = `
   # List values of the "job" label (configured default datasource)
   gcx metrics search label-values job
 
-  # Fuzzy search values of the "job" label
-  gcx metrics search label-values job pro
+  # Search values of the "job" label
+  gcx metrics search label-values job 'ingest OR query'
 
   # List "job" label values present on a specific metric
   gcx metrics search label-values job --metric http_requests_total
@@ -111,11 +112,26 @@ func searchLabelValuesCmd(loader *providers.ConfigLoader) *cobra.Command {
   # List "job" label values present on a range of metrics
   gcx metrics search label-values job --metric-regex '.*kube.*'
 
+  # Search "pod" label values on series matching a selector
+  gcx metrics search label-values pod ingester --match '{namespace="mimir"}'
+
   # List "job" label values seen in the last 7 days (default: the last hour)
   gcx metrics search label-values job --since 7d
 
+  # Refine search algorithm
+  gcx metrics search label-values job 'ingest OR query' --algorithm=subsequence --threshold=85
+
+  # Limit result sets and control ordering
+  gcx metrics search label-values job 'ingest OR query' --limit=10 --sort-by=alpha --sort-dir=dsc
+
+  # Include relevance score
+  gcx metrics search label-values job 'ingest OR query' --include-score
+
+  # Match either term on older servers that ignore EXPR
+  gcx metrics search label-values job --search-deprecated ingest --search-deprecated query
+
   # Output as JSON
-  gcx metrics search label-values job pro -o json`
-	c.Annotations[agent.AnnotationLLMHint] = "gcx metrics search label-values LABEL TERM -o json"
+  gcx metrics search label-values job ingest -o json`
+	c.Annotations[agent.AnnotationLLMHint] = "gcx metrics search label-values LABEL EXPR --algorithm=substring_left -o json"
 	return c
 }

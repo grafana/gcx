@@ -51,6 +51,9 @@ func ConvertGrafanaResponse(grafanaResp *GrafanaQueryResponse, isRange bool) *Qu
 // DecodeSearchStream exposes the unexported NDJSON search decoder with a
 // caller-chosen size cap, returning the result count.
 func DecodeSearchStream(ctx context.Context, body io.Reader, limit int64) (int, bool, []string, bool, error) {
-	results, hasMore, warnings, incomplete, err := decodeSearchStream[MetricNameResult](ctx, body, limit, "search metric names")
-	return len(results), hasMore, warnings, incomplete, err
+	resp, err := decodeSearchStream[MetricNameResult](ctx, body, limit, "search metric names")
+	if err != nil {
+		return 0, false, nil, false, err
+	}
+	return len(resp.Results), resp.HasMore, resp.Warnings, resp.Incomplete, nil
 }

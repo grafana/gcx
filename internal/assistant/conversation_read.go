@@ -330,7 +330,7 @@ func transcriptErrorMessage(resp *http.Response) string {
 	var fields map[string]json.RawMessage
 	message := ""
 	if json.Unmarshal(body, &fields) == nil {
-		for _, key := range []string{"message", "error"} {
+		for _, key := range []string{"message", "error", "detail"} {
 			if json.Unmarshal(fields[key], &message) == nil && strings.TrimSpace(message) != "" {
 				break
 			}
