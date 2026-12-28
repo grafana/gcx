@@ -272,3 +272,34 @@ func TestValidateArgs_UndefinedFlagBeforeKnownCommandDefersToCobra(t *testing.T)
 
 	require.NoError(t, root.ValidateArgs(rootCmd, []string{"metrics", "--verbos", "labels", "job"}))
 }
+
+func TestValidateArgs_ShorthandBundle(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		args    []string
+		unknown string
+	}{
+		{"unknown letter takes the next token", []string{"-vd", "x", "labels"}, ""},
+		{"known letters", []string{"-vv", "lables", "-d", "x"}, "lables"},
+		{"known value letter last", []string{"-vo", "json", "lables", "-d", "x"}, "lables"},
+		{"known value letter inside", []string{"-ojson", "lables", "-d", "x"}, "lables"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			rootCmd := &cobra.Command{Use: "gcx"}
+			rootCmd.PersistentFlags().CountP("verbose", "v", "Verbosity")
+			group := &cobra.Command{Use: "metrics"}
+			group.Flags().StringP("output", "o", "", "Output format")
+			labels := &cobra.Command{Use: "labels", Run: func(_ *cobra.Command, _ []string) {}}
+			labels.Flags().StringP("datasource", "d", "", "Datasource UID")
+			group.AddCommand(labels)
+			rootCmd.AddCommand(group)
+
+			err := root.ValidateArgs(rootCmd, append([]string{"metrics"}, tt.args...))
+			if tt.unknown == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, `unknown command "`+tt.unknown+`" for "gcx metrics"`)
+		})
+	}
+}

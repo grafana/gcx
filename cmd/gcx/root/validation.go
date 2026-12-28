@@ -136,6 +136,15 @@ func firstGroupPositional(cmd *cobra.Command, args []string) string {
 			lookup = func(fs *pflag.FlagSet) *pflag.Flag { return fs.ShorthandLookup(arg[1:]) }
 		case !strings.HasPrefix(arg, "-"):
 			return arg
+		case !strings.HasPrefix(arg, "--") && !strings.Contains(arg, "="):
+			takesNext, known := bundleTakesNext(flags, arg[1:])
+			if !known {
+				return ""
+			}
+			if takesNext {
+				i++
+			}
+			continue
 		default:
 			continue
 		}
@@ -156,6 +165,24 @@ func firstGroupPositional(cmd *cobra.Command, args []string) string {
 		}
 	}
 	return ""
+}
+
+// bundleTakesNext follows pflag for a shorthand bundle such as -vo. The first
+// letter that takes a value uses the rest of the bundle, or the next token
+// when it is the last letter. It returns whether the bundle takes the next
+// token, and false as the second value when the group does not define a
+// letter, because then it cannot tell what the bundle uses.
+func bundleTakesNext(flags *pflag.FlagSet, letters string) (bool, bool) {
+	for j := range len(letters) {
+		flag := flags.ShorthandLookup(letters[j : j+1])
+		if flag == nil {
+			return false, false
+		}
+		if flag.NoOptDefVal == "" {
+			return j == len(letters)-1, true
+		}
+	}
+	return false, true
 }
 
 func descendantHasBoolFlag(cmd *cobra.Command, lookup func(*pflag.FlagSet) *pflag.Flag) bool {
