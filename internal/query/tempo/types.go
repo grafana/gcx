@@ -16,7 +16,7 @@ const AcceptLLM = "application/vnd.grafana.llm"
 var tagScopes = []string{"resource", "span", "event", "link", "instrumentation"} //nolint:gochecknoglobals // constant-like lookup table
 
 // traceQLIntrinsics lists the unscoped TraceQL intrinsics. Scoped intrinsics
-// such as "span:name" are matched by their colon instead.
+// such as "span:name" are matched by isScopedIntrinsic instead.
 var traceQLIntrinsics = []string{ //nolint:gochecknoglobals // constant-like lookup table
 	"duration", "name", "status", "statusMessage", "kind", "childCount", "parent",
 	"rootServiceName", "rootName", "traceDuration", "traceStartTime", "spanStartTime",

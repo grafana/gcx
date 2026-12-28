@@ -434,27 +434,33 @@ func isLLMContentType(contentType string) bool {
 // traceQLIdentifier constructs a TraceQL identifier for Tempo's v2 tag-values
 // endpoint, which rejects a bare attribute name such as "service.name".
 //
-//   - A tag with a scope prefix ("resource.service.name"), a leading dot
-//     (".service.name") or an intrinsic name ("status", "span:name") is kept.
+//   - A tag with a scope prefix ("resource.service.name") or a scoped
+//     intrinsic ("span:name") is kept.
 //   - With a scope, the scope is prepended ("resource" + "service.name").
-//   - Without a scope, a leading dot selects the attribute in any scope.
+//   - Without a scope, an intrinsic ("status") or a tag with a leading dot is
+//     kept. Any other tag gets a leading dot, which selects it in any scope.
 func traceQLIdentifier(tag, scope string) string {
 	for _, s := range tagScopes {
 		if strings.HasPrefix(tag, s+".") {
 			return tag
 		}
 	}
+	if isScopedIntrinsic(tag) {
+		return tag
+	}
 	if scope != "" {
 		return scope + "." + strings.TrimPrefix(tag, ".")
 	}
-	if strings.HasPrefix(tag, ".") || isTraceQLIntrinsic(tag) {
+	if strings.HasPrefix(tag, ".") || slices.Contains(traceQLIntrinsics, tag) {
 		return tag
 	}
 	return "." + tag
 }
 
-// isTraceQLIntrinsic reports whether tag names a TraceQL intrinsic.
-// Scoped intrinsics ("span:name", "trace:id") all contain a colon.
-func isTraceQLIntrinsic(tag string) bool {
-	return strings.Contains(tag, ":") || slices.Contains(traceQLIntrinsics, tag)
+// isScopedIntrinsic reports whether tag has the form of a scoped intrinsic,
+// such as "span:name" or "trace:id". It matches the scope before the colon,
+// not a fixed list, so intrinsics added in newer Tempo versions still match.
+func isScopedIntrinsic(tag string) bool {
+	prefix, _, ok := strings.Cut(tag, ":")
+	return ok && (prefix == "trace" || slices.Contains(tagScopes, prefix))
 }
