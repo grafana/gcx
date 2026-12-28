@@ -15,16 +15,15 @@ import (
 const nonStringScope = `{"type":"Pod","name":"p","scope":{` +
 	`"env":1,"site":"eu","big":12345678901,"ratio":0.5,"on":true,"obj":{"a":1},"none":null}}`
 
-var wantScope = map[string]string{
-	"env":   "1",
-	"site":  "eu",
-	"big":   "12345678901",
-	"ratio": "0.5",
-	"on":    "true",
-	"obj":   `{"a":1}`,
-}
-
 func TestScope_DecodesNonStringValues(t *testing.T) {
+	wantScope := map[string]string{
+		"env":   "1",
+		"site":  "eu",
+		"big":   "12345678901",
+		"ratio": "0.5",
+		"on":    "true",
+		"obj":   `{"a":1}`,
+	}
 	t.Run("SearchResult", func(t *testing.T) {
 		var r kg.SearchResult
 		require.NoError(t, json.Unmarshal([]byte(nonStringScope), &r))
