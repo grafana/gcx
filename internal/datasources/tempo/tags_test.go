@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	cmdtempo "github.com/grafana/gcx/internal/datasources/tempo"
+	"github.com/grafana/gcx/internal/gcxerrors"
 	"github.com/grafana/gcx/internal/providers"
 	querytempo "github.com/grafana/gcx/internal/query/tempo"
 	"github.com/spf13/cobra"
@@ -205,12 +206,15 @@ func TestLabelsCmd_BadTimeFlagsFailBeforeAnyRequest(t *testing.T) {
 		{name: "empty since", args: []string{"--since", ""}, wantErr: "invalid --since: value is empty"},
 		{name: "empty from", args: []string{"--from", "", "--to", "now"}, wantErr: "invalid --from: value is empty"},
 		{name: "invalid from", args: []string{"--from", "not-a-time", "--to", "now"}, wantErr: "invalid --from time"},
+		{name: "from without to", args: []string{"--from", "now-1h"}, wantErr: "--to is required"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			requests, _, err := execTempoLabelsCmd(t, tc.args...)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tc.wantErr)
+			var usageErr *gcxerrors.UsageError
+			assert.ErrorAs(t, err, &usageErr, "time flag errors are usage errors (exit 2)")
 			assert.Empty(t, requests, "no request of any kind, including config loading, should be made")
 		})
 	}

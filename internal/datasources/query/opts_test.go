@@ -6,7 +6,9 @@ import (
 
 	"github.com/grafana/gcx/internal/config"
 	dsquery "github.com/grafana/gcx/internal/datasources/query"
+	"github.com/grafana/gcx/internal/gcxerrors"
 	cmdio "github.com/grafana/gcx/internal/output"
+	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -355,33 +357,48 @@ func TestResolveDatasourceFlag(t *testing.T) {
 	}
 }
 
-func TestTimeRangeOpts_RejectEmptyTimeFlags(t *testing.T) {
+func TestTimeRangeOpts_ResolveTimeRange(t *testing.T) {
+	now := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
+
 	tests := []struct {
-		name    string
-		args    []string
-		wantErr string
+		name      string
+		args      []string
+		wantStart time.Time
+		wantEnd   time.Time
+		wantErr   string
 	}{
-		{name: "no flags", args: nil},
-		{name: "set flags", args: []string{"--since", "1h"}},
+		{name: "no flags give a zero range", args: nil},
+		{
+			name:      "from and to",
+			args:      []string{"--from", "2026-01-01T00:00:00Z", "--to", "now"},
+			wantStart: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+			wantEnd:   now,
+		},
 		{name: "empty since", args: []string{"--since", ""}, wantErr: "invalid --since: value is empty"},
 		{name: "empty from", args: []string{"--from", "", "--to", "now"}, wantErr: "invalid --from: value is empty"},
 		{name: "empty to", args: []string{"--from", "now-1h", "--to="}, wantErr: "invalid --to: value is empty"},
+		{name: "from without to", args: []string{"--from", "now-1h"}, wantErr: "--to is required"},
+		{name: "invalid from", args: []string{"--from", "not-a-time", "--to", "now"}, wantErr: "invalid --from time"},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			opts := &dsquery.TimeRangeOpts{}
-			flags := pflag.NewFlagSet("test", pflag.ContinueOnError)
-			opts.SetupTimeFlags(flags)
-			require.NoError(t, flags.Parse(tc.args))
+			cmd := &cobra.Command{Use: "test"}
+			opts.SetupTimeFlags(cmd.Flags())
+			require.NoError(t, cmd.Flags().Parse(tc.args))
 
-			err := opts.RejectEmptyTimeFlags(flags)
+			start, end, err := opts.ResolveTimeRange(cmd, now)
 			if tc.wantErr == "" {
 				require.NoError(t, err)
+				assert.True(t, tc.wantStart.Equal(start), "start = %v, want %v", start, tc.wantStart)
+				assert.True(t, tc.wantEnd.Equal(end), "end = %v, want %v", end, tc.wantEnd)
 				return
 			}
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tc.wantErr)
+			var usageErr *gcxerrors.UsageError
+			assert.ErrorAs(t, err, &usageErr, "time flag errors are usage errors (exit 2)")
 		})
 	}
 }

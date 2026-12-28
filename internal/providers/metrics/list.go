@@ -54,10 +54,7 @@ func (opts *listOpts) setup(flags *pflag.FlagSet) {
 }
 
 func (opts *listOpts) Validate() error {
-	if err := opts.IO.Validate(); err != nil {
-		return err
-	}
-	return opts.ValidateTimeRange()
+	return opts.IO.Validate()
 }
 
 // filterMetricNames returns the names passing every configured name filter.
@@ -130,10 +127,11 @@ func listCmd(loader *providers.ConfigLoader) *cobra.Command {
   # Output as JSON
   gcx metrics list-names -d UID -o json`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := opts.RejectEmptyTimeFlags(cmd.Flags()); err != nil {
+			if err := opts.Validate(); err != nil {
 				return err
 			}
-			if err := opts.Validate(); err != nil {
+			start, end, err := opts.ResolveTimeRange(cmd, time.Now())
+			if err != nil {
 				return err
 			}
 
@@ -155,11 +153,6 @@ func listCmd(loader *providers.ConfigLoader) *cobra.Command {
 				if _, err := parser.ParseMetricSelector(sel); err != nil {
 					return fmt.Errorf("invalid --match selector %q: %w", sel, err)
 				}
-			}
-
-			start, end, err := opts.ParseTimeRange(time.Now())
-			if err != nil {
-				return err
 			}
 
 			ctx := cmd.Context()

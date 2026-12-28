@@ -47,9 +47,6 @@ func (opts *labelsOpts) Validate() error {
 	if opts.LLM && opts.Label == "" {
 		return errors.New("--llm requires --label")
 	}
-	if err := opts.ValidateTimeRange(); err != nil {
-		return err
-	}
 	return tempo.ValidateTagScope(opts.Scope)
 }
 
@@ -104,14 +101,10 @@ not support this format return the standard response.`,
   gcx datasources tempo labels -d UID -o json`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := opts.RejectEmptyTimeFlags(cmd.Flags()); err != nil {
-				return err
-			}
 			if err := opts.Validate(); err != nil {
 				return err
 			}
-
-			start, end, err := opts.ParseTimeRange(time.Now())
+			start, end, err := opts.ResolveTimeRange(cmd, time.Now())
 			if err != nil {
 				return err
 			}

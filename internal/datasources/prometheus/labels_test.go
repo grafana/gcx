@@ -402,6 +402,13 @@ func TestLabelsCmd_TimeRange(t *testing.T) {
 			wantEnd:   toSeconds,
 		},
 		{
+			name:      "labels keep millisecond precision",
+			args:      []string{"--from", "2026-01-01T00:00:00.250Z", "--to", "2026-01-01T00:00:00.750Z"},
+			path:      labelsPath,
+			wantStart: "1767225600.25",
+			wantEnd:   "1767225600.75",
+		},
+		{
 			name: "label values without a range send no start or end",
 			args: []string{"--label", "job"},
 			path: labelValuesPath,
@@ -446,12 +453,15 @@ func TestLabelsCmd_BadTimeFlagsFail(t *testing.T) {
 		{name: "empty since", args: []string{"--since", ""}, wantErr: "invalid --since: value is empty"},
 		{name: "empty from", args: []string{"--from", "", "--to", "now"}, wantErr: "invalid --from: value is empty"},
 		{name: "invalid from", args: []string{"--from", "not-a-time", "--to", "now"}, wantErr: "invalid --from time"},
+		{name: "from without to", args: []string{"--from", "now-1h"}, wantErr: "--to is required"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			captured, err := runLabelsCmd(t, tc.args...)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tc.wantErr)
+			var usageErr *gcxerrors.UsageError
+			assert.ErrorAs(t, err, &usageErr, "time flag errors are usage errors (exit 2)")
 			assert.Empty(t, captured)
 		})
 	}

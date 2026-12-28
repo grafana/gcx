@@ -41,7 +41,7 @@ func (opts *seriesOpts) Validate() error {
 	if len(opts.Matchers) == 0 {
 		return errors.New("at least one --match selector is required")
 	}
-	return opts.ValidateTimeRange()
+	return nil
 }
 
 func SeriesCmd(loader *providers.ConfigLoader) *cobra.Command {
@@ -70,14 +70,10 @@ default window, which is the last 6 hours.`,
 	# Output as JSON
 	gcx datasources loki series -d UID --match '{job="varlogs"}' -o json`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := opts.RejectEmptyTimeFlags(cmd.Flags()); err != nil {
-				return err
-			}
 			if err := opts.Validate(); err != nil {
 				return err
 			}
-
-			start, end, err := opts.ParseTimeRange(time.Now())
+			start, end, err := opts.ResolveTimeRange(cmd, time.Now())
 			if err != nil {
 				return err
 			}

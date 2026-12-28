@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/grafana/gcx/internal/gcxerrors"
 	cmdio "github.com/grafana/gcx/internal/output"
+	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 )
 
@@ -26,10 +28,28 @@ func (opts *TimeRangeOpts) SetupTimeFlags(flags *pflag.FlagSet) {
 	flags.StringVar(&opts.Since, "since", "", "Duration before --to, or now if omitted (e.g., 30m, 6h, 7d); mutually exclusive with --from")
 }
 
-// RejectEmptyTimeFlags errors when --from, --to or --since is set to an empty
+// ResolveTimeRange validates the time flags and returns the range they give.
+// No flag gives a zero start and end. Every failure is a usage error (exit 2),
+// so commands that add these flags follow docs/design/errors.md. Call it before
+// any I/O.
+func (opts *TimeRangeOpts) ResolveTimeRange(cmd *cobra.Command, now time.Time) (time.Time, time.Time, error) {
+	if err := rejectEmptyTimeFlags(cmd.Flags()); err != nil {
+		return time.Time{}, time.Time{}, gcxerrors.NewCommandUsageError(cmd, "", err)
+	}
+	if err := opts.ValidateTimeRange(); err != nil {
+		return time.Time{}, time.Time{}, gcxerrors.NewCommandUsageError(cmd, "", err)
+	}
+	start, end, err := opts.ParseTimeRange(now)
+	if err != nil {
+		return time.Time{}, time.Time{}, gcxerrors.NewCommandUsageError(cmd, "", err)
+	}
+	return start, end, nil
+}
+
+// rejectEmptyTimeFlags errors when --from, --to or --since is set to an empty
 // value. An unset shell variable, as in --since "$WINDOW", would otherwise read
 // as no flag and silently drop the time range.
-func (opts *TimeRangeOpts) RejectEmptyTimeFlags(flags *pflag.FlagSet) error {
+func rejectEmptyTimeFlags(flags *pflag.FlagSet) error {
 	for _, name := range []string{"from", "to", "since"} {
 		f := flags.Lookup(name)
 		if f != nil && f.Changed && f.Value.String() == "" {

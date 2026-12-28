@@ -10,6 +10,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/grafana/gcx/internal/gcxerrors"
 	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/grafana/gcx/internal/providers"
 	"github.com/grafana/gcx/internal/query/prometheus"
@@ -334,12 +335,15 @@ func TestListCmd_BadTimeFlagsFail(t *testing.T) {
 		{name: "empty since", args: []string{"--since", ""}, wantErr: "invalid --since: value is empty"},
 		{name: "empty from", args: []string{"--from", "", "--to", "now"}, wantErr: "invalid --from: value is empty"},
 		{name: "invalid from", args: []string{"--from", "not-a-time", "--to", "now"}, wantErr: "invalid --from time"},
+		{name: "from without to", args: []string{"--from", "now-1h"}, wantErr: "--to is required"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			captured, _, _, err := runListCmd(t, []string{"up"}, tc.args...)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tc.wantErr)
+			var usageErr *gcxerrors.UsageError
+			assert.ErrorAs(t, err, &usageErr, "time flag errors are usage errors (exit 2)")
 			assert.Empty(t, captured)
 		})
 	}

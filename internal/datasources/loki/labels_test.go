@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	dsloki "github.com/grafana/gcx/internal/datasources/loki"
+	"github.com/grafana/gcx/internal/gcxerrors"
 	"github.com/grafana/gcx/internal/providers"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
@@ -251,6 +252,8 @@ func TestLabelsCmd_BadTimeFlagsFailBeforeAnyRequest(t *testing.T) {
 			requests, err := runLabelsCmdRequests(t, tc.args...)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tc.wantErr)
+			var usageErr *gcxerrors.UsageError
+			assert.ErrorAs(t, err, &usageErr, "time flag errors are usage errors (exit 2)")
 			assert.Empty(t, requests, "no request of any kind, including config loading, should be made")
 		})
 	}
@@ -266,4 +269,5 @@ var badTimeFlagCases = []struct {
 	{name: "empty since", args: []string{"--since", ""}, wantErr: "invalid --since: value is empty"},
 	{name: "empty from", args: []string{"--from", "", "--to", "now"}, wantErr: "invalid --from: value is empty"},
 	{name: "invalid from", args: []string{"--from", "not-a-time", "--to", "now"}, wantErr: "invalid --from time"},
+	{name: "from without to", args: []string{"--from", "now-1h"}, wantErr: "--to is required"},
 }

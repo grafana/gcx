@@ -245,19 +245,24 @@ func addMatchParams(httpReq *http.Request, match []string) {
 	httpReq.URL.RawQuery = q.Encode()
 }
 
-// addRangeParams sets start and end in Unix seconds. A zero bound is omitted.
+// addRangeParams sets start and end in Unix seconds, keeping milliseconds
+// (Prometheus' own precision). A zero bound is omitted.
 func addRangeParams(httpReq *http.Request, start, end time.Time) {
 	if start.IsZero() && end.IsZero() {
 		return
 	}
 	q := httpReq.URL.Query()
 	if !start.IsZero() {
-		q.Set("start", strconv.FormatInt(start.Unix(), 10))
+		q.Set("start", unixSeconds(start))
 	}
 	if !end.IsZero() {
-		q.Set("end", strconv.FormatInt(end.Unix(), 10))
+		q.Set("end", unixSeconds(end))
 	}
 	httpReq.URL.RawQuery = q.Encode()
+}
+
+func unixSeconds(t time.Time) string {
+	return strconv.FormatFloat(float64(t.UnixMilli())/1000, 'f', -1, 64)
 }
 
 func (c *Client) buildLabelsPath(datasourceUID string) string {

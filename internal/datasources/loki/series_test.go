@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	dsloki "github.com/grafana/gcx/internal/datasources/loki"
+	"github.com/grafana/gcx/internal/gcxerrors"
 	"github.com/grafana/gcx/internal/providers"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
@@ -118,6 +119,8 @@ func TestSeriesCmd_BadTimeFlagsFailBeforeAnyRequest(t *testing.T) {
 			requests, _, err := execSeriesCmd(t, tc.args...)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tc.wantErr)
+			var usageErr *gcxerrors.UsageError
+			assert.ErrorAs(t, err, &usageErr, "time flag errors are usage errors (exit 2)")
 			assert.Empty(t, requests, "no request of any kind, including config loading, should be made")
 		})
 	}
