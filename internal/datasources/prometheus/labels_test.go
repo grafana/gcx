@@ -436,3 +436,23 @@ func TestLabelsCmd_InvalidTimeRangeFails(t *testing.T) {
 	assert.Contains(t, err.Error(), "--to is required")
 	assert.Empty(t, captured)
 }
+
+func TestLabelsCmd_BadTimeFlagsFail(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    []string
+		wantErr string
+	}{
+		{name: "empty since", args: []string{"--since", ""}, wantErr: "invalid --since: value is empty"},
+		{name: "empty from", args: []string{"--from", "", "--to", "now"}, wantErr: "invalid --from: value is empty"},
+		{name: "invalid from", args: []string{"--from", "not-a-time", "--to", "now"}, wantErr: "invalid --from time"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			captured, err := runLabelsCmd(t, tc.args...)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.wantErr)
+			assert.Empty(t, captured)
+		})
+	}
+}

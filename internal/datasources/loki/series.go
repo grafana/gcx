@@ -70,7 +70,15 @@ default window, which is the last 6 hours.`,
 	# Output as JSON
 	gcx datasources loki series -d UID --match '{job="varlogs"}' -o json`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := opts.RejectEmptyTimeFlags(cmd.Flags()); err != nil {
+				return err
+			}
 			if err := opts.Validate(); err != nil {
+				return err
+			}
+
+			start, end, err := opts.ParseTimeRange(time.Now())
+			if err != nil {
 				return err
 			}
 
@@ -89,11 +97,6 @@ default window, which is the last 6 hours.`,
 			client, err := loki.NewClient(cfg)
 			if err != nil {
 				return fmt.Errorf("failed to create client: %w", err)
-			}
-
-			start, end, err := opts.ParseTimeRange(time.Now())
-			if err != nil {
-				return err
 			}
 
 			resp, err := client.Series(ctx, datasourceUID, opts.Matchers, start, end)

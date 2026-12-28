@@ -79,9 +79,19 @@ const (
 // returns the request query values recorded per path.
 func runTempoLabelsCmd(t *testing.T, args ...string) (map[string]url.Values, error) {
 	t.Helper()
+	_, captured, err := execTempoLabelsCmd(t, args...)
+	return captured, err
+}
 
+// execTempoLabelsCmd also returns every request path seen, including
+// config-loading calls such as /bootdata.
+func execTempoLabelsCmd(t *testing.T, args ...string) ([]string, map[string]url.Values, error) {
+	t.Helper()
+
+	var requests []string
 	captured := map[string]url.Values{}
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests = append(requests, r.URL.Path)
 		if r.URL.Path == "/bootdata" || r.URL.Path == "/apis/iam.grafana.app/v0alpha1/whoami" {
 			http.Error(w, `{"message":"not a cloud stack"}`, http.StatusNotFound)
 			return
@@ -121,7 +131,7 @@ current-context: default
 	root.SetArgs(append([]string{"labels", "-d", "tempo-uid", "-o", "json"}, args...))
 
 	err := root.Execute()
-	return captured, err
+	return requests, captured, err
 }
 
 func TestLabelsCmd_TimeRange(t *testing.T) {
@@ -184,4 +194,24 @@ func TestLabelsCmd_InvalidTimeRangeFails(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "--from is required")
 	assert.Empty(t, captured)
+}
+
+func TestLabelsCmd_BadTimeFlagsFailBeforeAnyRequest(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    []string
+		wantErr string
+	}{
+		{name: "empty since", args: []string{"--since", ""}, wantErr: "invalid --since: value is empty"},
+		{name: "empty from", args: []string{"--from", "", "--to", "now"}, wantErr: "invalid --from: value is empty"},
+		{name: "invalid from", args: []string{"--from", "not-a-time", "--to", "now"}, wantErr: "invalid --from time"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			requests, _, err := execTempoLabelsCmd(t, tc.args...)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.wantErr)
+			assert.Empty(t, requests, "no request of any kind, including config loading, should be made")
+		})
+	}
 }

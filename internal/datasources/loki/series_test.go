@@ -20,9 +20,19 @@ const seriesPath = "/api/datasources/uid/loki-uid/resources/series"
 // returns the request query values recorded per resource path.
 func runSeriesCmd(t *testing.T, args ...string) (map[string]url.Values, error) {
 	t.Helper()
+	_, captured, err := execSeriesCmd(t, args...)
+	return captured, err
+}
 
+// execSeriesCmd also returns every request path seen, including config-loading
+// calls such as /bootdata.
+func execSeriesCmd(t *testing.T, args ...string) ([]string, map[string]url.Values, error) {
+	t.Helper()
+
+	var requests []string
 	captured := map[string]url.Values{}
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests = append(requests, r.URL.Path)
 		if r.URL.Path == "/bootdata" || r.URL.Path == "/apis/iam.grafana.app/v0alpha1/whoami" {
 			http.Error(w, `{"message":"not a cloud stack"}`, http.StatusNotFound)
 			return
@@ -58,7 +68,7 @@ current-context: default
 	root.SetArgs(append([]string{"series", "-d", "loki-uid", "-o", "json", "--match", `{job="varlogs"}`}, args...))
 
 	err := root.Execute()
-	return captured, err
+	return requests, captured, err
 }
 
 func TestSeriesCmd_TimeRange(t *testing.T) {
@@ -100,4 +110,15 @@ func TestSeriesCmd_InvalidTimeRangeFails(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "mutually exclusive")
 	assert.Empty(t, captured)
+}
+
+func TestSeriesCmd_BadTimeFlagsFailBeforeAnyRequest(t *testing.T) {
+	for _, tc := range badTimeFlagCases {
+		t.Run(tc.name, func(t *testing.T) {
+			requests, _, err := execSeriesCmd(t, tc.args...)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.wantErr)
+			assert.Empty(t, requests, "no request of any kind, including config loading, should be made")
+		})
+	}
 }

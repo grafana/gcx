@@ -142,6 +142,9 @@ func LabelsCmdWithDefault(loader *providers.ConfigLoader, defaultDS string) *cob
 	# Output as JSON
 	gcx datasources prometheus labels -d UID -o json`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := opts.RejectEmptyTimeFlags(cmd.Flags()); err != nil {
+				return err
+			}
 			if err := opts.Validate(); err != nil {
 				return err
 			}
@@ -159,6 +162,11 @@ func LabelsCmdWithDefault(loader *providers.ConfigLoader, defaultDS string) *cob
 			selectors, err := opts.selectors()
 			if err != nil {
 				return opts.validationError(cmd, err)
+			}
+
+			start, end, err := opts.ParseTimeRange(time.Now())
+			if err != nil {
+				return err
 			}
 
 			ctx := cmd.Context()
@@ -181,11 +189,6 @@ func LabelsCmdWithDefault(loader *providers.ConfigLoader, defaultDS string) *cob
 			client, err := prometheus.NewClient(cfg)
 			if err != nil {
 				return fmt.Errorf("failed to create client: %w", err)
-			}
-
-			start, end, err := opts.ParseTimeRange(time.Now())
-			if err != nil {
-				return err
 			}
 
 			if opts.Label != "" {

@@ -354,3 +354,34 @@ func TestResolveDatasourceFlag(t *testing.T) {
 		})
 	}
 }
+
+func TestTimeRangeOpts_RejectEmptyTimeFlags(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    []string
+		wantErr string
+	}{
+		{name: "no flags", args: nil},
+		{name: "set flags", args: []string{"--since", "1h"}},
+		{name: "empty since", args: []string{"--since", ""}, wantErr: "invalid --since: value is empty"},
+		{name: "empty from", args: []string{"--from", "", "--to", "now"}, wantErr: "invalid --from: value is empty"},
+		{name: "empty to", args: []string{"--from", "now-1h", "--to="}, wantErr: "invalid --to: value is empty"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := &dsquery.TimeRangeOpts{}
+			flags := pflag.NewFlagSet("test", pflag.ContinueOnError)
+			opts.SetupTimeFlags(flags)
+			require.NoError(t, flags.Parse(tc.args))
+
+			err := opts.RejectEmptyTimeFlags(flags)
+			if tc.wantErr == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.wantErr)
+		})
+	}
+}

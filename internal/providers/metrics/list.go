@@ -130,6 +130,9 @@ func listCmd(loader *providers.ConfigLoader) *cobra.Command {
   # Output as JSON
   gcx metrics list-names -d UID -o json`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := opts.RejectEmptyTimeFlags(cmd.Flags()); err != nil {
+				return err
+			}
 			if err := opts.Validate(); err != nil {
 				return err
 			}
@@ -154,6 +157,11 @@ func listCmd(loader *providers.ConfigLoader) *cobra.Command {
 				}
 			}
 
+			start, end, err := opts.ParseTimeRange(time.Now())
+			if err != nil {
+				return err
+			}
+
 			ctx := cmd.Context()
 
 			cfgCtx, cfg, err := dsquery.LoadContextAndConfig(ctx, loader)
@@ -169,11 +177,6 @@ func listCmd(loader *providers.ConfigLoader) *cobra.Command {
 			client, err := prometheus.NewClient(cfg)
 			if err != nil {
 				return fmt.Errorf("failed to create client: %w", err)
-			}
-
-			start, end, err := opts.ParseTimeRange(time.Now())
-			if err != nil {
-				return err
 			}
 
 			resp, err := client.LabelValues(ctx, datasourceUID, "__name__", opts.Match, start, end)

@@ -26,6 +26,19 @@ func (opts *TimeRangeOpts) SetupTimeFlags(flags *pflag.FlagSet) {
 	flags.StringVar(&opts.Since, "since", "", "Duration before --to, or now if omitted (e.g., 30m, 6h, 7d); mutually exclusive with --from")
 }
 
+// RejectEmptyTimeFlags errors when --from, --to or --since is set to an empty
+// value. An unset shell variable, as in --since "$WINDOW", would otherwise read
+// as no flag and silently drop the time range.
+func (opts *TimeRangeOpts) RejectEmptyTimeFlags(flags *pflag.FlagSet) error {
+	for _, name := range []string{"from", "to", "since"} {
+		f := flags.Lookup(name)
+		if f != nil && f.Changed && f.Value.String() == "" {
+			return fmt.Errorf("invalid --%s: value is empty (unset shell variable?)", name)
+		}
+	}
+	return nil
+}
+
 // SetupInstantFlag registers the --time flag for instant queries at a specific timestamp.
 // Separated from SetupTimeFlags so commands can opt in only when they support instant queries.
 func (opts *TimeRangeOpts) SetupInstantFlag(flags *pflag.FlagSet) {

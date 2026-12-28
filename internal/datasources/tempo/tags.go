@@ -104,7 +104,15 @@ not support this format return the standard response.`,
   gcx datasources tempo labels -d UID -o json`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := opts.RejectEmptyTimeFlags(cmd.Flags()); err != nil {
+				return err
+			}
 			if err := opts.Validate(); err != nil {
+				return err
+			}
+
+			start, end, err := opts.ParseTimeRange(time.Now())
+			if err != nil {
 				return err
 			}
 
@@ -124,11 +132,6 @@ not support this format return the standard response.`,
 			client, err := tempo.NewClient(cfg)
 			if err != nil {
 				return fmt.Errorf("failed to create client: %w", err)
-			}
-
-			start, end, err := opts.ParseTimeRange(time.Now())
-			if err != nil {
-				return err
 			}
 
 			// When -l is set, get values for that label; otherwise list all labels.

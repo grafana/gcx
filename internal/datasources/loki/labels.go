@@ -76,6 +76,9 @@ default window, which is the last 6 hours.`,
 	# Output as JSON
 	gcx datasources loki labels -d UID -o json`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := opts.RejectEmptyTimeFlags(cmd.Flags()); err != nil {
+				return err
+			}
 			if err := opts.Validate(); err != nil {
 				return err
 			}
@@ -86,6 +89,11 @@ default window, which is the last 6 hours.`,
 				if cmd.Flags().Changed(name) && cmd.Flags().Lookup(name).Value.String() == "" {
 					return fmt.Errorf("invalid --%s: value is empty (unset shell variable?)", name)
 				}
+			}
+
+			start, end, err := opts.ParseTimeRange(time.Now())
+			if err != nil {
+				return err
 			}
 
 			ctx := cmd.Context()
@@ -103,11 +111,6 @@ default window, which is the last 6 hours.`,
 			client, err := loki.NewClient(cfg)
 			if err != nil {
 				return fmt.Errorf("failed to create client: %w", err)
-			}
-
-			start, end, err := opts.ParseTimeRange(time.Now())
-			if err != nil {
-				return err
 			}
 
 			if opts.Label != "" {
