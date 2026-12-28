@@ -246,5 +246,5 @@ func TestClient_SearchEntitiesByName(t *testing.T) {
 	require.Len(t, page.Entities, 1)
 	assert.Equal(t, "Service", page.Entities[0].Type)
 	assert.Equal(t, "checkout", page.Entities[0].Name)
-	assert.Equal(t, map[string]string{"env": "prod"}, page.Entities[0].Scope)
+	assert.Equal(t, kg.ScopeLabels{"env": "prod"}, page.Entities[0].Scope)
 }
