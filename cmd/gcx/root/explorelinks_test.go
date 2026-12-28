@@ -16,7 +16,10 @@ import (
 //
 //nolint:gochecknoglobals // constant-like lookup table for test validation
 var unlinkedTimeRangedCommands = map[string]string{
+	"gcx datasources loki labels":                    "metadata",
 	"gcx datasources loki query-patterns":            "query, missing link",
+	"gcx datasources loki series":                    "metadata",
+	"gcx datasources prometheus labels":              "metadata",
 	"gcx datasources prometheus search-label-names":  "metadata",
 	"gcx datasources prometheus search-label-values": "metadata",
 	"gcx datasources prometheus search-metric-names": "metadata",
@@ -28,6 +31,7 @@ var unlinkedTimeRangedCommands = map[string]string{
 	"gcx datasources pyroscope metrics":              "undecided",
 	"gcx datasources pyroscope query-anomalies":      "undecided",
 	"gcx datasources tempo baseline":                 "undecided",
+	"gcx datasources tempo labels":                   "metadata",
 	"gcx datasources tempo diff":                     "undecided",
 }
 

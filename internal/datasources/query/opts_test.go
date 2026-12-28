@@ -379,6 +379,13 @@ func TestTimeRangeOpts_ResolveTimeRange(t *testing.T) {
 		{name: "empty to", args: []string{"--from", "now-1h", "--to="}, wantErr: "invalid --to: value is empty"},
 		{name: "from without to", args: []string{"--from", "now-1h"}, wantErr: "--to is required"},
 		{name: "invalid from", args: []string{"--from", "not-a-time", "--to", "now"}, wantErr: "invalid --from time"},
+		{name: "reversed range", args: []string{"--from", "now", "--to", "now-1h"}, wantErr: "--from must not be after --to"},
+		{
+			name:      "equal bounds are allowed",
+			args:      []string{"--from", "now", "--to", "now"},
+			wantStart: now,
+			wantEnd:   now,
+		},
 	}
 
 	for _, tc := range tests {

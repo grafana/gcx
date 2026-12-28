@@ -82,6 +82,12 @@ func (p *Provider) descriptor() signals.Descriptor {
   # Filter label values with a query
   gcx logs labels -d UID --label job --query '{app="foo"}'
 
+  # List labels seen in the last 7 days
+  gcx logs labels -d UID --since 7d
+
+  # Get label values for a past incident window
+  gcx logs labels -d UID --label job --from 2026-01-01T10:00:00Z --to 2026-01-01T12:00:00Z
+
   # Output as JSON
   gcx logs labels -d UID -o json`,
 			},
@@ -95,6 +101,9 @@ func (p *Provider) descriptor() signals.Descriptor {
 
   # Multiple matchers (OR logic)
   gcx logs series -d UID --match '{job="varlogs"}' --match '{namespace="default"}'
+
+  # Streams seen in the last 24 hours
+  gcx logs series -d UID --match '{job="varlogs"}' --since 24h
 
   # Output as JSON
   gcx logs series -d UID --match '{job="varlogs"}' -o json`,

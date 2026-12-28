@@ -43,6 +43,9 @@ func (opts *TimeRangeOpts) ResolveTimeRange(cmd *cobra.Command, now time.Time) (
 	if err != nil {
 		return time.Time{}, time.Time{}, gcxerrors.NewCommandUsageError(cmd, "", err)
 	}
+	if !start.IsZero() && !end.IsZero() && start.After(end) {
+		return time.Time{}, time.Time{}, gcxerrors.NewCommandUsageError(cmd, "", errors.New("--from must not be after --to"))
+	}
 	return start, end, nil
 }
 
