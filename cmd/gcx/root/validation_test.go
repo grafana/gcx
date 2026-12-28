@@ -227,3 +227,48 @@ func TestValidateArgs_LeafFlagBeforeKnownCommandDefersToCobra(t *testing.T) {
 	// like the flag's value. Cobra's flag error is the accurate one here.
 	require.NoError(t, root.ValidateArgs(rootCmd, []string{"metrics", "--verbose", "labels", "job"}))
 }
+
+func TestValidateArgs_KnownFlagValueMatchingCommandStillReportsUnknown(t *testing.T) {
+	rootCmd := &cobra.Command{Use: "gcx"}
+	rootCmd.PersistentFlags().String("context", "", "Context name")
+	group := &cobra.Command{Use: "metrics"}
+	labels := &cobra.Command{Use: "labels", Run: func(_ *cobra.Command, _ []string) {}}
+	labels.Flags().StringP("datasource", "d", "", "Datasource UID")
+	group.AddCommand(labels)
+	rootCmd.AddCommand(group)
+
+	// The group knows --context takes a value, so "labels" is only its value.
+	err := root.ValidateArgs(rootCmd, []string{"metrics", "--context", "labels", "lables", "-d", "x"})
+	require.ErrorContains(t, err, `unknown command "lables" for "gcx metrics"`)
+}
+
+func TestValidateArgs_LeafBoolFlagBeforeUnknownCommandDefersToCobra(t *testing.T) {
+	for _, args := range [][]string{
+		{"--include-drafts", "lst", "foo"},
+		{"--include-drafts", "xyzzy", "foo"},
+		{"-i", "xyzzy", "foo"},
+	} {
+		t.Run(args[0]+" "+args[1], func(t *testing.T) {
+			rootCmd := &cobra.Command{Use: "gcx"}
+			group := &cobra.Command{Use: "dashboards"}
+			list := &cobra.Command{Use: "list", Run: func(_ *cobra.Command, _ []string) {}}
+			list.Flags().BoolP("include-drafts", "i", false, "Include drafts")
+			group.AddCommand(list)
+			rootCmd.AddCommand(group)
+
+			// A boolean leaf flag takes no value, so the next token is the
+			// unknown command, not "foo". Cobra cannot run a leaf's boolean
+			// flag before its command, so its flag error is the accurate one.
+			require.NoError(t, root.ValidateArgs(rootCmd, append([]string{"dashboards"}, args...)))
+		})
+	}
+}
+
+func TestValidateArgs_UndefinedFlagBeforeKnownCommandDefersToCobra(t *testing.T) {
+	rootCmd := &cobra.Command{Use: "gcx"}
+	group := &cobra.Command{Use: "metrics"}
+	group.AddCommand(&cobra.Command{Use: "labels", Run: func(_ *cobra.Command, _ []string) {}})
+	rootCmd.AddCommand(group)
+
+	require.NoError(t, root.ValidateArgs(rootCmd, []string{"metrics", "--verbos", "labels", "job"}))
+}

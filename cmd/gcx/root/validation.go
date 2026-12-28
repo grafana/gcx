@@ -116,27 +116,39 @@ func ValidateArgs(rootCmd *cobra.Command, args []string) error {
 // resolve. A long flag or single shorthand with no equals sign takes the
 // next token unless the group knows it has a value when used on its own.
 //
-// It returns "" when that skipped value is a subcommand name. The flag is then
-// most likely a leaf's boolean flag put before its subcommand, and Cobra's
-// flag error describes it better than an unknown-command error.
+// It returns "" for a flag the group does not know in two cases, and Cobra's
+// flag error then describes the problem better:
+//   - A subcommand defines it as a boolean. Cobra cannot run a leaf's boolean
+//     flag put before the leaf's name.
+//   - Its apparent value is a subcommand name, so the flag most likely
+//     belongs to that subcommand.
 func firstGroupPositional(cmd *cobra.Command, args []string) string {
 	flags := cmd.Flags()
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
-		takesValue := false
+		var lookup func(*pflag.FlagSet) *pflag.Flag
 		switch {
 		case arg == "--":
 			return ""
 		case strings.HasPrefix(arg, "--") && !strings.Contains(arg, "="):
-			flag := flags.Lookup(arg[2:])
-			takesValue = flag == nil || flag.NoOptDefVal == ""
+			lookup = func(fs *pflag.FlagSet) *pflag.Flag { return fs.Lookup(arg[2:]) }
 		case strings.HasPrefix(arg, "-") && len(arg) == 2:
-			flag := flags.ShorthandLookup(arg[1:])
-			takesValue = flag == nil || flag.NoOptDefVal == ""
+			lookup = func(fs *pflag.FlagSet) *pflag.Flag { return fs.ShorthandLookup(arg[1:]) }
 		case !strings.HasPrefix(arg, "-"):
 			return arg
+		default:
+			continue
 		}
-		if takesValue && i+1 < len(args) {
+		if flag := lookup(flags); flag != nil {
+			if flag.NoOptDefVal == "" {
+				i++
+			}
+			continue
+		}
+		if descendantHasBoolFlag(cmd, lookup) {
+			return ""
+		}
+		if i+1 < len(args) {
 			i++
 			if isSubcommandName(cmd, args[i]) {
 				return ""
@@ -144,6 +156,20 @@ func firstGroupPositional(cmd *cobra.Command, args []string) string {
 		}
 	}
 	return ""
+}
+
+func descendantHasBoolFlag(cmd *cobra.Command, lookup func(*pflag.FlagSet) *pflag.Flag) bool {
+	for _, sub := range cmd.Commands() {
+		for _, fs := range []*pflag.FlagSet{sub.Flags(), sub.PersistentFlags()} {
+			if flag := lookup(fs); flag != nil && flag.NoOptDefVal != "" {
+				return true
+			}
+		}
+		if descendantHasBoolFlag(sub, lookup) {
+			return true
+		}
+	}
+	return false
 }
 
 func isSubcommandName(cmd *cobra.Command, name string) bool {
