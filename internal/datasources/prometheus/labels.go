@@ -78,7 +78,8 @@ const labelsDescription = `List all labels or get values for a specific label fr
 
 Without --from/--to or --since, no time range is sent and the backend uses its
 default window. On Prometheus that is all stored data, which can include
-series that stopped long ago.`
+series that stopped long ago. A range only scopes the lookup. Prometheus may
+still return a series that has no sample inside the range.`
 
 // LabelsLong returns the Long help of the labels command.
 // labelNamesSearchCmd and labelValuesSearchCmd are the search commands on the
@@ -130,7 +131,7 @@ func LabelsCmdWithDefault(loader *providers.ConfigLoader, defaultDS string) *cob
 	# Scope with an arbitrary series selector
 	gcx datasources prometheus labels -d UID --match '{job="api"}'
 
-	# Only labels on series seen in the last hour
+	# Scope the label lookup to the last hour
 	gcx datasources prometheus labels -d UID --since 1h
 
 	# Get label values for a past incident window

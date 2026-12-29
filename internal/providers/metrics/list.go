@@ -106,7 +106,8 @@ func listCmd(loader *providers.ConfigLoader) *cobra.Command {
 			"--contains only on servers without the search endpoint.\n\n" +
 			"Without --from/--to or --since, no time range is sent and the backend uses\n" +
 			"its default window. On Prometheus that is all stored data, which can include\n" +
-			"metrics that stopped long ago.",
+			"metrics that stopped long ago. A range only scopes the lookup. Prometheus may\n" +
+			"still return a metric that has no sample inside the range.",
 		Args: cobra.NoArgs,
 		Example: `
   # List metric names (first 100 by default; use datasource UID, not name)
@@ -121,7 +122,7 @@ func listCmd(loader *providers.ConfigLoader) *cobra.Command {
   # Metrics present on a job
   gcx metrics list-names -d UID --match '{job="api"}'
 
-  # Only metrics with series in the last hour
+  # Scope the metric lookup to the last hour
   gcx metrics list-names -d UID --since 1h
 
   # Output as JSON
