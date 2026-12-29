@@ -434,6 +434,26 @@ func TestTagValues(t *testing.T) {
 			},
 		},
 		{
+			name: "no scope keeps parent scoped attribute",
+			req:  tempo.TagValuesRequest{Tag: "parent.span.http.method"},
+			handler: func(w http.ResponseWriter, r *http.Request) {
+				assert.Contains(t, r.URL.Path, "/api/v2/search/tag/parent.span.http.method/values")
+				writeJSON(t, w, tempo.TagValuesResponse{
+					TagValues: []tempo.TagValue{{Type: "string", Value: "GET"}},
+				})
+			},
+		},
+		{
+			name: "no scope gives any-scope attribute for a dotted name starting with parent",
+			req:  tempo.TagValuesRequest{Tag: "parent.id"},
+			handler: func(w http.ResponseWriter, r *http.Request) {
+				assert.Contains(t, r.URL.Path, "/api/v2/search/tag/.parent.id/values")
+				writeJSON(t, w, tempo.TagValuesResponse{
+					TagValues: []tempo.TagValue{{Type: "string", Value: "v"}},
+				})
+			},
+		},
+		{
 			name: "no scope keeps intrinsic",
 			req:  tempo.TagValuesRequest{Tag: "status"},
 			handler: func(w http.ResponseWriter, r *http.Request) {

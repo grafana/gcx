@@ -437,8 +437,8 @@ func isLLMContentType(contentType string) bool {
 //   - A tag with a scope prefix ("resource.service.name") or a scoped
 //     intrinsic ("span:name") is kept.
 //   - With a scope, the scope is prepended ("resource" + "service.name").
-//   - Without a scope, an intrinsic ("status") or a tag with a leading dot is
-//     kept. Any other tag gets a leading dot, which selects it in any scope.
+//   - Without a scope, an intrinsic ("status"), a parent-scoped attribute
+//     ("parent.span.foo") or a tag with a leading dot is kept. Any other tag gets a leading dot, which selects it in any scope.
 func traceQLIdentifier(tag, scope string) string {
 	for _, s := range tagScopes {
 		if strings.HasPrefix(tag, s+".") {
@@ -451,7 +451,7 @@ func traceQLIdentifier(tag, scope string) string {
 	if scope != "" {
 		return scope + "." + strings.TrimPrefix(tag, ".")
 	}
-	if strings.HasPrefix(tag, ".") || slices.Contains(traceQLIntrinsics, tag) {
+	if strings.HasPrefix(tag, ".") || slices.Contains(traceQLIntrinsics, tag) || isParentScoped(tag) {
 		return tag
 	}
 	return "." + tag
@@ -461,4 +461,11 @@ func traceQLIdentifier(tag, scope string) string {
 // "span:name" or "trace:id". Any other name with a colon is an attribute.
 func isScopedIntrinsic(tag string) bool {
 	return slices.Contains(traceQLScopedIntrinsics, tag)
+}
+
+// isParentScoped reports whether tag selects an attribute of the parent span,
+// such as "parent.span.foo" or "parent.resource.foo". A bare "parent.foo" is
+// not matched: it is more likely an attribute whose name has a dot.
+func isParentScoped(tag string) bool {
+	return strings.HasPrefix(tag, "parent.span.") || strings.HasPrefix(tag, "parent.resource.")
 }
