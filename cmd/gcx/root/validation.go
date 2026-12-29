@@ -147,9 +147,14 @@ func firstGroupPositional(cmd *cobra.Command, args []string) string {
 		case strings.HasPrefix(arg, "-") && len(arg) == 2:
 			lookup = func(fs *pflag.FlagSet) *pflag.Flag { return fs.ShorthandLookup(arg[1:]) }
 		case !strings.HasPrefix(arg, "-"):
+			// A command the group has is not unknown, so there is nothing to
+			// report. This happens when a flag value Cobra cannot skip hides it.
+			if isSubcommandName(cmd, arg) {
+				return ""
+			}
 			return arg
 		case !strings.HasPrefix(arg, "--") && !strings.Contains(arg, "="):
-			takesNext, known := bundleTakesNext(flags, arg[1:])
+			takesNext, known := bundleTakesNext(cmd, arg[1:])
 			if !known {
 				return ""
 			}
@@ -192,13 +197,20 @@ func firstGroupPositional(cmd *cobra.Command, args []string) string {
 // bundleTakesNext follows pflag for a shorthand bundle such as -vo. The first
 // letter that takes a value uses the rest of the bundle, or the next token
 // when it is the last letter. It returns whether the bundle takes the next
-// token, and false as the second value when the group does not define a
-// letter, because then it cannot tell what the bundle uses.
-func bundleTakesNext(flags *pflag.FlagSet, letters string) (bool, bool) {
+// token, and false as the second value when it cannot tell what the bundle
+// uses. A letter the group does not define counts only when every descendant
+// that defines it takes a value.
+func bundleTakesNext(cmd *cobra.Command, letters string) (bool, bool) {
+	flags := cmd.Flags()
 	for j := range len(letters) {
-		flag := flags.ShorthandLookup(letters[j : j+1])
+		letter := letters[j : j+1]
+		flag := flags.ShorthandLookup(letter)
 		if flag == nil {
-			return false, false
+			known, hasBool := descendantFlag(cmd, func(fs *pflag.FlagSet) *pflag.Flag { return fs.ShorthandLookup(letter) })
+			if !known || hasBool {
+				return false, false
+			}
+			return j == len(letters)-1, true
 		}
 		if flag.NoOptDefVal == "" {
 			return j == len(letters)-1, true

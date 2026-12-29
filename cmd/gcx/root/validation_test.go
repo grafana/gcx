@@ -393,3 +393,20 @@ func TestValidateArgs_CorrectsGroupTypoBeforeNestedCommand(t *testing.T) {
 	require.Len(t, usage.Corrections, 1)
 	assert.Equal(t, "gcx datasources prometheus labels -d UID", usage.Corrections[0].Command)
 }
+
+func TestValidateArgs_AttachedLeafShorthandValueKeepsCorrection(t *testing.T) {
+	rootCmd := &cobra.Command{Use: "gcx"}
+	group := &cobra.Command{Use: "metrics"}
+	labels := &cobra.Command{Use: "labels", Run: func(_ *cobra.Command, _ []string) {}}
+	labels.Flags().StringP("datasource", "d", "", "Datasource UID")
+	group.AddCommand(labels)
+	rootCmd.AddCommand(group)
+
+	err := root.ValidateArgs(rootCmd, []string{"metrics", "-dUID", "lables"})
+	usage := asUsageError(t, err)
+	require.Len(t, usage.Corrections, 1)
+	assert.Equal(t, "gcx metrics -dUID labels", usage.Corrections[0].Command)
+
+	// A known command is never reported as unknown.
+	require.NoError(t, root.ValidateArgs(rootCmd, []string{"metrics", "-vd", "x", "labels"}))
+}
