@@ -428,21 +428,28 @@ func setRangeParams(q url.Values, start, end time.Time) {
 		q.Set("start", strconv.FormatInt(startSec, 10))
 	}
 	if !end.IsZero() {
-		endSec := end.Unix()
-		if end.Nanosecond() > 0 {
-			endSec++
-		}
-		if startSec > 0 {
-			if endSec <= startSec && !end.Before(start) {
-				endSec = startSec + 1
-			}
-			limit := int64(tempoDefaultMaxSearch / time.Second)
-			if end.Sub(start) <= tempoDefaultMaxSearch && endSec-startSec > limit {
-				endSec = startSec + limit
-			}
-		}
-		q.Set("end", strconv.FormatInt(max(endSec, 1), 10))
+		q.Set("end", strconv.FormatInt(max(endSeconds(start, end, startSec), 1), 10))
 	}
+}
+
+// endSeconds rounds end up to whole seconds, then applies the collapse and
+// search-limit rules of setRangeParams. startSec is 0 when there is no start.
+func endSeconds(start, end time.Time, startSec int64) int64 {
+	endSec := end.Unix()
+	if end.Nanosecond() > 0 {
+		endSec++
+	}
+	if startSec == 0 {
+		return endSec
+	}
+	if endSec <= startSec && !end.Before(start) {
+		endSec = startSec + 1
+	}
+	limit := int64(tempoDefaultMaxSearch / time.Second)
+	if end.Sub(start) <= tempoDefaultMaxSearch && endSec-startSec > limit {
+		endSec = startSec + limit
+	}
+	return endSec
 }
 
 func (c *Client) buildResourcePath(datasourceUID, resourcePath string) string {
