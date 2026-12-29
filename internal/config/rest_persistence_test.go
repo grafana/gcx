@@ -158,7 +158,7 @@ stacks:
   default:
     grafana:
       server: https://grafana.invalid
-      proxy-endpoint: https://proxy.invalid
+      proxy-endpoint: https://proxy.grafana.net
       oauth-token: gat_old
       oauth-refresh-token: gar_old
       oauth-token-expires-at: "2020-01-01T00:00:00Z"
@@ -200,7 +200,7 @@ stacks:
   default:
     grafana:
       server: https://grafana.invalid
-      proxy-endpoint: https://proxy.invalid
+      proxy-endpoint: https://proxy.grafana.net
       oauth-token: gat_old
       oauth-refresh-token: gar_old
       oauth-token-expires-at: "2020-01-01T00:00:00Z"
@@ -369,7 +369,7 @@ stacks:
   default:
     grafana:
       server: https://example.invalid
-      proxy-endpoint: https://example.invalid
+      proxy-endpoint: https://proxy.grafana.net
       oauth-token: gat_old
       oauth-refresh-token: gar_old
       oauth-token-expires-at: "2020-01-01T00:00:00Z"
@@ -385,7 +385,7 @@ current-context: default
 	restCfg, _ := config.NewNamespacedRESTConfig(ctx, config.Context{
 		Grafana: &config.GrafanaConfig{
 			Server:                "https://example.invalid",
-			ProxyEndpoint:         "https://example.invalid",
+			ProxyEndpoint:         "https://proxy.grafana.net",
 			OAuthToken:            "gat_old",
 			OAuthRefreshToken:     "gar_old",
 			OAuthTokenExpiresAt:   "2020-01-01T00:00:00Z",
@@ -578,7 +578,7 @@ stacks:
   default:
     grafana:
       server: https://grafana.example.invalid
-      proxy-endpoint: https://proxy.example.invalid
+      proxy-endpoint: https://proxy.grafana.net
       oauth-token: gat_layered_old
       oauth-refresh-token: gar_layered_old
       oauth-token-expires-at: "2020-01-01T00:00:00Z"

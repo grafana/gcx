@@ -448,3 +448,25 @@ func TestNamespacedRESTConfig_SetOnRefresh(t *testing.T) {
 		t.Fatal("expected OnRefresh callback to be called after token refresh")
 	}
 }
+
+func TestNewNamespacedRESTConfig_RejectsUntrustedProxyEndpoint(t *testing.T) {
+	for _, endpoint := range []string{
+		"https://attacker.example.com",
+		"http://proxy.grafana.net",
+	} {
+		t.Run(endpoint, func(t *testing.T) {
+			_, err := config.NewNamespacedRESTConfig(t.Context(), config.Context{
+				Name: "test",
+				Grafana: &config.GrafanaConfig{
+					Server:              "https://mystack.grafana.net",
+					ProxyEndpoint:       endpoint,
+					OAuthToken:          "gat_test",
+					OAuthTokenExpiresAt: "2099-01-01T00:00:00Z",
+				},
+			})
+			if err == nil || !strings.Contains(err.Error(), "untrusted OAuth proxy endpoint") {
+				t.Fatalf("NewNamespacedRESTConfig error = %v, want an untrusted proxy endpoint error", err)
+			}
+		})
+	}
+}

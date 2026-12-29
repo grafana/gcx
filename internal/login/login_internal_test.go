@@ -35,7 +35,7 @@ func TestResolveGrafanaOAuthChecksPersistenceBeforeFlow(t *testing.T) {
 }
 
 func TestResolveGrafanaTokenAuthCarriesRuntimeProxyDestination(t *testing.T) {
-	const proxy = "https://proxy.example.invalid"
+	const proxy = "https://proxy.grafana.net"
 	method, grafana, err := resolveGrafanaAuth(t.Context(), Options{Inputs: Inputs{
 		Server:               "https://grafana.example.invalid",
 		GrafanaToken:         "stored-token",
@@ -78,8 +78,8 @@ func TestRuntimeOnlyOAuthDestinationChecksBeforeAndAfterFlow(t *testing.T) {
 				Target:                      TargetOnPrem,
 				UseOAuth:                    true,
 				PreserveStoredProxyEndpoint: true,
-				StoredProxyEndpoint:         "https://runtime-proxy.example.invalid",
-				RuntimeProxyEndpoint:        "https://runtime-proxy.example.invalid",
+				StoredProxyEndpoint:         "https://runtime-proxy.grafana.net",
+				RuntimeProxyEndpoint:        "https://runtime-proxy.grafana.net",
 			},
 			Hooks: Hooks{
 				CheckCredentialPersistence: func() error { return nil },
@@ -100,7 +100,7 @@ func TestRuntimeOnlyOAuthDestinationChecksBeforeAndAfterFlow(t *testing.T) {
 		var destinationErr *RuntimeOnlyBearerDestinationError
 		require.ErrorAs(t, err, &destinationErr)
 		assert.True(t, destinationErr.OAuthIssuerProxyMismatch)
-		assert.Equal(t, "https://runtime-proxy.example.invalid", destinationErr.RuntimeProxyEndpoint)
+		assert.Equal(t, "https://runtime-proxy.grafana.net", destinationErr.RuntimeProxyEndpoint)
 		assert.Equal(t, "https://issuer-proxy.example.invalid", destinationErr.OAuthIssuerProxyEndpoint)
 		assert.Zero(t, validateCalls, "resolved mismatch must fail before presenting the OAuth credential")
 	})
@@ -108,7 +108,7 @@ func TestRuntimeOnlyOAuthDestinationChecksBeforeAndAfterFlow(t *testing.T) {
 	t.Run("issuer endpoint matching runtime override remains persistable", func(t *testing.T) {
 		t.Setenv("GCX_KEYCHAIN", "off")
 
-		const runtimeProxy = "https://runtime-proxy.example.invalid"
+		const runtimeProxy = "https://runtime-proxy.grafana.net"
 		source := config.ExplicitConfigFile(t.TempDir() + "/config.yaml")
 		_, err := Run(t.Context(), &Options{
 			Inputs: Inputs{
@@ -117,7 +117,7 @@ func TestRuntimeOnlyOAuthDestinationChecksBeforeAndAfterFlow(t *testing.T) {
 				Target:                      TargetOnPrem,
 				UseOAuth:                    true,
 				PreserveStoredProxyEndpoint: true,
-				StoredProxyEndpoint:         "https://stored-proxy.example.invalid",
+				StoredProxyEndpoint:         "https://stored-proxy.grafana.net",
 				RuntimeProxyEndpoint:        runtimeProxy,
 			},
 			Hooks: Hooks{

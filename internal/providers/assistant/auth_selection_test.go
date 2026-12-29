@@ -18,7 +18,7 @@ func TestResolveAssistantClientOptionsUsesSelectedGrafanaAuth(t *testing.T) {
 		opts, err := resolveAssistantOptions(t, `
       auth-method: token
       token: selected-token
-      proxy-endpoint: https://assistant.example.invalid
+      proxy-endpoint: https://assistant.grafana.net
       oauth-token: stale-access-token
       oauth-refresh-token: stale-refresh-token
       user: stale-user
@@ -32,12 +32,12 @@ func TestResolveAssistantClientOptionsUsesSelectedGrafanaAuth(t *testing.T) {
 	t.Run("explicit OAuth accepts refresh-only and ignores stale token", func(t *testing.T) {
 		opts, err := resolveAssistantOptions(t, `
       auth-method: oauth
-      proxy-endpoint: https://assistant.example.invalid
+      proxy-endpoint: https://assistant.grafana.net
       oauth-refresh-token: selected-refresh-token
       token: stale-service-account-token`)
 		require.NoError(t, err)
 		assert.Empty(t, opts.Token)
-		assert.Equal(t, "https://assistant.example.invalid", opts.APIEndpoint)
+		assert.Equal(t, "https://assistant.grafana.net", opts.APIEndpoint)
 		assert.NotNil(t, opts.TokenRefresher)
 	})
 

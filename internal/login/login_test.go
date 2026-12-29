@@ -60,7 +60,7 @@ func usePlaintextCredentialStorage(t *testing.T) {
 // only once the config write succeeded: it is the success signal that an
 // abandoned prompt, which exits 0 too, cannot fake.
 func TestRunRecordsLoginStage(t *testing.T) {
-	oauthResult := &auth.Result{Token: "oauth-token", RefreshToken: "refresh-token", APIEndpoint: "https://grafana.example.invalid"}
+	oauthResult := &auth.Result{Token: "oauth-token", RefreshToken: "refresh-token", APIEndpoint: "https://proxy.grafana.net"}
 	failingValidate := func(context.Context, login.Options, config.NamespacedRESTConfig) (string, error) {
 		return "", errors.New("connection refused")
 	}
@@ -922,7 +922,7 @@ func TestStoredProxyTokenReauthPreservesDestinationBinding(t *testing.T) {
 
 	const (
 		server = "https://grafana.example.invalid"
-		proxy  = "https://proxy.example.invalid"
+		proxy  = "https://proxy.grafana.net"
 		token  = "stored-token"
 	)
 	source := configSource(t.TempDir())
@@ -1955,7 +1955,7 @@ func TestRun_OAuthSuccess_AnnouncesSignInWithoutEmail(t *testing.T) {
 			NewAuthFlow: func(_ string, _ auth.Options) login.AuthFlow {
 				return &stubAuthFlow{result: &auth.Result{
 					Token:            "gat_test",
-					APIEndpoint:      "https://grafana.example.com/api",
+					APIEndpoint:      "https://proxy.grafana.net/api",
 					InstanceEndpoint: "https://grafana.example.com",
 				}}
 			},
@@ -1996,7 +1996,7 @@ func TestRun_ManualOAuthReachesAuthOptions(t *testing.T) {
 				got = ao
 				return &stubAuthFlow{result: &auth.Result{
 					Token:            "gat_test",
-					APIEndpoint:      "https://grafana.example.com/api",
+					APIEndpoint:      "https://proxy.grafana.net/api",
 					InstanceEndpoint: "https://grafana.example.com",
 				}}
 			},

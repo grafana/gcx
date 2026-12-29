@@ -471,6 +471,14 @@ func NewNamespacedRESTConfig(ctx context.Context, cfg Context) (NamespacedRESTCo
 		// the assistant backend), so it is stored as a separate config field.
 		// RefreshTransport handles bearer auth and token renewal; no BearerToken
 		// on rcfg to avoid client-go adding a redundant auth layer.
+		// The endpoint can come from GRAFANA_PROXY_ENDPOINT or a hand-edited
+		// config rather than the login exchange, and receives both tokens.
+		if err := auth.ValidateEndpointURL(cfg.Grafana.ProxyEndpoint); err != nil {
+			return NamespacedRESTConfig{}, ValidationError{
+				Path:    fmt.Sprintf("$.contexts.'%s'.grafana.proxy-endpoint", cfg.Name),
+				Message: fmt.Sprintf("untrusted OAuth proxy endpoint: %v", err),
+			}
+		}
 		rcfg.Host = strings.TrimSuffix(cfg.Grafana.ProxyEndpoint, "/") + "/api/cli/v1/proxy"
 
 		// A zero expiry with a refresh token triggers renewal on first request.
