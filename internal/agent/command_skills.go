@@ -45,6 +45,7 @@ var commandSkills = map[string][]string{
 	// or SCIM.
 	"gcx annotations": {},
 	"gcx ext":         {},
+	"gcx feedback":    {},
 	"gcx ml":          {},
 	"gcx org":         {},
 	"gcx scim":        {},

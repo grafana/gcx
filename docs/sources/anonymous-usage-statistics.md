@@ -23,7 +23,7 @@ For the resource commands that operate on batches, the size of the operation is 
 
 Further fields describe how the command ran rather than naming a flag: `output_format` records the output format used, from a fixed list of known formats; `dry_run` records whether the operation executed in dry-run mode; `grafana_auth_method` records the authentication category selected for the Grafana connection, from a fixed vocabulary and never the credential itself; and `signup_stage` records the last step `gcx signup` reached, also from a fixed vocabulary. `output_format` is read from `--output`, which means a command that renders JSON because you passed `--json` is still recorded with `--output`'s value; that mismatch is a known bug rather than intended behaviour. `dry_run` is derived from the operation and is set even for commands that have no `--dry-run` flag; `grafana_auth_method` is described in [Failure and authentication fields](#failure-and-authentication-fields), and `signup_stage` in [Signup fields](#signup-fields). Some server-side enrichment is also performed on the usage statistics exported - see [Server-side enrichment](#server-side-enrichment) for details.
 
-{{< admonition type="note" >}} Usage statistics reporting is **enabled by default**. See the [Opt out](#opt-out) section below for guidance on how to turn off usage reporting.{{< /admonition >}}
+{{< admonition type="note" >}} Usage statistics reporting is **enabled by default**. See the [Control reporting and opt out](#control-reporting-and-opt-out) section below for guidance on how to turn off usage reporting.{{< /admonition >}}
 
 ## Telemetry data and identifiers
 
@@ -175,7 +175,7 @@ You can verify all of this for any invocation with `GCX_TELEMETRY=log` (see [Ins
 
 Some invocations never emit an event:
 
-- **Shell completion** — the completion machinery runs on every tab-press and carries no usage signal.  
+- **Shell completion** — the completion machinery runs on every tab-press and carries no usage signal.
 - **`gcx version`**
 
 ## How the report is sent
@@ -200,7 +200,7 @@ To send the report somewhere else, set `GCX_TELEMETRY_ENDPOINT` to another URL. 
 
 Reports are received by Grafana's usage-stats service, the same service that receives usage reports from Grafana, Loki, Tempo, and Mimir. On receipt, the service adds two pieces of information derived from the connection:
 
-- A coarse **geographic region** (for example, a country or subdivision), taken from headers added by the CDN edge.  
+- A coarse **geographic region** (for example, a country or subdivision), taken from headers added by the CDN edge.
 - The **network organization name** from a whois lookup of the connecting IP address. For CLI traffic this typically resolves to your ISP or employer's network.
 
 The connecting IP address is not stored in the usage event.
@@ -213,7 +213,7 @@ To see exactly what `gcx` would report for an invocation, set `GCX_TELEMETRY=log
 GCX_TELEMETRY=log gcx dashboards list
 ```
 
-## Opt out
+## Control reporting and opt out
 
 You can control usage statistics reporting three ways:
 
@@ -223,8 +223,8 @@ You can control usage statistics reporting three ways:
 export GCX_TELEMETRY=disabled
 ```
 
-2. **`DO_NOT_TRACK` environment variable**:  Set to `1` or `true` to disable reporting, following the cross-tool [DO_NOT_TRACK](https://consoledonottrack.com/) convention. Overridden by `GCX_TELEMETRY`.  
-     
+2. **`DO_NOT_TRACK` environment variable**:  Set to `1` or `true` to disable reporting, following the cross-tool [DO_NOT_TRACK](https://consoledonottrack.com/) convention. Overridden by `GCX_TELEMETRY`.
+
 3. **Configuration file**: Add a top-level `diagnostics` block to your `gcx` configuration file, with `telemetry` set to `enabled`, `disabled`, or `log`:
 
 ```
@@ -240,7 +240,7 @@ Opting out disables reporting entirely. No event is constructed and nothing is s
 
 The notice is shown at most once for each revision of its text. `gcx` records the revision it showed in `$XDG_STATE_HOME/gcx/telemetry-notice-shown`, which is `~/.local/state/gcx/telemetry-notice-shown` on most systems. Delete that file to see the notice again. When the text changes in a material way, the revision changes with it, and the notice is shown once more — including to installations that already ran `gcx`.
 
-Two limits are worth stating plainly:
+Keep in mind the following:
 
 - **The notice is only printed to an interactive terminal.** It is skipped when stderr is not a terminal, when `gcx` detects a CI environment, and when `gcx` runs in agent mode. Those invocations still report. So a CI job or a coding agent can report usage statistics without the notice ever appearing. If you run `gcx` in either environment, opt out in the configuration file or in the environment of the job.
 - **The first report is sent by the same invocation that prints the notice.** The notice comes first and the report follows, in one process. So reading the notice tells you that one invocation has already reported. Every invocation after it obeys the opt-out you choose.
@@ -249,15 +249,45 @@ Two limits are worth stating plainly:
 
 Agent identity uses the fixed labels in the
 [agent environment reference](../use-gcx-with-agents/#override-agent-mode-detection).
-The `GCX_AGENT_NAME` override supports harnesses without a native marker.
-The shared `AI_AGENT` variable also accepts supported names.
-The bare `AGENT` variable is accepted only when its value is `goose`.
-Unknown names and version suffixes are not sent. Session markers are used only
-for detection; their values are not sent.
+
+- The `GCX_AGENT_NAME` override supports harnesses without a native marker.
+- The shared `AI_AGENT` variable also accepts supported names.
+- The bare `AGENT` variable is accepted only when its value is `goose`.
+- Unknown names and version suffixes are not sent.
+- Session markers are used only for detection; their values are not sent.
 
 When agent mode is enabled without a known identity, `agent` is `generic`.
-When neither a known identity nor agent mode is present, `agent` is empty.
-This fallback applies only to usage events. It does not enable agent mode.
 
-An explicit mode opt-out can produce `is_agent=false` with a non-empty `agent`.
-The label identifies the calling harness. The boolean records the active gcx mode.
+For usage events, when neither a known identity nor agent mode is present, `agent` is empty, and agent mode is not enabled.
+
+An explicit mode opt-out can produce `is_agent=false`, with a non-empty `agent` identifying the calling harness.
+
+## Send text feedback
+
+Use `gcx feedback send` to send text. This command is separate from usage statistics, using its own endpoint (`https://stats.grafana.org/gcx-feedback`) when you run it. The usage event for that invocation still records only the command path and flag names, never the note or the field values.
+
+Each feedback request contains:
+
+| Field | Description |
+| :---- | :---- |
+| `feedback_id` | A random UUID created for each request, so the receiver can drop a duplicate delivery. It's not derived from the device ID. |
+| `data` | Your note, under the key `note`, and every `--field key=value` you passed. Keys and values with an empty value are left out. |
+| `metadata` | The `gcx` version, OS, architecture, whether agent mode was on, the agent label, and the device ID described in [Telemetry data and identifiers](#telemetry-data-and-identifiers). This is `null` unless usage statistics are enabled. |
+
+The note and fields are always sent when you run the command, whatever the usage statistics setting. The setting controls only `metadata`: with `GCX_TELEMETRY=disabled`, `GCX_TELEMETRY=log`, `DO_NOT_TRACK=1`, or `diagnostics.telemetry: disabled`, the request carries the note and fields and `metadata` is `null`.
+
+To send feedback somewhere else, for example a local test server, set `GCX_FEEDBACK_ENDPOINT` to another URL.
+
+A request larger than 64 KiB is rejected before anything is sent. `gcx` makes one attempt with a ten second limit and never retries. When it cannot confirm that the feedback was stored, it says the feedback may or may not have arrived.
+
+### Text scrubbing
+
+Before printing or sending, `gcx` scrubs every key and value. It replaces known token formats, `Authorization` header values and `Bearer` or `Basic` credentials, credentials in URLs, every `http` and `https` URL, Grafana Cloud stack hostnames, email addresses, IP addresses, and values of keys that look like secrets (such as `token=` or `password:`) with placeholders like `<redacted:url>`, and home directory paths with `~`. Scrubbing is pattern based and can miss things, so don't include secrets or personal data in the first place.
+
+### Verify what's sent
+
+Add `--dry-run` to preview the scrubbed request without sending it. With `-o json`, the `payload` field contains the request and `dry_run` is `true`.
+
+```shell
+gcx feedback send "the error didn't say which flag was wrong" --field type=friction --dry-run
+```
