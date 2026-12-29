@@ -451,6 +451,8 @@ func TestTagValuesIdentifier(t *testing.T) {
 		{"scope keeps scoped intrinsic", "span:name", "span", "/api/v2/search/tag/span:name/values"},
 		{"scope prefixes span:multiplier, which the grammar rejects", "span:multiplier", "span", "/api/v2/search/tag/span.span:multiplier/values"},
 		{"surrounding whitespace is trimmed before classification", " span:name ", "", "/api/v2/search/tag/span:name/values"},
+		{"no scope dots traceStartTime, which is not an intrinsic", "traceStartTime", "", "/api/v2/search/tag/.traceStartTime/values"},
+		{"no scope dots spanStartTime, which is not an intrinsic", "spanStartTime", "", "/api/v2/search/tag/.spanStartTime/values"},
 		{"scope prefixes a name with a colon", "resource:custom", "resource", "/api/v2/search/tag/resource.resource:custom/values"},
 		{"scope prefixes a name whose colon prefix is another scope", "span:custom", "resource", "/api/v2/search/tag/resource.span:custom/values"},
 	}

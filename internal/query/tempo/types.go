@@ -18,7 +18,7 @@ var tagScopes = []string{"resource", "span", "event", "link", "instrumentation"}
 // traceQLIntrinsics lists the unscoped TraceQL intrinsics.
 var traceQLIntrinsics = []string{ //nolint:gochecknoglobals // constant-like lookup table
 	"duration", "name", "status", "statusMessage", "kind", "childCount", "parent",
-	"rootServiceName", "rootName", "traceDuration", "traceStartTime", "spanStartTime",
+	"rootServiceName", "rootName", "traceDuration",
 	"nestedSetLeft", "nestedSetRight", "nestedSetParent",
 }
 
