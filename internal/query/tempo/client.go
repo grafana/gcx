@@ -441,6 +441,7 @@ func isLLMContentType(contentType string) bool {
 //     ("parent.foo") or a tag with a leading dot is kept. Any other tag
 //     gets a leading dot, which selects it in any scope.
 func traceQLIdentifier(tag, scope string) string {
+	tag = strings.TrimSpace(tag)
 	for _, s := range tagScopes {
 		if strings.HasPrefix(tag, s+".") {
 			return tag
