@@ -262,7 +262,9 @@ func addRangeParams(httpReq *http.Request, start, end time.Time) {
 }
 
 func unixSeconds(t time.Time) string {
-	return strconv.FormatFloat(float64(t.UnixMilli())/1000, 'f', -1, 64)
+	// Round, not truncate: a fractional Unix input arrives a few nanoseconds
+	// short of its millisecond because it passes through a float.
+	return strconv.FormatFloat(float64(t.Round(time.Millisecond).UnixMilli())/1000, 'f', -1, 64)
 }
 
 func (c *Client) buildLabelsPath(datasourceUID string) string {

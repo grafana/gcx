@@ -162,6 +162,20 @@ func TestLabelsCmd_TimeRange(t *testing.T) {
 			wantEnd:   toSeconds,
 		},
 		{
+			name:      "a sub-second range does not collapse",
+			args:      []string{"--since", "500ms", "--to", "2026-01-01T00:00:00.750Z"},
+			path:      tempoTagsPath,
+			wantStart: fromSeconds,
+			wantEnd:   "1767225601",
+		},
+		{
+			name:      "an epoch start is sent as 1 because Tempo reads 0 as unset",
+			args:      []string{"--from", "0", "--to", to},
+			path:      tempoTagsPath,
+			wantStart: "1",
+			wantEnd:   toSeconds,
+		},
+		{
 			name: "tag values without a range send no start or end",
 			args: []string{"-l", "service.name"},
 			path: tempoTagValuesPath,

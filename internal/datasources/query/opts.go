@@ -44,7 +44,7 @@ func (opts *TimeRangeOpts) ResolveTimeRange(cmd *cobra.Command, now time.Time) (
 	if err := rejectEmptyTimeFlags(cmd.Flags()); err != nil {
 		return time.Time{}, time.Time{}, gcxerrors.NewCommandUsageError(cmd, "", err)
 	}
-	if err := opts.ValidateTimeRange(); err != nil {
+	if err := opts.validateTimeRange(now); err != nil {
 		return time.Time{}, time.Time{}, gcxerrors.NewCommandUsageError(cmd, "", err)
 	}
 	start, end, err := opts.ParseTimeRange(now)
@@ -100,6 +100,11 @@ func (opts *TimeRangeOpts) SetupInstantFlag(flags *pflag.FlagSet) {
 
 // ValidateTimeRange validates --from/--to pairing and resolves --since into From/To.
 func (opts *TimeRangeOpts) ValidateTimeRange() error {
+	return opts.validateTimeRange(time.Now())
+}
+
+// validateTimeRange is ValidateTimeRange with an explicit clock for --since.
+func (opts *TimeRangeOpts) validateTimeRange(now time.Time) error {
 	// --time is mutually exclusive with --from, --to, and --since.
 	if opts.Time != "" {
 		if opts.From != "" || opts.To != "" {
@@ -134,7 +139,6 @@ func (opts *TimeRangeOpts) ValidateTimeRange() error {
 		return errors.New("--since must be greater than 0")
 	}
 
-	now := time.Now()
 	end, err := ParseTime(opts.To, now)
 	if err != nil {
 		return fmt.Errorf("invalid --to time: %w", err)

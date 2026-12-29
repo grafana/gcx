@@ -412,13 +412,20 @@ func (c *Client) Diff(ctx context.Context, datasourceUID string, req DiffRequest
 	return result, nil
 }
 
-// setRangeParams sets start and end in Unix seconds. A zero bound is omitted.
+// setRangeParams sets start and end in whole Unix seconds. A zero bound is
+// omitted. The start rounds down and the end rounds up, so a sub-second range
+// never collapses to an empty one. Tempo reads a start or end of 0 as "not
+// set", so a bound at or before the epoch goes out as 1.
 func setRangeParams(q url.Values, start, end time.Time) {
 	if !start.IsZero() {
-		q.Set("start", strconv.FormatInt(start.Unix(), 10))
+		q.Set("start", strconv.FormatInt(max(start.Unix(), 1), 10))
 	}
 	if !end.IsZero() {
-		q.Set("end", strconv.FormatInt(end.Unix(), 10))
+		sec := end.Unix()
+		if end.Nanosecond() > 0 {
+			sec++
+		}
+		q.Set("end", strconv.FormatInt(max(sec, 1), 10))
 	}
 }
 

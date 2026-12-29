@@ -412,6 +412,18 @@ func TestTimeRangeOpts_ResolveTimeRange(t *testing.T) {
 			wantEnd:   time.Date(2026, 1, 1, 0, 0, 0, 750_000_000, time.UTC),
 		},
 		{
+			name:      "since alone counts back from the supplied clock",
+			args:      []string{"--since", "1h"},
+			wantStart: now.Add(-time.Hour),
+			wantEnd:   now,
+		},
+		{
+			name:      "since with a relative to uses the supplied clock",
+			args:      []string{"--since", "1h", "--to", "now-2h"},
+			wantStart: now.Add(-3 * time.Hour),
+			wantEnd:   now.Add(-2 * time.Hour),
+		},
+		{
 			name:      "unix epoch is a valid bound",
 			args:      []string{"--from", "0", "--to", "3600"},
 			wantStart: time.Unix(0, 0),

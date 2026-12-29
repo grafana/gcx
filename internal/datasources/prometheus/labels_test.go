@@ -409,6 +409,13 @@ func TestLabelsCmd_TimeRange(t *testing.T) {
 			wantEnd:   "1767225600.75",
 		},
 		{
+			name:      "fractional Unix input matches the RFC3339 millisecond",
+			args:      []string{"--from", "1767225600.123", "--to", "1767225601.456"},
+			path:      labelsPath,
+			wantStart: "1767225600.123",
+			wantEnd:   "1767225601.456",
+		},
+		{
 			name: "label values without a range send no start or end",
 			args: []string{"--label", "job"},
 			path: labelValuesPath,
