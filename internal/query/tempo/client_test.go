@@ -344,7 +344,7 @@ func TestTagValues(t *testing.T) {
 			},
 		},
 		{
-			name: "no scope",
+			name: "no scope keeps intrinsic",
 			req:  tempo.TagValuesRequest{Tag: "status"},
 			handler: func(w http.ResponseWriter, r *http.Request) {
 				assert.Contains(t, r.URL.Path, "/api/v2/search/tag/status/values")
@@ -428,6 +428,43 @@ func TestTagValues(t *testing.T) {
 				require.NoError(t, err)
 				assert.Contains(t, string(encoded), `"tagValues":{"`)
 			}
+		})
+	}
+}
+
+func TestTagValuesIdentifier(t *testing.T) {
+	tests := []struct {
+		name     string
+		tag      string
+		scope    string
+		wantPath string
+	}{
+		{"no scope gives any-scope attribute", "service.name", "", "/api/v2/search/tag/.service.name/values"},
+		{"no scope keeps scoped intrinsic", "span:name", "", "/api/v2/search/tag/span:name/values"},
+		{"no scope keeps nested set intrinsic", "nestedSetLeft", "", "/api/v2/search/tag/nestedSetLeft/values"},
+		{"no scope keeps parent scoped attribute", "parent.span.http.method", "", "/api/v2/search/tag/parent.span.http.method/values"},
+		{"no scope keeps parent attribute", "parent.foo", "", "/api/v2/search/tag/parent.foo/values"},
+		{"no scope keeps dotted literal name starting with parent", ".parent.id", "", "/api/v2/search/tag/.parent.id/values"},
+		{"no scope dots a name with a colon", "custom:key", "", "/api/v2/search/tag/.custom:key/values"},
+		{"no scope dots a name whose colon prefix is a scope", "trace:custom", "", "/api/v2/search/tag/.trace:custom/values"},
+		{"scope does not double the dot", ".http.method", "span", "/api/v2/search/tag/span.http.method/values"},
+		{"scope keeps scoped intrinsic", "span:name", "span", "/api/v2/search/tag/span:name/values"},
+		{"scope prefixes span:multiplier, which the grammar rejects", "span:multiplier", "span", "/api/v2/search/tag/span.span:multiplier/values"},
+		{"surrounding whitespace is trimmed before classification", " span:name ", "", "/api/v2/search/tag/span:name/values"},
+		{"scope prefixes a name with a colon", "resource:custom", "resource", "/api/v2/search/tag/resource.resource:custom/values"},
+		{"scope prefixes a name whose colon prefix is another scope", "span:custom", "resource", "/api/v2/search/tag/resource.span:custom/values"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			client := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				assert.Contains(t, r.URL.Path, tc.wantPath)
+				writeJSON(t, w, tempo.TagValuesResponse{
+					TagValues: []tempo.TagValue{{Type: "string", Value: "v"}},
+				})
+			}))
+			_, err := client.TagValues(context.Background(), "tempo-ds", tempo.TagValuesRequest{Tag: tc.tag, Scope: tc.scope})
+			require.NoError(t, err)
 		})
 	}
 }

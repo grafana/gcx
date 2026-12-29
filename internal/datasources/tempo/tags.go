@@ -69,7 +69,7 @@ not support this format return the standard response.`,
   # List all labels
   gcx datasources tempo labels -d UID
 
-  # Get values for a specific label
+  # Get values for a label in any scope
   gcx datasources tempo labels -d UID -l service.name
 
   # Get LLM-friendly values for a specific label
@@ -78,8 +78,14 @@ not support this format return the standard response.`,
   # Using the tags alias
   gcx datasources tempo tags -d UID -l service.name
 
-  # Filter by scope
-  gcx datasources tempo labels -d UID -l service.name --scope span
+  # Get values for a label in one scope
+  gcx datasources tempo labels -d UID -l service.name --scope resource
+
+  # Same, with the scope in the label name
+  gcx datasources tempo labels -d UID -l resource.service.name
+
+  # List only span-scoped labels
+  gcx datasources tempo labels -d UID --scope span
 
   # Filter with a TraceQL query
   gcx datasources tempo labels -d UID -q '{ span.http.status_code >= 500 }'

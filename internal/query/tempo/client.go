@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -430,17 +431,43 @@ func isLLMContentType(contentType string) bool {
 	return mediaType == AcceptLLM || mediaType == AcceptLLM+"+json"
 }
 
-// traceQLIdentifier constructs a fully-qualified TraceQL identifier.
-// If tag already contains a known scope prefix (e.g. "resource.service.name"), it is returned as-is.
-// Otherwise, if scope is provided, it prepends the scope (e.g. scope="resource", tag="service.name" -> "resource.service.name").
+// traceQLIdentifier constructs a TraceQL identifier for Tempo's v2 tag-values
+// endpoint, which rejects a bare attribute name such as "service.name".
+//
+//   - A tag with a scope prefix ("resource.service.name") or a scoped
+//     intrinsic ("span:name") is kept.
+//   - With a scope, the scope is prepended ("resource" + "service.name").
+//   - Without a scope, an intrinsic ("status"), a parent-scoped attribute
+//     ("parent.foo") or a tag with a leading dot is kept. Any other tag
+//     gets a leading dot, which selects it in any scope.
 func traceQLIdentifier(tag, scope string) string {
-	if scope == "" {
-		return tag
-	}
+	tag = strings.TrimSpace(tag)
 	for _, s := range tagScopes {
 		if strings.HasPrefix(tag, s+".") {
 			return tag
 		}
 	}
-	return scope + "." + tag
+	if isScopedIntrinsic(tag) {
+		return tag
+	}
+	if scope != "" {
+		return scope + "." + strings.TrimPrefix(tag, ".")
+	}
+	if strings.HasPrefix(tag, ".") || slices.Contains(traceQLIntrinsics, tag) || isParentScoped(tag) {
+		return tag
+	}
+	return "." + tag
+}
+
+// isScopedIntrinsic reports whether tag is a scoped intrinsic, such as
+// "span:name" or "trace:id". Any other name with a colon is an attribute.
+func isScopedIntrinsic(tag string) bool {
+	return slices.Contains(traceQLScopedIntrinsics, tag)
+}
+
+// isParentScoped reports whether tag selects an attribute of the parent span,
+// such as "parent.span.foo" or "parent.foo". "parent." is TraceQL syntax, so a
+// literal attribute name that starts with it needs a leading dot (".parent.id").
+func isParentScoped(tag string) bool {
+	return strings.HasPrefix(tag, "parent.")
 }
