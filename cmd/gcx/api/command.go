@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/textproto"
 	"net/url"
 	"os"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	cmdconfig "github.com/grafana/gcx/cmd/gcx/config"
 	"github.com/grafana/gcx/internal/config"
 	"github.com/grafana/gcx/internal/gcxerrors"
+	"github.com/grafana/gcx/internal/httputils"
 	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/grafana/gcx/internal/telemetry"
 	"github.com/spf13/cobra"
@@ -191,6 +193,17 @@ func doRequest(ctx context.Context, cfg config.NamespacedRESTConfig, method, pat
 		return nil, fmt.Errorf("failed to create HTTP client: %w", err)
 	}
 
+	// Ad-hoc headers are parsed up front so the JSON default below and the
+	// host-scoped transport can honor an explicit -H 'Content-Type: ...'.
+	scoped := make(map[string]string, len(headers))
+	for i, h := range headers {
+		parts := strings.SplitN(h, ":", 2)
+		if len(parts) != 2 {
+			return nil, fmt.Errorf("invalid header %d of %d: expected Key: value (e.g. Content-Type: application/json)", i+1, len(headers))
+		}
+		scoped[textproto.CanonicalMIMEHeaderKey(strings.TrimSpace(parts[0]))] = strings.TrimSpace(parts[1])
+	}
+
 	var reqBody io.Reader = http.NoBody
 	if body != nil {
 		reqBody = bytes.NewReader(body)
@@ -200,16 +213,35 @@ func doRequest(ctx context.Context, cfg config.NamespacedRESTConfig, method, pat
 		return nil, fmt.Errorf("failed to create request: %w", err)
 	}
 
+	// Bodies default to JSON, but only when the caller did not pass an
+	// explicit Content-Type: the host-scoped transport below leaves an
+	// existing header alone, so this default would otherwise clobber -H.
 	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
+		if _, ok := scoped["Content-Type"]; !ok {
+			req.Header.Set("Content-Type", "application/json")
+		}
 	}
 
-	for i, h := range headers {
-		name, value, ok := strings.Cut(h, ":")
-		if !ok {
-			return nil, fmt.Errorf("invalid header %d of %d: expected Key: value (e.g. Content-Type: application/json)", i+1, len(headers))
+	// Ad-hoc headers are attached by a host-scoped transport instead of the
+	// request: Go's default redirect policy strips only Authorization/Cookie-
+	// style headers when the host changes, so custom headers on the request
+	// would follow a redirect to any host. Each hop re-enters RoundTrip, where
+	// the host check keeps them on the configured stack host. The REST client
+	// chain's configured gateway headers run below this transport and do not
+	// clobber a header already set here. Keys are canonicalized so
+	// case-differing duplicate flags (e.g. -H 'content-type: ...' -H
+	// 'Content-Type: ...') collapse into one map entry: the last flag wins
+	// deterministically instead of iterating the map in random order.
+	if len(headers) > 0 {
+		// Same scheme-qualified authority rule as the configured gateway
+		// headers (HeaderHosts): the -H credential stays on the request's own
+		// scheme://host and never follows an https-to-http downgrade or a
+		// cross-host redirect.
+		httpClient.Transport = &httputils.HeadersTransport{
+			Base:    httpClient.Transport,
+			Headers: scoped,
+			Hosts:   config.HeaderHosts(config.GrafanaConfig{Server: cfg.Host}),
 		}
-		req.Header.Set(strings.TrimSpace(name), strings.TrimSpace(value))
 	}
 
 	return httpClient.Do(req)

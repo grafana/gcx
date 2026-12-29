@@ -367,6 +367,12 @@ gcx login my-grafana --server https://grafana.example.com --basic-auth --yes
   `--oauth`, or `--oauth-manual`.
 - Supply the username and password again when re-authenticating. Login
   doesn't reuse a stored password.
+- `--header` sends a custom HTTP header (e.g. a gateway token) with every
+  request to the Grafana server. Repeat the flag to send more than one. Header
+  values are treated as credentials: they are only sent to the Grafana server
+  authority (never across cross-host redirects) and never appear in error
+  messages. Use `Name=Value` form — a `:` like curl's `-H` is rejected rather
+  than risk echoing the value.
 
 ### Credential validation and storage
 

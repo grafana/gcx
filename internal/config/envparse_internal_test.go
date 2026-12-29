@@ -24,6 +24,7 @@ func TestParseEnvIntoContextDetachesSharedStackRuntimeView(t *testing.T) {
 			APIToken:   "persisted-token",
 			AuthMethod: "token",
 			OrgID:      1,
+			Headers:    map[string]string{"X-Tenant": "persisted"},
 			TLS: &TLS{
 				CAFile:                  "/persisted/ca.pem",
 				CAData:                  []byte("persisted-ca-data"),
@@ -89,10 +90,12 @@ func TestParseEnvIntoContextDetachesSharedStackRuntimeView(t *testing.T) {
 	selected.Grafana.TLS.NextProtos[0] = "runtime-proto"
 	selected.Grafana.TLS.credentialCAFile.contents[0] = 'R'
 	selected.StackEntry.Resources.AssumeServerDryRun[0] = "runtime.grafana.app"
+	selected.Grafana.Headers["X-Tenant"] = "runtime"
 	assert.Equal(t, []byte("persisted-ca-data"), originalTLS.CAData)
 	assert.Equal(t, []string{"h2", "http/1.1"}, originalTLS.NextProtos)
 	assert.Equal(t, []byte("persisted-ca-snapshot"), originalTLS.credentialCAFile.contents)
 	assert.Equal(t, []string{"dashboards.grafana.app"}, originalStack.Resources.AssumeServerDryRun)
+	assert.Equal(t, "persisted", originalGrafana.Headers["X-Tenant"], "mutating the runtime clone's headers must not affect the persisted view")
 
 	// Owner provenance survives on the runtime clone. The nonblank environment
 	// token clears its rejection only on that clone so validation can proceed.

@@ -1865,6 +1865,7 @@ func TestLoginRejectsFreshCredentialsForAutoLocalBeforeNetwork(t *testing.T) {
 		{name: "Cloud token flag", args: []string{"--cloud-token", "fresh-cloud-token"}, wantKind: "self-hosted"},
 		{name: "Cloud token environment", env: "GRAFANA_CLOUD_TOKEN", wantKind: "self-hosted"},
 		{name: "Cloud target forced", args: []string{"--cloud", "--cloud-token", "fresh-cloud-token"}, wantKind: "cloud"},
+		{name: "Gateway header flag", args: []string{"--header", "X-Tenant=fresh"}, wantKind: "self-hosted"},
 	}
 
 	for _, tt := range tests {
@@ -1933,6 +1934,7 @@ func TestAutoLocalCredentialPolicyAllowsOnlyBoundKeep(t *testing.T) {
 		Grafana: &config.GrafanaConfig{
 			Server:   "https://stack.grafana.net",
 			APIToken: "stored-grafana-token",
+			Headers:  map[string]string{"X-Tenant": "kept"},
 		},
 		CloudEntry: &config.CloudEntry{
 			Token:    "stored-cloud-token",
@@ -1947,6 +1949,7 @@ func TestAutoLocalCredentialPolicyAllowsOnlyBoundKeep(t *testing.T) {
 		CloudOAuthURL:       "https://grafana.com",
 		CloudAPIURL:         "https://grafana.com",
 		CloudCredentialKind: internallogin.CloudCredentialCAP,
+		Headers:             map[string]string{"X-Tenant": "kept"},
 	}}
 	require.NoError(t, enforceAutoLocalCredentialPolicy(keep, sourceCtx, target))
 
@@ -1962,6 +1965,11 @@ func TestAutoLocalCredentialPolicyAllowsOnlyBoundKeep(t *testing.T) {
 	freshOAuth.GrafanaToken = ""
 	freshOAuth.UseOAuth = true
 	require.ErrorContains(t, enforceAutoLocalCredentialPolicy(&freshOAuth, sourceCtx, target), "auto-discovered repository config")
+
+	freshHeaders := *keep
+	freshHeaders.Headers = map[string]string{"X-Tenant": "not-bound-to-config"}
+	require.ErrorContains(t, enforceAutoLocalCredentialPolicy(&freshHeaders, sourceCtx, target),
+		"auto-discovered repository config", "headers not present in the config are fresh credentials too")
 }
 
 func isolateAutoLocalLoginEnv(t *testing.T) string {

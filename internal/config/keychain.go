@@ -281,6 +281,21 @@ func (cfg *Config) capturePlaintextCredentialOrigins() {
 			}
 		}
 	}
+	// Snapshot the loaded destination of every stack whose Grafana config
+	// carries gateway headers (a plaintext map, not a keychain field). A
+	// runtime server/proxy/TLS override must clear those headers rather than
+	// let them follow the old stack's authority.
+	for name, stack := range cfg.Stacks {
+		if stack == nil || stack.Grafana == nil || len(stack.Grafana.Headers) == 0 {
+			continue
+		}
+		if cfg.grafanaHeaderDestinations == nil {
+			cfg.grafanaHeaderDestinations = map[string]string{}
+		}
+		owner := stackOwner(name, stack)
+		cfg.grafanaHeaderDestinations[owner.source+"\x00"+owner.key] =
+			stackSecretDestination(stack, credentials.FieldGrafanaToken)
+	}
 }
 
 func stackSecretDestination(stack *StackConfig, field credentials.Field) string {
@@ -676,6 +691,12 @@ type secretPathImpact struct {
 	owner             string
 	secretField       credentials.Field
 	destinationFields []credentials.Field
+	// clearHeaders invalidates GrafanaConfig.Headers alongside the destination
+	// fields. Headers can carry gateway credentials, so a server, proxy, or TLS
+	// change must not keep sending them to the new authority. Not a
+	// credentials.Field because headers are a plaintext map, not a keychain
+	// field.
+	clearHeaders bool
 }
 
 func parseSecretPathImpact(path string) secretPathImpact {
@@ -697,6 +718,7 @@ func parseSecretPathImpact(path string) secretPathImpact {
 					credentials.FieldOAuthRefreshToken,
 					credentials.FieldSMToken,
 				}
+				impact.clearHeaders = true
 				return impact
 			}
 			if parts[3] == "user" {
@@ -712,6 +734,7 @@ func parseSecretPathImpact(path string) secretPathImpact {
 				credentials.FieldOAuthRefreshToken,
 				credentials.FieldSMToken,
 			}
+			impact.clearHeaders = true
 			return impact
 		case len(parts) == 5 && parts[2] == "providers" && parts[3] == "synth" && parts[4] == "sm-token":
 			impact.secretField = credentials.FieldSMToken
@@ -743,8 +766,8 @@ func parseSecretPathImpact(path string) secretPathImpact {
 // before config set/unset mutates it. The returned completion callback must be
 // invoked only after the editor mutation succeeds. Normalization-equivalent
 // destination edits are no-ops; actual destination changes clear only that
-// owner's affected credentials and schedule old generations for post-rename
-// deletion.
+// owner's affected credentials — including Grafana gateway headers — and
+// schedule old generations for post-rename deletion.
 func (cfg *Config) PrepareSecretPathMutation(path string) func() error {
 	impact := parseSecretPathImpact(path)
 	if impact.owner == "" {
@@ -784,6 +807,7 @@ func (cfg *Config) PrepareSecretPathMutation(path string) func() error {
 				return err
 			}
 		}
+		destinationChanged := false
 		for _, owner := range cfg.secretOwners() {
 			if owner.key != impact.owner {
 				continue
@@ -792,10 +816,16 @@ func (cfg *Config) PrepareSecretPathMutation(path string) func() error {
 				if before[field] == owner.binding(field) {
 					continue
 				}
+				destinationChanged = true
 				if ref, ok := owner.ref(field); ok {
 					ref.set("")
 				}
 				cfg.MarkSecretMutation(impact.owner, field)
+			}
+			if impact.clearHeaders && destinationChanged {
+				if stack := cfg.Stacks[strings.TrimPrefix(impact.owner, "stack:")]; stack != nil && stack.Grafana != nil {
+					stack.Grafana.Headers = nil
+				}
 			}
 			return nil
 		}
@@ -1091,6 +1121,16 @@ func enforceRuntimeCredentialBindings(cfg *Config) error {
 					owner.reject(field, "the credential destination changed after configuration overrides")
 				} else {
 					owner.clearReject(field)
+				}
+			}
+			// Gateway headers are a credential for the destination the stack
+			// was loaded with too. A runtime server/proxy/TLS override must not
+			// keep sending the old stack's headers to the new authority: clear
+			// them.
+			if snapshot, ok := cfg.grafanaHeaderDestinations[owner.source+"\x00"+owner.key]; ok {
+				if ctx.Grafana != nil && len(ctx.Grafana.Headers) > 0 &&
+					stackSecretDestination(&StackConfig{Grafana: ctx.Grafana}, credentials.FieldGrafanaToken) != snapshot {
+					ctx.Grafana.Headers = nil
 				}
 			}
 		}
@@ -1731,6 +1771,7 @@ func mergeKeychainRuntime(result *Config, base, over Config) {
 	result.keychainStates = keychainState{}
 	result.secretMutations = secretMutationSet{}
 	result.credentialOrigins = credentialOriginSet{}
+	result.grafanaHeaderDestinations = map[string]string{}
 	for _, source := range []Config{base, over} {
 		for key, state := range source.keychainStates {
 			if active[key.source+"\x00"+key.owner] {
@@ -1745,6 +1786,11 @@ func mergeKeychainRuntime(result *Config, base, over Config) {
 		for key, origin := range source.credentialOrigins {
 			if active[key.source+"\x00"+key.owner] {
 				result.credentialOrigins[key] = origin
+			}
+		}
+		for key, destination := range source.grafanaHeaderDestinations {
+			if active[key] {
+				result.grafanaHeaderDestinations[key] = destination
 			}
 		}
 	}

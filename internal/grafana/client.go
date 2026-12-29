@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/textproto"
 	"strconv"
 	"strings"
 
@@ -90,13 +91,35 @@ func getJSON(ctx context.Context, cfgCtx *config.Context, path string, out any) 
 	case "token":
 		req.Header.Set("Authorization", "Bearer "+cfgCtx.Grafana.APIToken)
 	}
-	if cfgCtx.Grafana.OrgID != 0 {
-		req.Header.Set(orgIDHeader, strconv.FormatInt(cfgCtx.Grafana.OrgID, 10))
-	}
-
 	// The CLI client sets the User-Agent and carries the
 	// --insecure-log-http-payload logging transport when enabled.
-	resp, err := httputils.NewDefaultClientWithTLS(ctx, stdTLS).Do(req)
+	client := httputils.NewDefaultClientWithTLS(ctx, stdTLS)
+	// The configured gateway headers ride on a host-scoped transport instead of
+	// the request: Go's default redirect policy strips only
+	// Authorization/Cookie-style headers when the host changes, so custom
+	// headers set on the request would follow a redirect to any host. Each hop
+	// re-enters RoundTrip, where the host check keeps them off every other
+	// host. Keys are canonicalized before the map is built, so a configured
+	// lowercase x-grafana-org-id alongside a non-zero OrgID collapses into one
+	// deterministic entry (the typed OrgID field wins) instead of racing in
+	// random map order. Note: the default client's User-Agent is always applied
+	// by httputils.UserAgentTransport inside client.Transport, so a configured
+	// header cannot override it.
+	if len(cfgCtx.Grafana.Headers) > 0 || cfgCtx.Grafana.OrgID != 0 {
+		headers := make(map[string]string, len(cfgCtx.Grafana.Headers)+1)
+		for name, value := range cfgCtx.Grafana.Headers {
+			headers[textproto.CanonicalMIMEHeaderKey(name)] = value
+		}
+		if cfgCtx.Grafana.OrgID != 0 {
+			headers[textproto.CanonicalMIMEHeaderKey(orgIDHeader)] = strconv.FormatInt(cfgCtx.Grafana.OrgID, 10)
+		}
+		client.Transport = &httputils.HeadersTransport{
+			Base:    client.Transport,
+			Headers: headers,
+			Hosts:   config.HeaderHosts(*cfgCtx.Grafana),
+		}
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return err
 	}
