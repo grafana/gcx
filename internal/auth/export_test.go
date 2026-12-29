@@ -195,3 +195,6 @@ func ExchangeGCOMToken(ctx context.Context, gcomURL, code, codeVerifier string) 
 	f := NewGCOMFlow(GCOMOptions{ClientID: "gcx", GCOMURL: gcomURL, Writer: io.Discard})
 	return f.exchangeGCOMToken(ctx, code, codeVerifier, "http://127.0.0.1/callback")
 }
+
+// ValidateGCOMURL exposes trusted-host validation for black-box tests.
+func ValidateGCOMURL(rawURL string) error { return validateGCOMURL(rawURL) }
