@@ -344,116 +344,6 @@ func TestTagValues(t *testing.T) {
 			},
 		},
 		{
-			name: "no scope uses any-scope attribute",
-			req:  tempo.TagValuesRequest{Tag: "service.name"},
-			handler: func(w http.ResponseWriter, r *http.Request) {
-				assert.Contains(t, r.URL.Path, "/api/v2/search/tag/.service.name/values")
-				writeJSON(t, w, tempo.TagValuesResponse{
-					TagValues: []tempo.TagValue{{Type: "string", Value: "frontend"}},
-				})
-			},
-		},
-		{
-			name: "no scope keeps scoped intrinsic",
-			req:  tempo.TagValuesRequest{Tag: "span:name"},
-			handler: func(w http.ResponseWriter, r *http.Request) {
-				assert.Contains(t, r.URL.Path, "/api/v2/search/tag/span:name/values")
-				writeJSON(t, w, tempo.TagValuesResponse{
-					TagValues: []tempo.TagValue{{Type: "string", Value: "GET"}},
-				})
-			},
-		},
-		{
-			name: "scope with any-scope tag does not double the dot",
-			req:  tempo.TagValuesRequest{Tag: ".http.method", Scope: "span"},
-			handler: func(w http.ResponseWriter, r *http.Request) {
-				assert.Contains(t, r.URL.Path, "/api/v2/search/tag/span.http.method/values")
-				writeJSON(t, w, tempo.TagValuesResponse{
-					TagValues: []tempo.TagValue{{Type: "string", Value: "GET"}},
-				})
-			},
-		},
-		{
-			name: "scope keeps scoped intrinsic",
-			req:  tempo.TagValuesRequest{Tag: "span:name", Scope: "span"},
-			handler: func(w http.ResponseWriter, r *http.Request) {
-				assert.Contains(t, r.URL.Path, "/api/v2/search/tag/span:name/values")
-				writeJSON(t, w, tempo.TagValuesResponse{
-					TagValues: []tempo.TagValue{{Type: "string", Value: "GET"}},
-				})
-			},
-		},
-		{
-			name: "no scope gives any-scope attribute with a colon",
-			req:  tempo.TagValuesRequest{Tag: "custom:key"},
-			handler: func(w http.ResponseWriter, r *http.Request) {
-				assert.Contains(t, r.URL.Path, "/api/v2/search/tag/.custom:key/values")
-				writeJSON(t, w, tempo.TagValuesResponse{
-					TagValues: []tempo.TagValue{{Type: "string", Value: "v"}},
-				})
-			},
-		},
-		{
-			name: "scope keeps resource attribute with a colon",
-			req:  tempo.TagValuesRequest{Tag: "resource:custom", Scope: "resource"},
-			handler: func(w http.ResponseWriter, r *http.Request) {
-				assert.Contains(t, r.URL.Path, "/api/v2/search/tag/resource.resource:custom/values")
-				writeJSON(t, w, tempo.TagValuesResponse{
-					TagValues: []tempo.TagValue{{Type: "string", Value: "v"}},
-				})
-			},
-		},
-		{
-			name: "no scope keeps nested set intrinsic",
-			req:  tempo.TagValuesRequest{Tag: "nestedSetLeft"},
-			handler: func(w http.ResponseWriter, r *http.Request) {
-				assert.Contains(t, r.URL.Path, "/api/v2/search/tag/nestedSetLeft/values")
-				writeJSON(t, w, tempo.TagValuesResponse{
-					TagValues: []tempo.TagValue{{Type: "int", Value: "1"}},
-				})
-			},
-		},
-		{
-			name: "scope keeps attribute whose colon prefix matches a scope",
-			req:  tempo.TagValuesRequest{Tag: "span:custom", Scope: "resource"},
-			handler: func(w http.ResponseWriter, r *http.Request) {
-				assert.Contains(t, r.URL.Path, "/api/v2/search/tag/resource.span:custom/values")
-				writeJSON(t, w, tempo.TagValuesResponse{
-					TagValues: []tempo.TagValue{{Type: "string", Value: "v"}},
-				})
-			},
-		},
-		{
-			name: "no scope gives any-scope attribute whose colon prefix matches a scope",
-			req:  tempo.TagValuesRequest{Tag: "trace:custom"},
-			handler: func(w http.ResponseWriter, r *http.Request) {
-				assert.Contains(t, r.URL.Path, "/api/v2/search/tag/.trace:custom/values")
-				writeJSON(t, w, tempo.TagValuesResponse{
-					TagValues: []tempo.TagValue{{Type: "string", Value: "v"}},
-				})
-			},
-		},
-		{
-			name: "no scope keeps parent scoped attribute",
-			req:  tempo.TagValuesRequest{Tag: "parent.span.http.method"},
-			handler: func(w http.ResponseWriter, r *http.Request) {
-				assert.Contains(t, r.URL.Path, "/api/v2/search/tag/parent.span.http.method/values")
-				writeJSON(t, w, tempo.TagValuesResponse{
-					TagValues: []tempo.TagValue{{Type: "string", Value: "GET"}},
-				})
-			},
-		},
-		{
-			name: "no scope gives any-scope attribute for a dotted name starting with parent",
-			req:  tempo.TagValuesRequest{Tag: "parent.id"},
-			handler: func(w http.ResponseWriter, r *http.Request) {
-				assert.Contains(t, r.URL.Path, "/api/v2/search/tag/.parent.id/values")
-				writeJSON(t, w, tempo.TagValuesResponse{
-					TagValues: []tempo.TagValue{{Type: "string", Value: "v"}},
-				})
-			},
-		},
-		{
 			name: "no scope keeps intrinsic",
 			req:  tempo.TagValuesRequest{Tag: "status"},
 			handler: func(w http.ResponseWriter, r *http.Request) {
@@ -538,6 +428,40 @@ func TestTagValues(t *testing.T) {
 				require.NoError(t, err)
 				assert.Contains(t, string(encoded), `"tagValues":{"`)
 			}
+		})
+	}
+}
+
+func TestTagValuesIdentifier(t *testing.T) {
+	tests := []struct {
+		name     string
+		tag      string
+		scope    string
+		wantPath string
+	}{
+		{"no scope gives any-scope attribute", "service.name", "", "/api/v2/search/tag/.service.name/values"},
+		{"no scope keeps scoped intrinsic", "span:name", "", "/api/v2/search/tag/span:name/values"},
+		{"no scope keeps nested set intrinsic", "nestedSetLeft", "", "/api/v2/search/tag/nestedSetLeft/values"},
+		{"no scope keeps parent scoped attribute", "parent.span.http.method", "", "/api/v2/search/tag/parent.span.http.method/values"},
+		{"no scope dots a dotted name starting with parent", "parent.id", "", "/api/v2/search/tag/.parent.id/values"},
+		{"no scope dots a name with a colon", "custom:key", "", "/api/v2/search/tag/.custom:key/values"},
+		{"no scope dots a name whose colon prefix is a scope", "trace:custom", "", "/api/v2/search/tag/.trace:custom/values"},
+		{"scope does not double the dot", ".http.method", "span", "/api/v2/search/tag/span.http.method/values"},
+		{"scope keeps scoped intrinsic", "span:name", "span", "/api/v2/search/tag/span:name/values"},
+		{"scope prefixes a name with a colon", "resource:custom", "resource", "/api/v2/search/tag/resource.resource:custom/values"},
+		{"scope prefixes a name whose colon prefix is another scope", "span:custom", "resource", "/api/v2/search/tag/resource.span:custom/values"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			client := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				assert.Contains(t, r.URL.Path, tc.wantPath)
+				writeJSON(t, w, tempo.TagValuesResponse{
+					TagValues: []tempo.TagValue{{Type: "string", Value: "v"}},
+				})
+			}))
+			_, err := client.TagValues(context.Background(), "tempo-ds", tempo.TagValuesRequest{Tag: tc.tag, Scope: tc.scope})
+			require.NoError(t, err)
 		})
 	}
 }
