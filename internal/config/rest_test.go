@@ -12,11 +12,14 @@ import (
 	"time"
 
 	authlib "github.com/grafana/authlib/types"
+	"github.com/grafana/gcx/internal/agent"
 	"github.com/grafana/gcx/internal/config"
 	"github.com/grafana/gcx/internal/httputils"
 	"github.com/grafana/gcx/internal/logs"
 	"github.com/grafana/gcx/internal/retry"
 	"github.com/grafana/grafana-app-sdk/logging"
+	"github.com/stretchr/testify/require"
+	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 )
 
 func TestNewNamespacedRESTConfig_PropagatesTLSConfig(t *testing.T) {
@@ -447,4 +450,87 @@ func TestNamespacedRESTConfig_SetOnRefresh(t *testing.T) {
 	if !callbackCalled {
 		t.Fatal("expected OnRefresh callback to be called after token refresh")
 	}
+}
+
+func execRESTContext(grafana config.GrafanaConfig) config.Context {
+	grafana.Server = "https://grafana.example.invalid"
+	grafana.StackID = 12345
+	grafana.AuthMethod = "exec"
+	return config.Context{Name: "prod", Grafana: &grafana}
+}
+
+func TestNewNamespacedRESTConfig_ExecProvider(t *testing.T) {
+	setAgentMode(t, false)
+
+	ctx := execRESTContext(config.GrafanaConfig{
+		Exec: &config.ExecConfig{
+			Command:         "helper",
+			Args:            []string{"token", "--json"},
+			Env:             []config.ExecEnvVar{{Name: "A", Value: "b"}},
+			InstallHint:     "install helper",
+			InteractiveMode: "Never",
+		},
+	})
+
+	got, err := config.NewNamespacedRESTConfig(t.Context(), ctx)
+	require.NoError(t, err)
+
+	p := got.ExecProvider
+	require.NotNil(t, p)
+	require.Equal(t, "client.authentication.k8s.io/v1", p.APIVersion)
+	require.Equal(t, "helper", p.Command)
+	require.Equal(t, []string{"token", "--json"}, p.Args)
+	require.Equal(t, []clientcmdapi.ExecEnvVar{{Name: "A", Value: "b"}}, p.Env)
+	require.Equal(t, "install helper", p.InstallHint)
+	require.Equal(t, clientcmdapi.NeverExecInteractiveMode, p.InteractiveMode)
+	require.False(t, p.ProvideClusterInfo)
+	require.False(t, p.StdinUnavailable)
+	require.Empty(t, got.BearerToken)
+
+	// The provider must not alias the loaded config.
+	p.Args[0] = "mutated"
+	require.Equal(t, "token", ctx.Grafana.Exec.Args[0])
+}
+
+func TestNewNamespacedRESTConfig_ExecDefaultInteractiveMode(t *testing.T) {
+	setAgentMode(t, false)
+
+	got, err := config.NewNamespacedRESTConfig(t.Context(), execRESTContext(config.GrafanaConfig{
+		Exec: &config.ExecConfig{Command: "helper"},
+	}))
+	require.NoError(t, err)
+	require.Equal(t, clientcmdapi.IfAvailableExecInteractiveMode, got.ExecProvider.InteractiveMode)
+}
+
+func TestNewNamespacedRESTConfig_ExecStdinUnavailableInAgentMode(t *testing.T) {
+	setAgentMode(t, true)
+
+	got, err := config.NewNamespacedRESTConfig(t.Context(), execRESTContext(config.GrafanaConfig{
+		Exec: &config.ExecConfig{Command: "helper"},
+	}))
+	require.NoError(t, err)
+	require.True(t, got.ExecProvider.StdinUnavailable)
+	require.Contains(t, got.ExecProvider.StdinUnavailableMessage, "agent mode")
+}
+
+func TestNewNamespacedRESTConfig_ExecWinsOverStaleOAuth(t *testing.T) {
+	setAgentMode(t, false)
+
+	got, err := config.NewNamespacedRESTConfig(t.Context(), execRESTContext(config.GrafanaConfig{
+		Exec:              &config.ExecConfig{Command: "helper"},
+		ProxyEndpoint:     "https://assistant.example.invalid",
+		OAuthToken:        "stale",
+		OAuthRefreshToken: "stale-refresh",
+	}))
+	require.NoError(t, err)
+	require.NotNil(t, got.ExecProvider)
+	require.False(t, got.IsOAuthProxy())
+	require.Equal(t, "https://grafana.example.invalid", got.Host)
+}
+
+func setAgentMode(t *testing.T, enabled bool) {
+	t.Helper()
+	previous := agent.IsAgentMode()
+	agent.SetFlag(enabled)
+	t.Cleanup(func() { agent.SetFlag(previous) })
 }

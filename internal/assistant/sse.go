@@ -134,7 +134,7 @@ func StreamChatWithApproval(ctx context.Context, baseURL, token, agentID, prompt
 
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "text/event-stream")
-	req.Header.Set("Authorization", "Bearer "+token)
+	setBearerAuth(req, token)
 	req.Header.Set("X-App-Source", "cli")
 
 	logger.Debug("Sending A2A request to " + url)

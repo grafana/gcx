@@ -1256,6 +1256,7 @@ func mergeGrafanaAuthIntoStack(cfg *config.Config, existing *config.Context, src
 		return err
 	}
 	g.AuthMethod = src.AuthMethod
+	g.Exec = src.Exec
 
 	// Clear all auth fields then repopulate with incoming values so that
 	// switching from OAuth to token (or vice-versa) leaves no stale credentials.

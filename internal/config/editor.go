@@ -174,6 +174,13 @@ func updateValue(input reflect.Value, path []string, value string, unset bool) e
 			return nil
 		}
 
+		// Any other slice (for example exec.env, a list of structs) cannot be
+		// expressed as a single scalar value and must not reach SetBytes,
+		// which panics on non-byte slices.
+		if actualInput.Type().Elem().Kind() != reflect.Uint8 {
+			return fmt.Errorf("can not set or unset a list of %s with a single value; edit the config file directly", actualInput.Type().Elem())
+		}
+
 		if unset {
 			actualInput.SetBytes(nil)
 			return nil

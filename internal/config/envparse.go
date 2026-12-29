@@ -65,6 +65,9 @@ func ParseEnvIntoContext(ctx *Context) error {
 		// pointed at the effective runtime view.
 		ctx.StackEntry.Grafana = ctx.Grafana
 		ctx.StackEntry.Providers = ctx.Providers
+		// Withhold the exec helper before any Load validator override can run
+		// whoami discovery against an overridden server or TLS destination.
+		enforceExecDestinationBinding(ctx.StackEntry)
 	}
 	if slug, ok := os.LookupEnv("GRAFANA_CLOUD_STACK"); ok {
 		ctx.envStackSlug = slug
@@ -107,6 +110,8 @@ func detachStackRuntimeView(ctx *Context) {
 		}
 		detached := *ctx.StackEntry
 		detached.credentialRejections = maps.Clone(ctx.StackEntry.credentialRejections)
+		detached.loadedExecDestination = ctx.StackEntry.loadedExecDestination
+		detached.execRejection = ctx.StackEntry.execRejection
 		detached.Grafana = grafana
 		detached.Providers = providers
 		if ctx.StackEntry.Resources != nil {
@@ -127,6 +132,7 @@ func cloneRuntimeGrafana(source *GrafanaConfig) *GrafanaConfig {
 	}
 	detached := *source
 	detached.TLS = source.TLS.clone()
+	detached.Exec = source.Exec.clone()
 	return &detached
 }
 

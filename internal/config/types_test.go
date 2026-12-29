@@ -788,3 +788,92 @@ func TestGrafanaConfig_AuthMethod_Roundtrip(t *testing.T) {
 		req.Equal("token", loaded.AuthMethod)
 	})
 }
+
+func TestGrafanaConfig_Validate_Exec(t *testing.T) {
+	const wantPrefix = "$.stacks.'ctx'.grafana"
+
+	base := func() config.GrafanaConfig {
+		return config.GrafanaConfig{
+			Server:     "https://grafana.example.invalid",
+			OrgID:      1,
+			AuthMethod: "exec",
+			Exec:       &config.ExecConfig{Command: "helper"},
+		}
+	}
+
+	tests := map[string]struct {
+		mutate   func(*config.GrafanaConfig)
+		wantPath string // empty means valid
+	}{
+		"valid with default interactive mode": {mutate: func(*config.GrafanaConfig) {}},
+		"valid Never":                         {mutate: func(g *config.GrafanaConfig) { g.Exec.InteractiveMode = "Never" }},
+		"valid IfAvailable":                   {mutate: func(g *config.GrafanaConfig) { g.Exec.InteractiveMode = "IfAvailable" }},
+		"valid Always":                        {mutate: func(g *config.GrafanaConfig) { g.Exec.InteractiveMode = "Always" }},
+		"valid env": {mutate: func(g *config.GrafanaConfig) {
+			g.Exec.Env = []config.ExecEnvVar{{Name: "A", Value: "b=c"}}
+		}},
+		"stale OAuth fields are ignored": {mutate: func(g *config.GrafanaConfig) {
+			g.OAuthToken = "stale"
+		}},
+		"missing command": {
+			mutate:   func(g *config.GrafanaConfig) { g.Exec.Command = "  " },
+			wantPath: wantPrefix + ".exec.command",
+		},
+		"nil exec block": {
+			mutate:   func(g *config.GrafanaConfig) { g.Exec = nil },
+			wantPath: wantPrefix + ".exec.command",
+		},
+		"invalid interactive mode": {
+			mutate:   func(g *config.GrafanaConfig) { g.Exec.InteractiveMode = "sometimes" },
+			wantPath: wantPrefix + ".exec.interactive-mode",
+		},
+		"blank env name": {
+			mutate: func(g *config.GrafanaConfig) {
+				g.Exec.Env = []config.ExecEnvVar{{Name: "OK"}, {Name: " "}}
+			},
+			wantPath: wantPrefix + ".exec.env[1].name",
+		},
+		"env name with equals": {
+			mutate:   func(g *config.GrafanaConfig) { g.Exec.Env = []config.ExecEnvVar{{Name: "A=B"}} },
+			wantPath: wantPrefix + ".exec.env[0].name",
+		},
+		"exec without auth-method": {
+			mutate:   func(g *config.GrafanaConfig) { g.AuthMethod = "" },
+			wantPath: wantPrefix + ".auth-method",
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			grafana := base()
+			tc.mutate(&grafana)
+
+			err := grafana.Validate(t.Context(), "ctx")
+			if tc.wantPath == "" {
+				require.NoError(t, err)
+				return
+			}
+
+			var validationErr config.ValidationError
+			require.ErrorAs(t, err, &validationErr)
+			require.Equal(t, tc.wantPath, validationErr.Path)
+		})
+	}
+}
+
+func TestGrafanaConfig_Validate_StaleExecUnderOtherMethodsIsIgnored(t *testing.T) {
+	for _, method := range []string{"token", "basic"} {
+		t.Run(method, func(t *testing.T) {
+			grafana := config.GrafanaConfig{
+				Server:     "https://grafana.example.invalid",
+				OrgID:      1,
+				AuthMethod: method,
+				APIToken:   "tok",
+				User:       "u",
+				Password:   "p",
+				Exec:       &config.ExecConfig{}, // would be invalid if selected
+			}
+			require.NoError(t, grafana.Validate(t.Context(), "ctx"))
+		})
+	}
+}

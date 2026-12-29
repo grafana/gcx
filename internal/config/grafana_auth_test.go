@@ -373,3 +373,65 @@ func TestEffectiveGrafanaTLSReturnsIndependentSelectedView(t *testing.T) {
 	assert.Equal(t, []byte("selected-ca"), source.CAData)
 	assert.Equal(t, []string{"h2", "http/1.1"}, source.NextProtos)
 }
+
+func execFixture(authMethod string) *config.GrafanaConfig {
+	return &config.GrafanaConfig{
+		Server:     "https://grafana.example.invalid",
+		StackID:    12345,
+		AuthMethod: authMethod,
+		Exec:       &config.ExecConfig{Command: "helper"},
+	}
+}
+
+func TestExecAuthExplicitSelection(t *testing.T) {
+	ctx := &config.Context{Name: "prod", Grafana: execFixture("exec")}
+
+	method, err := ctx.EffectiveGrafanaAuthMethod()
+	require.NoError(t, err)
+	assert.Equal(t, "exec", method)
+}
+
+func TestExecAuthRuntimeTokenOverridesExec(t *testing.T) {
+	t.Setenv("GRAFANA_TOKEN", "runtime-token")
+	ctx := &config.Context{Name: "prod", Grafana: execFixture("exec")}
+	require.NoError(t, config.ParseEnvIntoContext(ctx))
+
+	method, err := ctx.EffectiveGrafanaAuthMethod()
+	require.NoError(t, err)
+	assert.Equal(t, "token", method)
+}
+
+func TestExecBlockWithoutExplicitMethodDoesNotShadowCredentials(t *testing.T) {
+	grafana := execFixture("")
+	grafana.APIToken = "legacy-token"
+	ctx := &config.Context{Name: "prod", Grafana: grafana}
+
+	method, err := ctx.EffectiveGrafanaAuthMethod()
+	require.NoError(t, err)
+	assert.Equal(t, "token", method)
+
+	alone := &config.Context{Name: "prod", Grafana: execFixture("")}
+	_, err = alone.EffectiveGrafanaAuthMethod()
+	var validationErr config.ValidationError
+	require.ErrorAs(t, err, &validationErr)
+	assert.Equal(t, "$.stacks.'prod'.grafana.auth-method", validationErr.Path)
+}
+
+func TestExecAuthStripsClientIdentityButKeepsServerTrust(t *testing.T) {
+	grafana := execFixture("exec")
+	grafana.TLS = &config.TLS{
+		CertData: []byte("stale-cert"),
+		KeyData:  []byte("stale-key"),
+		CAData:   []byte("kept-ca"),
+		Insecure: true,
+	}
+	ctx := &config.Context{Name: "prod", Grafana: grafana}
+
+	selected, err := ctx.EffectiveGrafanaTLS()
+	require.NoError(t, err)
+	require.NotNil(t, selected)
+	assert.Empty(t, selected.CertData)
+	assert.Empty(t, selected.KeyData)
+	assert.Equal(t, []byte("kept-ca"), selected.CAData)
+	assert.True(t, selected.Insecure)
+}

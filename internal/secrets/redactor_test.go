@@ -3,6 +3,7 @@ package secrets_test
 import (
 	"testing"
 
+	"github.com/grafana/gcx/internal/config"
 	"github.com/grafana/gcx/internal/secrets"
 	"github.com/stretchr/testify/require"
 )
@@ -65,4 +66,28 @@ func TestRedact_withSlice(t *testing.T) {
 
 	req.Equal("public", input[0].Public)
 	req.Equal("**REDACTED**", input[0].Secret)
+}
+
+// ExecEnvVar.Value is tagged on the struct field, not on the Env slice, so
+// the redactor sees every element's value while leaving names visible.
+func TestRedact_ExecEnvValues(t *testing.T) {
+	req := require.New(t)
+
+	input := config.ExecConfig{
+		Command: "helper",
+		Args:    []string{"--flag"},
+		Env: []config.ExecEnvVar{
+			{Name: "API_KEY", Value: "super-secret"},
+			{Name: "OTHER", Value: "also-secret"},
+		},
+	}
+
+	req.NoError(secrets.Redact(&input))
+
+	req.Equal("helper", input.Command)
+	req.Equal([]string{"--flag"}, input.Args)
+	req.Equal("API_KEY", input.Env[0].Name)
+	req.Equal("OTHER", input.Env[1].Name)
+	req.Equal("**REDACTED**", input.Env[0].Value)
+	req.Equal("**REDACTED**", input.Env[1].Value)
 }

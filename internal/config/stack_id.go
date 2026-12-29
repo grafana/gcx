@@ -21,6 +21,8 @@ var (
 	errBootdataNonOK = errors.New("bootdata request failed")
 	errWhoamiNonOK   = errors.New("whoami request failed")
 	errNotCloudStack = errors.New("whoami namespace is not a cloud stack")
+	// errExecAuth marks a failure to set up the exec credential client.
+	errExecAuth = errors.New("grafana exec authentication")
 
 	// errDiscoveryUnreachable wraps network-level failures (connection
 	// refused, DNS, TLS, timeout) where the server never answered.
@@ -122,13 +124,10 @@ func discoverStackIDCached(ctx context.Context, cfg GrafanaConfig, mode grafanaA
 	}
 
 	id, whoamiErr := discoverStackIDWhoami(ctx, cfg, mode)
+	if whoamiErr != nil && stopsDiscoveryAfterWhoami(mode, whoamiErr) {
+		return 0, whoamiErr
+	}
 	if whoamiErr != nil {
-		// In OAuth mode whoami goes through the assistant proxy, so an
-		// unreachable proxy says nothing about cfg.Server; still try /bootdata.
-		if mode != grafanaAuthOAuth && errors.Is(whoamiErr, errDiscoveryUnreachable) {
-			return 0, whoamiErr
-		}
-
 		var bootdataErr error
 		id, bootdataErr = DiscoverStackID(ctx, cfg)
 		if bootdataErr != nil {
@@ -145,6 +144,17 @@ func discoverStackIDCached(ctx context.Context, cfg GrafanaConfig, mode grafanaA
 	stackIDCache[key] = id
 	stackIDCacheMu.Unlock()
 	return id, nil
+}
+
+// stopsDiscoveryAfterWhoami reports whether a whoami failure makes /bootdata
+// pointless. In OAuth mode whoami goes through the assistant proxy, so an
+// unreachable proxy says nothing about cfg.Server and /bootdata is still
+// tried. An exec helper that cannot run is surfaced instead of masked.
+func stopsDiscoveryAfterWhoami(mode grafanaAuthMode, whoamiErr error) bool {
+	if mode != grafanaAuthOAuth && errors.Is(whoamiErr, errDiscoveryUnreachable) {
+		return true
+	}
+	return mode == grafanaAuthExec && errors.Is(whoamiErr, errExecAuth)
 }
 
 const whoamiPath = "/apis/iam.grafana.app/v0alpha1/whoami"
@@ -167,7 +177,13 @@ func discoverStackIDWhoami(ctx context.Context, cfg GrafanaConfig, mode grafanaA
 		base = strings.TrimSuffix(cfg.ProxyEndpoint, "/") + "/api/cli/v1/proxy"
 	}
 
-	client, err := newDiscoveryHTTPClient(ctx, cfg)
+	var client *http.Client
+	var err error
+	if mode == grafanaAuthExec {
+		client, err = newExecDiscoveryHTTPClient(ctx, cfg)
+	} else {
+		client, err = newDiscoveryHTTPClient(ctx, cfg)
+	}
 	if err != nil {
 		return 0, err
 	}
@@ -186,6 +202,8 @@ func discoverStackIDWhoami(ctx context.Context, cfg GrafanaConfig, mode grafanaA
 		req.Header.Set("Authorization", "Bearer "+cfg.APIToken)
 	case grafanaAuthBasic:
 		req.SetBasicAuth(cfg.User, cfg.Password)
+	case grafanaAuthExec:
+		// The exec transport attaches the minted bearer token.
 	case grafanaAuthMTLS, grafanaAuthUnknown:
 		// Client certificate (if any) is carried by the TLS config.
 	}
@@ -347,6 +365,20 @@ func isHTTPSUpgrade(from, to *url.URL) bool {
 	return strings.EqualFold(from.Scheme, "http") && strings.EqualFold(to.Scheme, "https") &&
 		strings.EqualFold(from.Hostname(), to.Hostname()) &&
 		(from.Port() == "" || from.Port() == "80") && (to.Port() == "" || to.Port() == "443")
+}
+
+// newExecDiscoveryHTTPClient is the 5s no-retry discovery client for exec
+// auth. It builds the exec transport directly instead of going through
+// NewNamespacedRESTConfig, which would recurse into stack discovery. The 5s
+// timeout is applied inside WrapTransport rather than Client.Timeout so
+// interactive exec helpers (for example, a browser SSO login) can finish
+// before the HTTP discovery deadline starts.
+func newExecDiscoveryHTTPClient(ctx context.Context, cfg GrafanaConfig) (*http.Client, error) {
+	client, err := newExecHTTPClient(ctx, cfg.Server, cfg.TLS, cfg.Exec, false, 5*time.Second)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errExecAuth, err)
+	}
+	return client, nil
 }
 
 func newDiscoveryHTTPClient(ctx context.Context, cfg GrafanaConfig) (*http.Client, error) {

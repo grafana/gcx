@@ -213,11 +213,45 @@ stacks:
       oauth-token-expires-at: string
       # OAuthRefreshExpiresAt is the OAuthRefreshToken expiration time in RFC3339 format.
       oauth-refresh-expires-at: string
-      # AuthMethod selects "oauth", "token", "basic", or "mtls" when no complete
+      # AuthMethod selects "oauth", "token", "basic", "mtls", or "exec" when no complete
       # runtime credential override supersedes it. Empty is valid for legacy configs
       # and uses compatibility inference; consumers should use
       # Context.EffectiveGrafanaAuthMethod instead of inspecting fields.
       auth-method: string
+      # Exec configures an external command that prints a short-lived Grafana
+      # bearer token. It is used only when auth-method is "exec"; gcx never
+      # selects it automatically. Optional.
+      exec:
+        # ExecConfig describes an external command that gcx runs to obtain a Grafana
+        # bearer token. The command must follow the Kubernetes client-go exec
+        # credential plugin protocol (client.authentication.k8s.io/v1).
+        #
+        # The token returned by the command is kept in memory only and is never
+        # written to the config file. Values in Env are stored in plaintext in the
+        # config file and are hidden only in the output of `gcx config view`, so do
+        # not put long-lived secrets there if the file is shared.
+        # Command is the executable to run. Required.
+        command: string
+        # Args are the arguments passed to Command. Optional.
+        args:
+          - string
+          - ...
+        # Env lists extra environment variables set for the command, in addition to
+        # the environment of gcx. Optional.
+        env:
+          -
+            # ExecEnvVar is a single environment variable passed to an exec command.
+            # Name is the variable name. It must not be empty or contain "=".
+            name: string
+            # Value is the variable value. It is stored in plaintext in the config file
+            # and hidden in the output of `gcx config view`.
+            value: string
+          - ...
+        # InstallHint is shown to the user when Command cannot be found. Optional.
+        install-hint: string
+        # InteractiveMode controls whether the command may read from the terminal.
+        # One of "Never", "IfAvailable" (the default), or "Always". Optional.
+        interactive-mode: string
       # OrgID specifies the organization targeted by this config.
       # Note: required when targeting an on-prem Grafana instance.
       # See StackID for Grafana Cloud instances.

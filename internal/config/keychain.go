@@ -265,6 +265,11 @@ func (cfg *Config) capturePlaintextCredentialOrigins() {
 	if cfg.credentialOrigins == nil {
 		cfg.credentialOrigins = credentialOriginSet{}
 	}
+	for _, stack := range cfg.Stacks {
+		if stack != nil && stack.Grafana != nil && stack.Grafana.Exec != nil {
+			stack.loadedExecDestination = stackSecretDestination(stack, credentials.FieldGrafanaToken)
+		}
+	}
 	for _, owner := range cfg.secretOwners() {
 		for _, field := range owner.fields {
 			ref, ok := owner.ref(field)
@@ -760,6 +765,24 @@ func (cfg *Config) PrepareSecretPathMutation(path string) func() error {
 		return func() error { return nil }
 	}
 
+	// Exec commands mint bearer tokens bound to the same destination as static
+	// tokens; a destination edit drops the command instead of re-pointing it.
+	var execStack *StackConfig
+	execBefore := ""
+	if name, ok := strings.CutPrefix(impact.owner, "stack:"); ok && slices.Contains(impact.destinationFields, credentials.FieldGrafanaToken) {
+		if stack := cfg.Stacks[name]; stack != nil && stack.Grafana != nil && stack.Grafana.Exec != nil {
+			execStack = stack
+			execBefore = stackSecretDestination(stack, credentials.FieldGrafanaToken)
+		}
+	}
+	clearExecOnDestinationChange := func() {
+		if execStack != nil && execStack.Grafana != nil && execStack.Grafana.Exec != nil &&
+			stackSecretDestination(execStack, credentials.FieldGrafanaToken) != execBefore {
+			execStack.Grafana.Exec = nil
+			execStack.loadedExecDestination = ""
+		}
+	}
+
 	var before map[credentials.Field]credentials.Binding
 	for _, owner := range cfg.secretOwners() {
 		if owner.key != impact.owner {
@@ -776,6 +799,7 @@ func (cfg *Config) PrepareSecretPathMutation(path string) func() error {
 		break
 	}
 	return func() error {
+		clearExecOnDestinationChange()
 		if before == nil {
 			return nil
 		}
@@ -1038,7 +1062,7 @@ func resolveSentinelsForContext(ctx *Context, store credentials.Store) (keychain
 // destination. Values explicitly supplied by the override (different from the
 // resolved plaintext, or marked by ParseEnvIntoContext) are safe to retain.
 func enforceRuntimeCredentialBindings(cfg *Config) error {
-	if err := validateLocalExternalTLSCredentials(cfg); err != nil {
+	if err := validateLocalStackCredentials(cfg); err != nil {
 		return err
 	}
 	contexts := make([]*Context, 0, len(cfg.Contexts))
@@ -1055,6 +1079,7 @@ func enforceRuntimeCredentialBindings(cfg *Config) error {
 		if ctx == nil {
 			continue
 		}
+		enforceExecDestinationBinding(ctx.StackEntry)
 		for _, owner := range contextOwners(ctx) {
 			for _, field := range owner.fields {
 				ref, ok := owner.ref(field)
@@ -1098,21 +1123,45 @@ func enforceRuntimeCredentialBindings(cfg *Config) error {
 	return nil
 }
 
-func validateLocalExternalTLSCredentials(cfg *Config) error {
+// enforceExecDestinationBinding withholds an exec command whose server, proxy
+// or TLS destination changed after it was loaded, so a runtime override cannot
+// redirect minted bearer tokens to a different endpoint.
+func enforceExecDestinationBinding(stack *StackConfig) {
+	if stack == nil || stack.Grafana == nil || stack.Grafana.Exec == nil || stack.loadedExecDestination == "" {
+		return
+	}
+	if stackSecretDestination(stack, credentials.FieldGrafanaToken) == stack.loadedExecDestination {
+		return
+	}
+	stack.Grafana.Exec = nil
+	stack.execRejection = "the credential destination changed after configuration overrides"
+}
+
+// execCredentialRejection returns the rejection recorded for a withheld exec
+// command, or nil.
+func (stack *StackConfig) execCredentialRejection() error {
+	if stack == nil || stack.execRejection == "" {
+		return nil
+	}
+	return CredentialRejectedError{
+		Source: stack.sourceIdentity,
+		Owner:  credentials.StackOwner(stack.Name),
+		Field:  "exec",
+		Reason: stack.execRejection,
+	}
+}
+
+// validateLocalStackCredentials rejects, in an auto-discovered repository-local
+// config, external TLS client credential files and exec credential commands:
+// either would read files or run arbitrary repository-controlled commands.
+func validateLocalStackCredentials(cfg *Config) error {
 	seen := map[*StackConfig]bool{}
 	validate := func(name string, stack *StackConfig) error {
 		if stack == nil || seen[stack] {
 			return nil
 		}
 		seen[stack] = true
-		if stack.sourceLayer != "local" || stack.Grafana == nil || stack.Grafana.TLS == nil {
-			return nil
-		}
-		tlsConfig := stack.Grafana.TLS
-		if tlsConfig.CertFile != "" || tlsConfig.KeyFile != "" {
-			return fmt.Errorf("repository-local stack %q cannot select external TLS client credential files; use --config %s to authorize this file explicitly", name, quoteConfigPath(cfg.Source))
-		}
-		return nil
+		return localStackCredentialError(name, stack, cfg.Source)
 	}
 	for name, stack := range cfg.Stacks {
 		if err := validate(name, stack); err != nil {
@@ -1133,6 +1182,19 @@ func validateLocalExternalTLSCredentials(cfg *Config) error {
 		if err := validate(stackName, ctx.StackEntry); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+func localStackCredentialError(name string, stack *StackConfig, source string) error {
+	if stack.sourceLayer != "local" || stack.Grafana == nil {
+		return nil
+	}
+	if tlsConfig := stack.Grafana.TLS; tlsConfig != nil && (tlsConfig.CertFile != "" || tlsConfig.KeyFile != "") {
+		return fmt.Errorf("repository-local stack %q cannot select external TLS client credential files; use --config %s to authorize this file explicitly", name, quoteConfigPath(source))
+	}
+	if stack.Grafana.Exec != nil || strings.EqualFold(strings.TrimSpace(stack.Grafana.AuthMethod), "exec") {
+		return fmt.Errorf("repository-local stack %q cannot configure exec credential commands; use --config %s to authorize this file explicitly", name, quoteConfigPath(source))
 	}
 	return nil
 }
@@ -1237,6 +1299,11 @@ func prepareConfigSourceForWrite(cfg *Config, target string) error {
 }
 
 func ownerCarriesCredential(cfg *Config, owner secretOwner) bool {
+	if name, ok := strings.CutPrefix(owner.key, "stack:"); ok {
+		if stack := cfg.Stacks[name]; stack != nil && stack.Grafana != nil && stack.Grafana.Exec != nil {
+			return true
+		}
+	}
 	for _, field := range owner.fields {
 		if ref, ok := owner.ref(field); ok && ref.get() != "" {
 			return true

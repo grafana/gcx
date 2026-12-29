@@ -27,6 +27,10 @@ The reference is bound to these values:
 A copied configuration file cannot use the stored credential. Authenticate the
 copied file separately.
 
+## Exec helper environment values
+
+The credential store doesn't manage `grafana.exec.env` values. Refer to [Limits and security notes](../authentication/#limits-and-security-notes).
+
 ## Plaintext fallback
 
 gcx keeps a new credential in a mode-`0600` configuration file only when the

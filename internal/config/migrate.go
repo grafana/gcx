@@ -405,6 +405,7 @@ func cloneLegacyGrafana(in *GrafanaConfig) *GrafanaConfig {
 		tlsCopy.credentialCAFile.contents = slices.Clone(in.TLS.credentialCAFile.contents)
 		out.TLS = &tlsCopy
 	}
+	out.Exec = in.Exec.clone()
 	return &out
 }
 

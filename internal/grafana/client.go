@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/Masterminds/semver/v3"
+	"github.com/grafana/gcx/internal/auth"
 	"github.com/grafana/gcx/internal/config"
 	"github.com/grafana/gcx/internal/httputils"
 	"github.com/grafana/grafana-app-sdk/logging"
@@ -96,7 +97,20 @@ func getJSON(ctx context.Context, cfgCtx *config.Context, path string, out any) 
 
 	// The CLI client sets the User-Agent and carries the
 	// --insecure-log-http-payload logging transport when enabled.
-	resp, err := httputils.NewDefaultClientWithTLS(ctx, stdTLS).Do(req)
+	client := httputils.NewDefaultClientWithTLS(ctx, stdTLS)
+	if authMethod == "exec" {
+		// The exec transport sets the User-Agent, attaches the minted bearer
+		// token and never sends it outside the configured origin; refusing
+		// cross-origin redirects keeps the probe on that origin.
+		execClient, err := cfgCtx.NewExecHTTPClient(ctx)
+		if err != nil {
+			return fmt.Errorf("grafana exec authentication: %w", err)
+		}
+		execClient.Timeout = client.Timeout
+		execClient.CheckRedirect = sameOriginRedirect
+		client = execClient
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return err
 	}
@@ -110,6 +124,16 @@ func getJSON(ctx context.Context, cfgCtx *config.Context, path string, out any) 
 	}
 	if err := json.Unmarshal(body, out); err != nil {
 		return fmt.Errorf("decoding GET %s: %w", apiPath, err)
+	}
+	return nil
+}
+
+func sameOriginRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 redirects")
+	}
+	if !auth.SameOrigin(req.URL, via[len(via)-1].URL) {
+		return fmt.Errorf("refusing redirect to %s", req.URL.Redacted())
 	}
 	return nil
 }
@@ -146,6 +170,7 @@ func GetVersion(ctx context.Context, cfgCtx *config.Context) (*semver.Version, s
 		"database", health.Database,
 		"has_api_token", cfgCtx.Grafana.APIToken != "",
 		"has_oauth_token", cfgCtx.Grafana.OAuthToken != "",
+		"has_exec", cfgCtx.Grafana.Exec != nil,
 	)
 	if raw == "" {
 		return nil, "", nil
