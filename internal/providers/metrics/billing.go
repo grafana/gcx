@@ -62,6 +62,9 @@ func billingLabelsCmd(loader *providers.ConfigLoader) *cobra.Command {
   # Values for a single label
   gcx metrics billing labels --label product
 
+  # Values seen in the last 24 hours
+  gcx metrics billing labels --label product --since 24h
+
   # Output as JSON
   gcx metrics billing labels -o json`
 	c.Annotations = map[string]string{

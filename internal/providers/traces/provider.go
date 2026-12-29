@@ -86,6 +86,12 @@ func (p *Provider) descriptor() signals.Descriptor {
   # Get LLM-friendly values for a label
   gcx traces tags -d UID -l resource.service.name --llm -o json
 
+  # Get label values for a past incident window
+  gcx traces labels -d UID -l service.name --from 2026-01-01T10:00:00Z --to 2026-01-01T12:00:00Z
+
+  # List labels seen in the last 24 hours
+  gcx traces labels -d UID --since 24h
+
   # Output as JSON
   gcx traces labels -d UID -o json`,
 			},

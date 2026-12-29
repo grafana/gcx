@@ -374,3 +374,102 @@ func TestLabelsCmd_InvalidMetricRegexFailsBeforeAnyRequest(t *testing.T) {
 		})
 	}
 }
+
+func TestLabelsCmd_TimeRange(t *testing.T) {
+	const (
+		from        = "2026-01-01T00:00:00Z"
+		to          = "2026-01-02T00:00:00Z"
+		fromSeconds = "1767225600"
+		toSeconds   = "1767312000"
+	)
+
+	tests := []struct {
+		name      string
+		args      []string
+		path      string
+		wantStart string
+		wantEnd   string
+	}{
+		{
+			name: "labels without a range send no start or end",
+			path: labelsPath,
+		},
+		{
+			name:      "labels send the range in Unix seconds",
+			args:      []string{"--from", from, "--to", to},
+			path:      labelsPath,
+			wantStart: fromSeconds,
+			wantEnd:   toSeconds,
+		},
+		{
+			name:      "labels keep millisecond precision",
+			args:      []string{"--from", "2026-01-01T00:00:00.250Z", "--to", "2026-01-01T00:00:00.750Z"},
+			path:      labelsPath,
+			wantStart: "1767225600.25",
+			wantEnd:   "1767225600.75",
+		},
+		{
+			name:      "fractional Unix input matches the RFC3339 millisecond",
+			args:      []string{"--from", "1767225600.123", "--to", "1767225601.456"},
+			path:      labelsPath,
+			wantStart: "1767225600.123",
+			wantEnd:   "1767225601.456",
+		},
+		{
+			name: "label values without a range send no start or end",
+			args: []string{"--label", "job"},
+			path: labelValuesPath,
+		},
+		{
+			name:      "label values send the range in Unix seconds",
+			args:      []string{"--label", "job", "--since", "24h", "--to", to},
+			path:      labelValuesPath,
+			wantStart: fromSeconds,
+			wantEnd:   toSeconds,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			captured, err := runLabelsCmd(t, tc.args...)
+			require.NoError(t, err)
+
+			query, ok := captured[tc.path]
+			require.True(t, ok, "expected a request to %s, got %v", tc.path, captured)
+			assert.Equal(t, tc.wantStart, query.Get("start"))
+			assert.Equal(t, tc.wantEnd, query.Get("end"))
+			assert.Equal(t, tc.wantStart != "", query.Has("start"))
+			assert.Equal(t, tc.wantEnd != "", query.Has("end"))
+		})
+	}
+}
+
+func TestLabelsCmd_InvalidTimeRangeFails(t *testing.T) {
+	captured, err := runLabelsCmd(t, "--from", "now-1h")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "--to is required")
+	assert.Empty(t, captured)
+}
+
+func TestLabelsCmd_BadTimeFlagsFail(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    []string
+		wantErr string
+	}{
+		{name: "empty since", args: []string{"--since", ""}, wantErr: "invalid --since: value is empty"},
+		{name: "empty from", args: []string{"--from", "", "--to", "now"}, wantErr: "invalid --from: value is empty"},
+		{name: "invalid from", args: []string{"--from", "not-a-time", "--to", "now"}, wantErr: "invalid --from time"},
+		{name: "from without to", args: []string{"--from", "now-1h"}, wantErr: "--to is required"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			captured, err := runLabelsCmd(t, tc.args...)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.wantErr)
+			var usageErr *gcxerrors.UsageError
+			require.ErrorAs(t, err, &usageErr, "time flag errors are usage errors (exit 2)")
+			assert.Empty(t, captured)
+		})
+	}
+}

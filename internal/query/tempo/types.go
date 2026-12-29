@@ -125,6 +125,9 @@ type GetTraceResponse struct {
 type TagsRequest struct {
 	Scope string
 	Query string
+	// Start and End bound the search; a zero value omits that bound.
+	Start time.Time
+	End   time.Time
 }
 
 // TagsResponse represents the response from the Tempo tags API.
@@ -144,6 +147,9 @@ type TagValuesRequest struct {
 	Scope     string
 	Query     string
 	LLMFormat bool
+	// Start and End bound the search; a zero value omits that bound.
+	Start time.Time
+	End   time.Time
 }
 
 // TagValuesResponse represents the response from the Tempo tag-values API.

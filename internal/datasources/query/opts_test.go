@@ -6,7 +6,9 @@ import (
 
 	"github.com/grafana/gcx/internal/config"
 	dsquery "github.com/grafana/gcx/internal/datasources/query"
+	"github.com/grafana/gcx/internal/gcxerrors"
 	cmdio "github.com/grafana/gcx/internal/output"
+	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -351,6 +353,108 @@ func TestResolveDatasourceFlag(t *testing.T) {
 			}
 			require.NoError(t, err)
 			assert.Equal(t, tt.wantUID, uid)
+		})
+	}
+}
+
+func TestTimeRangeOpts_ResolveTimeRange(t *testing.T) {
+	now := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
+
+	tests := []struct {
+		name      string
+		args      []string
+		wantStart time.Time
+		wantEnd   time.Time
+		wantErr   string
+	}{
+		{name: "no flags give a zero range", args: nil},
+		{
+			name:      "from and to",
+			args:      []string{"--from", "2026-01-01T00:00:00Z", "--to", "now"},
+			wantStart: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+			wantEnd:   now,
+		},
+		{name: "empty since", args: []string{"--since", ""}, wantErr: "invalid --since: value is empty"},
+		{name: "empty from", args: []string{"--from", "", "--to", "now"}, wantErr: "invalid --from: value is empty"},
+		{name: "empty to", args: []string{"--from", "now-1h", "--to="}, wantErr: "invalid --to: value is empty"},
+		{name: "from without to", args: []string{"--from", "now-1h"}, wantErr: "--to is required"},
+		{name: "invalid from", args: []string{"--from", "not-a-time", "--to", "now"}, wantErr: "invalid --from time"},
+		{name: "reversed range", args: []string{"--from", "now", "--to", "now-1h"}, wantErr: "--from must not be after --to"},
+		{
+			name:    "zero time as from",
+			args:    []string{"--from", "0001-01-01T00:00:00Z", "--to", "now"},
+			wantErr: "invalid --from time: zero time",
+		},
+		{
+			name:    "zero time as to",
+			args:    []string{"--from", "now-1h", "--to", "0001-01-01T00:00:00Z"},
+			wantErr: "invalid --to time: zero time",
+		},
+		{
+			name:    "from before the nanosecond range",
+			args:    []string{"--from", "1600-01-01T00:00:00Z", "--to", "now"},
+			wantErr: "invalid --from time: outside the supported range",
+		},
+		{
+			name:    "to after the nanosecond range",
+			args:    []string{"--from", "now", "--to", "2500-01-01T00:00:00Z"},
+			wantErr: "invalid --to time: outside the supported range",
+		},
+		{
+			name:    "since with a zero time as to",
+			args:    []string{"--since", "1h", "--to", "0001-01-01T00:00:00Z"},
+			wantErr: "invalid --to time: zero time",
+		},
+		{
+			name:      "since keeps subsecond precision",
+			args:      []string{"--since", "500ms", "--to", "2026-01-01T00:00:00.750Z"},
+			wantStart: time.Date(2026, 1, 1, 0, 0, 0, 250_000_000, time.UTC),
+			wantEnd:   time.Date(2026, 1, 1, 0, 0, 0, 750_000_000, time.UTC),
+		},
+		{
+			name:      "since alone counts back from the supplied clock",
+			args:      []string{"--since", "1h"},
+			wantStart: now.Add(-time.Hour),
+			wantEnd:   now,
+		},
+		{
+			name:      "since with a relative to uses the supplied clock",
+			args:      []string{"--since", "1h", "--to", "now-2h"},
+			wantStart: now.Add(-3 * time.Hour),
+			wantEnd:   now.Add(-2 * time.Hour),
+		},
+		{
+			name:      "unix epoch is a valid bound",
+			args:      []string{"--from", "0", "--to", "3600"},
+			wantStart: time.Unix(0, 0),
+			wantEnd:   time.Unix(3600, 0),
+		},
+		{
+			name:      "equal bounds are allowed",
+			args:      []string{"--from", "now", "--to", "now"},
+			wantStart: now,
+			wantEnd:   now,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := &dsquery.TimeRangeOpts{}
+			cmd := &cobra.Command{Use: "test"}
+			opts.SetupTimeFlags(cmd.Flags())
+			require.NoError(t, cmd.Flags().Parse(tc.args))
+
+			start, end, err := opts.ResolveTimeRange(cmd, now)
+			if tc.wantErr == "" {
+				require.NoError(t, err)
+				assert.True(t, tc.wantStart.Equal(start), "start = %v, want %v", start, tc.wantStart)
+				assert.True(t, tc.wantEnd.Equal(end), "end = %v, want %v", end, tc.wantEnd)
+				return
+			}
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.wantErr)
+			var usageErr *gcxerrors.UsageError
+			require.ErrorAs(t, err, &usageErr, "time flag errors are usage errors (exit 2)")
 		})
 	}
 }

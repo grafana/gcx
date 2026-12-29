@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	dsquery "github.com/grafana/gcx/internal/datasources/query"
 	cmdio "github.com/grafana/gcx/internal/output"
@@ -15,6 +16,8 @@ import (
 )
 
 type listOpts struct {
+	dsquery.TimeRangeOpts
+
 	IO         cmdio.Options
 	Datasource string
 	Match      []string
@@ -47,6 +50,7 @@ func (opts *listOpts) setup(flags *pflag.FlagSet) {
 	// so the limit is purely a display trim; the default cap keeps the
 	// command's advertised small token cost honest.
 	opts.IO.BindListLimit(flags, &opts.Limit, "metric names", 100)
+	opts.SetupTimeFlags(flags)
 }
 
 func (opts *listOpts) Validate() error {
@@ -99,7 +103,11 @@ func listCmd(loader *providers.ConfigLoader) *cobra.Command {
 			"experimental.\n\n" +
 			"--contains filters on the client. gcx gets every metric name from the server\n" +
 			"before it applies the filter, and --limit trims only the output. Use\n" +
-			"--contains only on servers without the search endpoint.",
+			"--contains only on servers without the search endpoint.\n\n" +
+			"Without --from/--to or --since, no time range is sent and the backend uses\n" +
+			"its default window. On Prometheus that is all stored data, which can include\n" +
+			"metrics that stopped long ago. A range only scopes the lookup. Prometheus may\n" +
+			"still return a metric that has no sample inside the range.",
 		Args: cobra.NoArgs,
 		Example: `
   # List metric names (first 100 by default; use datasource UID, not name)
@@ -114,10 +122,17 @@ func listCmd(loader *providers.ConfigLoader) *cobra.Command {
   # Metrics present on a job
   gcx metrics list-names -d UID --match '{job="api"}'
 
+  # Scope the metric lookup to the last hour
+  gcx metrics list-names -d UID --since 1h
+
   # Output as JSON
   gcx metrics list-names -d UID -o json`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := opts.Validate(); err != nil {
+				return err
+			}
+			start, end, err := opts.ResolveTimeRange(cmd, time.Now())
+			if err != nil {
 				return err
 			}
 
@@ -158,7 +173,7 @@ func listCmd(loader *providers.ConfigLoader) *cobra.Command {
 				return fmt.Errorf("failed to create client: %w", err)
 			}
 
-			resp, err := client.LabelValues(ctx, datasourceUID, "__name__", opts.Match)
+			resp, err := client.LabelValues(ctx, datasourceUID, "__name__", opts.Match, start, end)
 			if err != nil {
 				return fmt.Errorf("failed to list metric names: %w", err)
 			}

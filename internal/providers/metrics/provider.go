@@ -67,6 +67,12 @@ func (p *Provider) descriptor() signals.Descriptor {
   # Scope with an arbitrary series selector
   gcx metrics labels -d UID --match '{job="api"}'
 
+  # Scope the label lookup to the last hour
+  gcx metrics labels -d UID --since 1h
+
+  # Get label values for a past incident window
+  gcx metrics labels -d UID --label job --from 2026-01-01T10:00:00Z --to 2026-01-01T12:00:00Z
+
   # Output as JSON
   gcx metrics labels -d UID -o json`,
 			},

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"time"
 
 	"github.com/grafana/gcx/internal/agent"
 	dsquery "github.com/grafana/gcx/internal/datasources/query"
@@ -16,6 +17,8 @@ import (
 )
 
 type lokiLabelsOpts struct {
+	dsquery.TimeRangeOpts
+
 	IO         cmdio.Options
 	Datasource string
 	Label      string
@@ -30,6 +33,7 @@ func (opts *lokiLabelsOpts) setup(flags *pflag.FlagSet) {
 	flags.StringVarP(&opts.Datasource, "datasource", "d", "", "Datasource UID (required unless datasources.loki is configured)")
 	flags.StringVarP(&opts.Label, "label", "l", "", "Get values for this label (omit to list all labels)")
 	flags.StringVarP(&opts.Query, "query", "q", "", "LogQL stream selector to scope labels, e.g. '{app=\"foo\"}' (pipeline stages are not supported)")
+	opts.SetupTimeFlags(flags)
 }
 
 func (opts *lokiLabelsOpts) Validate() error {
@@ -43,7 +47,10 @@ func LabelsCmd(loader *providers.ConfigLoader) *cobra.Command {
 		Use:   "labels",
 		Short: "List labels or label values",
 		Args:  cobra.NoArgs,
-		Long:  "List all labels or get values for a specific label from a Loki datasource.",
+		Long: `List all labels or get values for a specific label from a Loki datasource.
+
+Without --from/--to or --since, no time range is sent and Loki uses its
+own default window.`,
 		Example: `
 	# List all labels (use datasource UID, not name)
 	gcx datasources loki labels -d UID
@@ -57,10 +64,20 @@ func LabelsCmd(loader *providers.ConfigLoader) *cobra.Command {
 	# Filter label values with a query
 	gcx datasources loki labels -d UID --label job --query '{app="foo"}'
 
+	# List labels seen in the last 7 days
+	gcx datasources loki labels -d UID --since 7d
+
+	# Get label values for a past incident window
+	gcx datasources loki labels -d UID --label job --from 2026-01-01T10:00:00Z --to 2026-01-01T12:00:00Z
+
 	# Output as JSON
 	gcx datasources loki labels -d UID -o json`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := opts.Validate(); err != nil {
+				return err
+			}
+			start, end, err := opts.ResolveTimeRange(cmd, time.Now())
+			if err != nil {
 				return err
 			}
 
@@ -90,7 +107,7 @@ func LabelsCmd(loader *providers.ConfigLoader) *cobra.Command {
 			}
 
 			if opts.Label != "" {
-				resp, err := client.LabelValues(ctx, datasourceUID, opts.Label, opts.Query)
+				resp, err := client.LabelValues(ctx, datasourceUID, opts.Label, opts.Query, start, end)
 				if err != nil {
 					return fmt.Errorf("failed to get label values: %w", err)
 				}
@@ -98,7 +115,7 @@ func LabelsCmd(loader *providers.ConfigLoader) *cobra.Command {
 				return opts.IO.Encode(cmd.OutOrStdout(), resp)
 			}
 
-			resp, err := client.Labels(ctx, datasourceUID, opts.Query)
+			resp, err := client.LabelsInRange(ctx, datasourceUID, opts.Query, start, end)
 			if err != nil {
 				return fmt.Errorf("failed to get labels: %w", err)
 			}

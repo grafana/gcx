@@ -4,10 +4,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"time"
 
 	"github.com/grafana/gcx/internal/agent"
 	dsquery "github.com/grafana/gcx/internal/datasources/query"
 	"github.com/grafana/gcx/internal/format"
+	"github.com/grafana/gcx/internal/gcxerrors"
 	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/grafana/gcx/internal/providers"
 	"github.com/grafana/gcx/internal/query/tempo"
@@ -16,6 +18,8 @@ import (
 )
 
 type labelsOpts struct {
+	dsquery.TimeRangeOpts
+
 	IO         cmdio.Options
 	Datasource string
 	Label      string
@@ -34,6 +38,7 @@ func (opts *labelsOpts) setup(flags *pflag.FlagSet) {
 	flags.StringVar(&opts.Scope, "scope", "", "Tag scope filter (resource, span, event, link, instrumentation)")
 	flags.StringVarP(&opts.Query, "query", "q", "", "TraceQL query to filter labels")
 	flags.BoolVar(&opts.LLM, "llm", false, "[experimental] Request LLM-friendly label values format by sending the 'Accept: application/vnd.grafana.llm' header. Falls back to default JSON (requires --label)")
+	opts.SetupTimeFlags(flags)
 }
 
 func (opts *labelsOpts) Validate() error {
@@ -62,6 +67,9 @@ When -l is omitted, returns all label names.
 
 Datasource is resolved from -d flag or datasources.tempo in your context.
 
+Without --from/--to or --since, no time range is sent and Tempo searches
+only recent data. Set a range to find labels from older traces.
+
 Experimental: --llm requests label values in a new LLM-friendly JSON format by
 sending the "Accept: application/vnd.grafana.llm" header. Datasources that do
 not support this format return the standard response.`,
@@ -84,12 +92,27 @@ not support this format return the standard response.`,
   # Filter with a TraceQL query
   gcx datasources tempo labels -d UID -q '{ span.http.status_code >= 500 }'
 
+  # Get label values for a past incident window
+  gcx datasources tempo labels -d UID -l service.name --from 2026-01-01T10:00:00Z --to 2026-01-01T12:00:00Z
+
+  # List labels seen in the last 24 hours
+  gcx datasources tempo labels -d UID --since 24h
+
   # Output as JSON
   gcx datasources tempo labels -d UID -o json`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := opts.Validate(); err != nil {
 				return err
+			}
+			start, end, err := opts.ResolveTimeRange(cmd, time.Now())
+			if err != nil {
+				return err
+			}
+			// Tempo reads Unix 0 as "not set", so it cannot search the first
+			// second of 1970 or anything before it.
+			if !end.IsZero() && end.Before(time.Unix(1, 0)) {
+				return gcxerrors.NewCommandUsageError(cmd, "", errors.New("invalid --to time: Tempo cannot search a range that ends before 1970-01-01T00:00:01Z"))
 			}
 
 			ctx := cmd.Context()
@@ -117,6 +140,8 @@ not support this format return the standard response.`,
 					Scope:     opts.Scope,
 					Query:     opts.Query,
 					LLMFormat: opts.LLM,
+					Start:     start,
+					End:       end,
 				})
 				if err != nil {
 					return fmt.Errorf("failed to get label values: %w", err)
@@ -132,6 +157,8 @@ not support this format return the standard response.`,
 			resp, err := client.Tags(ctx, datasourceUID, tempo.TagsRequest{
 				Scope: opts.Scope,
 				Query: opts.Query,
+				Start: start,
+				End:   end,
 			})
 			if err != nil {
 				return fmt.Errorf("failed to get labels: %w", err)

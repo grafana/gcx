@@ -137,7 +137,7 @@ func TestClient_Labels_Match(t *testing.T) {
 
 	client := newTestClient(t, srv.URL)
 
-	resp, err := client.Labels(context.Background(), "prom-uid", []string{"http_requests_total", `{job="api"}`})
+	resp, err := client.Labels(context.Background(), "prom-uid", []string{"http_requests_total", `{job="api"}`}, time.Time{}, time.Time{})
 	require.NoError(t, err)
 
 	assert.Equal(t, "/api/datasources/uid/prom-uid/resources/api/v1/labels", capturedPath)
@@ -158,7 +158,7 @@ func TestClient_Labels_NoMatch(t *testing.T) {
 
 	client := newTestClient(t, srv.URL)
 
-	_, err := client.Labels(context.Background(), "prom-uid", nil)
+	_, err := client.Labels(context.Background(), "prom-uid", nil, time.Time{}, time.Time{})
 	require.NoError(t, err)
 
 	assert.Empty(t, capturedRawQuery)
@@ -180,7 +180,7 @@ func TestClient_LabelValues_Match(t *testing.T) {
 
 	client := newTestClient(t, srv.URL)
 
-	resp, err := client.LabelValues(context.Background(), "prom-uid", "job", []string{"http_requests_total"})
+	resp, err := client.LabelValues(context.Background(), "prom-uid", "job", []string{"http_requests_total"}, time.Time{}, time.Time{})
 	require.NoError(t, err)
 
 	assert.Equal(t, "/api/datasources/uid/prom-uid/resources/api/v1/label/job/values", capturedPath)
@@ -201,7 +201,7 @@ func TestClient_LabelValues_NoMatch(t *testing.T) {
 
 	client := newTestClient(t, srv.URL)
 
-	_, err := client.LabelValues(context.Background(), "prom-uid", "job", nil)
+	_, err := client.LabelValues(context.Background(), "prom-uid", "job", nil, time.Time{}, time.Time{})
 	require.NoError(t, err)
 
 	assert.Empty(t, capturedRawQuery)

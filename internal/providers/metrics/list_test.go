@@ -10,6 +10,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/grafana/gcx/internal/gcxerrors"
 	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/grafana/gcx/internal/providers"
 	"github.com/grafana/gcx/internal/query/prometheus"
@@ -290,4 +291,60 @@ func TestListCmd_RejectsNegativeLimit(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "--limit")
 	assert.Empty(t, captured)
+}
+
+func TestListCmd_TimeRange(t *testing.T) {
+	tests := []struct {
+		name      string
+		args      []string
+		wantStart string
+		wantEnd   string
+	}{
+		{
+			name: "no range sends no start or end",
+		},
+		{
+			name:      "range is sent in Unix seconds",
+			args:      []string{"--from", "2026-01-01T00:00:00Z", "--to", "2026-01-02T00:00:00Z"},
+			wantStart: "1767225600",
+			wantEnd:   "1767312000",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			captured, _, _, err := runListCmd(t, []string{"up"}, tc.args...)
+			require.NoError(t, err)
+
+			query, ok := captured[listNamesPath]
+			require.True(t, ok, "expected a request to %s, got %v", listNamesPath, captured)
+			assert.Equal(t, tc.wantStart, query.Get("start"))
+			assert.Equal(t, tc.wantEnd, query.Get("end"))
+			assert.Equal(t, tc.wantStart != "", query.Has("start"))
+			assert.Equal(t, tc.wantEnd != "", query.Has("end"))
+		})
+	}
+}
+
+func TestListCmd_BadTimeFlagsFail(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    []string
+		wantErr string
+	}{
+		{name: "empty since", args: []string{"--since", ""}, wantErr: "invalid --since: value is empty"},
+		{name: "empty from", args: []string{"--from", "", "--to", "now"}, wantErr: "invalid --from: value is empty"},
+		{name: "invalid from", args: []string{"--from", "not-a-time", "--to", "now"}, wantErr: "invalid --from time"},
+		{name: "from without to", args: []string{"--from", "now-1h"}, wantErr: "--to is required"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			captured, _, _, err := runListCmd(t, []string{"up"}, tc.args...)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.wantErr)
+			var usageErr *gcxerrors.UsageError
+			require.ErrorAs(t, err, &usageErr, "time flag errors are usage errors (exit 2)")
+			assert.Empty(t, captured)
+		})
+	}
 }

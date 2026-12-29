@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"time"
 
 	"github.com/grafana/gcx/internal/agent"
 	dsquery "github.com/grafana/gcx/internal/datasources/query"
@@ -16,6 +17,8 @@ import (
 )
 
 type seriesOpts struct {
+	dsquery.TimeRangeOpts
+
 	IO         cmdio.Options
 	Datasource string
 	Matchers   []string
@@ -28,6 +31,7 @@ func (opts *seriesOpts) setup(flags *pflag.FlagSet) {
 
 	flags.StringVarP(&opts.Datasource, "datasource", "d", "", "Datasource UID (required unless datasources.loki is configured)")
 	flags.StringArrayVarP(&opts.Matchers, "match", "M", nil, "LogQL stream selector (required, e.g., '{job=\"varlogs\"}')")
+	opts.SetupTimeFlags(flags)
 }
 
 func (opts *seriesOpts) Validate() error {
@@ -46,7 +50,10 @@ func SeriesCmd(loader *providers.ConfigLoader) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "series",
 		Short: "List log streams",
-		Long:  "List log streams (series) from a Loki datasource using LogQL stream selectors. At least one --match selector is required.",
+		Long: `List log streams (series) from a Loki datasource using LogQL stream selectors. At least one --match selector is required.
+
+Without --from/--to or --since, no time range is sent and Loki uses its
+own default window.`,
 		Example: `
 	# List series matching a selector (use datasource UID, not name)
 	gcx datasources loki series -d UID --match '{job="varlogs"}'
@@ -57,10 +64,17 @@ func SeriesCmd(loader *providers.ConfigLoader) *cobra.Command {
 	# Multiple matchers (OR logic)
 	gcx datasources loki series -d UID --match '{job="varlogs"}' --match '{namespace="default"}'
 
+	# Streams seen in the last 24 hours
+	gcx datasources loki series -d UID --match '{job="varlogs"}' --since 24h
+
 	# Output as JSON
 	gcx datasources loki series -d UID --match '{job="varlogs"}' -o json`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := opts.Validate(); err != nil {
+				return err
+			}
+			start, end, err := opts.ResolveTimeRange(cmd, time.Now())
+			if err != nil {
 				return err
 			}
 
@@ -81,7 +95,7 @@ func SeriesCmd(loader *providers.ConfigLoader) *cobra.Command {
 				return fmt.Errorf("failed to create client: %w", err)
 			}
 
-			resp, err := client.Series(ctx, datasourceUID, opts.Matchers)
+			resp, err := client.Series(ctx, datasourceUID, opts.Matchers, start, end)
 			if err != nil {
 				return fmt.Errorf("failed to get series: %w", err)
 			}

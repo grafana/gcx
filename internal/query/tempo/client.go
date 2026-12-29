@@ -195,6 +195,7 @@ func (c *Client) Tags(ctx context.Context, datasourceUID string, req TagsRequest
 	if req.Query != "" {
 		q.Set("q", req.Query)
 	}
+	setRangeParams(q, req.Start, req.End)
 	httpReq.URL.RawQuery = q.Encode()
 
 	resp, err := c.httpClient.Do(httpReq)
@@ -234,6 +235,7 @@ func (c *Client) TagValues(ctx context.Context, datasourceUID string, req TagVal
 	if req.Query != "" {
 		q.Set("q", req.Query)
 	}
+	setRangeParams(q, req.Start, req.End)
 	httpReq.URL.RawQuery = q.Encode()
 
 	if req.LLMFormat {
@@ -408,6 +410,46 @@ func (c *Client) Diff(ctx context.Context, datasourceUID string, req DiffRequest
 	}
 
 	return result, nil
+}
+
+// tempoDefaultMaxSearch is Tempo's default limit on a search window.
+const tempoDefaultMaxSearch = 7 * 24 * time.Hour
+
+// setRangeParams sets start and end in whole Unix seconds. A zero bound is
+// omitted. The start rounds down and the end rounds up, so the range still
+// covers what was asked. If that pushes a range of 7 days or less over Tempo's
+// default search limit, the end is pulled back to the limit. A range that would
+// collapse to one second gets an end one second after the start. Tempo reads a
+// start or end of 0 as "not set", so a start at or before the epoch goes out as 1.
+func setRangeParams(q url.Values, start, end time.Time) {
+	var startSec int64
+	if !start.IsZero() {
+		startSec = max(start.Unix(), 1)
+		q.Set("start", strconv.FormatInt(startSec, 10))
+	}
+	if !end.IsZero() {
+		q.Set("end", strconv.FormatInt(max(endSeconds(start, end, startSec), 1), 10))
+	}
+}
+
+// endSeconds rounds end up to whole seconds, then applies the collapse and
+// search-limit rules of setRangeParams. startSec is 0 when there is no start.
+func endSeconds(start, end time.Time, startSec int64) int64 {
+	endSec := end.Unix()
+	if end.Nanosecond() > 0 {
+		endSec++
+	}
+	if startSec == 0 {
+		return endSec
+	}
+	if endSec <= startSec && !end.Before(start) {
+		endSec = startSec + 1
+	}
+	limit := int64(tempoDefaultMaxSearch / time.Second)
+	if end.Sub(start) <= tempoDefaultMaxSearch && endSec-startSec > limit {
+		endSec = startSec + limit
+	}
+	return endSec
 }
 
 func (c *Client) buildResourcePath(datasourceUID, resourcePath string) string {

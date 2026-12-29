@@ -3,10 +3,20 @@ package query
 import (
 	"errors"
 	"fmt"
+	"math"
 	"time"
 
+	"github.com/grafana/gcx/internal/gcxerrors"
 	cmdio "github.com/grafana/gcx/internal/output"
+	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+)
+
+// minBound and maxBound are the earliest and latest times that fit in Unix
+// nanoseconds.
+var (
+	minBound = time.Unix(0, math.MinInt64) //nolint:gochecknoglobals // constants
+	maxBound = time.Unix(0, math.MaxInt64) //nolint:gochecknoglobals // constants
 )
 
 // TimeRangeOpts holds --from, --to, and --since flags for time range resolution.
@@ -26,6 +36,62 @@ func (opts *TimeRangeOpts) SetupTimeFlags(flags *pflag.FlagSet) {
 	flags.StringVar(&opts.Since, "since", "", "Duration before --to, or now if omitted (e.g., 30m, 6h, 7d); mutually exclusive with --from")
 }
 
+// ResolveTimeRange validates the time flags and returns the range they give.
+// No flag gives a zero start and end. Every failure is a usage error (exit 2),
+// so commands that add these flags follow docs/design/errors.md. Call it before
+// any I/O.
+func (opts *TimeRangeOpts) ResolveTimeRange(cmd *cobra.Command, now time.Time) (time.Time, time.Time, error) {
+	if err := rejectEmptyTimeFlags(cmd.Flags()); err != nil {
+		return time.Time{}, time.Time{}, gcxerrors.NewCommandUsageError(cmd, "", err)
+	}
+	if err := opts.validateTimeRange(now); err != nil {
+		return time.Time{}, time.Time{}, gcxerrors.NewCommandUsageError(cmd, "", err)
+	}
+	start, end, err := opts.ParseTimeRange(now)
+	if err != nil {
+		return time.Time{}, time.Time{}, gcxerrors.NewCommandUsageError(cmd, "", err)
+	}
+	if err := checkBound("--from", opts.From, start); err != nil {
+		return time.Time{}, time.Time{}, gcxerrors.NewCommandUsageError(cmd, "", err)
+	}
+	if err := checkBound("--to", opts.To, end); err != nil {
+		return time.Time{}, time.Time{}, gcxerrors.NewCommandUsageError(cmd, "", err)
+	}
+	if !start.IsZero() && !end.IsZero() && start.After(end) {
+		return time.Time{}, time.Time{}, gcxerrors.NewCommandUsageError(cmd, "", errors.New("--from must not be after --to"))
+	}
+	return start, end, nil
+}
+
+// checkBound rejects a bound that was set but cannot be sent. A zero time looks
+// like "no bound" to the clients, so it would drop the bound without a word.
+// Times outside the int64 nanosecond range overflow in the Loki client.
+func checkBound(name, raw string, t time.Time) error {
+	if raw == "" {
+		return nil
+	}
+	if t.IsZero() {
+		return fmt.Errorf("invalid %s time: zero time is not a valid bound", name)
+	}
+	if t.Before(minBound) || t.After(maxBound) {
+		return fmt.Errorf("invalid %s time: outside the supported range (years 1678 to 2262)", name)
+	}
+	return nil
+}
+
+// rejectEmptyTimeFlags errors when --from, --to or --since is set to an empty
+// value. An unset shell variable, as in --since "$WINDOW", would otherwise read
+// as no flag and silently drop the time range.
+func rejectEmptyTimeFlags(flags *pflag.FlagSet) error {
+	for _, name := range []string{"from", "to", "since"} {
+		f := flags.Lookup(name)
+		if f != nil && f.Changed && f.Value.String() == "" {
+			return fmt.Errorf("invalid --%s: value is empty (unset shell variable?)", name)
+		}
+	}
+	return nil
+}
+
 // SetupInstantFlag registers the --time flag for instant queries at a specific timestamp.
 // Separated from SetupTimeFlags so commands can opt in only when they support instant queries.
 func (opts *TimeRangeOpts) SetupInstantFlag(flags *pflag.FlagSet) {
@@ -34,6 +100,11 @@ func (opts *TimeRangeOpts) SetupInstantFlag(flags *pflag.FlagSet) {
 
 // ValidateTimeRange validates --from/--to pairing and resolves --since into From/To.
 func (opts *TimeRangeOpts) ValidateTimeRange() error {
+	return opts.validateTimeRange(time.Now())
+}
+
+// validateTimeRange is ValidateTimeRange with an explicit clock for --since.
+func (opts *TimeRangeOpts) validateTimeRange(now time.Time) error {
 	// --time is mutually exclusive with --from, --to, and --since.
 	if opts.Time != "" {
 		if opts.From != "" || opts.To != "" {
@@ -68,16 +139,19 @@ func (opts *TimeRangeOpts) ValidateTimeRange() error {
 		return errors.New("--since must be greater than 0")
 	}
 
-	now := time.Now()
 	end, err := ParseTime(opts.To, now)
 	if err != nil {
 		return fmt.Errorf("invalid --to time: %w", err)
 	}
 	if end.IsZero() {
+		if opts.To != "" {
+			return errors.New("invalid --to time: zero time is not a valid bound")
+		}
 		end = now
 	}
-	opts.From = end.Add(-d).Format(time.RFC3339)
-	opts.To = end.Format(time.RFC3339)
+	// Nano keeps sub-second --since values and --to fractions.
+	opts.From = end.Add(-d).Format(time.RFC3339Nano)
+	opts.To = end.Format(time.RFC3339Nano)
 
 	return nil
 }
