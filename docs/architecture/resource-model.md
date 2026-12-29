@@ -52,6 +52,8 @@ Dot-qualified input first tries `resource.version.group`. If that is not served,
 
 Discovery excludes ignored groups and subresources. It keeps cluster-scoped kinds (see [Cluster-scoped kinds](#cluster-scoped-kinds)). Partially exposed groups retain their group/preferred version but expose only allowlisted names. Preserve these filters so new server kinds cannot bypass an explicit exposure policy.
 
+Discovery exposes `configs` in both the alerting notifications and rules groups. An unqualified selector such as `configs/default` can select both Config objects. To select only one, use `configs.notifications.alerting.grafana.app/default` or `configs.rules.alerting.grafana.app/default`.
+
 `Registration.GroupAliases` accepts historical groups for an exact kind/version. GVK normalization is shared by matching and routing. Resource name aliases are separate. Old group inputs can warn on stderr; canonical descriptors govern output.
 
 ### Cluster-scoped kinds

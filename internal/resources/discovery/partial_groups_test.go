@@ -13,7 +13,7 @@ import (
 const notificationsGroup = "notifications.alerting.grafana.app"
 
 var notificationResources = []string{ //nolint:gochecknoglobals // Test fixture.
-	"routingtrees", "receivers", "templategroups", "timeintervals", "inhibitionrules", "unreviewedresources"}
+	"routingtrees", "receivers", "templategroups", "timeintervals", "configs", "inhibitionrules", "unreviewedresources"}
 
 // notificationsDiscovery mimics a Grafana 13 server: v1beta1 preferred,
 // v0alpha1 still served, every notification resource in both versions.
@@ -32,7 +32,10 @@ func notificationsDiscovery() ([]*metav1.APIGroup, []*metav1.APIResourceList) {
 				Namespaced: true,
 			})
 		}
-		list.APIResources = append(list.APIResources, metav1.APIResource{Name: "routingtrees/status", Namespaced: true})
+		list.APIResources = append(list.APIResources,
+			metav1.APIResource{Name: "routingtrees/status", Namespaced: true},
+			metav1.APIResource{Name: "configs/status", Namespaced: true},
+		)
 		lists = append(lists, list)
 	}
 	group.PreferredVersion = group.Versions[0]
@@ -112,7 +115,7 @@ func TestRegistry_NotificationsGroupExposesReviewedResources(t *testing.T) {
 		})
 	}
 
-	for _, exposed := range []string{"routingtrees", "timeintervals", "templategroups"} {
+	for _, exposed := range []string{"routingtrees", "timeintervals", "templategroups", "configs"} {
 		for _, version := range []string{"", "v1beta1", "v0alpha1"} {
 			t.Run(exposed+" resolves "+version, func(t *testing.T) {
 				filters, err := lookup(version, exposed)
@@ -128,7 +131,7 @@ func TestRegistry_NotificationsGroupExposesReviewedResources(t *testing.T) {
 		}
 	}
 
-	for _, hidden := range []string{"receivers", "inhibitionrules", "unreviewedresources"} {
+	for _, hidden := range []string{"receivers", "inhibitionrules", "unreviewedresources", "configs/status"} {
 		t.Run(hidden+" is not resolvable", func(t *testing.T) {
 			for _, version := range []string{"", "v1beta1", "v0alpha1"} {
 				_, err := lookup(version, hidden)
@@ -144,6 +147,41 @@ func TestRegistry_NotificationsGroupExposesReviewedResources(t *testing.T) {
 				plurals = append(plurals, d.Plural)
 			}
 		}
-		assert.ElementsMatch(t, []string{"routingtrees", "timeintervals", "templategroups"}, plurals)
+		assert.ElementsMatch(t, []string{"routingtrees", "timeintervals", "templategroups", "configs"}, plurals)
 	})
+}
+
+func TestRegistry_ConfigsSelectorsAcrossAlertingGroups(t *testing.T) {
+	const rulesGroup = "rules.alerting.grafana.app"
+	groups, lists := notificationsDiscovery()
+	rulesVersion := metav1.GroupVersionForDiscovery{GroupVersion: rulesGroup + "/v0alpha1", Version: "v0alpha1"}
+	groups = append(groups, &metav1.APIGroup{Name: rulesGroup, Versions: []metav1.GroupVersionForDiscovery{rulesVersion}, PreferredVersion: rulesVersion})
+	lists = append(lists, &metav1.APIResourceList{
+		GroupVersion: rulesVersion.GroupVersion,
+		APIResources: []metav1.APIResource{{Name: "configs", Kind: "Config", Namespaced: true}},
+	})
+	reg, err := discovery.NewCachedRegistry(t.Context(), &mockDiscoveryClient{groups: groups, resources: lists})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		selector string
+		groups   []string
+	}{
+		{selector: "configs/default", groups: []string{notificationsGroup, rulesGroup}},
+		{selector: "configs." + notificationsGroup + "/default", groups: []string{notificationsGroup}},
+		{selector: "configs." + rulesGroup + "/default", groups: []string{rulesGroup}},
+	} {
+		t.Run(tc.selector, func(t *testing.T) {
+			selectors, err := resources.ParseSelectors([]string{tc.selector})
+			require.NoError(t, err)
+			filters, err := reg.MakeFilters(discovery.MakeFiltersOptions{Selectors: selectors, PreferredVersionOnly: true})
+			require.NoError(t, err)
+			var got []string
+			for _, filter := range filters {
+				got = append(got, filter.Descriptor.GroupVersion.Group)
+				assert.Equal(t, []string{"default"}, filter.ResourceUIDs)
+			}
+			assert.ElementsMatch(t, tc.groups, got)
+		})
+	}
 }

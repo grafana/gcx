@@ -121,6 +121,15 @@ func serveDatasourceImportAPI(t *testing.T, fixture *datasourceImportFixture) fa
 	})
 }
 
+func TestAlertmanagerImportUpsert_HelpLinksToAutoSync(t *testing.T) {
+	cmd := alert.NewAlertmanagerImportsCommandsForTest(unexpectedGrafanaConfigLoad{t: t})
+	cmd.SetContext(t.Context())
+	stdout, stderr, err := runCmdSplit(t, cmd, []string{"alertmanager-imports", "upsert", "--help"}, "")
+	require.NoError(t, err)
+	assert.Contains(t, stdout, "gcx alert alertmanager-sync update")
+	assert.Empty(t, stderr)
+}
+
 func TestAlertmanagerImportUpsert_TextOutputGolden(t *testing.T) {
 	tests := []struct {
 		name   string
