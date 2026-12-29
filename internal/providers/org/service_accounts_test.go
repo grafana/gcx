@@ -120,13 +120,13 @@ func TestServiceAccountPagination(t *testing.T) {
 				return
 			}
 			require.NoError(t, err)
-			var result struct {
-				Items []ServiceAccount `json:"items"`
-				Meta  map[string]any   `json:"list_meta"`
-			}
+			var result testListEnvelope[ServiceAccount]
 			require.NoError(t, json.Unmarshal(out.Bytes(), &result))
+			require.Equal(t, "gcx.list", result.Type)
 			require.Len(t, result.Items, 1)
-			require.NotEmpty(t, result.Meta)
+			require.True(t, result.Metadata.Truncated)
+			require.Equal(t, 1, result.Metadata.Counts.Returned)
+			require.Equal(t, 2, *result.Metadata.Counts.Total)
 			require.Contains(t, diag.String(), "limit")
 			require.Equal(t, 2, calls)
 		})

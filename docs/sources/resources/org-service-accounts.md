@@ -43,6 +43,8 @@ Replace _`<NAME>`_ with a name for the service account, such as `automation`.
 
 `list` fetches all pages from Grafana before applying `--limit` (default `50`). Pass `--limit 0` to return every service account.
 
+JSON and YAML output of `service-accounts list` and `roles list` is a `gcx.list` envelope: the rows are under `items`, and `metadata` reports whether `--limit` cut the list. `metadata.counts.total` is the number of rows that match, so for `roles list` it respects `--filter`.
+
 ## Assign a fixed RBAC role
 
 To find a fixed RBAC role and assign it to a service account, run:

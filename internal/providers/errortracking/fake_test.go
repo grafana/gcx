@@ -2,6 +2,7 @@ package errortracking_test
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
 	"maps"
@@ -178,6 +179,9 @@ type cliCase struct {
 	query  url.Values
 	body   string
 	json   string
+	// items is the expected .items of a gcx.list envelope; the case also
+	// asserts the envelope's type.
+	items  string
 	has    []string
 	hasNot []string
 	stderr string
@@ -242,6 +246,15 @@ func (f *fakeET) runCases(t *testing.T, groups ...[]cliCase) {
 			}
 			if tc.json != "" {
 				assert.JSONEq(t, tc.json, out)
+			}
+			if tc.items != "" {
+				var env struct {
+					Type  string          `json:"type"`
+					Items json.RawMessage `json:"items"`
+				}
+				require.NoError(t, json.Unmarshal([]byte(out), &env), out)
+				assert.Equal(t, "gcx.list", env.Type)
+				assert.JSONEq(t, tc.items, string(env.Items))
 			}
 			for _, s := range tc.has {
 				assert.Contains(t, out, s)

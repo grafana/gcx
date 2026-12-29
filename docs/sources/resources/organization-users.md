@@ -47,7 +47,7 @@ gcx org users list --limit 0 -o json
 
 `gcx` fetches the full organization user list and applies `--limit` to the output. Pass `--limit 0` to return all users.
 
-Structured output (`-o json`, `-o yaml`, or agent mode) returns an object with a `users` array. Each user includes `orgId`, `userId`, `login`, `email`, `role`, and other membership fields. When `--limit` truncates the list, the output includes `list_meta` with the returned count, total count, and continuation command. Complete lists omit `list_meta`.
+Structured output (`-o json`, `-o yaml`, or agent mode) returns a `gcx.list` envelope: `type`, `schema_version`, `metadata` and an `items` array. Each user includes `orgId`, `userId`, `login`, `email`, `role`, and other membership fields. `metadata` is always present. When `--limit` truncates the list, `metadata.truncated` is `true`, `metadata.counts.total` is the number of users in the organization, and `metadata.next` is the command that returns every user.
 
 ## Get a user
 

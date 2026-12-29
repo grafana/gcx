@@ -9,7 +9,6 @@ import (
 	"math"
 	"net/http"
 	"net/url"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -347,7 +346,12 @@ be combined.
 
 --limit 0 returns every matching alert group, walking the endpoint's pages until
 they are exhausted. Over a wide window on a busy stack that is many sequential
-requests, so narrow the window or the filters when a partial answer will do.`
+requests, so narrow the window or the filters when a partial answer will do.
+
+JSON and YAML output is a gcx.list envelope: the alert groups are under .items,
+and .metadata.filters.applied shows the filters in effect, including the default
+state and root-only filters. A page cut by --limit says so in .metadata.
+.metadata.counts.total is set only when the command counted the full result.`
 
 const alertGroupListExample = `  # List firing, acknowledged, and silenced root groups
   gcx irm oncall alert-groups list
@@ -418,25 +422,23 @@ func newAlertGroupListCommand(loader OnCallConfigLoader) *cobra.Command {
 				envs = append(envs, env)
 			}
 
-			// Truncation metadata: pageInfo.HasMore is true whenever the
+			// Truncation state: pageInfo.HasMore is true whenever the
 			// fetch stopped at the user's --limit with truncation evidence in
 			// hand (a next cursor, or a final page that overshot the limit).
 			// The source carries no client-side safety cap, so no cap is
-			// passed and --limit 0 always drains — meaning a "give me all"
-			// page reports no metadata at all, which per the contract is the
-			// honest signal that the output IS the complete set.
-			meta := cmdio.PagedListMeta(len(envs), opts.Limit, pageInfo.HasMore, 0)
+			// passed and --limit 0 always drains: that page is the complete set.
+			result := cmdio.PagedList(len(envs), opts.Limit, pageInfo.HasMore, 0)
 			// Drained-overshoot case: pagination ended, so the total was
 			// genuinely observed — attach it, and the continuation honestly
-			// becomes --limit 0.
-			if meta != nil && pageInfo.Total != nil {
-				meta.Total = pageInfo.Total
+			// becomes --limit 0. Otherwise the total stays unknown.
+			if pageInfo.Total != nil {
+				result = result.WithTotal(*pageInfo.Total)
 			}
-			meta = cmdio.AttachListMeta(meta, os.Args)
+			page, listOpt := alertGroupListPage(cmd, opts, filters, envs, result, true, nil)
 
-			// List envelope MUST be `{"items": [...]}` (never bare
-			// array, never null). Empty result is `{"items": []}`.
-			if err := opts.IO.Encode(cmd.OutOrStdout(), alertGroupItemsEnvelope{Items: envs, ListMeta: meta}); err != nil {
+			// The envelope is {type, schema_version, metadata, items}; items is
+			// [] for an empty result. The table codec reads alertGroupItemsEnvelope.
+			if err := cmdio.EncodeList(&opts.IO, cmd.OutOrStdout(), page, alertGroupItemsEnvelope{Items: envs}); err != nil {
 				return err
 			}
 
@@ -457,12 +459,10 @@ func newAlertGroupListCommand(loader OnCallConfigLoader) *cobra.Command {
 			}
 
 			// Truncation hint: the standardized shape shared by all list
-			// commands (see docs/design/output.md#shape-and-bound-structured-results), emitted only when the metadata says the page is
-			// partial. Replaces the bespoke D2-round-14 doubled-limit hint —
-			// the shared helper suggests the same doubled limit for a
-			// user-bounded page and renders the argv-derived continuation
-			// from AttachListMeta (so filter flags survive).
-			cmdio.EmitListTruncationHint(stderr, meta)
+			// commands, derived from the metadata and emitted only when the
+			// page is partial. The continuation comes from the argv, so filter
+			// flags survive.
+			opts.IO.EmitListPageHint(stderr, page.Metadata, listOpt)
 
 			// Filter-summary hint (D2 round 17): silent only when --all is
 			// passed AND no other filter flag is in effect (the "show me
@@ -735,12 +735,14 @@ func listAlertGroupsLegacy(cmd *cobra.Command, opts *alertGroupListOpts, filters
 	if opts.ResolvedTo != "" {
 		unsupported = append(unsupported, "--resolved-to")
 	}
+	var warnings []string
 	if len(unsupported) > 0 {
 		// Centralised note emission. Agent mode renders
 		// JSONL with typed `class`; TTY renders dim plain text. Direct
 		// fmt.Fprintf is forbidden because it would bypass the class split.
-		emitNote(cmd.ErrOrStderr(),
-			"SA-token mode uses the OnCall public API which does not honor: "+strings.Join(unsupported, ", "))
+		note := "SA-token mode uses the OnCall public API which does not honor: " + strings.Join(unsupported, ", ")
+		emitNote(cmd.ErrOrStderr(), note)
+		warnings = []string{note}
 	}
 
 	items, err := client.ListAlertGroups(cmd.Context(), listOpts...)
@@ -749,8 +751,7 @@ func listAlertGroupsLegacy(cmd *cobra.Command, opts *alertGroupListOpts, filters
 	}
 	// A spare (limit+1) row proves more data exists; Total stays unknown —
 	// the source was not drained.
-	items, meta := cmdio.TruncatePagedList(items, opts.Limit)
-	meta = cmdio.AttachListMeta(meta, os.Args)
+	items, result := cmdio.OverFetchedList(items, opts.Limit)
 	// SA-token mode doesn't get the rich shape (no internal API access). The
 	// envelope type is the same — most status fields stay empty (omitempty);
 	// only AlertsCount/Status (decoded) are populated from the public payload.
@@ -775,14 +776,62 @@ func listAlertGroupsLegacy(cmd *cobra.Command, opts *alertGroupListOpts, filters
 			},
 		})
 	}
-	// Wrap in the items envelope on every list path, including the
+	// Emit the gcx.list page on every list path, including the
 	// alternate-implementation fallback (e.g. test doubles; not reachable
-	// via the production loader today).
-	if err := opts.IO.Encode(cmd.OutOrStdout(), alertGroupItemsEnvelope{Items: envs, ListMeta: meta}); err != nil {
+	// via the production loader today). The filters the public API ignores
+	// are named in metadata.warnings, not in filters.applied.
+	page, listOpt := alertGroupListPage(cmd, opts, filters, envs, result, false, warnings)
+	if err := cmdio.EncodeList(&opts.IO, cmd.OutOrStdout(), page, alertGroupItemsEnvelope{Items: envs}); err != nil {
 		return err
 	}
-	cmdio.EmitListTruncationHint(cmd.ErrOrStderr(), meta)
+	opts.IO.EmitListPageHint(cmd.ErrOrStderr(), page.Metadata, listOpt)
 	return nil
+}
+
+// alertGroupFilterFlags returns the flags that filter the list. The internal
+// API honors them all. The public API takes statuses, teams, integrations and
+// a lower bound on started_at and ignores the rest, so the rest never count as
+// applied. --include-child-groups is a filter flag on the internal API because
+// its default (false) narrows the list to root groups; --all and --limit are
+// not filters.
+func alertGroupFilterFlags(rich bool) []string {
+	if !rich {
+		return []string{"state", "team", "integration", "from", "max-age"}
+	}
+	return []string{
+		"state", "team", "integration", "escalation-chain", "acknowledged-by", "resolved-by",
+		"from", "to", "max-age", "resolved-from", "resolved-to",
+		"mine", "with-resolution-note", "has-related-incident", "include-child-groups",
+	}
+}
+
+// alertGroupListPage builds the gcx.list page. filters.applied holds the
+// effective filters: the status default and the root-only default narrow the
+// list even when no flag was typed (RFC D8), and a false bool flag narrows
+// nothing.
+func alertGroupListPage(cmd *cobra.Command, opts *alertGroupListOpts, filters alertGroupListFilters, envs []alertGroupEnvelope, result cmdio.ListResult, rich bool, warnings []string) (cmdio.ListPage[alertGroupEnvelope], cmdio.ListOptions) {
+	applied := map[string]any{}
+	if len(filters.Statuses) > 0 {
+		names := make([]string, 0, len(filters.Statuses))
+		for _, s := range filters.Statuses {
+			names = append(names, decodeAlertGroupState(&s))
+		}
+		applied["--state"] = names
+	}
+	// The root-only default (is_root) is expressed through its flag:
+	// --include-child-groups is false while the list is narrowed to root groups.
+	rootOnly := rich && filters.IsRoot != nil && *filters.IsRoot
+	if rootOnly {
+		applied["--include-child-groups"] = false
+	}
+	listOpt := cmdio.ListOptions{FilterFlags: alertGroupFilterFlags(rich), Applied: applied, Warnings: warnings}
+	page := cmdio.NewListPage(envs, result, cmd.Flags(), listOpt)
+	for flag, on := range map[string]bool{"--mine": opts.Mine, "--with-resolution-note": opts.WithResolutionNote, "--has-related-incident": opts.HasRelatedIncident, "--include-child-groups": rootOnly} {
+		if !on {
+			delete(page.Metadata.Filters.Applied, flag)
+		}
+	}
+	return page, listOpt
 }
 
 // alertGroupListPerPageMax bounds the per-page request size sent to the
@@ -824,7 +873,7 @@ type alertGroupPageInfo struct {
 // proves truncation even without a cursor). It stays false when the server's
 // pagination ends at or before the limit, and always at limit == 0. Nothing
 // is silenced here; each caller decides how to surface the page info. The
-// list command emits list_meta plus stderr hints; resolveBulkTargets
+// list command emits the gcx.list metadata plus stderr hints; resolveBulkTargets
 // discards it, so a bounded bulk-by-filter sweep is still silent.
 func listAlertGroupsRaw(ctx context.Context, c *OnCallClient, filters alertGroupListFilters, limit int) ([]json.RawMessage, alertGroupPageInfo, error) {
 	params := url.Values{}
@@ -942,7 +991,7 @@ func listAlertGroupsRaw(ctx context.Context, c *OnCallClient, filters alertGroup
 		next = np
 	}
 
-	// The caller decides how to surface the page info (list_meta + hints)
+	// The caller decides how to surface the page info (gcx.list metadata + hints)
 	// based on its own --limit semantics.
 	return out, info, nil
 }
@@ -1756,20 +1805,11 @@ type alertEnvelope struct {
 	Status     AlertStatus `json:"status" yaml:"status"`
 }
 
-// alertGroupItemsEnvelope wraps the list of `alert-groups list` rows in the
-// list envelope: stdout MUST be `{"items": [...]}` — never a bare array,
-// never `null`. Empty result is `{"items": []}`.
-//
-// The table codec recognises this shape and renders the embedded slice; the
-// json / yaml / agents codecs serialise it verbatim and the `--json list`
-// discovery path follows the `items` key automatically (see
-// `internal/output/format.go::marshalToSampleMap`).
+// alertGroupItemsEnvelope is the display value of `alert-groups list` for the
+// table and wide codecs, which render the embedded slice. JSON, YAML and
+// agents output get the gcx.list envelope instead (see cmdio.EncodeList).
 type alertGroupItemsEnvelope struct {
 	Items []alertGroupEnvelope `json:"items" yaml:"items"`
-	// ListMeta is attached only when the output is a truncated page, so
-	// agents cannot mistake a page for the complete set. Reserved key —
-	// see docs/design/output.md#shape-and-bound-structured-results.
-	ListMeta *cmdio.ListMeta `json:"list_meta,omitempty" yaml:"list_meta,omitempty"`
 }
 
 // alertItemsEnvelope is the list envelope for `alert-groups list-alerts`.

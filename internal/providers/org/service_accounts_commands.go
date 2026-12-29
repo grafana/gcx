@@ -88,7 +88,7 @@ func newAccountsListCommand(loader providers.GrafanaConfigLoader) *cobra.Command
 	o := &accountOpts{}
 	cmd := smallCommand("list", "List service accounts in the selected organization")
 	cmd.Args = cobra.NoArgs
-	cmd.Long = "Fetch all service account pages from the selected organization. Apply the output limit after the fetch."
+	cmd.Long = "Fetch all service account pages from the selected organization. Apply the output limit after the fetch. JSON and YAML output is a gcx.list envelope: service accounts are under .items, and .metadata reports whether --limit cut the list and the total number of service accounts."
 	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
 		if err := o.Validate(); err != nil {
 			return gcxerrors.NewCommandUsageError(cmd, "", err)
@@ -101,12 +101,13 @@ func newAccountsListCommand(loader providers.GrafanaConfigLoader) *cobra.Command
 		if err != nil {
 			return err
 		}
-		accounts, meta := cmdio.TruncateCompleteList(accounts, o.Limit)
-		result := accountListResult{accounts, cmdio.AttachListMeta(meta, os.Args)}
-		if err := o.IO.Encode(cmd.OutOrStdout(), result); err != nil {
+		accounts, result := cmdio.CompleteList(accounts, o.Limit)
+		listOpt := cmdio.ListOptions{}
+		page := cmdio.NewListPage(accounts, result, cmd.Flags(), listOpt)
+		if err := cmdio.EncodeList(&o.IO, cmd.OutOrStdout(), page, accountListResult{Items: page.Items}); err != nil {
 			return err
 		}
-		cmdio.EmitListTruncationHint(cmd.ErrOrStderr(), meta)
+		o.IO.EmitListPageHint(cmd.ErrOrStderr(), page.Metadata, listOpt)
 		return nil
 	}
 	o.IO.RegisterCustomCodec("table", accountListTable().Codec("table"))
@@ -323,7 +324,7 @@ func newRolesListCommand(loader providers.GrafanaConfigLoader) *cobra.Command {
 	o := &accountOpts{}
 	cmd := smallCommand("list", "List RBAC roles in the selected organization")
 	cmd.Args = cobra.NoArgs
-	cmd.Long = "Fetch all RBAC roles. Filter names locally by a case-sensitive substring. An empty filter selects all roles. This API requires Grafana Enterprise or Grafana Cloud RBAC."
+	cmd.Long = "Fetch all RBAC roles. Filter names locally by a case-sensitive substring. An empty filter selects all roles. This API requires Grafana Enterprise or Grafana Cloud RBAC. JSON and YAML output is a gcx.list envelope: roles are under .items, and .metadata reports whether --limit cut the list and the number of roles that match --filter."
 	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
 		if err := o.Validate(); err != nil {
 			return gcxerrors.NewCommandUsageError(cmd, "", err)
@@ -342,12 +343,14 @@ func newRolesListCommand(loader providers.GrafanaConfigLoader) *cobra.Command {
 				selected = append(selected, role)
 			}
 		}
-		selected, meta := cmdio.TruncateCompleteList(selected, o.Limit)
-		result := roleListResult{selected, cmdio.AttachListMeta(meta, os.Args)}
-		if err := o.IO.Encode(cmd.OutOrStdout(), result); err != nil {
+		// counts.total is the number of roles that match --filter.
+		selected, result := cmdio.CompleteList(selected, o.Limit)
+		listOpt := cmdio.ListOptions{FilterFlags: []string{"filter"}}
+		page := cmdio.NewListPage(selected, result, cmd.Flags(), listOpt)
+		if err := cmdio.EncodeList(&o.IO, cmd.OutOrStdout(), page, roleListResult{Items: page.Items}); err != nil {
 			return err
 		}
-		cmdio.EmitListTruncationHint(cmd.ErrOrStderr(), meta)
+		o.IO.EmitListPageHint(cmd.ErrOrStderr(), page.Metadata, listOpt)
 		return nil
 	}
 	o.IO.RegisterCustomCodec("table", roleListTable().Codec("table"))

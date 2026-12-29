@@ -196,7 +196,7 @@ func TestListAlertGroupsRaw_CapAlignedExactFit(t *testing.T) {
 
 // TestAlertGroupList_RichPath_EndToEndHTTP_DrainedOvershoot exercises the
 // full command path — real OnCallClient, real listAlertGroupsRaw pagination
-// against an httptest backend, list_meta attachment, stderr hint — for the
+// against an httptest backend, gcx.list metadata, stderr hint — for the
 // drained-overshoot case fixed by H1: the observed total is reported and the
 // continuation honestly promises --limit 0.
 func TestAlertGroupList_RichPath_EndToEndHTTP_DrainedOvershoot(t *testing.T) {
@@ -213,22 +213,21 @@ func TestAlertGroupList_RichPath_EndToEndHTTP_DrainedOvershoot(t *testing.T) {
 	if len(payload.Items) != 3 {
 		t.Fatalf("items = %d, want 3", len(payload.Items))
 	}
-	meta := payload.ListMeta
-	if meta == nil || !meta.Truncated || meta.Returned != 3 {
-		t.Fatalf("list_meta = %+v, want truncated page of 3", meta)
+	meta := payload.Metadata
+	if !meta.Truncated || meta.Counts.Returned != 3 {
+		t.Fatalf("metadata = %+v, want truncated page of 3", meta)
 	}
-	if meta.Total == nil || *meta.Total != 4 {
-		t.Fatalf("list_meta.total = %v, want 4 (drained source, observed total)", meta.Total)
+	if meta.Counts.Total == nil || *meta.Counts.Total != 4 {
+		t.Fatalf("metadata.counts.total = %v, want 4 (drained source, observed total)", meta.Counts.Total)
 	}
-	if meta.Cap != 0 {
-		t.Errorf("list_meta.cap = %d, want 0 (the user's limit was the bound)", meta.Cap)
+	if meta.Limits.HardCap != nil {
+		t.Errorf("metadata.limits.hardcap = %d, want null (the user's limit was the bound)", *meta.Limits.HardCap)
 	}
-	if meta.Continue != alertGroupListContinuation(0) {
-		t.Errorf("list_meta.continue = %q, want --limit 0 (total observed and retrievable)", meta.Continue)
+	if meta.Next == nil || *meta.Next != alertGroupListContinuation(0) {
+		t.Errorf("metadata.next = %v, want --limit 0 (total observed and retrievable)", meta.Next)
 	}
-	want := "hint: showing first 3 of 4. See all results with: " + alertGroupListContinuation(0)
-	if !strings.Contains(stderr, want) {
-		t.Errorf("stderr missing known-total truncation hint %q:\n%s", want, stderr)
+	if !strings.Contains(stderr, "hint: showing first 3 of 4.") || !strings.Contains(stderr, "see all with: "+alertGroupListContinuation(0)) {
+		t.Errorf("stderr missing known-total truncation hint:\n%s", stderr)
 	}
 }
 
@@ -346,18 +345,18 @@ func TestAlertGroupList_RichPath_LargeObservedTotalAttached(t *testing.T) {
 	}
 	payload, stderr := runAlertGroupList(t, fake, "--limit", "950")
 
-	meta := payload.ListMeta
-	if meta == nil || !meta.Truncated {
-		t.Fatalf("list_meta = %+v, want truncated", meta)
+	meta := payload.Metadata
+	if !meta.Truncated {
+		t.Fatalf("metadata = %+v, want truncated", meta)
 	}
-	if meta.Cap != 0 {
-		t.Errorf("list_meta.cap = %d, want 0 (this source has no client-side cap)", meta.Cap)
+	if meta.Limits.HardCap != nil {
+		t.Errorf("metadata.limits.hardcap = %d, want null (this source has no client-side cap)", *meta.Limits.HardCap)
 	}
-	if meta.Total == nil || *meta.Total != total {
-		t.Fatalf("list_meta.total = %v, want %d (observed on the drained source)", meta.Total, total)
+	if meta.Counts.Total == nil || *meta.Counts.Total != total {
+		t.Fatalf("metadata.counts.total = %v, want %d (observed on the drained source)", meta.Counts.Total, total)
 	}
-	if meta.Continue != alertGroupListContinuation(0) {
-		t.Errorf("list_meta.continue = %q, want --limit 0 (the observed total is retrievable)", meta.Continue)
+	if meta.Next == nil || *meta.Next != alertGroupListContinuation(0) {
+		t.Errorf("metadata.next = %v, want --limit 0 (the observed total is retrievable)", meta.Next)
 	}
 	if strings.Contains(stderr, "safety cap") {
 		t.Errorf("stderr carries a cap-variant hint but the cap is gone:\n%s", stderr)
@@ -460,7 +459,7 @@ func TestListAlertGroupsRaw_NonAdvancingCursor(t *testing.T) {
 
 // TestAlertGroupList_LimitZeroReturnsEverything is the end-to-end form of the
 // grafana/gcx#1157 report: `--limit 0` over a window holding more than 1000
-// groups returns all of them, with no list_meta and no truncation hint — the
+// groups returns all of them, as a complete page and with no truncation hint — the
 // contract's signal that the output IS the complete set.
 func TestAlertGroupList_LimitZeroReturnsEverything(t *testing.T) {
 	const total = oldAlertGroupListHardCap + 200
@@ -471,8 +470,8 @@ func TestAlertGroupList_LimitZeroReturnsEverything(t *testing.T) {
 	if len(payload.Items) != total {
 		t.Errorf("items = %d, want %d", len(payload.Items), total)
 	}
-	if payload.ListMeta != nil {
-		t.Errorf("list_meta = %+v, want absent (the page IS the complete set)", payload.ListMeta)
+	if payload.Metadata.Truncated || payload.Metadata.Counts.Returned != total {
+		t.Errorf("metadata = %+v, want a complete page of %d (the page IS the complete set)", payload.Metadata, total)
 	}
 	if strings.Contains(stderr, "showing first") {
 		t.Errorf("unexpected truncation hint on stderr:\n%s", stderr)

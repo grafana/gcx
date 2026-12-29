@@ -207,9 +207,9 @@ func TestReleasesStatus(t *testing.T) {
 				assert.Contains(t, f.stderr.String(), "hint: the last-seen section was cut at --limit; see the rest: "+lastRest)
 				assert.Equal(t, "100", calls[0].Query.Get("limit"), "the releases lookup asks for the latest 100 it names")
 			}},
-		{name: "JSON marks each cut section and carries no continue command", args: status("web@1.1.0", "--project", "314", "--limit", "1", "-o", "json",
-			"--jq", "[.regressed.list_meta, .new.list_meta.truncated, (.new.list_meta | has(\"continue\")), .lastSeen.list_meta.truncated, (.lastSeen.list_meta | has(\"continue\")), .release.release, .project]"),
-			calls: all, json: `[null, true, false, true, false, "web@1.1.0", {"id":314}]`},
+		{name: "JSON marks each cut section in its own payload and is not a gcx.list envelope", args: status("web@1.1.0", "--project", "314", "--limit", "1", "-o", "json",
+			"--jq", "{regressed: .regressed.truncated, new: .new.truncated, lastSeen: .lastSeen.truncated, legacyMeta: (.regressed | has(\"list_meta\")), envelope: (has(\"metadata\") or has(\"type\")), release: .release.release, project: .project}"),
+			calls: all, json: `{"regressed":false,"new":true,"lastSeen":true,"legacyMeta":false,"envelope":false,"release":"web@1.1.0","project":{"id":314}}`},
 		{name: "an error two queries return shows in both sections", args: status("--project", "314", "--limit", "5", "--jq", "[[.regressed.items[].id], [.new.items[].id], [.lastSeen.items[].id]]"),
 			calls: all, json: `[[2422], [2422, 2486], [2422, 2367]]`},
 		{name: "--limit 0 is refused before any request", args: status("--project", "314", "--limit", "0"), exit: gcxerrors.ExitUsageError, err: "invalid --limit 0: must be 1 to 200"},
@@ -236,7 +236,7 @@ func TestReleasesStatus(t *testing.T) {
 				assert.Empty(t, out)
 			}},
 		{name: "and as JSON, an empty status", setup: func(f *fakeET) { f.reply(releases, 200, `{"releases":[]}`) }, args: status("--project", "314", "-o", "json"), calls: []string{releases},
-			json: `{"release":null,"project":{"id":314},"new":{"items":[]},"regressed":{"items":[]},"lastSeen":{"items":[]}}`},
+			json: `{"release":null,"project":{"id":314},"new":{"items":[],"truncated":false},"regressed":{"items":[],"truncated":false},"lastSeen":{"items":[],"truncated":false}}`},
 		{name: "a release without a first event is refused", setup: func(f *fakeET) {
 			f.reply(releases, 200, `{"releases":[{"release":"v0","firstSeen":""}]}`)
 		}, args: status("--project", "314"), calls: []string{releases}, exit: gcxerrors.ExitGeneralError, err: `release "v0" in project 314 has no first event yet`},
@@ -273,7 +273,7 @@ func TestReleasesStatusSectionBoundary(t *testing.T) {
 			out, err := f.run("releases", "status", "--project", "314", "--limit", "2")
 			require.NoError(t, err)
 			assert.Contains(t, out, "LAST SEEN IN THIS RELEASE "+tc.title)
-			json, err := f.run("releases", "status", "--project", "314", "--limit", "2", "--jq", "[.lastSeen.list_meta.truncated == true, (.lastSeen.items | length)]")
+			json, err := f.run("releases", "status", "--project", "314", "--limit", "2", "--jq", "[.lastSeen.truncated, (.lastSeen.items | length)]")
 			require.NoError(t, err)
 			assert.JSONEq(t, fmt.Sprintf("[%t, %d]", tc.cut, min(tc.n, 2)), json)
 		})

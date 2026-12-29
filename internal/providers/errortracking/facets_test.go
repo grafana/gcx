@@ -28,16 +28,16 @@ func TestFacetsRequests(t *testing.T) {
 			json: `{"bucket":"1h","buckets":[{"bucket":"2026-11-17T00:00:00Z","eventCount":4}]}`},
 		{name: "environments list", args: []string{"environments", "list", "--project", "314", "-o", "json"},
 			calls: []string{"GET projects/314/environments"}, query: none,
-			json: `{"items":[{"environment":"prod","firstSeen":"","lastSeen":"","eventCount":9}]}`},
+			items: `[{"environment":"prod","firstSeen":"","lastSeen":"","eventCount":9}]`},
 		{name: "transactions list", args: []string{"transactions", "list", "--project", "314", "-o", "json"},
 			calls: []string{"GET projects/314/transactions"}, query: none,
-			json: `{"items":[{"transaction":"/checkout","errorCount":2,"eventCount":9}]}`},
+			items: `[{"transaction":"/checkout","errorCount":2,"eventCount":9}]`},
 		{name: "fields list", args: []string{"fields", "list", "--project", "314", "--from", "2026-11-16T00:00:00Z", "--to", "2026-11-17T00:00:00Z", "-o", "json"},
 			calls: []string{"GET projects/314/customFields"}, query: windowCapped,
-			json: `{"items":[{"key":"browser","valueCount":2,"errorCount":0,"eventCount":0}]}`},
+			items: `[{"key":"browser","valueCount":2,"errorCount":0,"eventCount":0}]`},
 		{name: "fields list-values with a prefix", args: []string{"fields", "list-values", "browser", "--project", "314", "--prefix", "Chr", "-o", "json"},
 			calls: []string{"GET projects/314/customFields/values"}, query: map[string][]string{"key": {"browser"}, "prefix": {"Chr"}, "limit": {"100"}},
-			json: `{"items":[{"value":"Chrome 130","errorCount":0,"eventCount":3,"firstSeen":"","lastSeen":""}]}`},
+			items: `[{"value":"Chrome 130","errorCount":0,"eventCount":3,"firstSeen":"","lastSeen":""}]`},
 		{name: "fields list-values", args: []string{"fields", "list-values", "browser", "--project", "314", "-o", "json"},
 			calls: []string{"GET projects/314/customFields/values"}, query: map[string][]string{"key": {"browser"}, "limit": {"100"}}},
 		{name: "--since without --to sends no to", args: []string{"environments", "list", "--project", "checkout-api-314", "--since", "24h", "-o", "json"},
@@ -61,9 +61,9 @@ func TestFacetsEmptyAndUsage(t *testing.T) {
 
 	cases := []cliCase{
 		{name: "no environments", args: []string{"environments", "list", "--project", "314", "-o", "json"},
-			calls: []string{"GET projects/314/environments"}, json: `{"items":[]}`},
+			calls: []string{"GET projects/314/environments"}, items: `[]`},
 		{name: "no transactions field", args: []string{"transactions", "list", "--project", "314", "-o", "json"},
-			calls: []string{"GET projects/314/transactions"}, json: `{"items":[]}`},
+			calls: []string{"GET projects/314/transactions"}, items: `[]`},
 		{name: "no buckets", args: []string{"projects", "timeline", "314", "--since", "1h", "-o", "json"},
 			calls: []string{"GET projects/314/timeline"}, json: `{"bucket":"1h","buckets":[]}`},
 		{name: "the timeline defaults to the last day", args: []string{"projects", "timeline", "314", "-o", "json"},
@@ -73,8 +73,10 @@ func TestFacetsEmptyAndUsage(t *testing.T) {
 			}},
 		{name: "a list at ET's 100 cap says so", setup: func(f *fakeET) {
 			f.reply("GET projects/314/environments", 200, `{"environments":[`+strings.Repeat(`{"environment":"e"},`, 99)+`{"environment":"e"}]}`)
-		}, args: []string{"environments", "list", "--project", "314", "--jq", ".list_meta", "-o", "json"},
-			calls: []string{"GET projects/314/environments"}, json: `{"truncated":true,"returned":100,"cap":100}`},
+		}, args: []string{"environments", "list", "--project", "314", "--jq", ".metadata | {truncated, returned: .counts.returned, total: .counts.total, hardcap: .limits.hardcap, requested: .limits.requested, next}", "-o", "json"},
+			calls: []string{"GET projects/314/environments"}, json: `{"truncated":true,"returned":100,"total":null,"hardcap":100,"requested":null,"next":null}`, stderr: "showing 100, the most gcx fetches here. Narrow with --from, --since or --to."},
+		{name: "an empty transactions list is an empty page with no filters", args: []string{"transactions", "list", "--project", "314", "--jq", ".metadata | [.truncated, .counts.total, .filters.applied, .filters.available]", "-o", "json"},
+			calls: []string{"GET projects/314/transactions"}, json: `[false, 0, {}, []]`},
 		{name: "users list --limit -1", args: []string{"users", "list", "--project", "314", "--limit", "-1", "-o", "json"}, exit: gcxerrors.ExitUsageError, err: "invalid --limit -1: must be 1 to 100"},
 	}
 	f.runCases(t, cases, usageCases(func(args ...string) []string { return args },
@@ -92,35 +94,37 @@ func TestUsersList(t *testing.T) {
 
 	f.runCases(t, []cliCase{
 		{name: "one request with the search", args: []string{"users", "list", "--project", "314", "--search", "alex", "-o", "json"},
-			calls: []string{route}, query: map[string][]string{"page": {"1"}, "limit": {"51"}, "query": {"alex"}}, hasNot: []string{"alex@example.com"}, json: `{"items":[
+			calls: []string{route}, query: map[string][]string{"page": {"1"}, "limit": {"51"}, "query": {"alex"}}, hasNot: []string{"alex@example.com"}, items: `[
 				{"uid":"u1","name":"Alex","login":"alex","avatarUrl":""},
-				{"uid":"u2","name":"Alexis","login":"alexis","avatarUrl":""}]}`},
+				{"uid":"u2","name":"Alexis","login":"alexis","avatarUrl":""}]`},
+		{name: "the search is an applied filter", args: []string{"users", "list", "--project", "314", "--search", "alex", "--jq", ".metadata.filters", "-o", "json"},
+			calls: []string{route}, json: `{"applied":{"--search":"alex"},"available":["--search"]}`},
 		{name: "the table leads with the UID", args: []string{"users", "list", "--project", "314", "-o", "table"},
 			calls: []string{route}, check: func(t *testing.T, out string, _ error, _ []etCall) {
 				t.Helper()
 				assert.Regexp(t, `(?m)^UID +NAME +LOGIN\n`, out)
 				assert.Regexp(t, `(?m)^u1 +Alex +alex\n`, out)
 			}},
-		{name: "one more than --limit is a cut that continues with a runnable --limit", args: []string{"users", "list", "--project", "314", "--limit", "1", "--jq", "[(.items | length), .list_meta.truncated, .list_meta.total, (.list_meta.continue | endswith(\"--limit 2\"))]", "-o", "json"},
+		{name: "one more than --limit is a cut that continues with a runnable --limit", args: []string{"users", "list", "--project", "314", "--limit", "1", "--jq", "[(.items | length), .metadata.truncated, .metadata.counts.total, (.metadata.next | endswith(\"--limit 2\"))]", "-o", "json"},
 			setup: func(f *fakeET) {
 				withArgv(f.t, "gcx", "error-tracking", "users", "list", "--project", "314", "--limit", "1")
 			},
-			calls: []string{route}, query: map[string][]string{"page": {"1"}, "limit": {"2"}}, json: `[1, true, null, true]`},
-		{name: "a full page of 100 without a total is a cut", args: []string{"users", "list", "--project", "314", "--limit", "100", "--jq", "[(.items | length), .list_meta.truncated, .list_meta.cap]", "-o", "json"},
+			calls: []string{route}, query: map[string][]string{"page": {"1"}, "limit": {"2"}}, json: `[1, true, 3, true]`},
+		{name: "a full page of 100 without a total is a cut", args: []string{"users", "list", "--project", "314", "--limit", "100", "--jq", "[(.items | length), .metadata.truncated, .metadata.limits.hardcap, .metadata.next]", "-o", "json"},
 			setup: func(f *fakeET) {
 				f.reply(route, 200, `{"users":[`+strings.TrimSuffix(strings.Repeat(`{"uid":"u","name":"A","login":"a"},`, 100), ",")+`]}`)
-			}, calls: []string{route}, json: `[100, true, 100]`},
-		{name: "a cut below 100 continues with --limit 100", args: []string{"users", "list", "--project", "314", "--limit", "60", "--jq", "[.list_meta.cap, (.list_meta.continue | endswith(\"--limit 100\"))]", "-o", "json"},
+			}, calls: []string{route}, json: `[100, true, 100, null]`},
+		{name: "a cut below 100 continues with --limit 100", args: []string{"users", "list", "--project", "314", "--limit", "60", "--jq", "[.metadata.limits.hardcap, (.metadata.next | endswith(\"--limit 100\")), .metadata.counts.total]", "-o", "json"},
 			setup: func(f *fakeET) {
 				withArgv(f.t, "gcx", "error-tracking", "users", "list", "--project", "314", "--limit", "60")
 				f.reply(route, 200, `{"users":[`+strings.TrimSuffix(strings.Repeat(`{"uid":"u","name":"A","login":"a"},`, 61), ",")+`],"totalCount":150}`)
-			}, calls: []string{route}, json: `[null, true]`},
+			}, calls: []string{route}, json: `[null, true, 150]`},
 		{name: "a cut at 100 says it is a safety cap", args: []string{"users", "list", "--project", "314", "--limit", "100", "-o", "json"},
 			setup: func(f *fakeET) {
 				f.reply(route, 200, `{"users":[`+strings.TrimSuffix(strings.Repeat(`{"uid":"u","name":"A","login":"a"},`, 100), ",")+`],"totalCount":150}`)
-			}, calls: []string{route}, stderr: "showing first 100 (safety cap). Refine filters to narrow the result set"},
-		{name: "a full page with more on the server is a cut", args: []string{"users", "list", "--project", "314", "--limit", "2", "--jq", "[(.items | length), .list_meta.truncated]", "-o", "json"},
-			calls: []string{route}, json: `[2, true]`},
+			}, calls: []string{route}, stderr: "showing 100, the most gcx fetches here. Narrow with --search."},
+		{name: "a full page with more on the server is a cut", args: []string{"users", "list", "--project", "314", "--limit", "2", "--jq", "[(.items | length), .metadata.truncated, .metadata.counts.total]", "-o", "json"},
+			calls: []string{route}, json: `[2, true, 3]`},
 		{name: "--limit 100 asks for one page of 100", args: []string{"users", "list", "--project", "314", "--limit", "100", "-o", "json"},
 			calls: []string{route}, query: map[string][]string{"page": {"1"}, "limit": {"100"}}},
 		{name: "a signed-in user without the role gets the API's 403", setup: func(f *fakeET) {
@@ -173,7 +177,7 @@ func TestUsersListEmptySaysWhy(t *testing.T) {
 		{name: "no users names the cause", args: []string{"users", "list", "--project", "314"}, calls: []string{route},
 			has: []string{"UID"}, stderr: "hint: No users in project 314: the list holds the Grafana users who can see the project\n"},
 		{name: "a search that matches nobody says how to see all", args: []string{"users", "list", "--project", "314", "--search", "zz", "-o", "json"}, calls: []string{route},
-			json: `{"items":[]}`, stderr: `hint: No user of project 314 matches the search "zz"; see them all: gcx error-tracking users list --project 314`},
+			items: `[]`, stderr: `hint: No user of project 314 matches the search "zz"; see them all: gcx error-tracking users list --project 314`},
 		{name: "JSON discovery prints no hint", args: []string{"users", "list", "--project", "314", "--json", "?"}, calls: []string{route},
 			check: func(t *testing.T, _ string, _ error, _ []etCall) {
 				t.Helper()
@@ -192,9 +196,9 @@ func TestUsersListWithoutTotalCount(t *testing.T) {
 	f.runCases(t, []cliCase{
 		{name: "a list of exactly --limit users is not cut", args: []string{"users", "list", "--project", "314", "--limit", "1", "-o", "json"},
 			calls: []string{route}, query: map[string][]string{"page": {"1"}, "limit": {"2"}},
-			json: `{"items":[{"uid":"u1","name":"A","login":"a","avatarUrl":""}]}`},
-		{name: "one more than --limit means more exist", setup: two, args: []string{"users", "list", "--project", "314", "--limit", "1", "--jq", ".list_meta.truncated", "-o", "json"},
-			calls: []string{route}, json: `true`},
+			items: `[{"uid":"u1","name":"A","login":"a","avatarUrl":""}]`},
+		{name: "one more than --limit means more exist", setup: two, args: []string{"users", "list", "--project", "314", "--limit", "1", "--jq", ".metadata | [.truncated, .counts.total]", "-o", "json"},
+			calls: []string{route}, json: `[true, null]`},
 	})
 }
 

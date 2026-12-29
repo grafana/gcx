@@ -7,13 +7,13 @@ import (
 	cmdio "github.com/grafana/gcx/internal/output"
 )
 
+// accountListResult and roleListResult are the display values of the table
+// codecs. JSON, YAML and agents output get the gcx.list envelope instead.
 type accountListResult struct {
-	Items    []ServiceAccount `json:"items" yaml:"items"`
-	ListMeta *cmdio.ListMeta  `json:"list_meta,omitempty" yaml:"list_meta,omitempty"`
+	Items []ServiceAccount
 }
 type roleListResult struct {
-	Items    []Role          `json:"items" yaml:"items"`
-	ListMeta *cmdio.ListMeta `json:"list_meta,omitempty" yaml:"list_meta,omitempty"`
+	Items []Role
 }
 
 func accountListTable() cmdio.TableAdapter[accountListResult, ServiceAccount] {

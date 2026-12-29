@@ -240,19 +240,18 @@ func TestErrorsListEvents(t *testing.T) {
 					Items []struct {
 						EventID string `json:"eventId"`
 					} `json:"items"`
-					ListMeta *struct {
+					Metadata struct {
 						Truncated bool `json:"truncated"`
-					} `json:"list_meta"`
+					} `json:"metadata"`
 				}
 				require.NoError(t, json.Unmarshal([]byte(out), &list))
 				assert.Len(t, list.Items, 2)
-				require.NotNil(t, list.ListMeta)
-				assert.True(t, list.ListMeta.Truncated)
+				assert.True(t, list.Metadata.Truncated)
 				assert.Equal(t, "2", calls[0].Query.Get("limit"))
 				assert.Empty(t, calls[0].Query.Get("from"))
 			}},
 		{name: "--limit 0 follows every page", args: list("42", "--project", "314", "--limit", "0", "--since", "1h", "--json", "eventId"),
-			calls: []string{route, route}, json: `{"items":[{"eventId":"a1"},{"eventId":"a2"},{"eventId":"a3"}]}`,
+			calls: []string{route, route}, items: `[{"eventId":"a1"},{"eventId":"a2"},{"eventId":"a3"}]`,
 			check: func(t *testing.T, _ string, _ error, calls []etCall) {
 				t.Helper()
 				assert.Equal(t, "200", calls[0].Query.Get("limit"))
@@ -262,7 +261,7 @@ func TestErrorsListEvents(t *testing.T) {
 		{name: "a release is a custom field", args: list("42", "--project", "314", "--custom-field", "release:v1.2.3", "--limit", "1", "-o", "json"),
 			calls: []string{route}, query: map[string][]string{"customField": {"release:v1.2.3"}, "limit": {"1"}}},
 		{name: "no events says so on stderr", setup: func(f *fakeET) { f.reply(route, 200, `{"events":[]}`) },
-			args: list("42", "--project", "314", "-o", "json"), calls: []string{route}, json: `{"items":[]}`,
+			args: list("42", "--project", "314", "-o", "json"), calls: []string{route}, items: `[]`,
 			stderr: "No events of error 42 match in project 314; see the error: gcx error-tracking errors inspect 42 --project 314"},
 		{name: "no error ID", args: list("--project", "314"), exit: gcxerrors.ExitUsageError, err: "accepts 1 arg(s), received 0"},
 		{name: "a custom field without a value", args: list("42", "--project", "314", "--custom-field", "region"),

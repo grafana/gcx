@@ -32,6 +32,18 @@ type facetsOpts[T any] struct {
 	window  bool
 	table   cmdio.Table[T]
 	empty   func(cmd *cobra.Command, c *client, project int64)
+	// extraFilters names the command's own flags that narrow the list.
+	extraFilters []string
+}
+
+// filterFlags names the flags that narrow the list: the time window, where
+// the command has one, and the command's own.
+func (o *facetsOpts[T]) filterFlags() []string {
+	names := make([]string, 0, 3+len(o.extraFilters))
+	if o.window {
+		names = append(names, "since", "from", "to")
+	}
+	return append(names, o.extraFilters...)
 }
 
 func (o *facetsOpts[T]) setup(flags *pflag.FlagSet) {
@@ -111,13 +123,17 @@ func (o *facetsOpts[T]) list(cmd *cobra.Command, loader *providers.ConfigLoader,
 			return fmt.Errorf("error tracking: decode %s response: %w", route, err)
 		}
 	}
-	meta := cmdio.PagedListMeta(len(items), 0, len(items) >= facetCap, facetCap)
-	if o.window {
-		err = encodeList(cmd, c, &o.IO, items, meta)
-	} else if meta, err = writeList(cmd, c, &o.IO, items, meta); err == nil && meta != nil && !o.IO.JSONDiscovery {
-		say(cmd.ErrOrStderr(), fmt.Sprintf("The API returns only the %d %s with the most events", facetCap, field), "")
+	// The request asks for facetCap rows, so a full page may have been cut at
+	// that cap: it is the most gcx fetches here, and no flag raises it.
+	result := cmdio.PagedList(len(items), 0, len(items) >= facetCap, facetCap)
+	listOpt := cmdio.ListOptions{FilterFlags: o.filterFlags()}
+	if !o.window {
+		// transactions has no window to narrow, so the cap is the whole story.
+		listOpt.Hint = func(cmdio.ListMetadata) (string, bool) {
+			return fmt.Sprintf("The API returns only the %d %s with the most events", facetCap, field), true
+		}
 	}
-	if err != nil {
+	if err = encodeList(cmd, c, &o.IO, items, result, listOpt); err != nil {
 		return err
 	}
 	if len(items) == 0 && o.empty != nil && !o.IO.JSONDiscovery {
@@ -154,7 +170,13 @@ broke in it.`,
 	return opts.sdkFacet(cmd, loader, "release")
 }
 
-type errorsSection = itemList[errorSummary]
+// errorsSection is one bounded section of releases status. The report is not
+// a gcx.list envelope (it holds three lists), so each section says in its own
+// payload whether --limit cut it.
+type errorsSection struct {
+	Items     []errorSummary `json:"items"`
+	Truncated bool           `json:"truncated"`
+}
 
 type releaseStatus struct {
 	Release   *release      `json:"release"`
@@ -208,12 +230,12 @@ func (c *client) section(ctx context.Context, project int64, q url.Values, limit
 	// A windowed page can come back short with a cursor, so any cursor means more rows.
 	cut := len(items) > limit || out.NextCursor != ""
 	items = items[:min(len(items), limit)]
-	return errorsSection{Items: items, ListMeta: cmdio.PagedListMeta(len(items), limit, cut, 0)}, nil
+	return errorsSection{Items: items, Truncated: cut}, nil
 }
 
 func writeSection(w io.Writer, title string, s errorsSection, lastSeen bool) error {
 	count := strconv.Itoa(len(s.Items))
-	if m := s.ListMeta; m != nil && m.Truncated {
+	if s.Truncated {
 		count = "first " + count
 	}
 	fmt.Fprintf(w, "\n%s (%s)\n", title, count)
@@ -267,7 +289,11 @@ show in more than one; new means the New label (open, first seen in the last
 shows each error's latest release because since counts events from any
 release. Each section lists at most --limit errors, says "first 3" when it is
 cut and points at the errors list command that shows the rest; a project with
-no releases prints nothing and says so on stderr.`,
+no releases prints nothing and says so on stderr.
+
+JSON and YAML output is a report, not a gcx.list envelope: each section
+(new, regressed, lastSeen) has its errors under .items and a "truncated" flag
+that is true when --limit cut that section.`,
 		Example: `  # The newest release of a project.
   gcx error-tracking releases status --project 314
 
@@ -324,7 +350,7 @@ no releases prints nothing and says so on stderr.`,
 				{"new", st.New, list("new", "--since-release")},
 				{"last-seen", st.LastSeen, list("all", "--release")},
 			} {
-				if s.section.ListMeta != nil {
+				if s.section.Truncated {
 					hints = append(hints, hint{fmt.Sprintf("the %s section was cut at --limit; see the rest", s.name), s.command})
 				}
 			}

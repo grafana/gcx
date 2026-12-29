@@ -347,27 +347,45 @@ func (l list[T]) MarshalJSON() ([]byte, error) {
 	return json.Marshal([]T(l))
 }
 
+// itemList is the {items} payload of the lists that stay bare (no list
+// metadata), and the display value the table codecs read the items from. The
+// lists that report a gcx.list envelope pass it as EncodeList's display value.
 type itemList[T any] struct {
-	Items    []T             `json:"items"`
-	ListMeta *cmdio.ListMeta `json:"list_meta,omitempty"`
+	Items []T `json:"items"`
 }
 
-func encodeList[T any](cmd *cobra.Command, c *client, opts *cmdio.Options, items []T, meta *cmdio.ListMeta) error {
-	meta, err := writeList(cmd, c, opts, items, meta)
-	if err == nil && !opts.JSONDiscovery {
-		cmdio.EmitListTruncationHint(cmd.ErrOrStderr(), meta)
-	}
-	return err
-}
-
-func writeList[T any](cmd *cobra.Command, c *client, opts *cmdio.Options, items []T, meta *cmdio.ListMeta) (*cmdio.ListMeta, error) {
+// encodeItems writes a list that has no list metadata: {"items": [...]}.
+func encodeItems[T any](cmd *cobra.Command, opts *cmdio.Options, items []T) error {
 	if items == nil {
 		items = []T{}
 	}
-	if meta != nil && meta.Continue == "" {
-		meta = cmdio.AttachListMeta(meta, c.project.argv())
+	return opts.Encode(cmd.OutOrStdout(), itemList[T]{Items: items})
+}
+
+// listPage builds the gcx.list page of an error-tracking list. Continuation
+// commands keep the project the command resolved (c.project.argv) unless the
+// caller sets opt.Argv.
+func listPage[T any](cmd *cobra.Command, c *client, items []T, r cmdio.ListResult, opt cmdio.ListOptions) (cmdio.ListPage[T], cmdio.ListOptions) {
+	if opt.Argv == nil {
+		opt.Argv = c.project.argv()
 	}
-	return meta, opts.Encode(cmd.OutOrStdout(), itemList[T]{Items: items, ListMeta: meta})
+	return cmdio.NewListPage(items, r, cmd.Flags(), opt), opt
+}
+
+// encodePage writes the page and then its stderr hint, which stays silent
+// under --json list.
+func encodePage[T any](cmd *cobra.Command, opts *cmdio.Options, page cmdio.ListPage[T], opt cmdio.ListOptions) error {
+	if err := cmdio.EncodeList(opts, cmd.OutOrStdout(), page, itemList[T]{Items: page.Items}); err != nil {
+		return err
+	}
+	opts.EmitListPageHint(cmd.ErrOrStderr(), page.Metadata, opt)
+	return nil
+}
+
+// encodeList builds and writes the gcx.list page of items.
+func encodeList[T any](cmd *cobra.Command, c *client, opts *cmdio.Options, items []T, r cmdio.ListResult, opt cmdio.ListOptions) error {
+	page, opt := listPage(cmd, c, items, r, opt)
+	return encodePage(cmd, opts, page, opt)
 }
 
 func printable(s string) string {

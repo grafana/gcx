@@ -82,7 +82,7 @@ so there is no --limit. <error> is the error ID from errors list.`,
 			if err := c.do(ctx, http.MethodGet, path+"/customFields", nil, nil, &out); err != nil {
 				return err
 			}
-			if err := encodeList(cmd, c, &opts.IO, out.CustomFields, nil); err != nil {
+			if err := encodeItems(cmd, &opts.IO, out.CustomFields); err != nil {
 				return err
 			}
 			if len(out.CustomFields) == 0 && !opts.IO.JSONDiscovery {

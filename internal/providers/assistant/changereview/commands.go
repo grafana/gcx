@@ -964,18 +964,41 @@ func itoa(n int) string { return strconv.Itoa(n) }
 
 // ---- list-pull-requests ----
 
-// pullRequestList is the list-pull-requests payload; --json field selection
-// applies to its pull requests.
+// pullRequestList is the display value of the text, table and wide codecs.
+// JSON, YAML and agents output get the gcx.list envelope instead, with the
+// pull requests under .items and the resolved window in .metadata.context.
 type pullRequestList struct {
 	client.PullRequests
-
-	ListMeta *cmdio.ListMeta `json:"list_meta,omitempty" yaml:"list_meta,omitempty"`
 }
 
-// maxPullRequests is the most pull requests one response lists.
-const maxPullRequests = 100
+// pullRequestsTruncatedWarning says why a page is cut. The server caps the
+// reviews it reads and the pull requests it lists; neither can be raised, only
+// narrowed, so the page has no limit flag, no gcx cap and no continuation.
+const pullRequestsTruncatedWarning = "partial result: the server reads at most 5000 reviews and lists at most 100 pull requests, covering the latest. Narrow --since or --repository for complete counts"
 
-func (pullRequestList) ListItemsKey() string { return "pullRequests" }
+// pullRequestsPage builds the gcx.list page. The window is request data the
+// server resolved, so it goes to metadata.context. --since is an effective
+// filter only while --from and --to are both unset; resolve rejects the
+// combination, so it is never applied next to them.
+func pullRequestsPage(pulls *client.PullRequests, flags *pflag.FlagSet, since string) cmdio.ListPage[client.PullRequest] {
+	items := pulls.PullRequests
+	_, result := cmdio.CompleteList(items, 0)
+	var warnings []string
+	if pulls.Truncated {
+		result = cmdio.TruncatedList(len(items), nil)
+		warnings = []string{pullRequestsTruncatedWarning}
+	}
+	applied := map[string]any{}
+	if !flags.Changed("from") && !flags.Changed("to") {
+		applied["--since"] = since
+	}
+	return cmdio.NewListPage(items, result, flags, cmdio.ListOptions{
+		FilterFlags: []string{"since", "from", "to", "repository"},
+		Applied:     applied,
+		Warnings:    warnings,
+		Context:     map[string]any{"window": pulls.Window},
+	})
+}
 
 type pullRequestsOpts struct {
 	IO     cmdio.Options
@@ -1007,7 +1030,12 @@ check, or failed the GitHub Check because of it, most recently reviewed first,
 with that check's counts on each.
 
 Counts only; finding text is never returned. Use stats for every check's
-totals.`,
+totals.
+
+JSON and YAML output is a gcx.list envelope: the pull requests are under
+.items and the resolved window is .metadata.context.window. The command has no
+--limit. When the server's read caps cut the result, .metadata.truncated is
+true, .metadata.next is null and .metadata.warnings says why.`,
 		Example: `  gcx assistant change-review checks list-pull-requests deploy-hazards
   gcx assistant change-review checks list-pull-requests deploy-hazards --since 7d --repository grafana/gcx
   gcx assistant change-review checks list-pull-requests deploy-hazards -o json`,
@@ -1035,16 +1063,8 @@ totals.`,
 			if pulls.PullRequests == nil {
 				pulls.PullRequests = []client.PullRequest{}
 			}
-			list := pullRequestList{PullRequests: *pulls}
-			if pulls.Truncated {
-				// The server caps the reviews it reads and the pull requests it
-				// lists; neither can be raised, only narrowed.
-				list.ListMeta = &cmdio.ListMeta{Truncated: true, Returned: len(pulls.PullRequests)}
-				if len(pulls.PullRequests) >= maxPullRequests {
-					list.ListMeta.Cap = maxPullRequests
-				}
-			}
-			if err := opts.IO.Encode(cmd.OutOrStdout(), list); err != nil {
+			page := pullRequestsPage(pulls, cmd.Flags(), opts.Window.Since)
+			if err := cmdio.EncodeList(&opts.IO, cmd.OutOrStdout(), page, pullRequestList{PullRequests: *pulls}); err != nil {
 				return err
 			}
 			truncationHint(cmd, pulls.Truncated)

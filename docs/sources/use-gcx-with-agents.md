@@ -49,7 +49,7 @@ Agents also rely on `gcx` features that are available in both modes:
 | Exit codes | [Handle errors and exit codes](#handle-errors-and-exit-codes) |
 | `--on-error` | [Handle batch failures](#handle-batch-failures) |
 | `--json` and `--jq` | [Select fields and filter results](#select-fields-and-filter-results) to get only the data they need |
-| `--limit` and `list_meta` | [Detect incomplete lists](#detect-incomplete-lists) to continue processing results |
+| `--limit` and `metadata` | [Detect incomplete lists](#detect-incomplete-lists) to continue processing results |
 
 ## Set up `gcx` for your agent
 
@@ -247,20 +247,32 @@ When unfiltered JSON output is 8 KiB or larger, `gcx` writes a hint to `stderr` 
 
 To keep results small, many list commands return a limited number of items by default, and they tell the agent when more are available. For example, [`gcx resources get`](../cli-reference/#gcx-resources-get) returns up to 50 items for each resource type. To return every item, pass `--limit 0`.
 
-When a command returns partial results, it prints a hint to `stderr` with the command that returns more. Some list commands, such as `gcx datasources list` and `gcx irm oncall alert-groups list`, also add a `list_meta` object to the JSON output. With it, an agent can tell that the result is incomplete and which command to run next:
+When a command returns partial results, it prints a hint to `stderr` with the command that returns more. Some list commands, such as `gcx org users list`, `gcx irm oncall alert-groups list` and `gcx error-tracking errors list`, write a `gcx.list` envelope for JSON, YAML and agent output. Its `metadata` object lets an agent tell that the result is incomplete and which command to run next:
 
 ```json
 {
-  "items": [...],
-  "list_meta": {
+  "type": "gcx.list",
+  "schema_version": "1",
+  "metadata": {
     "truncated": true,
-    "returned": 50,
-    "continue": "gcx irm oncall alert-groups list --limit 100"
-  }
+    "limits": { "requested": 50, "hardcap": null },
+    "counts": { "returned": 50, "total": null },
+    "filters": {
+      "applied": {
+        "--include-child-groups": false,
+        "--state": ["firing", "acknowledged", "silenced"]
+      },
+      "available": ["--acknowledged-by", "--escalation-chain", "--from", "--has-related-incident", "--include-child-groups", "--integration", "--max-age", "--mine", "--resolved-by", "--resolved-from", "--resolved-to", "--state", "--team", "--to", "--with-resolution-note"]
+    },
+    "next": "gcx irm oncall alert-groups list --limit 100",
+    "warnings": [],
+    "context": {}
+  },
+  "items": [...]
 }
 ```
 
-If a safety limit stops the command, `list_meta` includes `cap` and no `continue` command. A larger `--limit` can't return more items, so the agent narrows the query with filters instead.
+`metadata.counts.total` is `null` when the command didn't count the full result. If a safety limit or a server cap stops the command, `metadata.next` is `null`: a larger `--limit` can't return more items, so the agent narrows the query with the flags in `metadata.filters.available` instead. `metadata.filters.applied` shows the filters in effect, including defaults: in the example, `gcx irm oncall alert-groups list` with no flags narrows to root groups (`--include-child-groups` is `false`) in the firing, acknowledged and silenced states. Every key in `applied` is a flag listed in `available`.
 
 ### Handle large results
 

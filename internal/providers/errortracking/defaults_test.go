@@ -249,17 +249,20 @@ func TestTruncationContinuationRunsAsPrinted(t *testing.T) {
 	require.NoError(t, err)
 	first := f.takeCalls()
 	var page struct {
-		ListMeta struct {
-			Continue string `json:"continue"`
-		} `json:"list_meta"`
+		Metadata struct {
+			Next    *string        `json:"next"`
+			Applied map[string]any `json:"-"`
+		} `json:"metadata"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(out), &page))
-	argv := strings.Fields(page.ListMeta.Continue)
-	require.Greater(t, len(argv), 2, page.ListMeta.Continue)
+	require.NotNil(t, page.Metadata.Next)
+	next := *page.Metadata.Next
+	argv := strings.Fields(next)
+	require.Greater(t, len(argv), 2, next)
 	assert.Equal(t, []string{"gcx", "error-tracking"}, argv[:2])
 	assert.Equal(t, []string{"--limit", "2"}, argv[len(argv)-2:])
 	assert.Contains(t, argv, "--search")
-	assert.NotContains(t, page.ListMeta.Continue, "-test.")
+	assert.NotContains(t, next, "-test.")
 
 	out, err = f.runArgs("", true, argv[2:]...)
 	require.NoError(t, err)
@@ -267,7 +270,8 @@ func TestTruncationContinuationRunsAsPrinted(t *testing.T) {
 	require.NotEmpty(t, again)
 	assert.Equal(t, first[0].Query.Get("search"), again[0].Query.Get("search"))
 	assert.Equal(t, "x", again[0].Query.Get("search"))
-	assert.NotContains(t, out, "list_meta", "the continuation reads the whole list")
+	assert.Contains(t, out, `"truncated": false`, "the continuation reads the whole list")
+	assert.Contains(t, out, `"next": null`)
 }
 
 func TestProjectsUseUnsetWithoutAServer(t *testing.T) {

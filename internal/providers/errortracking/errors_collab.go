@@ -212,7 +212,8 @@ it reviewed, and who assigned or unassigned someone.
 
 --type filters entries by kind. A
 comment's ID is what errors comments update and delete take. --limit 0 pages
-through every entry; a list cut off at --limit says so in list_meta and on
+through every entry. JSON and YAML output is a gcx.list envelope: the entries
+are under .items, and a list cut off at --limit says so in .metadata and on
 stderr.`,
 		Example: `  # The latest activity of error 42.
   gcx error-tracking errors activity list 42 --project 314
@@ -253,7 +254,7 @@ stderr.`,
 			if err != nil {
 				return err
 			}
-			if err := encodeList(cmd, c, &opts.IO, items, cmdio.PagedListMeta(len(items), opts.Limit, hasMore, 0)); err != nil {
+			if err := encodeList(cmd, c, &opts.IO, items, cmdio.PagedList(len(items), opts.Limit, hasMore, 0), cmdio.ListOptions{FilterFlags: []string{"type"}}); err != nil {
 				return err
 			}
 			switch {

@@ -31,6 +31,70 @@ type outputCase struct {
 	sel     []string
 	jq      []string
 	noTable bool
+	// list marks a gcx.list command: json is the expected {"items": [...]}, and
+	// the envelope around it is checked here. Field selection (sel) keeps the
+	// envelope, so it is compared on its items.
+	list bool
+}
+
+// listEnvelopeWant wraps the expected items the way a complete gcx.list page
+// carries them.
+func listEnvelopeWant(t *testing.T, items string) any {
+	t.Helper()
+	var want map[string]any
+	require.NoError(t, json.Unmarshal([]byte(items), &want))
+	want["type"] = "gcx.list"
+	want["schema_version"] = "1"
+	want["metadata"] = map[string]any{"truncated": false, "next": nil}
+	return want
+}
+
+// assertExactListEnvelope compares a complete gcx.list page exactly: the
+// expected {"items": [...]} must match item for item, the page has exactly the
+// four envelope keys and the seven metadata keys, and it is a complete page
+// with no next command, no warnings and no context.
+func assertExactListEnvelope(t *testing.T, items string, out []byte) {
+	t.Helper()
+	var want struct {
+		Items json.RawMessage `json:"items"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(items), &want))
+	var got map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(out, &got), "%s", out)
+	require.ElementsMatch(t, []string{"type", "schema_version", "metadata", "items"}, mapKeys(got), "%s", out)
+	assert.JSONEq(t, `"gcx.list"`, string(got["type"]))
+	assert.JSONEq(t, `"1"`, string(got["schema_version"]))
+	assert.JSONEq(t, string(want.Items), string(got["items"]))
+	var meta map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(got["metadata"], &meta))
+	require.ElementsMatch(t, []string{"truncated", "limits", "counts", "filters", "next", "warnings", "context"}, mapKeys(meta))
+	assert.JSONEq(t, `false`, string(meta["truncated"]))
+	assert.JSONEq(t, `null`, string(meta["next"]))
+	assert.JSONEq(t, `[]`, string(meta["warnings"]))
+	assert.JSONEq(t, `{}`, string(meta["context"]))
+}
+
+func mapKeys(m map[string]json.RawMessage) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	return keys
+}
+
+// withoutListEnvelope checks the envelope keys are present and drops them.
+func withoutListEnvelope(t *testing.T, out string) string {
+	t.Helper()
+	var got map[string]any
+	require.NoError(t, json.Unmarshal([]byte(out), &got), out)
+	assert.Equal(t, "gcx.list", got["type"])
+	assert.NotNil(t, got["metadata"])
+	delete(got, "type")
+	delete(got, "schema_version")
+	delete(got, "metadata")
+	data, err := json.Marshal(got)
+	require.NoError(t, err)
+	return string(data)
 }
 
 func assertJSONSubset(t *testing.T, want, got any, path string) {
@@ -58,12 +122,19 @@ func assertJSONSubset(t *testing.T, want, got any, path string) {
 
 func assertOutputJSON(t *testing.T, tc outputCase, out []byte) {
 	t.Helper()
-	if tc.exact {
+	var want, got any
+	switch {
+	case tc.list && tc.exact:
+		assertExactListEnvelope(t, tc.json, out)
+		return
+	case tc.list:
+		want = listEnvelopeWant(t, tc.json)
+	case tc.exact:
 		assert.JSONEq(t, tc.json, string(out))
 		return
+	default:
+		require.NoError(t, json.Unmarshal([]byte(tc.json), &want))
 	}
-	var want, got any
-	require.NoError(t, json.Unmarshal([]byte(tc.json), &want))
 	require.NoError(t, json.Unmarshal(out, &got), "%s", out)
 	assertJSONSubset(t, want, got, "$")
 }
@@ -152,7 +223,7 @@ func outputCases() []outputCase {
 			text: "Rotated the ingest key of project Checkout API (ID 314); the old key stopped working at once"},
 		{name: "projects ingest-keys delete-previous", calls: []string{"GET projects/314", "POST projects/314/ingestKey/revokePrevious"}, args: []string{"projects", "ingest-keys", "delete-previous", "314", "--force"}, exact: true, noTable: true,
 			json: mutation("deleted", `"kind":"IngestKey"`, `,`+project), text: "Stopped the previous ingest key of project Checkout API (ID 314)"},
-		{name: "errors list", calls: []string{"GET projects/314/errors"}, query: map[string]string{"limit": "50", "sort": "lastSeen", "status": "open"}, args: with("errors", "list"),
+		{name: "errors list", list: true, calls: []string{"GET projects/314/errors"}, query: map[string]string{"limit": "50", "sort": "lastSeen", "status": "open"}, args: with("errors", "list"),
 			json:   `{"items":[{"id":42,"status":"regressed","reviewed":false,"exceptionType":"TypeError","eventCount":9}]}`,
 			narrow: []string{" ago"}, table: []string{"ID", "STATUS", "TYPE", "MESSAGE", "EVENTS", "LAST SEEN", "RELEASE", "42", "regressed", "TypeError", "boom", "v1.2.3"},
 			wide: []string{"FIRST SEEN", "2026-11-10 10:00:00Z", "2026-11-17 08:15:42Z", "IGNORED UNTIL", "CULPRIT", "cart.js", "TRANSACTION", "/checkout"},
@@ -163,7 +234,7 @@ func outputCases() []outputCase {
 			sel: []string{"id,commentCount", `{"id":42,"commentCount":1}`}, jq: []string{".latestEvent.eventId", `"e7"`}},
 		{name: "errors inspect", calls: []string{"GET projects/314/errors/42", "GET projects/314/errors/42/activity", "GET projects/314/errors/42/assignees"}, card: true, sel: []string{"id,assignees", `{"id":42,"assignees":[{"userUid":"u1","name":"Alex","login":"alex","avatarUrl":"","assignedBy":"u2","assignedAt":"2026-11-17T08:30:00Z"}]}`}, args: with("errors", "inspect", "42"), text: "Error 42 · open · project Checkout API (ID 314)",
 			json: `{"id":42,"projectName":"Checkout API","recentActivity":[{"id":"comment:7"}],"assignees":[{"userUid":"u1"}]}`},
-		{name: "errors events list", calls: []string{"GET projects/314/errors/42/events"}, query: map[string]string{"limit": "50"}, args: with("errors", "events", "list", "42"),
+		{name: "errors events list", list: true, calls: []string{"GET projects/314/errors/42/events"}, query: map[string]string{"limit": "50"}, args: with("errors", "events", "list", "42"),
 			json:   `{"items":[{"id":7,"eventId":"e7","environment":"prod","release":"v1.2.3","level":"error"}]}`,
 			narrow: []string{" ago"}, table: []string{"EVENT ID", "OCCURRED", "ENVIRONMENT", "RELEASE", "LEVEL", "e7", "prod"},
 			wide: []string{"TRANSACTION", "/checkout", "SERVER", "web-1", "TRACE ID", "t1", "2026-11-17 08:15:42Z"}, sel: []string{"eventId", `{"items":[{"eventId":"e7"}]}`}},
@@ -173,7 +244,7 @@ func outputCases() []outputCase {
 		{name: "errors fields list", calls: []string{"GET projects/314/errors/42/customFields"}, args: with("errors", "fields", "list", "42"), exact: true,
 			json:  `{"items":[{"key":"browser","valueCount":1,"eventCount":9,"saturated":false,"values":[{"value":"Chrome","eventCount":9,"firstSeen":"","lastSeen":""}]}]}`,
 			table: []string{"KEY", "VALUES", "SATURATED", "TOP VALUES", "browser", "Chrome"}, sel: []string{"key", `{"items":[{"key":"browser"}]}`}},
-		{name: "errors activity list", calls: []string{"GET projects/314/errors/42/activity"}, query: map[string]string{"limit": "50"}, args: with("errors", "activity", "list", "42"), exact: true,
+		{name: "errors activity list", list: true, calls: []string{"GET projects/314/errors/42/activity"}, query: map[string]string{"limit": "50"}, args: with("errors", "activity", "list", "42"), exact: true,
 			json:   `{"items":[{"id":"comment:7","type":"comment","createdAt":"2026-11-17T08:20:00Z","actor":"u1","actorName":"Alex","comment":{"id":7,"body":"Looking into it.","canEdit":true}}]}`,
 			narrow: []string{" ago"}, table: []string{"COMMENT ID", "TIME", "ACTOR", "WHAT", "7", "Alex u1", "comment: Looking into it."}, wide: []string{"2026-11-17 08:20:00Z"},
 			sel: []string{"type", `{"items":[{"type":"comment"}]}`}},
@@ -200,37 +271,37 @@ func outputCases() []outputCase {
 		{name: "errors events get", calls: []string{"GET projects/314/errors/42/events/e7"}, args: with("errors", "events", "get", "42", "e7"),
 			json:  `{"eventId":"e7","payload":{"level":"error"}}`,
 			table: []string{"EVENT ID", "e7", "prod"}, wide: []string{"TRACE ID"}, sel: []string{"eventId,release", `{"eventId":"e7","release":"v1.2.3"}`}},
-		{name: "raw-events list", calls: []string{"GET projects/314/rawEvents"}, query: map[string]string{"limit": "50"}, args: with("raw-events", "list"), exact: true,
+		{name: "raw-events list", list: true, calls: []string{"GET projects/314/rawEvents"}, query: map[string]string{"limit": "50"}, args: with("raw-events", "list"), exact: true,
 			json:   `{"items":[{"id":9,"eventId":"e7","receivedAt":"2026-11-17T08:15:43Z","outcome":"stored","size":512}]}`,
 			narrow: []string{" ago"}, table: []string{"ID", "EVENT ID", "RECEIVED", "OUTCOME", "SIZE", "9", "e7", "stored", "512"}, wide: []string{"2026-11-17 08:15:43Z"},
 			sel: []string{"id,outcome", `{"items":[{"id":9,"outcome":"stored"}]}`}},
 		{name: "raw-events get", calls: []string{"GET projects/314/rawEvents/9"}, args: with("raw-events", "get", "9"), exact: true,
 			json:  `{"id":9,"eventId":"e7","receivedAt":"2026-11-17T08:15:43Z","outcome":"stored","size":512,"payload":{"level":"error"}}`,
 			table: []string{"ID", "9", "stored"}, jq: []string{".payload.level", `"error"`}},
-		{name: "releases list", calls: []string{"GET projects/314/releases"}, query: map[string]string{"limit": "100"}, args: with("releases", "list"), exact: true,
+		{name: "releases list", list: true, calls: []string{"GET projects/314/releases"}, query: map[string]string{"limit": "100"}, args: with("releases", "list"), exact: true,
 			json:   `{"items":[{"release":"v1.2.3","firstSeen":"2026-11-10T10:00:00Z","lastSeen":"2026-11-17T08:15:42Z","eventCount":9}]}`,
 			narrow: []string{" ago"}, table: []string{"RELEASE", "EVENTS", "FIRST SEEN", "LAST SEEN", "v1.2.3", "9"}, wide: []string{"2026-11-10 10:00:00Z", "2026-11-17 08:15:42Z"},
 			sel: []string{"release", `{"items":[{"release":"v1.2.3"}]}`}},
 		{name: "releases status", calls: []string{"GET projects/314/releases", "GET projects/314/errors", "GET projects/314/errors", "GET projects/314/errors"}, query: map[string]string{"limit": "21", "release": "v1.2.3", "sort": "lastSeen"}, card: true, sel: []string{"project", `{"project":{"id":314}}`}, args: with("releases", "status"), text: "Release v1.2.3 · project 314",
 			json: `{"release":{"release":"v1.2.3"},"project":{"id":314},"new":{"items":[{"id":42}]},"regressed":{"items":[{"id":42}]},"lastSeen":{"items":[{"id":42}]}}`},
-		{name: "environments list", calls: []string{"GET projects/314/environments"}, query: map[string]string{"limit": "100"}, args: with("environments", "list"), exact: true,
+		{name: "environments list", list: true, calls: []string{"GET projects/314/environments"}, query: map[string]string{"limit": "100"}, args: with("environments", "list"), exact: true,
 			json:   `{"items":[{"environment":"prod","firstSeen":"2026-11-10T10:00:00Z","lastSeen":"2026-11-17T08:15:42Z","eventCount":9}]}`,
 			narrow: []string{" ago"}, table: []string{"ENVIRONMENT", "EVENTS", "FIRST SEEN", "LAST SEEN", "prod", "9"}, wide: []string{"2026-11-10 10:00:00Z"},
 			sel: []string{"environment", `{"items":[{"environment":"prod"}]}`}},
-		{name: "transactions list", calls: []string{"GET projects/314/transactions"}, query: map[string]string{"limit": "100"}, args: with("transactions", "list"), exact: true,
+		{name: "transactions list", list: true, calls: []string{"GET projects/314/transactions"}, query: map[string]string{"limit": "100"}, args: with("transactions", "list"), exact: true,
 			json:  `{"items":[{"transaction":"/checkout","errorCount":1,"eventCount":9}]}`,
 			table: []string{"TRANSACTION", "ERRORS", "EVENTS", "/checkout"}, sel: []string{"transaction", `{"items":[{"transaction":"/checkout"}]}`}},
-		{name: "fields list", calls: []string{"GET projects/314/customFields"}, query: map[string]string{"limit": "100"}, args: with("fields", "list"), exact: true,
+		{name: "fields list", list: true, calls: []string{"GET projects/314/customFields"}, query: map[string]string{"limit": "100"}, args: with("fields", "list"), exact: true,
 			json:  `{"items":[{"key":"browser","valueCount":1,"errorCount":1,"eventCount":9}]}`,
 			table: []string{"KEY", "VALUES", "ERRORS", "EVENTS", "browser"}, sel: []string{"key", `{"items":[{"key":"browser"}]}`}},
-		{name: "fields list-values", calls: []string{"GET projects/314/customFields/values"}, query: map[string]string{"key": "browser", "limit": "100"}, args: with("fields", "list-values", "browser"), exact: true,
+		{name: "fields list-values", list: true, calls: []string{"GET projects/314/customFields/values"}, query: map[string]string{"key": "browser", "limit": "100"}, args: with("fields", "list-values", "browser"), exact: true,
 			json:   `{"items":[{"value":"Chrome","errorCount":1,"eventCount":9,"firstSeen":"2026-11-10T10:00:00Z","lastSeen":"2026-11-17T08:15:42Z"}]}`,
 			narrow: []string{" ago"}, table: []string{"VALUE", "ERRORS", "EVENTS", "FIRST SEEN", "LAST SEEN", "Chrome"}, wide: []string{"2026-11-10 10:00:00Z"},
 			sel: []string{"value", `{"items":[{"value":"Chrome"}]}`}},
-		{name: "users list", calls: []string{"GET projects/314/users"}, query: map[string]string{"limit": "51", "page": "1"}, args: with("users", "list"), exact: true,
+		{name: "users list", list: true, calls: []string{"GET projects/314/users"}, query: map[string]string{"limit": "51", "page": "1"}, args: with("users", "list"), exact: true,
 			json:  `{"items":[{"uid":"u1","name":"Alex","login":"alex","avatarUrl":""}]}`,
 			table: []string{"NAME", "LOGIN", "UID", "Alex", "alex", "u1"}, sel: []string{"uid", `{"items":[{"uid":"u1"}]}`}},
-		{name: "sourcemaps list", calls: []string{"GET projects/314/sourcemaps"}, args: with("sourcemaps", "list"), exact: true,
+		{name: "sourcemaps list", list: true, calls: []string{"GET projects/314/sourcemaps"}, args: with("sourcemaps", "list"), exact: true,
 			json:   `{"items":[{"release":"v1.2.3","file":"main.js.map","uploadedAt":"2026-11-17T08:00:00Z"}]}`,
 			narrow: []string{" ago"}, table: []string{"RELEASE", "FILE", "UPLOADED", "v1.2.3", "main.js.map"}, wide: []string{"2026-11-17 08:00:00Z"},
 			sel: []string{"file", `{"items":[{"file":"main.js.map"}]}`}},
@@ -242,7 +313,7 @@ func outputCases() []outputCase {
 			json:  `{"kind":"Heatmap","metadata":{"name":"by-region-3"},"spec":{"id":3,"projectIds":[314]}}`,
 			table: []string{"NAME", "by-region-3", "Checkout API"}, wide: []string{"CREATED"}, jq: []string{".spec.customFieldKey", `"region"`}},
 		{name: "heatmaps report", calls: []string{"GET heatmaps/3/data"}, args: []string{"heatmaps", "report", "3"}, exact: true,
-			json:  `{"bucket":"1d","from":"2026-11-03T00:00:00Z","to":"2026-11-17T00:00:00Z","cells":[{"bucket":"2026-11-16T00:00:00Z","value":"eu","eventCount":12}]}`,
+			json:  `{"bucket":"1d","from":"2026-11-03T00:00:00Z","to":"2026-11-17T00:00:00Z","cells":[{"bucket":"2026-11-16T00:00:00Z","value":"eu","eventCount":12}],"truncated":false}`,
 			table: []string{"VALUE", "11-03", "11-16", "TOTAL", "eu", "12"}, jq: []string{".cells[0].value", `"eu"`}},
 		{name: "heatmaps breakdown", calls: []string{"GET heatmaps/3/data/breakdown"}, query: map[string]string{"from": "*", "to": "*", "value": "eu"}, args: []string{"heatmaps", "breakdown", "3", "--value", "eu", "--since", "1d"}, exact: true,
 			json:  `{"from":"2026-11-16T00:00:00Z","to":"2026-11-17T00:00:00Z","value":"eu","projects":[{"projectId":314,"projectName":"Checkout API","eventCount":12}]}`,
@@ -344,7 +415,13 @@ func TestOutputFormats(t *testing.T) {
 				})
 			}
 			if tc.sel != nil {
-				t.Run("json fields", func(t *testing.T) { assert.JSONEq(t, tc.sel[1], run(t, "--json", tc.sel[0])) })
+				t.Run("json fields", func(t *testing.T) {
+					out := run(t, "--json", tc.sel[0])
+					if tc.list {
+						out = withoutListEnvelope(t, out)
+					}
+					assert.JSONEq(t, tc.sel[1], out)
+				})
 			}
 			if tc.jq != nil {
 				t.Run("jq", func(t *testing.T) { assert.Equal(t, tc.jq[1], strings.TrimSpace(run(t, "--jq", tc.jq[0]))) })

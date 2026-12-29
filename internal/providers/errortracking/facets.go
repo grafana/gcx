@@ -154,6 +154,7 @@ type fieldsListValuesOpts struct {
 
 func (o *fieldsListValuesOpts) setup(flags *pflag.FlagSet) {
 	flags.StringVar(&o.Prefix, "prefix", "", "Keep values that start with this text (case-sensitive)")
+	o.extraFilters = []string{"prefix"}
 	o.facetsOpts.setup(flags)
 }
 
@@ -270,6 +271,38 @@ func (c *client) users(ctx context.Context, id int64, query string, size int) ([
 	return out.Users, out.Total, err
 }
 
+// usersPage describes a users page. totalCount is the server's count of the
+// users that match the request, --search included: the caller already treats
+// a count above --limit as proof that more users exist. WithTotal keeps it
+// only on a truncated page, where it exceeds the rows shown.
+func usersPage(c *client, returned, limit int, more bool, total *int) (cmdio.ListResult, cmdio.ListOptions) {
+	result := cmdio.PagedList(returned, limit, more, userPageSize)
+	if total != nil {
+		result = result.WithTotal(*total)
+	}
+	return result, cmdio.ListOptions{
+		FilterFlags: []string{"search"},
+		// The users list takes at most one page of userPageSize, and --limit 0
+		// is rejected, so a continuation asks for twice as many, up to that
+		// page. At the page size there is nothing larger to ask for.
+		Next: func(r cmdio.ListResult) *string {
+			if r.Cap() != nil || r.Returned() == 0 {
+				return nil
+			}
+			next := cmdio.BuildListLimitCommand(c.project.argv(), min(2*r.Returned(), userPageSize))
+			return &next
+		},
+		// next asks for a larger page, not for every user, so the default "see
+		// all" wording would promise too much when the total is known.
+		Hint: func(m cmdio.ListMetadata) (string, bool) {
+			if m.Next == nil || m.Counts.Total == nil {
+				return "", false
+			}
+			return fmt.Sprintf("showing first %d of %d users; narrow with --search or see more", m.Counts.Returned, *m.Counts.Total), true
+		},
+	}
+}
+
 func newUsersListCommand(loader *providers.ConfigLoader) *cobra.Command {
 	opts := &usersListOpts{}
 	cmd := &cobra.Command{
@@ -277,8 +310,9 @@ func newUsersListCommand(loader *providers.ConfigLoader) *cobra.Command {
 		Short: "List the Grafana users of an Error Tracking project" + needsLogin + ".",
 		Long: `List the stack's Grafana users who can use an Error Tracking project, by
 name, with the UID errors assignees add takes. It reads one page of at most
-100 users; narrow it with --search. A list cut off at --limit says so in
-list_meta and on stderr with a command that shows more. ` + signedInNote,
+100 users; narrow it with --search. JSON and YAML output is a gcx.list
+envelope: the users are under .items, and a list cut off at --limit says so in
+.metadata and on stderr with a command that shows more. ` + signedInNote,
 		Example: `  # The first 50 users.
   gcx error-tracking users list --project 314
 
@@ -304,11 +338,8 @@ list_meta and on stderr with a command that shows more. ` + signedInNote,
 			full := len(users) == opts.Limit && ((total == nil && opts.Limit == userPageSize) || (total != nil && *total > opts.Limit))
 			more := len(users) > opts.Limit || full
 			users = users[:min(len(users), opts.Limit)]
-			meta := cmdio.PagedListMeta(len(users), opts.Limit, more, userPageSize)
-			if meta != nil && meta.Cap == 0 && 2*len(users) > userPageSize {
-				meta.Continue = cmdio.BuildListLimitCommand(c.project.argv(), userPageSize)
-			}
-			if err := encodeList(cmd, c, &opts.IO, users, meta); err != nil || len(users) > 0 || opts.IO.JSONDiscovery {
+			result, listOpt := usersPage(c, len(users), opts.Limit, more, total)
+			if err := encodeList(cmd, c, &opts.IO, users, result, listOpt); err != nil || len(users) > 0 || opts.IO.JSONDiscovery {
 				return err
 			}
 			if query := strings.TrimSpace(opts.Query); query != "" {

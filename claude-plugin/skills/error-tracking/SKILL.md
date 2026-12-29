@@ -108,7 +108,7 @@ gcx et errors list --project checkout-api --status new --since-release v1.2.3
 gcx et errors list --project checkout-api --status regressed --since-release v1.2.3
 ```
 
-`releases status` shows the release's new, regressed and latest errors in one go. If the release has no events, either nothing failed or the SDK doesn't send that release name; compare it with `releases list`.
+`releases status` shows the release's new, regressed and latest errors in one go. In JSON each section (`new`, `regressed`, `lastSeen`) has its errors under `items` and a `truncated` flag that is true when `--limit` cut it. If the release has no events, either nothing failed or the SDK doesn't send that release name; compare it with `releases list`.
 
 For a CI step after a deploy, use a service account token (`GRAFANA_SERVER` and `GRAFANA_TOKEN`, as `setup-gcx` shows), record when the deploy ran in `DEPLOYED_AT` (RFC 3339, UTC), and fail the job on *New* errors first seen since then or errors that came back since then:
 
@@ -150,7 +150,7 @@ gcx et heatmaps report "Checkout by region"
 ```
 
 - A heatmap counts events, not errors, so one noisy error can fill a row. For the errors behind a value, list them in each project that `breakdown` names, over the same time: `gcx et errors list --project checkout-api --custom-field region:eu --since 24h --sort events-in-range`.
-- A value missing from `report` can still have events, because `report` keeps only the 50 values with the most. Check it with `breakdown --value` before you say it has none.
+- A value missing from `report` can still have events, because `report` keeps only the 50 values with the most; its JSON has `truncated: true` when 50 values came back. Check it with `breakdown --value` before you say it has none.
 - The default report leaves out today. For today, pass `--day` with today's date.
 
 A heatmap is shared by the whole stack, so a change shows for everyone. Pick `--field` from `gcx et fields list --project checkout-api`, show the heatmap you will create and wait for a yes:
