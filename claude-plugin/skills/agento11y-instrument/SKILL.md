@@ -221,8 +221,18 @@ State the classification explicitly, with the `file:line` evidence that led to i
   it adds the SDK, and once the spans carry the `agento11y.record` opt-in, an SDK record would be
   a second copy of each call. For those calls, fetch the public guide linked above and apply what
   it lists that is missing, such as the opt-in, content capture, or a tracer provider. From the
-  Step 3 checklist, also check items 0 (the `.env` takes effect) and 2 (providers shut down on
-  exit); the other items are for SDK records. Use the rest of this skill only for:
+  Step 3 checklist, also check items 0 (the `.env` takes effect), 1 (a MeterProvider with a
+  metric exporter, not only a tracer provider; spans fill conversations, and metrics fill the
+  Performance tab) and 2 (providers shut down on exit). The other items are for SDK records. The
+  guide does not list these attributes, so check them too:
+  - the model-call `gen_ai.client.*` metrics carry `gen_ai.agent.name` and `gen_ai.agent.version`
+    (Prometheus labels `gen_ai_agent_name` and `gen_ai_agent_version`). The agent page filters
+    and groups its metrics by them. Checklist #3 says how to add them, or when to report them as a
+    gap.
+  - the spans carry `gen_ai.system_instructions` and `gen_ai.tool.definitions`. Ingest reads the
+    generation's system prompt and tool list from them.
+
+  Use the rest of this skill only for:
   - model calls that have no OTel GenAI spans (treat them as `none`), and
   - SDK-only features: guards and other hooks, conversation ratings, or experiments. Add the SDK
     for those features only, and do not wrap the model calls that the spans already record. Guard
@@ -246,8 +256,8 @@ State the classification explicitly, with the `file:line` evidence that led to i
 
 `none`, `partial`, and `broken` converge on the same checklist (Step 3); they differ only in how
 much is already done. `otel` calls do not use it. If every model call is `otel` and no SDK-only
-feature is needed, skip Step 3. Report what the guide lists that is missing, with `file:line`
-evidence, and ask before applying it (as in Step 4). Then verify (Step 5) and hand off (Step 6).
+feature is needed, skip Step 3. Report what is missing from the guide's list and from the `otel`
+checks above, with `file:line` evidence, and ask before applying it (as in Step 4). Then verify (Step 5) and hand off (Step 6).
 
 ## Step 3 — Run the instrumentation gap checklist
 
@@ -259,13 +269,13 @@ the fetched llms.txt (locate it by its heading — do not trust line numbers, th
 | # | Check | Silent-failure symptom | llms.txt section |
 |---|-------|------------------------|------------------|
 | 0 | **The `.env` actually takes effect.** Confirm the app loads its own `.env` by an explicit path (not a bare `load_dotenv()` resolved by CWD) **and** that it wins over vars already in the environment. Verify by printing `os.environ["AGENTO11Y_ENDPOINT"]` / `OTEL_EXPORTER_OTLP_ENDPOINT` **after** all imports, not before | **`import litellm` (and some other libs) inject localhost OTLP/ingest defaults into `os.environ` at import time** (`OTEL_EXPORTER_OTLP_ENDPOINT=localhost:4318`, `AGENTO11Y_ENDPOINT=localhost:8080`). A plain `load_dotenv()` does **not** override already-set vars → the Cloud endpoints in `.env` never apply and everything ships to localhost, returning **200 OK** if a local stack is up. Zero error signal, and gcx against the Cloud tenant shows nothing. Fix: `load_dotenv(<path-relative-to-__file__>, override=True)` before constructing providers/client. A bare `load_dotenv()` also resolves the wrong `.env` by CWD | "Environment" |
-| 1 | OTel TracerProvider **and** MeterProvider created before the SDK client (verify by construction + Performance view / OTLP POSTs — **not** via gcx, which can't see OTel; see Step 5) | spans/metrics go to no-op → all latency/token/cost metrics lost. The #1 failure. | "OTel setup (required)" |
+| 1 | OTel TracerProvider **and** MeterProvider created before the SDK client (verify by construction, then with the Step 5 Channel B metrics query; debug-log OTLP POSTs are an extra signal) | spans/metrics go to no-op → all latency/token/cost metrics lost. The #1 failure. | "OTel setup (required)" |
 | 2 | Providers shut down after `shutdown()` | last batch of spans/metrics dropped on exit | "OTel setup (required)" |
-| 3 | `agent_name` + `agent_version` set on generations / handlers | per-version Performance charts break (join on `gen_ai.agent.version`) | "Agent Observability architecture and ingest model", "Telemetry fields to prioritize" |
+| 3 | `agent_name` + `agent_version` set on generations / handlers. For `otel` calls and standalone Go `otelgenai`, the model-call `gen_ai.client.*` metrics also carry `gen_ai.agent.name` and `gen_ai.agent.version` (Prometheus labels `gen_ai_agent_name`, `gen_ai_agent_version`). The Grafana SDK clients add them; OTel semconv does not put them on client metrics. Go `otelgenai` adds them only through `Invocation.MetricAttributes`, or through an `otelhook` end hook release that sets them. Other OTel GenAI instrumentations have no in-process way, known to this skill, to add them: report the missing labels as a gap, optionally add them in a collector, and do not add the SDK for those calls. Do not add them to `execute_tool` metrics: the agent page counts labelled `execute_tool` series as requests | per-version Performance charts break (join on `gen_ai.agent.version`); metrics without `gen_ai_agent_name` match no agent, so the agent page hides its Performance tab while conversations still appear | "Agent Observability architecture and ingest model", "Telemetry fields to prioritize" |
 | 4 | `set_result`/`SetResult` includes response_id, response_model, finish/stop reason, full token usage (incl. `cache_read_input_tokens`, `cache_write_input_tokens`, `reasoning_tokens`), **and `input`/`output` populated with `Message` objects** (system+user prompt in `input`, model reply in `output`) | charts/cost blank; wrong `cache_creation_input_tokens` name silently ignored; **empty `input`/`output` → the conversation thread shows "No messages in this turn" — tokens land but there is no visible prompt/response** | "Implementation rules", "Telemetry fields to prioritize" |
 | 5 | `rec.err()`/`Err()` checked after the recorder closes | SDK validation/enqueue errors are silent → generations never arrive, no signal | "Implementation rules" |
 | 6 | SYNC (non-stream) vs STREAM (stream) set correctly | streaming metrics (TTFT) corrupted | "Agent Observability architecture and ingest model", "Implementation rules" |
-| 6b | `operation_name` is a **recognized** value — `generateText` (SYNC default), `streamText` (STREAM default), `embeddings`, `execute_tool`, `framework_chain`, `framework_retriever`. Best: omit it and take the SDK default. Do **not** invent one like `"chat"` | the span reaches Tempo but the UI classifies `gen_ai.operation.name` as `unknown` → the conversation renders a synthetic generation node **with no attached span** → the trace does not show in the conversation and the "T" (trace) icon is absent, even though `trace_id`/`span_id` are set. Silent, like #1 | "Agent Observability architecture and ingest model", "Implementation rules" |
+| 6b | `operation_name` is a **recognized** value. Generation operations: `generateText` (SYNC default) and `streamText` (STREAM default), matched exactly, and `chat`, `generate_content`, `text_completion` and `invoke_agent`, matched case-insensitively. `embeddings`, `execute_tool`, `framework_chain` and `framework_retriever` have their own span types. Best: omit it and take the SDK default. Do **not** invent a value such as `"llm_call"` | the span reaches Tempo but the UI classifies any other `gen_ai.operation.name` as `unknown` → the conversation renders a synthetic generation node **with no attached span** → the trace does not show in the conversation and the "T" (trace) icon is absent, even though `trace_id`/`span_id` are set. Silent, like #1 | "Agent Observability architecture and ingest model", "Implementation rules" |
 | 7 | `parent_generation_ids` set on multi-agent / fan-in generations | no dependency DAG; upstream eval failures don't propagate | "Multi-agent dependency tracking" |
 | 8 | Workflow steps emitted for agentic pipelines with non-LLM nodes | execution graph invisible; node input/output state lost. Use the adapter if one exists and turn on its workflow-step option: `capture_workflow_steps=True` (Python LangGraph/LangChain; on by default in Strands) or `captureWorkflowSteps: true` (JS LangGraph/LangChain). Without it the adapter sends generations only. Else use the manual API (`enqueue_workflow_step` / `enqueueWorkflowStep` / `EnqueueWorkflowStep`); never both for one node (duplicates) | "Workflow step instrumentation (agentic pipelines)" |
 | 9 | Env vars are `AGENTO11Y_*` (not legacy `SIGIL_*`); client built config-free when env present | drift; duplicated config | "Environment" |
@@ -308,7 +318,7 @@ Only after the developer confirms a diff. Bounded to ~3–4 iterations.
    expired, that blocks Step 5 verification only, not writing the code — say so and continue.)
 
    **Channel A — generations** (the SDK ingest client → `/api/v1/generations:export`). Carries the
-   prompt, response, tokens, cost, model, finish_reason. This is what gcx can read.
+   prompt, response, tokens, cost, model, finish_reason. The `gcx agento11y` commands read it.
    - **Via gcx:** `gcx agento11y agents list` (does the agent appear?);
      `gcx agento11y agents get <agent-name>` (is `generation_count` climbing?). To find the run's
      conversation, either `gcx agento11y conversations list --limit <n>` (most-recent first, no
@@ -326,13 +336,52 @@ Only after the developer confirms a diff. Bounded to ~3–4 iterations.
 
    **Channel B — OTel spans/metrics** (the TracerProvider/MeterProvider → OTLP exporter →
    `/v1/traces`, `/v1/metrics`). Carries latency/token/cost **metrics**. This is checklist #1, the
-   #1 silent failure — and **gcx cannot see it** (traces/metrics land in the stack's Tempo/Prometheus,
-   not the Agent Observability ingest API). So verify Channel B separately, by the strongest signal
-   available, in this order:
+   #1 silent failure. Traces and metrics land in the stack's Tempo and Prometheus, not in the Agent
+   Observability ingest API, so the `gcx agento11y` commands do not show them. Query those
+   datasources with gcx directly:
+   - **Find the plugin's datasources.** Read `jsonData.prometheusDatasourceUID` and
+     `jsonData.tempoDatasourceUID` from the plugin settings:
+
+     ```bash
+     gcx api /api/plugins/grafana-agento11y-app/settings -o json
+     ```
+
+     Always pass the Prometheus UID with `-d` to `gcx metrics query`. Without `-d`, gcx uses its
+     default Prometheus datasource, which can differ from the one the plugin reads. On `gcx api`,
+     `-d` means `--data` and sends a POST, so never add `-d` to the settings call.
+   - **Wait for the metric export.** Metric readers export on an interval (the Go periodic reader
+     defaults to 60 seconds). Wait one interval after the run, or shut the providers down cleanly,
+     before you query.
+   - **Query the client metrics.** Use the app's `service.name` resource attribute, which becomes
+     the `service_name` label:
+
+     ```bash
+     gcx metrics query -d <prometheus-uid> 'count by (gen_ai_agent_name, gen_ai_agent_version, gen_ai_operation_name) (last_over_time(gen_ai_client_operation_duration_seconds_count{service_name="<service-name>"}[<window>]))' -o json
+     ```
+
+     Without a time flag, `gcx metrics query` runs an instant query at now, and Prometheus looks
+     back only about 5 minutes for a sample. `last_over_time(...[<window>])` extends that lookback,
+     and the window must include the run. To diagnose an existing app, use `7d`, the range the
+     agent page reads. In the verify loop, use a window that starts just before the run, and look
+     for labelled model-call series: old unlabelled series stay inside a wide window after a fix.
+
+     Expect one series per agent, version and operation, with `gen_ai_agent_name` and
+     `gen_ai_agent_version` set on the model-call series. No series in a window that includes the
+     run means the metrics did not arrive. Series without `gen_ai_agent_name` mean the metrics arrived without the agent labels.
+     The empty-Performance bullet below covers both cases.
+   - **Check the trace.** Take the trace ID from `gcx agento11y generations get <generation-id>` and
+     read the trace from the plugin's Tempo datasource:
+
+     ```bash
+     gcx traces get -d <tempo-uid> <trace-id> -o json
+     ```
+
+     Expect the generation span with a recognized `gen_ai.operation.name` (checklist #6b). For
+     `otel` calls, this is the span that ingest turned into the generation.
    - **By construction (always do this):** confirm in the applied code that both a TracerProvider
      **and** a MeterProvider are created *before* the SDK client and shut down after it. This is
      static but reliable — a missing/late/no-op MeterProvider is exactly checklist #1.
-   - **At runtime, if you can observe it:** run the **real app** (not an isolated probe script) with
+   - **At runtime, as an extra signal:** run the **real app** (not an isolated probe script) with
      the OTel/urllib3 debug log on, and confirm you see **both** `POST …/v1/traces → 2xx` **and**
      `POST …/v1/metrics → 2xx`. The SDK emits spans automatically from `start_generation`/`end` (one
      traces POST per generation) and metrics on an interval — a clean shutdown flush surfaces both.
@@ -342,13 +391,31 @@ Only after the developer confirms a diff. Bounded to ~3–4 iterations.
      you write a throwaway verification script, it must build the TracerProvider **and** MeterProvider
      and record a real generation, or just instrument the app and read its debug output.
    - **In the UI:** the stack's **Performance / metrics** view populates from metrics; **traces** land
-     in the stack's **Tempo** (Explore → Tempo, filter by `service.name`). If conversations appear
-     (Channel A) but Performance is empty, the MeterProvider is missing or no-op → back to checklist
-     #1. Do not report OTel as wired on the strength of `generations get` alone, nor on metrics alone.
+     in the stack's **Tempo** (Explore → Tempo, filter by `service.name`). Do not report OTel as
+     wired on the strength of `generations get` alone, nor on metrics alone.
+   - **Conversations appear (Channel A), but the agent page has no Performance tab or it is
+     empty:** the plugin hides that tab when metrics load without error but no series match the
+     agent. Run the Channel B metrics query and read the result before you assign a cause:
+     - **No series, with a window that includes the run:** the metrics did not reach the plugin's Prometheus datasource. Check
+       checklist #0 (print the effective `OTEL_EXPORTER_OTLP_ENDPOINT` after all imports) and #1
+       (a real MeterProvider with a metric exporter), then the export results: the debug log's
+       `POST …/v1/metrics` status, and whether the run waited one export interval or shut the
+       providers down. Also confirm that `<service-name>` is the app's `service.name`.
+     - **Series without `gen_ai_agent_name` or `gen_ai_agent_version`:** the metrics arrived
+       without the agent attributes, so they match no agent. This is checklist #3. For standalone
+       Go `otelgenai`, add the attributes through `Invocation.MetricAttributes`, or use an
+       `otelhook` end hook release that sets them. Other OTel GenAI instrumentations have no
+       in-process way, known to this skill, to add them: report the missing labels as a gap,
+       optionally add them in a collector, and do not add the SDK for those calls. Label the
+       model-call metrics only, not the `execute_tool` ones.
+     - **Series with both labels:** compare their values with the agent name and version that the
+       conversation shows. A mismatch also hides the tab.
    - **Trace shows in Tempo but NOT inside the conversation (no "T" icon):** the span is landing but
-     `gen_ai.operation.name` is an unrecognized value (e.g. `"chat"`) → the UI classifies it as
-     `unknown` and can't attach it to the conversation node. This is checklist #6b — fix
-     `operation_name` to a recognized value (or omit it for the default) and re-run.
+     `gen_ai.operation.name` is not a recognized generation operation (for example, an invented
+     value such as `"llm_call"`) → the UI classifies it as `unknown` and can't attach it to the
+     conversation node. `chat`, `generate_content`, `text_completion` and `invoke_agent` are
+     recognized, as are the SDK defaults `generateText` and `streamText`. This is checklist #6b —
+     fix `operation_name` to a recognized value (or omit it for the SDK default) and re-run.
 4. If a signal is missing, diagnose the next gap from what the checks showed, propose the fix, and
    loop back to step 1. After ~3–4 iterations without full signal, stop and report exactly what
    lands, what doesn't, and what to check next (app stderr for `agento11y:` warnings, credentials).
