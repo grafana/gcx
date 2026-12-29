@@ -204,11 +204,11 @@ func TestPrincipalGet(t *testing.T) {
 	assert.Contains(t, res.stdout, "arn:aws:iam::123456789012:role/grafana-archive")
 }
 
-func TestHelp_LeafWithoutLongDescribesCommand(t *testing.T) {
+func TestHelp_LeafIsNotMarkedExperimental(t *testing.T) {
 	res := runArchiveCmd(t, &providers.ConfigLoader{}, false, "", "destinations", "list", "--help")
 	require.NoError(t, res.err, "stderr: %s", res.stderr)
-	assert.Contains(t, res.stdout, "This command is experimental.")
 	assert.Contains(t, res.stdout, "List archive destinations.")
+	assert.NotContains(t, res.stdout, "experimental")
 }
 
 func TestDestinationsGet(t *testing.T) {
