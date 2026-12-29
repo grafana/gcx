@@ -132,8 +132,8 @@ func ValidateArgs(rootCmd *cobra.Command, args []string) error {
 //   - No command defines it, so the next token may be a value of another flag.
 //   - A subcommand defines it as a boolean. Cobra cannot run a leaf's boolean
 //     flag put before the leaf's name.
-//   - Its apparent value is a subcommand name, so the flag most likely
-//     belongs to that subcommand.
+//   - Its apparent value looks like a flag, so a value is most likely
+//     missing and the token after it may belong to another flag.
 func firstGroupPositional(cmd *cobra.Command, args []string) string {
 	flags := cmd.Flags()
 	for i := 0; i < len(args); i++ {
@@ -159,6 +159,9 @@ func firstGroupPositional(cmd *cobra.Command, args []string) string {
 				return ""
 			}
 			if takesNext {
+				if valueLooksLikeFlag(args, i+1) {
+					return ""
+				}
 				i++
 			}
 			continue
@@ -186,9 +189,6 @@ func firstGroupPositional(cmd *cobra.Command, args []string) string {
 				return ""
 			}
 			i++
-			if isSubcommandName(cmd, args[i]) {
-				return ""
-			}
 		}
 	}
 	return ""

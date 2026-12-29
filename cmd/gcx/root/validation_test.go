@@ -410,3 +410,30 @@ func TestValidateArgs_AttachedLeafShorthandValueKeepsCorrection(t *testing.T) {
 	// A known command is never reported as unknown.
 	require.NoError(t, root.ValidateArgs(rootCmd, []string{"metrics", "-vd", "x", "labels"}))
 }
+
+func TestValidateArgs_BundleWithMissingValueDefersToCobra(t *testing.T) {
+	rootCmd := &cobra.Command{Use: "gcx"}
+	rootCmd.PersistentFlags().CountP("verbose", "v", "Verbosity")
+	group := &cobra.Command{Use: "metrics"}
+	labels := &cobra.Command{Use: "labels", Run: func(_ *cobra.Command, _ []string) {}}
+	labels.Flags().StringP("datasource", "d", "", "Datasource UID")
+	group.AddCommand(labels)
+	rootCmd.AddCommand(group)
+
+	require.NoError(t, root.ValidateArgs(rootCmd, []string{"metrics", "-vd", "--token", "secret-value"}))
+}
+
+func TestValidateArgs_LeafFlagValueMatchingCommandKeepsCorrection(t *testing.T) {
+	rootCmd := &cobra.Command{Use: "gcx"}
+	group := &cobra.Command{Use: "metrics"}
+	labels := &cobra.Command{Use: "labels", Run: func(_ *cobra.Command, _ []string) {}}
+	labels.Flags().StringP("datasource", "d", "", "Datasource UID")
+	group.AddCommand(labels)
+	rootCmd.AddCommand(group)
+
+	// The leaf flag takes a value, so "labels" is its value, not a command.
+	err := root.ValidateArgs(rootCmd, []string{"metrics", "--datasource", "labels", "lables"})
+	usage := asUsageError(t, err)
+	require.Len(t, usage.Corrections, 1)
+	assert.Equal(t, "gcx metrics --datasource labels labels", usage.Corrections[0].Command)
+}
