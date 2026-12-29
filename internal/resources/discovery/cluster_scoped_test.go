@@ -42,6 +42,25 @@ func TestFilterDiscoveryResults_KeepsClusterScopedResources(t *testing.T) {
 	assert.Equal(t, []string{"kgschemas", "systemkgschemas"}, names)
 }
 
+func TestRegistry_SkipsUnadvertisedGroupVersion(t *testing.T) {
+	groups, lists := kgDiscovery()
+	lists[0].APIResources = append(lists[0].APIResources, metav1.APIResource{
+		Name: "unlisted", SingularName: "unlisted", Kind: "Unlisted", Group: "apps.grafana.app", Version: "v1alpha2",
+	})
+
+	reg, err := discovery.NewRegistry(t.Context(), &mockDiscoveryClient{groups: groups, resources: lists})
+	require.NoError(t, err)
+
+	scopes := make(map[string]string)
+	for _, d := range reg.SupportedResources() {
+		scopes[d.Plural] = d.Scope()
+	}
+	assert.Equal(t, map[string]string{
+		"kgschemas":       resources.ScopeNamespaced,
+		"systemkgschemas": resources.ScopeCluster,
+	}, scopes)
+}
+
 func TestRegistry_ClusterScopedDescriptors(t *testing.T) {
 	groups, lists := kgDiscovery()
 	reg, err := discovery.NewRegistry(t.Context(), &mockDiscoveryClient{groups: groups, resources: lists})

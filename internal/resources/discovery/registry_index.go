@@ -293,17 +293,14 @@ func (r *RegistryIndex) Update(ctx context.Context, groups []*metav1.APIGroup, l
 
 			desc, ok := descriptors[gv]
 			if !ok {
-				logger.Info(
-					"inconsistent discovery response from the server - API resource is missing from API groups",
+				// A response kind can point outside the advertised API versions.
+				// Do not let that resource hide the rest of the API.
+				logger.Debug("skipping resource with unadvertised group version",
 					"group", gv.Group,
 					"version", gv.Version,
 					"resource", res.Name,
 				)
-
-				return fmt.Errorf(
-					"unexpected response from the server - resource is not listed as supported: %s",
-					gv.String(),
-				)
+				continue
 			}
 
 			// TODO: filter out subresources
