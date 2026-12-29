@@ -164,13 +164,17 @@ type LineCommentSyntax struct {
 	// BackslashEscapes lets a backslash escape the next character inside a
 	// quoted literal.
 	BackslashEscapes bool
+	// NewlineOnly ends a line comment only at "\n"; by default a bare "\r"
+	// ends it too.
+	NewlineOnly bool
 }
 
 // EndsInLineComment reports whether the statement ends inside a `--` (or `#`)
 // line comment, so that a bare "LIMIT n" suffix would land in the comment and
 // be dropped. Comment markers inside quoted literals (WHERE c = '#fff',
 // LIKE '%--%') and inside block comments do not count. A line comment ends at
-// a bare "\r" or "\n". Trailing semicolons and whitespace are ignored.
+// "\n" or, unless NewlineOnly is set, a bare "\r". Trailing semicolons and
+// whitespace are ignored.
 func EndsInLineComment(sql string, syn LineCommentSyntax) bool {
 	s := strings.TrimRight(sql, "; \t\r\n")
 	for i := 0; i < len(s); {
@@ -192,7 +196,11 @@ func EndsInLineComment(sql string, syn LineCommentSyntax) bool {
 			}
 			i += end + 4
 		case (c == '-' && i+1 < len(s) && s[i+1] == '-') || (syn.Hash && c == '#'):
-			nl := strings.IndexAny(s[i:], "\r\n")
+			eol := "\r\n"
+			if syn.NewlineOnly {
+				eol = "\n"
+			}
+			nl := strings.IndexAny(s[i:], eol)
 			if nl < 0 {
 				return true
 			}
