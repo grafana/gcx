@@ -15,6 +15,7 @@ import (
 	"github.com/grafana/gcx/internal/config"
 	fail "github.com/grafana/gcx/internal/gcxerrors"
 	"github.com/grafana/gcx/internal/providers/irm"
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"k8s.io/client-go/rest"
@@ -516,6 +517,36 @@ func TestIncidentsListCommand_InvalidFlagValuesAreUsageErrors(t *testing.T) {
 
 			_, ok := errors.AsType[*fail.UsageError](cmd.Execute())
 			assert.True(t, ok, "want a usage error")
+		})
+	}
+}
+
+func TestIncidentsActivityAndContextsCommands_RejectInvalidLimit(t *testing.T) {
+	newActivity := func() *cobra.Command {
+		return irm.NewListActivityCommand(fakeGrafanaConfigLoader{})
+	}
+	newContexts := func() *cobra.Command {
+		return irm.NewListContextsCommand(fakeGrafanaConfigLoader{})
+	}
+	for _, tc := range []struct {
+		name string
+		cmd  func() *cobra.Command
+		args []string
+	}{
+		{"list-activity 0", newActivity, []string{"inc-1", "--limit", "0"}},
+		{"list-activity -5", newActivity, []string{"inc-1", "--limit", "-5"}},
+		{"list-contexts -5", newContexts, []string{"inc-1", "--limit", "-5"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := tc.cmd()
+			cmd.SilenceUsage = true
+			cmd.SetOut(&bytes.Buffer{})
+			cmd.SetErr(&bytes.Buffer{})
+			cmd.SetArgs(tc.args)
+
+			err := cmd.Execute()
+			_, ok := errors.AsType[*fail.UsageError](err)
+			assert.True(t, ok, "want a usage error, got %v (%T)", err, err)
 		})
 	}
 }
