@@ -169,6 +169,13 @@ func TestLabelsCmd_TimeRange(t *testing.T) {
 			wantEnd:   "1767225601",
 		},
 		{
+			name:      "a seven day range with fractional bounds keeps its length",
+			args:      []string{"--since", "7d", "--to", "2026-01-08T00:00:00.750Z"},
+			path:      tempoTagsPath,
+			wantStart: fromSeconds,
+			wantEnd:   "1767830400",
+		},
+		{
 			name:      "an epoch start is sent as 1 because Tempo reads 0 as unset",
 			args:      []string{"--from", "0", "--to", to},
 			path:      tempoTagsPath,
