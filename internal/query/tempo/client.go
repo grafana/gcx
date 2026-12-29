@@ -438,7 +438,8 @@ func isLLMContentType(contentType string) bool {
 //     intrinsic ("span:name") is kept.
 //   - With a scope, the scope is prepended ("resource" + "service.name").
 //   - Without a scope, an intrinsic ("status"), a parent-scoped attribute
-//     ("parent.span.foo") or a tag with a leading dot is kept. Any other tag gets a leading dot, which selects it in any scope.
+//     ("parent.foo") or a tag with a leading dot is kept. Any other tag
+//     gets a leading dot, which selects it in any scope.
 func traceQLIdentifier(tag, scope string) string {
 	for _, s := range tagScopes {
 		if strings.HasPrefix(tag, s+".") {
@@ -464,8 +465,8 @@ func isScopedIntrinsic(tag string) bool {
 }
 
 // isParentScoped reports whether tag selects an attribute of the parent span,
-// such as "parent.span.foo" or "parent.resource.foo". A bare "parent.foo" is
-// not matched: it is more likely an attribute whose name has a dot.
+// such as "parent.span.foo" or "parent.foo". "parent." is TraceQL syntax, so a
+// literal attribute name that starts with it needs a leading dot (".parent.id").
 func isParentScoped(tag string) bool {
-	return strings.HasPrefix(tag, "parent.span.") || strings.HasPrefix(tag, "parent.resource.")
+	return strings.HasPrefix(tag, "parent.")
 }
