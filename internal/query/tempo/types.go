@@ -15,12 +15,22 @@ const AcceptLLM = "application/vnd.grafana.llm"
 // tagScopes lists the valid Tempo tag scopes.
 var tagScopes = []string{"resource", "span", "event", "link", "instrumentation"} //nolint:gochecknoglobals // constant-like lookup table
 
-// traceQLIntrinsics lists the unscoped TraceQL intrinsics. Scoped intrinsics
-// such as "span:name" are matched by isScopedIntrinsic instead.
+// traceQLIntrinsics lists the unscoped TraceQL intrinsics.
 var traceQLIntrinsics = []string{ //nolint:gochecknoglobals // constant-like lookup table
 	"duration", "name", "status", "statusMessage", "kind", "childCount", "parent",
 	"rootServiceName", "rootName", "traceDuration", "traceStartTime", "spanStartTime",
 	"nestedSetLeft", "nestedSetRight", "nestedSetParent",
+}
+
+// traceQLScopedIntrinsics lists the scoped TraceQL intrinsics. A name with a
+// colon that is not listed here is an attribute name.
+var traceQLScopedIntrinsics = []string{ //nolint:gochecknoglobals // constant-like lookup table
+	"span:id", "span:parentID", "span:name", "span:kind", "span:status", "span:statusMessage",
+	"span:duration", "span:childCount", "span:multiplier",
+	"trace:id", "trace:duration", "trace:rootName", "trace:rootService",
+	"event:name", "event:timeSinceStart",
+	"link:spanID", "link:traceID",
+	"instrumentation:name", "instrumentation:version",
 }
 
 // ValidateTagScope returns an error if scope is non-empty and not one of the valid scopes.
