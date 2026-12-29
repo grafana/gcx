@@ -60,9 +60,9 @@ func ValidateArgs(rootCmd *cobra.Command, args []string) error {
 		return nil
 	}
 
-	parsed := parseGroupFlags(cmd, remaining)
+	parseErr := cmd.ParseFlags(remaining)
 	var unknown string
-	if parsed {
+	if parseErr == nil {
 		positionals := cmd.Flags().Args()
 		if len(positionals) == 0 {
 			return nil
@@ -70,11 +70,17 @@ func ValidateArgs(rootCmd *cobra.Command, args []string) error {
 		unknown = positionals[0]
 	} else {
 		// A leaf flag can prevent the group from parsing its arguments.
-		// Only check the first token that could be a subcommand.
-		unknown = firstGroupPositional(cmd.Flags(), remaining)
+		// Report the first token that could be a subcommand: an unknown
+		// subcommand is the real problem, not the leaf flag.
+		unknown = firstGroupPositional(cmd, remaining)
+		if unknown == "" {
+			return nil
+		}
 	}
 	candidates := subcommandCandidates(cmd, unknown)
-	if !parsed && len(candidates) == 0 {
+	// Cobra adds the help flag only when it executes, so pflag reports help
+	// as an error here. Show Cobra's help unless a typo correction helps more.
+	if errors.Is(parseErr, pflag.ErrHelp) && len(candidates) == 0 {
 		return nil
 	}
 
@@ -84,6 +90,12 @@ func ValidateArgs(rootCmd *cobra.Command, args []string) error {
 		if corrected, ok := substituteCommand(args, unknown, sub.Name()); ok {
 			invocation, safe := correctionCommand(sub, corrected)
 			if !safe {
+				continue
+			}
+			// Cobra dispatches with Find. Skip a correction that Find would
+			// not resolve to the suggested command, such as one that has a
+			// shorthand bundle with a value before the command.
+			if found, _, err := rootCmd.Find(corrected); err != nil || !isSameOrDescendant(found, sub) {
 				continue
 			}
 			suggestions = append(suggestions, fmt.Sprintf("Did you mean '%s'?", invocation))
@@ -114,25 +126,140 @@ func ValidateArgs(rootCmd *cobra.Command, args []string) error {
 // firstGroupPositional follows Cobra's rule for a flag the group cannot
 // resolve. A long flag or single shorthand with no equals sign takes the
 // next token unless the group knows it has a value when used on its own.
-func firstGroupPositional(flags *pflag.FlagSet, args []string) string {
+//
+// It returns "" for a flag the group does not know in three cases, and Cobra's
+// flag error then describes the problem better:
+//   - No command defines it, so the next token may be a value of another flag.
+//   - A subcommand defines it as a boolean. Cobra cannot run a leaf's boolean
+//     flag put before the leaf's name.
+//   - Its apparent value looks like a flag, so a value is most likely
+//     missing and the token after it may belong to another flag.
+func firstGroupPositional(cmd *cobra.Command, args []string) string {
+	flags := cmd.Flags()
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
+		var lookup func(*pflag.FlagSet) *pflag.Flag
 		switch {
 		case arg == "--":
 			return ""
 		case strings.HasPrefix(arg, "--") && !strings.Contains(arg, "="):
-			if flag := flags.Lookup(arg[2:]); flag == nil || flag.NoOptDefVal == "" {
-				i++
-			}
+			lookup = func(fs *pflag.FlagSet) *pflag.Flag { return fs.Lookup(arg[2:]) }
 		case strings.HasPrefix(arg, "-") && len(arg) == 2:
-			if flag := flags.ShorthandLookup(arg[1:]); flag == nil || flag.NoOptDefVal == "" {
+			lookup = func(fs *pflag.FlagSet) *pflag.Flag { return fs.ShorthandLookup(arg[1:]) }
+		case !strings.HasPrefix(arg, "-"):
+			// A command the group has is not unknown, so there is nothing to
+			// report. This happens when a flag value Cobra cannot skip hides it.
+			if isSubcommandName(cmd, arg) {
+				return ""
+			}
+			return arg
+		case !strings.HasPrefix(arg, "--") && !strings.Contains(arg, "="):
+			takesNext, known := bundleTakesNext(cmd, arg[1:])
+			if !known {
+				return ""
+			}
+			if takesNext {
+				if valueLooksLikeFlag(args, i+1) {
+					return ""
+				}
 				i++
 			}
-		case !strings.HasPrefix(arg, "-"):
-			return arg
+			continue
+		default:
+			continue
+		}
+		if flag := lookup(flags); flag != nil {
+			if flag.NoOptDefVal == "" {
+				if valueLooksLikeFlag(args, i+1) {
+					return ""
+				}
+				i++
+			}
+			continue
+		}
+		// No command defines the flag, so its next token is not a value
+		// we can trust. Cobra's unknown flag error is the accurate one, and
+		// the token could be a secret that belongs to another flag.
+		known, hasBool := descendantFlag(cmd, lookup)
+		if !known || hasBool {
+			return ""
+		}
+		if i+1 < len(args) {
+			if valueLooksLikeFlag(args, i+1) {
+				return ""
+			}
+			i++
 		}
 	}
 	return ""
+}
+
+// bundleTakesNext follows pflag for a shorthand bundle such as -vo. The first
+// letter that takes a value uses the rest of the bundle, or the next token
+// when it is the last letter. It returns whether the bundle takes the next
+// token, and false as the second value when it cannot tell what the bundle
+// uses. A letter the group does not define counts only when every descendant
+// that defines it takes a value.
+func bundleTakesNext(cmd *cobra.Command, letters string) (bool, bool) {
+	flags := cmd.Flags()
+	for j := range len(letters) {
+		letter := letters[j : j+1]
+		flag := flags.ShorthandLookup(letter)
+		if flag == nil {
+			known, hasBool := descendantFlag(cmd, func(fs *pflag.FlagSet) *pflag.Flag { return fs.ShorthandLookup(letter) })
+			if !known || hasBool {
+				return false, false
+			}
+			return j == len(letters)-1, true
+		}
+		if flag.NoOptDefVal == "" {
+			return j == len(letters)-1, true
+		}
+	}
+	return false, true
+}
+
+// descendantFlag reports whether any descendant command defines the flag, and
+// whether any such definition takes no value on its own.
+func descendantFlag(cmd *cobra.Command, lookup func(*pflag.FlagSet) *pflag.Flag) (bool, bool) {
+	known, hasBool := false, false
+	for _, sub := range cmd.Commands() {
+		for _, fs := range []*pflag.FlagSet{sub.Flags(), sub.PersistentFlags()} {
+			if flag := lookup(fs); flag != nil {
+				known = true
+				hasBool = hasBool || flag.NoOptDefVal != ""
+			}
+		}
+		subKnown, subBool := descendantFlag(sub, lookup)
+		known = known || subKnown
+		hasBool = hasBool || subBool
+	}
+	return known, hasBool
+}
+
+// valueLooksLikeFlag reports whether the token at index is a flag. pflag
+// would take it as the value of the flag before it, but a missing value is
+// more likely, and the token after it may belong to another flag.
+func valueLooksLikeFlag(args []string, index int) bool {
+	return index < len(args) && len(args[index]) > 1 && strings.HasPrefix(args[index], "-")
+}
+
+func isSameOrDescendant(cmd, ancestor *cobra.Command) bool {
+	for c := cmd; c != nil; c = c.Parent() {
+		if c == ancestor {
+			return true
+		}
+	}
+	return false
+}
+
+func isSubcommandName(cmd *cobra.Command, name string) bool {
+	for _, sub := range cmd.Commands() {
+		if sub.IsAvailableCommand() && (sub.Name() == name || sub.HasAlias(name)) {
+			return true
+		}
+	}
+	return false
 }
 
 // substituteCommand preserves every explicit flag and positional argument.
@@ -233,10 +360,6 @@ func wrapArgumentErrors(cmd *cobra.Command) {
 func traverseArgs(rootCmd *cobra.Command, args []string) (*cobra.Command, []string, bool) {
 	cmd, remaining, err := rootCmd.Traverse(args)
 	return cmd, remaining, err == nil
-}
-
-func parseGroupFlags(cmd *cobra.Command, args []string) bool {
-	return cmd.ParseFlags(args) == nil
 }
 
 func formatUnknownGroupCommand(cmd *cobra.Command, unknown string, candidates []*cobra.Command) string {
