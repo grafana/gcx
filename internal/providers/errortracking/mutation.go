@@ -152,6 +152,13 @@ func (mutationText) Encode(w io.Writer, v any) error {
 			}
 		}
 		return nil
+	case prepareReceipt:
+		if m.Summary.Failed > 0 {
+			cmdio.Warning(w, "%s", printable(m.line()))
+		} else {
+			cmdio.Success(w, "%s", printable(m.line()))
+		}
+		return nil
 	case noted:
 		cmdio.Success(w, "%s", printable(m.line()))
 		return nil
