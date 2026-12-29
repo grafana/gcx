@@ -26,7 +26,7 @@ var traceQLIntrinsics = []string{ //nolint:gochecknoglobals // constant-like loo
 // colon that is not listed here is an attribute name.
 var traceQLScopedIntrinsics = []string{ //nolint:gochecknoglobals // constant-like lookup table
 	"span:id", "span:parentID", "span:name", "span:kind", "span:status", "span:statusMessage",
-	"span:duration", "span:childCount", "span:multiplier",
+	"span:duration", "span:childCount",
 	"trace:id", "trace:duration", "trace:rootName", "trace:rootService",
 	"event:name", "event:timeSinceStart",
 	"link:spanID", "link:traceID",

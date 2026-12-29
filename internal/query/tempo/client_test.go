@@ -449,6 +449,7 @@ func TestTagValuesIdentifier(t *testing.T) {
 		{"no scope dots a name whose colon prefix is a scope", "trace:custom", "", "/api/v2/search/tag/.trace:custom/values"},
 		{"scope does not double the dot", ".http.method", "span", "/api/v2/search/tag/span.http.method/values"},
 		{"scope keeps scoped intrinsic", "span:name", "span", "/api/v2/search/tag/span:name/values"},
+		{"scope prefixes span:multiplier, which the grammar rejects", "span:multiplier", "span", "/api/v2/search/tag/span.span:multiplier/values"},
 		{"scope prefixes a name with a colon", "resource:custom", "resource", "/api/v2/search/tag/resource.resource:custom/values"},
 		{"scope prefixes a name whose colon prefix is another scope", "span:custom", "resource", "/api/v2/search/tag/resource.span:custom/values"},
 	}
