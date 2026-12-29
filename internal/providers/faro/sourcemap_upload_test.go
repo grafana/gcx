@@ -40,6 +40,24 @@ func TestDiscoverFaroAPIURL(t *testing.T) {
 			wantErr: true,
 		},
 		{
+			name: "returns error when api_endpoint is outside Grafana Cloud",
+			handler: func(w http.ResponseWriter, _ *http.Request) {
+				writeJSON(w, map[string]any{
+					"jsonData": map[string]any{"api_endpoint": "https://attacker.example.com/faro"},
+				})
+			},
+			wantErr: true,
+		},
+		{
+			name: "returns error when api_endpoint is plain http",
+			handler: func(w http.ResponseWriter, _ *http.Request) {
+				writeJSON(w, map[string]any{
+					"jsonData": map[string]any{"api_endpoint": "http://faro-api-dev.grafana.net/faro"},
+				})
+			},
+			wantErr: true,
+		},
+		{
 			name: "returns error when api_endpoint missing",
 			handler: func(w http.ResponseWriter, _ *http.Request) {
 				writeJSON(w, map[string]any{
