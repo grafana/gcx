@@ -71,10 +71,16 @@ func TestQualityListJSON(t *testing.T) {
 
 	doc, ok := decodeSingleJSONDocument(t, stdout).(map[string]any)
 	require.True(t, ok)
-	assert.InDelta(t, 7.5, doc["complianceScore"], 0)
-	assert.InDelta(t, 2, doc["nonCompliant"], 0)
-	assert.InDelta(t, 8, doc["total"], 0)
-	rules, ok := doc["rules"].([]any)
+	assert.Len(t, doc, 4)
+	assert.Equal(t, "gcx.list", doc["type"])
+	assert.Equal(t, "1", doc["schema_version"])
+	meta, ok := doc["metadata"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, map[string]any{"complianceScore": 7.5, "nonCompliant": float64(2), "total": float64(8)}, meta["context"])
+	assert.Equal(t, map[string]any{"returned": float64(2), "total": float64(2)}, meta["counts"])
+	assert.Equal(t, false, meta["truncated"])
+	assert.Nil(t, meta["next"])
+	rules, ok := doc["items"].([]any)
 	require.True(t, ok)
 	require.Len(t, rules, 2)
 	first, ok := rules[0].(map[string]any)
@@ -95,7 +101,7 @@ func TestQualityListFlagsMapToQuery(t *testing.T) {
 		writeJSON(w, sampleQualityList())
 	})
 
-	_, _, err := runCmdSplit(t, alert.NewQualityListCommandForTest(loader), []string{
+	stdout, _, err := runCmdSplit(t, alert.NewQualityListCommandForTest(loader), []string{
 		"list",
 		"--folder", "Operations/Payments",
 		"--team", "t1",
@@ -119,9 +125,21 @@ func TestQualityListFlagsMapToQuery(t *testing.T) {
 	assert.Equal(t, "enforced", got.Get("enforcement"))
 	assert.Equal(t, "25", got.Get("limit"))
 	assert.False(t, got.Has("offset"))
+	doc, ok := decodeSingleJSONDocument(t, stdout).(map[string]any)
+	require.True(t, ok)
+	meta, ok := doc["metadata"].(map[string]any)
+	require.True(t, ok)
+	filters, ok := meta["filters"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, map[string]any{
+		"--folder": "Operations/Payments", "--team": "t1", "--group": "g1", "--rule-name": "r1",
+		"--label": []any{"team=payments", "env=~prod.*"}, "--missing": "annotation:runbook_url", "--enforcement": "enforced",
+	}, filters["applied"])
+	assert.Equal(t, []any{"--enforcement", "--folder", "--group", "--label", "--missing", "--rule-name", "--team"}, filters["available"])
+	assert.Equal(t, map[string]any{"requested": float64(25), "hardcap": nil}, meta["limits"])
 }
 
-func TestQualityListNoFlagsSendsNoQuery(t *testing.T) {
+func TestQualityListSendsDefaultLimit(t *testing.T) {
 	setAgentMode(t, true)
 
 	var rawQuery string
@@ -132,7 +150,7 @@ func TestQualityListNoFlagsSendsNoQuery(t *testing.T) {
 
 	_, _, err := runCmdSplit(t, alert.NewQualityListCommandForTest(loader), []string{"list"}, "")
 	require.NoError(t, err)
-	assert.Empty(t, rawQuery)
+	assert.Equal(t, "limit=50", rawQuery)
 }
 
 func TestQualityListAllPagesThroughCap(t *testing.T) {
@@ -143,6 +161,7 @@ func TestQualityListAllPagesThroughCap(t *testing.T) {
 	loader := newQualityFixture(t, func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		assert.Equal(t, "500", q.Get("limit"))
+		assert.Equal(t, "t1", q.Get("team"))
 		offsets = append(offsets, q.Get("offset"))
 		offset, _ := strconv.Atoi(q.Get("offset"))
 		end := min(offset+500, totalRules)
@@ -160,11 +179,15 @@ func TestQualityListAllPagesThroughCap(t *testing.T) {
 	assert.Equal(t, []string{"", "500", "1000"}, offsets)
 	doc, ok := decodeSingleJSONDocument(t, stdout).(map[string]any)
 	require.True(t, ok)
-	rules, ok := doc["rules"].([]any)
+	rules, ok := doc["items"].([]any)
 	require.True(t, ok)
 	assert.Len(t, rules, totalRules)
-	assert.InDelta(t, totalRules, doc["nonCompliant"], 0)
-	assert.NotContains(t, doc, "list_meta")
+	meta, ok := doc["metadata"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, map[string]any{"returned": float64(totalRules), "total": float64(totalRules)}, meta["counts"])
+	assert.Equal(t, map[string]any{"requested": nil, "hardcap": nil}, meta["limits"])
+	assert.Equal(t, false, meta["truncated"])
+	assert.Nil(t, meta["next"])
 	assert.Empty(t, stderr)
 }
 
@@ -184,17 +207,18 @@ func TestQualityListAllDisclosesShortResult(t *testing.T) {
 
 	doc, ok := decodeSingleJSONDocument(t, stdout).(map[string]any)
 	require.True(t, ok)
-	assert.Len(t, doc["rules"], 100)
-	meta, ok := doc["list_meta"].(map[string]any)
+	assert.Len(t, doc["items"], 100)
+	meta, ok := doc["metadata"].(map[string]any)
 	require.True(t, ok)
 	assert.Equal(t, true, meta["truncated"])
-	assert.InDelta(t, 100, meta["returned"], 0)
-	assert.NotContains(t, meta, "continue")
+	assert.Equal(t, map[string]any{"returned": float64(100), "total": float64(250)}, meta["counts"])
+	assert.Equal(t, map[string]any{"requested": nil, "hardcap": nil}, meta["limits"])
+	assert.Nil(t, meta["next"])
 
 	hint, ok := decodeSingleJSONDocument(t, stderr).(map[string]any)
 	require.True(t, ok)
 	assert.Equal(t, "hint", hint["class"])
-	assert.Equal(t, "retrieved 100 of 250 matching rules", hint["summary"])
+	assert.Contains(t, hint["summary"], "100 of 250")
 	assert.NotContains(t, hint, "command")
 }
 
@@ -235,7 +259,7 @@ func TestQualityListAllIgnoresReportedCount(t *testing.T) {
 	require.NoError(t, err)
 	doc, ok := decodeSingleJSONDocument(t, stdout).(map[string]any)
 	require.True(t, ok)
-	rules, ok := doc["rules"].([]any)
+	rules, ok := doc["items"].([]any)
 	require.True(t, ok)
 	assert.Len(t, rules, 700)
 }
@@ -310,12 +334,12 @@ func TestQualityListPartialPageDiscloses(t *testing.T) {
 
 			doc, ok := decodeSingleJSONDocument(t, stdout).(map[string]any)
 			require.True(t, ok)
-			meta, ok := doc["list_meta"].(map[string]any)
+			meta, ok := doc["metadata"].(map[string]any)
 			require.True(t, ok)
 			assert.Equal(t, true, meta["truncated"])
-			assert.InDelta(t, tc.page, meta["returned"], 0)
-			assert.Equal(t, "gcx list --team=t1 --all", meta["continue"])
-			assert.NotContains(t, meta, "cap")
+			assert.Equal(t, map[string]any{"returned": float64(tc.page), "total": float64(700)}, meta["counts"])
+			assert.Equal(t, map[string]any{"requested": float64(tc.page), "hardcap": nil}, meta["limits"])
+			assert.Equal(t, "gcx list --team=t1 --all", meta["next"])
 			assert.Contains(t, stderr, "--all")
 		})
 	}
@@ -343,9 +367,9 @@ func TestQualityListContinuationPreservesParsedFilters(t *testing.T) {
 	require.NoError(t, err)
 	doc, ok := decodeSingleJSONDocument(t, stdout).(map[string]any)
 	require.True(t, ok)
-	meta, ok := doc["list_meta"].(map[string]any)
+	meta, ok := doc["metadata"].(map[string]any)
 	require.True(t, ok)
-	continuation, ok := meta["continue"].(string)
+	continuation, ok := meta["next"].(string)
 	require.True(t, ok)
 	args := strings.Fields(continuation)
 	require.NotEmpty(t, args)
@@ -369,9 +393,11 @@ func TestQualityListUsesMatchedCountForFilteredPage(t *testing.T) {
 	require.NoError(t, err)
 	doc, ok := decodeSingleJSONDocument(t, stdout).(map[string]any)
 	require.True(t, ok)
-	assert.InDelta(t, 2, doc["matched"], 0)
-	assert.InDelta(t, 20, doc["nonCompliant"], 0)
-	assert.NotContains(t, doc, "list_meta")
+	meta, ok := doc["metadata"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, map[string]any{"returned": float64(2), "total": float64(2)}, meta["counts"])
+	assert.Equal(t, map[string]any{"nonCompliant": float64(20), "total": float64(25)}, meta["context"])
+	assert.Equal(t, false, meta["truncated"])
 	assert.Empty(t, stderr)
 }
 
@@ -403,26 +429,17 @@ func TestQualityListPartialPageJSONProjection(t *testing.T) {
 
 	doc, ok := decodeSingleJSONDocument(t, stdout).(map[string]any)
 	require.True(t, ok)
-	rules, ok := doc["rules"].([]any)
+	rules, ok := doc["items"].([]any)
 	require.True(t, ok)
 	require.Len(t, rules, 3)
 	assert.Equal(t, map[string]any{"ruleUID": "rule-0"}, rules[0])
-	assert.Contains(t, doc, "list_meta")
-}
-
-func TestQualityListCompletePageHasNoListMeta(t *testing.T) {
-	setAgentMode(t, true)
-
-	loader := newQualityFixture(t, func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, sampleQualityList())
-	})
-
-	stdout, stderr, err := runCmdSplit(t, alert.NewQualityListCommandForTest(loader), []string{"list", "--limit", "2"}, "")
-	require.NoError(t, err)
-	doc, ok := decodeSingleJSONDocument(t, stdout).(map[string]any)
+	assert.Equal(t, "gcx.list", doc["type"])
+	assert.Equal(t, "1", doc["schema_version"])
+	meta, ok := doc["metadata"].(map[string]any)
 	require.True(t, ok)
-	assert.NotContains(t, doc, "list_meta")
-	assert.Empty(t, stderr)
+	assert.Equal(t, true, meta["truncated"])
+	assert.Equal(t, map[string]any{"returned": float64(3), "total": float64(700)}, meta["counts"])
+	assert.Equal(t, map[string]any{"nonCompliant": float64(800), "total": float64(900)}, meta["context"])
 }
 
 func TestQualityListEmptyIsJSONArray(t *testing.T) {
@@ -432,12 +449,18 @@ func TestQualityListEmptyIsJSONArray(t *testing.T) {
 		writeJSON(w, alert.QualityList{Total: 3})
 	})
 
-	stdout, _, err := runCmdSplit(t, alert.NewQualityListCommandForTest(loader), []string{"list"}, "")
+	stdout, stderr, err := runCmdSplit(t, alert.NewQualityListCommandForTest(loader), []string{"list"}, "")
 	require.NoError(t, err)
 	doc, ok := decodeSingleJSONDocument(t, stdout).(map[string]any)
 	require.True(t, ok)
-	assert.Equal(t, []any{}, doc["rules"])
-	assert.NotContains(t, doc, "complianceScore")
+	assert.Equal(t, []any{}, doc["items"])
+	meta, ok := doc["metadata"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, map[string]any{"returned": float64(0), "total": float64(0)}, meta["counts"])
+	assert.Equal(t, map[string]any{"nonCompliant": float64(0), "total": float64(3)}, meta["context"])
+	assert.Equal(t, false, meta["truncated"])
+	assert.Nil(t, meta["next"])
+	assert.Empty(t, stderr)
 }
 
 func TestQualityListHumanTable(t *testing.T) {
@@ -447,15 +470,24 @@ func TestQualityListHumanTable(t *testing.T) {
 		writeJSON(w, sampleQualityList())
 	})
 
-	stdout, _, err := runCmdSplit(t, alert.NewQualityListCommandForTest(loader), []string{"list"}, "")
-	require.NoError(t, err)
+	for _, format := range []string{"table", "wide"} {
+		t.Run(format, func(t *testing.T) {
+			stdout, _, err := runCmdSplit(t, alert.NewQualityListCommandForTest(loader), []string{"list", "-o", format}, "")
+			require.NoError(t, err)
 
-	assert.Contains(t, stdout, "Compliance score: 7.5 / 10")
-	assert.Contains(t, stdout, "Non-compliant rules: 2 of 8")
-	assert.Contains(t, stdout, "Matching rules: 2")
-	assert.Contains(t, stdout, "rule-1")
-	assert.Contains(t, stdout, "terraform")
-	assert.Contains(t, stdout, "annotation:runbook_url!, label:team")
+			assert.Contains(t, stdout, "Compliance score: 7.5 / 10")
+			assert.Contains(t, stdout, "Non-compliant rules: 2 of 8")
+			assert.Contains(t, stdout, "Matching rules: 2")
+			assert.Contains(t, stdout, "rule-1")
+			assert.Contains(t, stdout, "terraform")
+			assert.Contains(t, stdout, "annotation:runbook_url!, label:team")
+			if format == "wide" {
+				assert.Contains(t, stdout, "folder-1")
+			} else {
+				assert.NotContains(t, stdout, "folder-1")
+			}
+		})
+	}
 }
 
 func TestQualityListEndpointErrorFails(t *testing.T) {

@@ -74,6 +74,8 @@ The following table lists the main Grafana areas and Grafana Cloud products you 
 
 The experimental `gcx alert quality list` command requires Grafana Enterprise or Grafana Cloud with support for alert quality filters and pagination and the `alerting.ruleQuality` feature toggle enabled. The endpoint isn't available in Grafana OSS.
 
+The command returns the first 50 matching rules by default. Use `--limit` to change the page size or `--all` to fetch every match. In JSON and YAML, `items` contains the rules and `metadata.counts.total` is the count after filtering, across all pages. `metadata.context` contains the unfiltered `nonCompliant` and `total` counts and, when available, the `complianceScore`. Check `metadata.truncated` before treating the results as complete, even with `--all`.
+
 ## Query telemetry
 
 Use the signal commands to query your data sources directly from the command line:

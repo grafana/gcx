@@ -20,7 +20,7 @@ const (
 
 	// qualityMaxLimit is the endpoint's page size cap.
 	qualityMaxLimit = 500
-	// qualityDefaultLimit is the endpoint's page size when no limit is sent.
+	// qualityDefaultLimit is the CLI's default page size.
 	qualityDefaultLimit = 50
 
 	paramLimit        = "limit"

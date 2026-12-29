@@ -1,7 +1,5 @@
 package alert
 
-import cmdio "github.com/grafana/gcx/internal/output"
-
 // QualityList is the response of the Alert Advisor non-compliant rules
 // endpoint. It mirrors alertrulequality.alerting.grafana.app/v0alpha1
 // NonCompliantRuleList.
@@ -16,12 +14,7 @@ type QualityList struct {
 	// ComplianceScore is the share of compliant rules on a 0 to 10 scale. It is
 	// absent when the policy requires nothing.
 	ComplianceScore *float64 `json:"complianceScore,omitempty"`
-	// ListMeta discloses a partial page. It is set by the command, never by the endpoint.
-	ListMeta *cmdio.ListMeta `json:"list_meta,omitempty" yaml:"list_meta,omitempty"`
 }
-
-// ListItemsKey names the item list for --json field selection.
-func (*QualityList) ListItemsKey() string { return "rules" }
 
 // QualityRule is an alert rule that misses at least one required field.
 type QualityRule struct {

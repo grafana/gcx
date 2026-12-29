@@ -56,7 +56,7 @@ func (o *qualityListOpts) setup(flags *pflag.FlagSet) {
 	flags.StringArrayVar(&o.Labels, "label", nil, "Label matcher (e.g. team=payments or env=~prod.*). Repeatable; all must match. Matching is case-sensitive by default.")
 	flags.StringVar(&o.Missing, "missing", "", "Only rules missing this field, as annotation:<key> or label:<key> (case-sensitive).")
 	flags.StringVar(&o.Enforcement, "enforcement", "", "Only rules with enforced findings (enforced) or only detect-only ones (detect-only).")
-	flags.IntVar(&o.Limit, "limit", 0, fmt.Sprintf("Rules per page (max %d, default %d when omitted). Use --all for every rule.", qualityMaxLimit, qualityDefaultLimit))
+	flags.IntVar(&o.Limit, "limit", qualityDefaultLimit, fmt.Sprintf("Rules per page (max %d). Use --all for every matching rule.", qualityMaxLimit))
 	flags.BoolVar(&o.All, "all", false, "Return every matching rule by paging through the endpoint.")
 }
 
@@ -90,7 +90,7 @@ func (o *qualityListOpts) Validate(flags *pflag.FlagSet) error {
 	if o.Limit < 0 || o.Limit > qualityMaxLimit {
 		return fmt.Errorf("--limit must be between 1 and %d", qualityMaxLimit)
 	}
-	if o.All && o.Limit != 0 {
+	if o.All && flags.Changed("limit") {
 		return errors.New("--all and --limit are mutually exclusive")
 	}
 	switch o.Enforcement {
@@ -125,18 +125,18 @@ Requires Grafana Enterprise or Grafana Cloud with alert quality filters and
 pagination and the alerting.ruleQuality feature toggle enabled. Grafana OSS
 does not serve this endpoint.
 
-The output carries the compliance score (0 to 10, over all rules you can see,
-unaffected by filters), the unfiltered counts, the number of rules matching
-the filters across all pages, and the rules with their manager kind and
-findings. A finding is a missing annotation or label, and is enforced when it
-blocks rule writes (marked with a trailing "!" in the table).
-Filters are applied by Grafana, and a rule must match all of them.
-Rules are ordered most missing fields first.
+Rules are ordered most missing fields first. A finding is a missing annotation
+or label and is enforced when it blocks rule writes (marked with "!" in the
+table). Grafana applies all filters to determine which rules match.
 
-Without --limit the endpoint returns its default page (50 rules). Use --all to
-page through every matching rule. If paging succeeds but retrieves fewer rules
-than Grafana reports matching, the command returns them with a partial-result
-hint.`,
+By default, return the first 50 matching rules. Use --all to page through every
+matching rule. If fewer rules are retrieved than Grafana reports matching, the
+result is marked as truncated, even with --all.
+
+In structured output, items contains the rules and metadata.counts.total is the
+number of matching rules across all pages. metadata.context contains the
+unfiltered nonCompliant and total counts and, when available, complianceScore
+(0 to 10, over all rules you can see).`,
 		Example: `  # List the first page of non-compliant rules
   gcx alert quality list
 
@@ -170,33 +170,44 @@ hint.`,
 			if err != nil {
 				return err
 			}
-			if list.Rules == nil {
-				list.Rules = []QualityRule{}
-			}
-
-			list.ListMeta = opts.listMeta(cmd, list)
-			if err := opts.IO.Encode(cmd.OutOrStdout(), list); err != nil {
-				return err
-			}
-			if opts.All && list.ListMeta != nil {
-				cmdio.EmitHint(cmd.ErrOrStderr(), fmt.Sprintf("retrieved %d of %d matching rules", list.ListMeta.Returned, list.Matched), "")
-			} else {
-				cmdio.EmitListTruncationHint(cmd.ErrOrStderr(), list.ListMeta)
-			}
-			return nil
+			return opts.encodeList(cmd, list)
 		},
 	}
 	opts.setup(cmd.Flags())
 	return cmd
 }
 
-func (o *qualityListOpts) listMeta(cmd *cobra.Command, list *QualityList) *cmdio.ListMeta {
-	n := len(list.Rules)
-	meta := cmdio.PagedListMeta(n, o.Limit, int64(n) < list.Matched, 0)
-	if meta == nil || o.All {
-		return meta
+func (o *qualityListOpts) encodeList(cmd *cobra.Command, list *QualityList) error {
+	limit := o.Limit
+	if o.All {
+		limit = 0
+	}
+	returned := len(list.Rules)
+	result := cmdio.PagedList(returned, limit, int64(returned) < list.Matched, 0).WithTotal(int(list.Matched))
+	listOpts := cmdio.ListOptions{
+		FilterFlags: []string{"folder", "team", "group", "rule-name", "label", "missing", "enforcement"},
+		Context:     map[string]any{"nonCompliant": list.NonCompliant, "total": list.Total},
+		Next: func(cmdio.ListResult) *string {
+			if o.All {
+				return nil
+			}
+			return new(o.allCommand(cmd))
+		},
+	}
+	if list.ComplianceScore != nil {
+		listOpts.Context["complianceScore"] = *list.ComplianceScore
 	}
 
+	page := cmdio.NewListPage(list.Rules, result, cmd.Flags(), listOpts)
+	if err := cmdio.EncodeList(&o.IO, cmd.OutOrStdout(), page, list); err != nil {
+		return err
+	}
+	o.IO.EmitListPageHint(cmd.ErrOrStderr(), page.Metadata, listOpts)
+	return nil
+}
+
+func (o *qualityListOpts) allCommand(cmd *cobra.Command) string {
+	// Use parsed flags so a filter value spelled "--limit" is not stripped.
 	args := append([]string{os.Args[0]}, strings.Fields(cmd.CommandPath())[1:]...)
 	cmd.Flags().Visit(func(flag *pflag.Flag) {
 		switch flag.Name {
@@ -209,8 +220,7 @@ func (o *qualityListOpts) listMeta(cmd *cobra.Command, list *QualityList) *cmdio
 			args = append(args, "--"+flag.Name+"="+flag.Value.String())
 		}
 	})
-	meta.Continue = cmdio.ShellCommand(append(args, "--all"))
-	return meta
+	return cmdio.ShellCommand(append(args, "--all"))
 }
 
 // qualityTableCodec renders the compliance score and counts, then the
