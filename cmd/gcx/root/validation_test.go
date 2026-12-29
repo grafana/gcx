@@ -435,5 +435,5 @@ func TestValidateArgs_LeafFlagValueMatchingCommandKeepsCorrection(t *testing.T) 
 	err := root.ValidateArgs(rootCmd, []string{"metrics", "--datasource", "labels", "lables"})
 	usage := asUsageError(t, err)
 	require.Len(t, usage.Corrections, 1)
-	assert.Equal(t, "gcx metrics --datasource labels labels", usage.Corrections[0].Command)
+	assert.Equal(t, "gcx metrics --datasource labels "+labels.Name(), usage.Corrections[0].Command)
 }
