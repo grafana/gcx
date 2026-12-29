@@ -155,20 +155,36 @@ func (t *RefreshTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 	return t.base().RoundTrip(clone)
 }
 
+// Credential is an OAuth access token and its expiry. A zero ExpiresAt means
+// the issuer gave no expiry.
+type Credential struct {
+	Token     string
+	ExpiresAt time.Time
+}
+
 // FreshToken returns a usable OAuth access token, refreshing and persisting it
 // through the same fail-closed Lock/Reload/OnRefresh lifecycle used by
 // RoundTrip when the current token is near expiry.
 func (t *RefreshTransport) FreshToken(ctx context.Context) (string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://localhost/", nil)
+	cred, err := t.FreshCredential(ctx)
 	if err != nil {
 		return "", err
 	}
+	return cred.Token, nil
+}
+
+// FreshCredential is FreshToken that also returns the expiry of the token.
+func (t *RefreshTransport) FreshCredential(ctx context.Context) (Credential, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://localhost/", nil)
+	if err != nil {
+		return Credential{}, err
+	}
 	if err := t.maybeRefresh(req); err != nil {
-		return "", err
+		return Credential{}, err
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return t.Token, nil
+	return Credential{Token: t.Token, ExpiresAt: t.ExpiresAt}, nil
 }
 
 func (t *RefreshTransport) base() http.RoundTripper {
@@ -521,7 +537,7 @@ func (t *RefreshTransport) doProxyRefresh(ctx context.Context, refreshToken stri
 
 	resp, err := t.base().RoundTrip(req)
 	if err != nil {
-		return RefreshResult{}, fmt.Errorf("refresh request failed: %w", err)
+		return RefreshResult{}, fmt.Errorf("refresh request failed: %w", &url.Error{Op: http.MethodPost, URL: refreshURL, Err: err})
 	}
 	defer func() { _ = resp.Body.Close() }()
 

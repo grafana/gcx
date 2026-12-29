@@ -448,3 +448,86 @@ func TestNamespacedRESTConfig_SetOnRefresh(t *testing.T) {
 		t.Fatal("expected OnRefresh callback to be called after token refresh")
 	}
 }
+
+func TestToRESTConfigWithoutNamespace(t *testing.T) {
+	tests := []struct {
+		name          string
+		grafana       func(serverURL string) *config.GrafanaConfig
+		withNamespace bool
+		wantHost      func(serverURL string) string
+		wantOAuth     bool
+		wantRequests  bool
+	}{
+		{
+			name: "oauth context sends no discovery request",
+			grafana: func(serverURL string) *config.GrafanaConfig {
+				return &config.GrafanaConfig{
+					Server:              serverURL,
+					ProxyEndpoint:       serverURL,
+					OAuthToken:          "gat_test_token",
+					OAuthTokenExpiresAt: time.Now().Add(time.Hour).Format(time.RFC3339),
+				}
+			},
+			wantHost:  func(serverURL string) string { return serverURL + "/api/cli/v1/proxy" },
+			wantOAuth: true,
+		},
+		{
+			name: "token context sends no request",
+			grafana: func(serverURL string) *config.GrafanaConfig {
+				return &config.GrafanaConfig{Server: serverURL, APIToken: "glsa_test_token"}
+			},
+			wantHost: func(serverURL string) string { return serverURL },
+		},
+		{
+			name: "ToRESTConfig still discovers the namespace of the same oauth context",
+			grafana: func(serverURL string) *config.GrafanaConfig {
+				return &config.GrafanaConfig{
+					Server:              serverURL,
+					ProxyEndpoint:       serverURL,
+					OAuthToken:          "gat_test_token",
+					OAuthTokenExpiresAt: time.Now().Add(time.Hour).Format(time.RFC3339),
+				}
+			},
+			withNamespace: true,
+			wantHost:      func(serverURL string) string { return serverURL + "/api/cli/v1/proxy" },
+			wantOAuth:     true,
+			wantRequests:  true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var hits int
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				hits++
+				http.NotFound(w, r)
+			}))
+			defer server.Close()
+
+			ctx := &config.Context{Name: "test", Grafana: tc.grafana(server.URL)}
+			var restCfg config.NamespacedRESTConfig
+			var err error
+			if tc.withNamespace {
+				restCfg, err = ctx.ToRESTConfig(t.Context())
+			} else {
+				restCfg, err = ctx.ToRESTConfigWithoutNamespace(t.Context())
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+
+			if got, want := restCfg.Host, tc.wantHost(server.URL); got != want {
+				t.Errorf("Host = %q, want %q", got, want)
+			}
+			if got := restCfg.IsOAuthProxy(); got != tc.wantOAuth {
+				t.Errorf("IsOAuthProxy() = %v, want %v", got, tc.wantOAuth)
+			}
+			if gotRequests := hits > 0; gotRequests != tc.wantRequests {
+				t.Errorf("server got %d requests, want requests: %v", hits, tc.wantRequests)
+			}
+			if !tc.withNamespace && restCfg.Namespace != "" {
+				t.Errorf("Namespace = %q, want empty", restCfg.Namespace)
+			}
+		})
+	}
+}

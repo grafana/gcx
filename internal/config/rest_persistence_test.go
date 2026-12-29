@@ -1299,3 +1299,76 @@ current-context: default
 	runInvocation() // second invocation must present the rotated gar_rotated
 	assert.Equal(t, "gar_rotated", presentedRefresh.Load(), "second invocation must load the rotated refresh token from disk")
 }
+
+func TestFreshOAuthCredential_PersistsRefreshedGeneration(t *testing.T) {
+	withFakeStore(t)
+	var refreshCalls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/cli/v1/auth/refresh" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		refreshCalls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": map[string]any{
+				"token":              "gat_cred_new",
+				"expires_at":         "2099-01-01T00:00:00Z",
+				"refresh_token":      "gar_cred_new",
+				"refresh_expires_at": "2099-02-01T00:00:00Z",
+			},
+		})
+	}))
+	defer srv.Close()
+
+	file := filepath.Join(t.TempDir(), "config.yaml")
+	writeTestConfigFile(t, file, `
+version: 1
+stacks:
+  default:
+    grafana:
+      server: "`+srv.URL+`"
+      proxy-endpoint: "`+srv.URL+`"
+      oauth-token: gat_cred_old
+      oauth-refresh-token: gar_cred_old
+      oauth-token-expires-at: "2020-01-01T00:00:00Z"
+      oauth-refresh-expires-at: "2099-01-01T00:00:00Z"
+      stack-id: 1
+contexts:
+  default:
+    stack: default
+current-context: default
+`)
+	cfg, err := config.Load(t.Context(), config.ExplicitConfigFile(file))
+	require.NoError(t, err)
+	restCfg, err := config.NewNamespacedRESTConfig(t.Context(), *cfg.Contexts["default"])
+	require.NoError(t, err)
+	restCfg.WireTokenPersistence(
+		t.Context(),
+		config.ExplicitConfigFile(file),
+		"default",
+		"default",
+		[]config.ConfigSource{{Path: file, Type: "explicit"}},
+	)
+
+	cred, err := restCfg.FreshOAuthCredential(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, "gat_cred_new", cred.Token)
+	assert.True(t, time.Date(2099, time.January, 1, 0, 0, 0, 0, time.UTC).Equal(cred.ExpiresAt), "ExpiresAt = %v", cred.ExpiresAt)
+	assert.Equal(t, int32(1), refreshCalls.Load())
+
+	reloaded, err := config.Load(t.Context(), config.ExplicitConfigFile(file))
+	require.NoError(t, err)
+	assert.Equal(t, "gat_cred_new", reloaded.Contexts["default"].Grafana.OAuthToken)
+	assert.Equal(t, "gar_cred_new", reloaded.Contexts["default"].Grafana.OAuthRefreshToken)
+}
+
+func TestFreshOAuthCredential_RequiresOAuthTransport(t *testing.T) {
+	restCfg, err := config.NewNamespacedRESTConfig(t.Context(), config.Context{
+		Grafana: &config.GrafanaConfig{Server: "https://grafana.invalid", APIToken: "glsa_test_token", OrgID: 1},
+	})
+	require.NoError(t, err)
+
+	_, err = restCfg.FreshOAuthCredential(t.Context())
+	require.ErrorContains(t, err, "OAuth proxy transport is not configured")
+}

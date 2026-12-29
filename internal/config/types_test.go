@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/grafana/gcx/internal/config"
 	"github.com/stretchr/testify/require"
@@ -787,4 +789,79 @@ func TestGrafanaConfig_AuthMethod_Roundtrip(t *testing.T) {
 		req.NoError(json.Unmarshal(data, &loaded))
 		req.Equal("token", loaded.AuthMethod)
 	})
+}
+
+func TestContext_ValidateWithoutNamespace(t *testing.T) {
+	validOAuth := func(serverURL string) *config.GrafanaConfig {
+		return &config.GrafanaConfig{
+			Server:              serverURL,
+			ProxyEndpoint:       serverURL,
+			OAuthToken:          "gat_test_token",
+			OAuthTokenExpiresAt: time.Now().Add(time.Hour).Format(time.RFC3339),
+		}
+	}
+	tests := []struct {
+		name          string
+		context       func(serverURL string) *config.Context
+		withNamespace bool
+		wantErr       string
+		wantRequests  bool
+	}{
+		{
+			name: "oauth context with stack-id 0 passes without a request",
+			context: func(serverURL string) *config.Context {
+				return &config.Context{Name: "test", Grafana: validOAuth(serverURL)}
+			},
+		},
+		{
+			name: "Validate sends a discovery request for the same context",
+			context: func(serverURL string) *config.Context {
+				return &config.Context{Name: "test", Grafana: validOAuth(serverURL)}
+			},
+			withNamespace: true,
+			wantRequests:  true,
+		},
+		{
+			name: "token context without a server fails",
+			context: func(string) *config.Context {
+				return &config.Context{Name: "test", Grafana: &config.GrafanaConfig{APIToken: "glsa_test_token"}}
+			},
+			wantErr: "server is required",
+		},
+		{
+			name: "undefined stack reference fails",
+			context: func(serverURL string) *config.Context {
+				return &config.Context{
+					Name:    "test",
+					Stack:   "missing",
+					Grafana: &config.GrafanaConfig{Server: serverURL, APIToken: "glsa_test_token"},
+				}
+			},
+			wantErr: `stack "missing" is not defined`,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var hits atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				hits.Add(1)
+				http.NotFound(w, r)
+			}))
+			defer server.Close()
+
+			ctx := tc.context(server.URL)
+			if tc.withNamespace {
+				_ = ctx.Validate(t.Context())
+			} else {
+				err := ctx.ValidateWithoutNamespace(t.Context())
+				if tc.wantErr == "" {
+					require.NoError(t, err)
+				} else {
+					require.ErrorContains(t, err, tc.wantErr)
+				}
+			}
+			require.Equal(t, tc.wantRequests, hits.Load() > 0, "server got %d requests", hits.Load())
+		})
+	}
 }

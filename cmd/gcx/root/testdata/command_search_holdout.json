@@ -74,6 +74,16 @@
     "expect_empty": false
   },
   {
+    "id": "H-62",
+    "stratum": "area_coverage",
+    "area": "auth",
+    "query": "let a local script call grafana with my existing gcx login",
+    "accepted": [
+      "gcx auth token"
+    ],
+    "expect_empty": false
+  },
+  {
     "id": "H-08",
     "stratum": "area_coverage",
     "area": "cloud",

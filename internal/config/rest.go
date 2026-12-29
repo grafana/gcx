@@ -74,6 +74,15 @@ func (n *NamespacedRESTConfig) FreshOAuthToken(ctx context.Context) (string, err
 	return n.oauthTransport.FreshToken(ctx)
 }
 
+// FreshOAuthCredential is FreshOAuthToken that also returns the expiry of the
+// token.
+func (n *NamespacedRESTConfig) FreshOAuthCredential(ctx context.Context) (auth.Credential, error) {
+	if n.oauthTransport == nil {
+		return auth.Credential{}, errors.New("OAuth proxy transport is not configured")
+	}
+	return n.oauthTransport.FreshCredential(ctx)
+}
+
 // SetOnRefresh registers a callback that is invoked after a successful OAuth
 // token refresh. This allows the call site (which has access to the config
 // source) to persist refreshed tokens back to the config file.
@@ -416,6 +425,10 @@ func parseRFC3339OrZero(s string) time.Time {
 
 // NewNamespacedRESTConfig creates a new namespaced REST config.
 func NewNamespacedRESTConfig(ctx context.Context, cfg Context) (NamespacedRESTConfig, error) {
+	return newRESTConfig(ctx, cfg, true)
+}
+
+func newRESTConfig(ctx context.Context, cfg Context, withNamespace bool) (NamespacedRESTConfig, error) {
 	if cfg.Grafana == nil {
 		return NamespacedRESTConfig{}, ValidationError{
 			Path:    fmt.Sprintf("$.contexts.'%s'", cfg.Name),
@@ -532,8 +545,10 @@ func NewNamespacedRESTConfig(ctx context.Context, cfg Context) (NamespacedRESTCo
 		return &httputils.CallerIDTransport{Base: rt}
 	}
 
-	// Namespace
-	namespace := resolveNamespace(ctx, selectedGrafana, authSelection.mode)
+	var namespace string
+	if withNamespace {
+		namespace = resolveNamespace(ctx, selectedGrafana, authSelection.mode)
+	}
 
 	return NamespacedRESTConfig{
 		Config:                 rcfg,
