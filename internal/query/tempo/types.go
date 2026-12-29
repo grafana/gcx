@@ -20,6 +20,7 @@ var tagScopes = []string{"resource", "span", "event", "link", "instrumentation"}
 var traceQLIntrinsics = []string{ //nolint:gochecknoglobals // constant-like lookup table
 	"duration", "name", "status", "statusMessage", "kind", "childCount", "parent",
 	"rootServiceName", "rootName", "traceDuration", "traceStartTime", "spanStartTime",
+	"nestedSetLeft", "nestedSetRight", "nestedSetParent",
 }
 
 // ValidateTagScope returns an error if scope is non-empty and not one of the valid scopes.

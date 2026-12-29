@@ -460,7 +460,8 @@ func traceQLIdentifier(tag, scope string) string {
 // isScopedIntrinsic reports whether tag has the form of a scoped intrinsic,
 // such as "span:name" or "trace:id". It matches the scope before the colon,
 // not a fixed list, so intrinsics added in newer Tempo versions still match.
+// The "resource" scope has no intrinsics, so "resource:x" is an attribute name.
 func isScopedIntrinsic(tag string) bool {
 	prefix, _, ok := strings.Cut(tag, ":")
-	return ok && (prefix == "trace" || slices.Contains(tagScopes, prefix))
+	return ok && prefix != "resource" && (prefix == "trace" || slices.Contains(tagScopes, prefix))
 }

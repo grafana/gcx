@@ -394,6 +394,26 @@ func TestTagValues(t *testing.T) {
 			},
 		},
 		{
+			name: "scope keeps resource attribute with a colon",
+			req:  tempo.TagValuesRequest{Tag: "resource:custom", Scope: "resource"},
+			handler: func(w http.ResponseWriter, r *http.Request) {
+				assert.Contains(t, r.URL.Path, "/api/v2/search/tag/resource.resource:custom/values")
+				writeJSON(t, w, tempo.TagValuesResponse{
+					TagValues: []tempo.TagValue{{Type: "string", Value: "v"}},
+				})
+			},
+		},
+		{
+			name: "no scope keeps nested set intrinsic",
+			req:  tempo.TagValuesRequest{Tag: "nestedSetLeft"},
+			handler: func(w http.ResponseWriter, r *http.Request) {
+				assert.Contains(t, r.URL.Path, "/api/v2/search/tag/nestedSetLeft/values")
+				writeJSON(t, w, tempo.TagValuesResponse{
+					TagValues: []tempo.TagValue{{Type: "int", Value: "1"}},
+				})
+			},
+		},
+		{
 			name: "no scope keeps intrinsic",
 			req:  tempo.TagValuesRequest{Tag: "status"},
 			handler: func(w http.ResponseWriter, r *http.Request) {
