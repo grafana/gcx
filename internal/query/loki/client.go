@@ -408,11 +408,22 @@ func summarizePatterns(patterns []Pattern) {
 // omitted.
 func setRangeParams(q url.Values, start, end time.Time) {
 	if !start.IsZero() {
-		q.Set("start", strconv.FormatInt(start.UnixNano(), 10))
+		q.Set("start", formatBound(start))
 	}
 	if !end.IsZero() {
-		q.Set("end", strconv.FormatInt(end.UnixNano(), 10))
+		q.Set("end", formatBound(end))
 	}
+}
+
+// formatBound writes t as Unix nanoseconds. Loki reads an integer of ten
+// digits or fewer as seconds, so a time that close to the epoch goes out as
+// RFC3339 instead.
+func formatBound(t time.Time) string {
+	ns := strconv.FormatInt(t.UnixNano(), 10)
+	if len(ns) <= 10 && ns != "0" {
+		return t.UTC().Format(time.RFC3339Nano)
+	}
+	return ns
 }
 
 func (c *Client) buildLabelsPath(datasourceUID string) string {

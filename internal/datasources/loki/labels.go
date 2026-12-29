@@ -50,7 +50,7 @@ func LabelsCmd(loader *providers.ConfigLoader) *cobra.Command {
 		Long: `List all labels or get values for a specific label from a Loki datasource.
 
 Without --from/--to or --since, no time range is sent and Loki uses its
-default window, which is the last 6 hours.`,
+own default window.`,
 		Example: `
 	# List all labels (use datasource UID, not name)
 	gcx datasources loki labels -d UID

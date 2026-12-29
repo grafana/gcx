@@ -53,7 +53,7 @@ func SeriesCmd(loader *providers.ConfigLoader) *cobra.Command {
 		Long: `List log streams (series) from a Loki datasource using LogQL stream selectors. At least one --match selector is required.
 
 Without --from/--to or --since, no time range is sent and Loki uses its
-default window, which is the last 6 hours.`,
+own default window.`,
 		Example: `
 	# List series matching a selector (use datasource UID, not name)
 	gcx datasources loki series -d UID --match '{job="varlogs"}'

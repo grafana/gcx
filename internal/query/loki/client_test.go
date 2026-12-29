@@ -116,6 +116,33 @@ func TestClient_LabelsInRange(t *testing.T) {
 	assert.False(t, capturedQuery.Has("end"))
 }
 
+// Loki reads an integer timestamp of ten digits or fewer as seconds, so a
+// nanosecond value that short must go out as RFC3339 instead.
+func TestClient_LabelsInRange_ShortNanosecondBounds(t *testing.T) {
+	var capturedQuery url.Values
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		capturedQuery = r.URL.Query()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":"success","data":["app"]}`))
+	}))
+	defer server.Close()
+
+	client, err := loki.NewClient(config.NamespacedRESTConfig{Config: rest.Config{Host: server.URL}, Namespace: "default"})
+	require.NoError(t, err)
+
+	start, end := time.Unix(1, 0), time.Unix(5, 500_000_000)
+	_, err = client.LabelsInRange(context.Background(), "loki-uid", "", start, end)
+	require.NoError(t, err)
+	assert.Equal(t, "1970-01-01T00:00:01Z", capturedQuery.Get("start"))
+	assert.Equal(t, "1970-01-01T00:00:05.5Z", capturedQuery.Get("end"))
+
+	// The epoch itself reads the same in seconds and nanoseconds.
+	_, err = client.LabelsInRange(context.Background(), "loki-uid", "", time.Unix(0, 0), time.Unix(1700000000, 0))
+	require.NoError(t, err)
+	assert.Equal(t, "0", capturedQuery.Get("start"))
+	assert.Equal(t, "1700000000000000000", capturedQuery.Get("end"))
+}
+
 func TestClient_LabelValues_Query(t *testing.T) {
 	var capturedPath string
 	var capturedQuery url.Values
