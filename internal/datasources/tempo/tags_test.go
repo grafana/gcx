@@ -228,6 +228,8 @@ func TestLabelsCmd_BadTimeFlagsFailBeforeAnyRequest(t *testing.T) {
 		{name: "empty from", args: []string{"--from", "", "--to", "now"}, wantErr: "invalid --from: value is empty"},
 		{name: "invalid from", args: []string{"--from", "not-a-time", "--to", "now"}, wantErr: "invalid --from time"},
 		{name: "from without to", args: []string{"--from", "now-1h"}, wantErr: "--to is required"},
+		{name: "range before the epoch", args: []string{"--from=-3600", "--to=-1"}, wantErr: "ends at or before"},
+		{name: "range ending at the epoch", args: []string{"--from=-3600", "--to", "0"}, wantErr: "ends at or before"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
