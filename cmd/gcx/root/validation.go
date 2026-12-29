@@ -92,6 +92,12 @@ func ValidateArgs(rootCmd *cobra.Command, args []string) error {
 			if !safe {
 				continue
 			}
+			// Cobra dispatches with Find. Skip a correction that Find would
+			// not resolve to the suggested command, such as one that has a
+			// shorthand bundle with a value before the command.
+			if found, _, err := rootCmd.Find(corrected); err != nil || found != sub {
+				continue
+			}
 			suggestions = append(suggestions, fmt.Sprintf("Did you mean '%s'?", invocation))
 			corrections = append(corrections, gcxerrors.Correction{
 				Command: invocation,
@@ -121,8 +127,9 @@ func ValidateArgs(rootCmd *cobra.Command, args []string) error {
 // resolve. A long flag or single shorthand with no equals sign takes the
 // next token unless the group knows it has a value when used on its own.
 //
-// It returns "" for a flag the group does not know in two cases, and Cobra's
+// It returns "" for a flag the group does not know in three cases, and Cobra's
 // flag error then describes the problem better:
+//   - No command defines it, so the next token may be a value of another flag.
 //   - A subcommand defines it as a boolean. Cobra cannot run a leaf's boolean
 //     flag put before the leaf's name.
 //   - Its apparent value is a subcommand name, so the flag most likely
@@ -159,7 +166,11 @@ func firstGroupPositional(cmd *cobra.Command, args []string) string {
 			}
 			continue
 		}
-		if descendantHasBoolFlag(cmd, lookup) {
+		// No command defines the flag, so its next token is not a value
+		// we can trust. Cobra's unknown flag error is the accurate one, and
+		// the token could be a secret that belongs to another flag.
+		known, hasBool := descendantFlag(cmd, lookup)
+		if !known || hasBool {
 			return ""
 		}
 		if i+1 < len(args) {
@@ -190,18 +201,22 @@ func bundleTakesNext(flags *pflag.FlagSet, letters string) (bool, bool) {
 	return false, true
 }
 
-func descendantHasBoolFlag(cmd *cobra.Command, lookup func(*pflag.FlagSet) *pflag.Flag) bool {
+// descendantFlag reports whether any descendant command defines the flag, and
+// whether any such definition takes no value on its own.
+func descendantFlag(cmd *cobra.Command, lookup func(*pflag.FlagSet) *pflag.Flag) (bool, bool) {
+	known, hasBool := false, false
 	for _, sub := range cmd.Commands() {
 		for _, fs := range []*pflag.FlagSet{sub.Flags(), sub.PersistentFlags()} {
-			if flag := lookup(fs); flag != nil && flag.NoOptDefVal != "" {
-				return true
+			if flag := lookup(fs); flag != nil {
+				known = true
+				hasBool = hasBool || flag.NoOptDefVal != ""
 			}
 		}
-		if descendantHasBoolFlag(sub, lookup) {
-			return true
-		}
+		subKnown, subBool := descendantFlag(sub, lookup)
+		known = known || subKnown
+		hasBool = hasBool || subBool
 	}
-	return false
+	return known, hasBool
 }
 
 func isSubcommandName(cmd *cobra.Command, name string) bool {

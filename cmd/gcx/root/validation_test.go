@@ -330,3 +330,36 @@ func TestValidateArgs_HelpFlagKeepsCobraHelp(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateArgs_UnknownFlagDoesNotLeakFollowingFlagValue(t *testing.T) {
+	rootCmd := &cobra.Command{Use: "gcx"}
+	group := &cobra.Command{Use: "metrics"}
+	labels := &cobra.Command{Use: "labels", Run: func(_ *cobra.Command, _ []string) {}}
+	labels.Flags().StringP("datasource", "d", "", "Datasource UID")
+	group.AddCommand(labels)
+	rootCmd.AddCommand(group)
+
+	// No command defines --bogus, so Cobra's unknown flag error is the
+	// accurate one. The value of --datasource must not appear as a command.
+	err := root.ValidateArgs(rootCmd, []string{"metrics", "--bogus", "--datasource", "secret-value"})
+	if err != nil {
+		assert.NotContains(t, err.Error(), "secret-value")
+	}
+	require.NoError(t, err)
+}
+
+func TestValidateArgs_NoCorrectionCobraCannotDispatch(t *testing.T) {
+	rootCmd := &cobra.Command{Use: "gcx"}
+	rootCmd.PersistentFlags().CountP("verbose", "v", "Verbosity")
+	group := &cobra.Command{Use: "metrics"}
+	group.Flags().StringP("output", "o", "", "Output format")
+	labels := &cobra.Command{Use: "labels", Run: func(_ *cobra.Command, _ []string) {}}
+	group.AddCommand(labels)
+	rootCmd.AddCommand(group)
+
+	// Cobra's Find does not skip the value of a shorthand bundle, so it
+	// cannot dispatch "-vo json labels". The correction would fail.
+	err := root.ValidateArgs(rootCmd, []string{"metrics", "-vo", "json", "lables"})
+	usage := asUsageError(t, err)
+	assert.Empty(t, usage.Corrections)
+}
