@@ -363,3 +363,33 @@ func TestValidateArgs_NoCorrectionCobraCannotDispatch(t *testing.T) {
 	usage := asUsageError(t, err)
 	assert.Empty(t, usage.Corrections)
 }
+
+func TestValidateArgs_FlagValueThatLooksLikeFlagDefersToCobra(t *testing.T) {
+	rootCmd := &cobra.Command{Use: "gcx"}
+	group := &cobra.Command{Use: "metrics"}
+	labels := &cobra.Command{Use: "labels", Run: func(_ *cobra.Command, _ []string) {}}
+	labels.Flags().StringP("datasource", "d", "", "Datasource UID")
+	group.AddCommand(labels)
+	rootCmd.AddCommand(group)
+
+	// The flag is missing its value, so the token after the next one belongs
+	// to another flag. It must not be reported as an unknown command.
+	err := root.ValidateArgs(rootCmd, []string{"metrics", "--datasource", "--token", "secret-value"})
+	require.NoError(t, err)
+}
+
+func TestValidateArgs_CorrectsGroupTypoBeforeNestedCommand(t *testing.T) {
+	rootCmd := &cobra.Command{Use: "gcx"}
+	group := &cobra.Command{Use: "datasources"}
+	prom := &cobra.Command{Use: "prometheus"}
+	labels := &cobra.Command{Use: "labels", Run: func(_ *cobra.Command, _ []string) {}}
+	labels.Flags().StringP("datasource", "d", "", "Datasource UID")
+	prom.AddCommand(labels)
+	group.AddCommand(prom)
+	rootCmd.AddCommand(group)
+
+	err := root.ValidateArgs(rootCmd, []string{"datasources", "prometehus", "labels", "-d", "UID"})
+	usage := asUsageError(t, err)
+	require.Len(t, usage.Corrections, 1)
+	assert.Equal(t, "gcx datasources prometheus labels -d UID", usage.Corrections[0].Command)
+}

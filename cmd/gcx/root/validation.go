@@ -95,7 +95,7 @@ func ValidateArgs(rootCmd *cobra.Command, args []string) error {
 			// Cobra dispatches with Find. Skip a correction that Find would
 			// not resolve to the suggested command, such as one that has a
 			// shorthand bundle with a value before the command.
-			if found, _, err := rootCmd.Find(corrected); err != nil || found != sub {
+			if found, _, err := rootCmd.Find(corrected); err != nil || !isSameOrDescendant(found, sub) {
 				continue
 			}
 			suggestions = append(suggestions, fmt.Sprintf("Did you mean '%s'?", invocation))
@@ -162,6 +162,9 @@ func firstGroupPositional(cmd *cobra.Command, args []string) string {
 		}
 		if flag := lookup(flags); flag != nil {
 			if flag.NoOptDefVal == "" {
+				if valueLooksLikeFlag(args, i+1) {
+					return ""
+				}
 				i++
 			}
 			continue
@@ -174,6 +177,9 @@ func firstGroupPositional(cmd *cobra.Command, args []string) string {
 			return ""
 		}
 		if i+1 < len(args) {
+			if valueLooksLikeFlag(args, i+1) {
+				return ""
+			}
 			i++
 			if isSubcommandName(cmd, args[i]) {
 				return ""
@@ -217,6 +223,22 @@ func descendantFlag(cmd *cobra.Command, lookup func(*pflag.FlagSet) *pflag.Flag)
 		hasBool = hasBool || subBool
 	}
 	return known, hasBool
+}
+
+// valueLooksLikeFlag reports whether the token at index is a flag. pflag
+// would take it as the value of the flag before it, but a missing value is
+// more likely, and the token after it may belong to another flag.
+func valueLooksLikeFlag(args []string, index int) bool {
+	return index < len(args) && len(args[index]) > 1 && strings.HasPrefix(args[index], "-")
+}
+
+func isSameOrDescendant(cmd, ancestor *cobra.Command) bool {
+	for c := cmd; c != nil; c = c.Parent() {
+		if c == ancestor {
+			return true
+		}
+	}
+	return false
 }
 
 func isSubcommandName(cmd *cobra.Command, name string) bool {
