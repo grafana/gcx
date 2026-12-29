@@ -18,6 +18,10 @@ import (
 	"strings"
 )
 
+// ErrDownload is returned when gcx can't download an extension's release
+// artifact.
+var ErrDownload = errors.New("download")
+
 // maxArtifactSize bounds downloads and extracted executables.
 const maxArtifactSize = 1 << 30
 
@@ -65,18 +69,11 @@ func archiveFormat(url string) string {
 }
 
 func (s *Store) download(ctx context.Context, url, sum, dst string) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	body, err := s.open(ctx, url)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w %s: %w", ErrDownload, url, err)
 	}
-	resp, err := s.HTTPClient.Do(req)
-	if err != nil {
-		return fmt.Errorf("download %s: %w", url, err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("download %s: %s", url, resp.Status)
-	}
+	defer body.Close()
 
 	f, err := os.Create(dst)
 	if err != nil {
@@ -84,13 +81,35 @@ func (s *Store) download(ctx context.Context, url, sum, dst string) error {
 	}
 	defer f.Close()
 	h := sha256.New()
-	if err := copyLimited(io.MultiWriter(f, h), resp.Body); err != nil {
-		return fmt.Errorf("download %s: %w", url, err)
+	if err := copyLimited(io.MultiWriter(f, h), body); err != nil {
+		return fmt.Errorf("%w %s: %w", ErrDownload, url, err)
 	}
 	if got := hex.EncodeToString(h.Sum(nil)); sum != "" && !strings.EqualFold(got, sum) {
 		return fmt.Errorf("checksum mismatch for %s: manifest has %s, downloaded %s", url, sum, got)
 	}
 	return f.Close()
+}
+
+func (s *Store) open(ctx context.Context, url string) (io.ReadCloser, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := s.HTTPClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode == http.StatusOK {
+		return resp.Body, nil
+	}
+	resp.Body.Close()
+	switch m := githubAssetURL.FindStringSubmatch(url); {
+	case m != nil && resp.StatusCode == http.StatusNotFound:
+		return s.openGitHubAsset(ctx, m)
+	case m == nil && (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden):
+		return nil, fmt.Errorf("%s; gcx sends credentials only to GitHub release downloads, so an artifact hosted elsewhere must be downloadable without them", resp.Status)
+	}
+	return nil, errors.New(resp.Status)
 }
 
 func extractTarGz(archive, bin, dst string) error {

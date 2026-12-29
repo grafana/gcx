@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"os/exec"
@@ -84,13 +85,18 @@ func cloneTag(ctx context.Context, url, tag, dir string) (string, error) {
 }
 
 func git(ctx context.Context, args ...string) (string, error) {
+	return runGit(ctx, nil, nil, args...)
+}
+
+func runGit(ctx context.Context, stdin io.Reader, env []string, args ...string) (string, error) {
 	if _, err := exec.LookPath("git"); err != nil {
 		return "", errors.New("git is required to install extensions from a repository")
 	}
 	cmd := exec.CommandContext(ctx, "git", args...)
 	// Fail instead of waiting for credentials nobody can type; credential
 	// helpers still work.
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	cmd.Env = append(append(os.Environ(), "GIT_TERMINAL_PROMPT=0"), env...)
+	cmd.Stdin = stdin
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
