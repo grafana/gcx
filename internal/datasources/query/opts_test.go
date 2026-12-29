@@ -381,6 +381,32 @@ func TestTimeRangeOpts_ResolveTimeRange(t *testing.T) {
 		{name: "invalid from", args: []string{"--from", "not-a-time", "--to", "now"}, wantErr: "invalid --from time"},
 		{name: "reversed range", args: []string{"--from", "now", "--to", "now-1h"}, wantErr: "--from must not be after --to"},
 		{
+			name:    "zero time as from",
+			args:    []string{"--from", "0001-01-01T00:00:00Z", "--to", "now"},
+			wantErr: "invalid --from time: zero time",
+		},
+		{
+			name:    "zero time as to",
+			args:    []string{"--from", "now-1h", "--to", "0001-01-01T00:00:00Z"},
+			wantErr: "invalid --to time: zero time",
+		},
+		{
+			name:    "from before the nanosecond range",
+			args:    []string{"--from", "1600-01-01T00:00:00Z", "--to", "now"},
+			wantErr: "invalid --from time: outside the supported range",
+		},
+		{
+			name:    "to after the nanosecond range",
+			args:    []string{"--from", "now", "--to", "2500-01-01T00:00:00Z"},
+			wantErr: "invalid --to time: outside the supported range",
+		},
+		{
+			name:      "unix epoch is a valid bound",
+			args:      []string{"--from", "0", "--to", "3600"},
+			wantStart: time.Unix(0, 0),
+			wantEnd:   time.Unix(3600, 0),
+		},
+		{
 			name:      "equal bounds are allowed",
 			args:      []string{"--from", "now", "--to", "now"},
 			wantStart: now,

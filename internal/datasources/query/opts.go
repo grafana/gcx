@@ -3,12 +3,20 @@ package query
 import (
 	"errors"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/grafana/gcx/internal/gcxerrors"
 	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+)
+
+// minBound and maxBound are the earliest and latest times that fit in Unix
+// nanoseconds.
+var (
+	minBound = time.Unix(0, math.MinInt64) //nolint:gochecknoglobals // constants
+	maxBound = time.Unix(0, math.MaxInt64) //nolint:gochecknoglobals // constants
 )
 
 // TimeRangeOpts holds --from, --to, and --since flags for time range resolution.
@@ -43,10 +51,32 @@ func (opts *TimeRangeOpts) ResolveTimeRange(cmd *cobra.Command, now time.Time) (
 	if err != nil {
 		return time.Time{}, time.Time{}, gcxerrors.NewCommandUsageError(cmd, "", err)
 	}
+	if err := checkBound("--from", opts.From, start); err != nil {
+		return time.Time{}, time.Time{}, gcxerrors.NewCommandUsageError(cmd, "", err)
+	}
+	if err := checkBound("--to", opts.To, end); err != nil {
+		return time.Time{}, time.Time{}, gcxerrors.NewCommandUsageError(cmd, "", err)
+	}
 	if !start.IsZero() && !end.IsZero() && start.After(end) {
 		return time.Time{}, time.Time{}, gcxerrors.NewCommandUsageError(cmd, "", errors.New("--from must not be after --to"))
 	}
 	return start, end, nil
+}
+
+// checkBound rejects a bound that was set but cannot be sent. A zero time looks
+// like "no bound" to the clients, so it would drop the bound without a word.
+// Times outside the int64 nanosecond range overflow in the Loki client.
+func checkBound(name, raw string, t time.Time) error {
+	if raw == "" {
+		return nil
+	}
+	if t.IsZero() {
+		return fmt.Errorf("invalid %s time: zero time is not a valid bound", name)
+	}
+	if t.Before(minBound) || t.After(maxBound) {
+		return fmt.Errorf("invalid %s time: outside the supported range (years 1678 to 2262)", name)
+	}
+	return nil
 }
 
 // rejectEmptyTimeFlags errors when --from, --to or --since is set to an empty
