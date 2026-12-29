@@ -190,13 +190,6 @@ func TestLabelsCmd_TimeRange(t *testing.T) {
 			wantEnd:   "1767830400",
 		},
 		{
-			name:      "a fractional end just after the epoch is accepted",
-			args:      []string{"--from", "0", "--to", "0.75"},
-			path:      tempoTagsPath,
-			wantStart: "1",
-			wantEnd:   "2",
-		},
-		{
 			name:      "a seven day range with fractional bounds keeps its length",
 			args:      []string{"--since", "7d", "--to", "2026-01-08T00:00:00.750Z"},
 			path:      tempoTagsPath,
@@ -256,8 +249,9 @@ func TestLabelsCmd_BadTimeFlagsFailBeforeAnyRequest(t *testing.T) {
 		{name: "empty from", args: []string{"--from", "", "--to", "now"}, wantErr: "invalid --from: value is empty"},
 		{name: "invalid from", args: []string{"--from", "not-a-time", "--to", "now"}, wantErr: "invalid --from time"},
 		{name: "from without to", args: []string{"--from", "now-1h"}, wantErr: "--to is required"},
-		{name: "range before the epoch", args: []string{"--from=-3600", "--to=-1"}, wantErr: "ends at or before"},
-		{name: "range ending at the epoch", args: []string{"--from=-3600", "--to", "0"}, wantErr: "ends at or before"},
+		{name: "range before the epoch", args: []string{"--from=-3600", "--to=-1"}, wantErr: "ends before"},
+		{name: "range ending at the epoch", args: []string{"--from=-3600", "--to", "0"}, wantErr: "ends before"},
+		{name: "range inside the first second of the epoch", args: []string{"--from", "0", "--to", "0.75"}, wantErr: "ends before"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

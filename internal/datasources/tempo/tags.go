@@ -109,10 +109,10 @@ not support this format return the standard response.`,
 			if err != nil {
 				return err
 			}
-			// Tempo reads Unix 0 as "not set", so it cannot search a range
-			// that ends at or before the epoch.
-			if !end.IsZero() && !end.After(time.Unix(0, 0)) {
-				return gcxerrors.NewCommandUsageError(cmd, "", errors.New("invalid --to time: Tempo cannot search a range that ends at or before 1970-01-01T00:00:00Z"))
+			// Tempo reads Unix 0 as "not set", so it cannot search the first
+			// second of 1970 or anything before it.
+			if !end.IsZero() && end.Before(time.Unix(1, 0)) {
+				return gcxerrors.NewCommandUsageError(cmd, "", errors.New("invalid --to time: Tempo cannot search a range that ends before 1970-01-01T00:00:01Z"))
 			}
 
 			ctx := cmd.Context()
