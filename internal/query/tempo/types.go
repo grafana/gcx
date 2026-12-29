@@ -15,10 +15,12 @@ const AcceptLLM = "application/vnd.grafana.llm"
 // tagScopes lists the valid Tempo tag scopes.
 var tagScopes = []string{"resource", "span", "event", "link", "instrumentation"} //nolint:gochecknoglobals // constant-like lookup table
 
-// traceQLIntrinsics lists the unscoped TraceQL intrinsics.
+// traceQLIntrinsics lists the unscoped TraceQL intrinsics. It is the union
+// over Tempo versions: 2.9 accepts "traceStartTime" and "childCount" bare,
+// newer versions accept fewer.
 var traceQLIntrinsics = []string{ //nolint:gochecknoglobals // constant-like lookup table
 	"duration", "name", "status", "statusMessage", "kind", "childCount", "parent",
-	"rootServiceName", "rootName", "traceDuration",
+	"rootServiceName", "rootName", "traceDuration", "traceStartTime", "spanStartTime",
 	"nestedSetLeft", "nestedSetRight", "nestedSetParent",
 }
 
