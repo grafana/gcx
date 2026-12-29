@@ -140,10 +140,14 @@ func (opts *TimeRangeOpts) ValidateTimeRange() error {
 		return fmt.Errorf("invalid --to time: %w", err)
 	}
 	if end.IsZero() {
+		if opts.To != "" {
+			return errors.New("invalid --to time: zero time is not a valid bound")
+		}
 		end = now
 	}
-	opts.From = end.Add(-d).Format(time.RFC3339)
-	opts.To = end.Format(time.RFC3339)
+	// Nano keeps sub-second --since values and --to fractions.
+	opts.From = end.Add(-d).Format(time.RFC3339Nano)
+	opts.To = end.Format(time.RFC3339Nano)
 
 	return nil
 }

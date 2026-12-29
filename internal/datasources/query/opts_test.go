@@ -401,6 +401,17 @@ func TestTimeRangeOpts_ResolveTimeRange(t *testing.T) {
 			wantErr: "invalid --to time: outside the supported range",
 		},
 		{
+			name:    "since with a zero time as to",
+			args:    []string{"--since", "1h", "--to", "0001-01-01T00:00:00Z"},
+			wantErr: "invalid --to time: zero time",
+		},
+		{
+			name:      "since keeps subsecond precision",
+			args:      []string{"--since", "500ms", "--to", "2026-01-01T00:00:00.750Z"},
+			wantStart: time.Date(2026, 1, 1, 0, 0, 0, 250_000_000, time.UTC),
+			wantEnd:   time.Date(2026, 1, 1, 0, 0, 0, 750_000_000, time.UTC),
+		},
+		{
 			name:      "unix epoch is a valid bound",
 			args:      []string{"--from", "0", "--to", "3600"},
 			wantStart: time.Unix(0, 0),
