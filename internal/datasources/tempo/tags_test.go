@@ -169,6 +169,13 @@ func TestLabelsCmd_TimeRange(t *testing.T) {
 			wantEnd:   "1767225601",
 		},
 		{
+			name:      "a sub-second range across a second boundary covers the tail",
+			args:      []string{"--since", "500ms", "--to", "2026-01-01T00:00:01.250Z"},
+			path:      tempoTagsPath,
+			wantStart: fromSeconds,
+			wantEnd:   "1767225602",
+		},
+		{
 			name:      "a seven day range with fractional bounds keeps its length",
 			args:      []string{"--since", "7d", "--to", "2026-01-08T00:00:00.750Z"},
 			path:      tempoTagsPath,

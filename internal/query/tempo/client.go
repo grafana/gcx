@@ -413,19 +413,24 @@ func (c *Client) Diff(ctx context.Context, datasourceUID string, req DiffRequest
 }
 
 // setRangeParams sets start and end in whole Unix seconds. A zero bound is
-// omitted. Both bounds round down, so a whole-second range keeps its length
-// (Tempo caps the search window at 7 days by default). A range that would
-// collapse to one second gets an end one second after the start. Tempo reads
-// a start or end of 0 as "not set", so a start at or before the epoch goes
-// out as 1.
+// omitted. The start rounds down. The end rounds down when the range is a whole
+// number of seconds, so a 7 day range stays 7 days (Tempo caps the search
+// window at 7 days by default). Any other range rounds the end up, so it still
+// covers what was asked. A range that would collapse to one second gets an end
+// one second after the start. Tempo reads a start or end of 0 as "not set", so
+// a start at or before the epoch goes out as 1.
 func setRangeParams(q url.Values, start, end time.Time) {
-	var startSec, endSec int64
+	var startSec int64
 	if !start.IsZero() {
 		startSec = max(start.Unix(), 1)
 		q.Set("start", strconv.FormatInt(startSec, 10))
 	}
 	if !end.IsZero() {
-		endSec = end.Unix()
+		endSec := end.Unix()
+		wholeSpan := !start.IsZero() && end.Sub(start)%time.Second == 0
+		if end.Nanosecond() > 0 && !wholeSpan {
+			endSec++
+		}
 		if startSec > 0 && endSec <= startSec && !end.Before(start) {
 			endSec = startSec + 1
 		}
