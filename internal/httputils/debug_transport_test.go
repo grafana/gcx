@@ -62,6 +62,7 @@ func TestRequestResponseLoggingRoundTripper_Dumps(t *testing.T) {
 		reqBody     string
 		respBody    string
 		contentType string
+		secretBody  bool
 		wantInLog   []string
 		notInLog    []string
 	}{
@@ -78,6 +79,21 @@ func TestRequestResponseLoggingRoundTripper_Dumps(t *testing.T) {
 				// Only DumpRequestOut writes this request header.
 				"Accept-Encoding: gzip",
 			},
+		},
+		{
+			name:       "post marked secret dumps headers without the body",
+			method:     http.MethodPost,
+			reqBody:    `{"signingSecret":"s3cret-value"}`,
+			respBody:   `{"id":"cb-1"}`,
+			secretBody: true,
+			wantInLog: []string{
+				"http request dump",
+				"POST /api/schedules/ HTTP/1.1",
+				"[body omitted: it carries secrets]",
+				"http response dump",
+				`{"id":"cb-1"}`,
+			},
+			notInLog: []string{"s3cret-value"},
 		},
 		{
 			name:     "get dumps the response body",
@@ -122,6 +138,9 @@ func TestRequestResponseLoggingRoundTripper_Dumps(t *testing.T) {
 
 			var out bytes.Buffer
 			ctx := debugLogContext(t, &out)
+			if tt.secretBody {
+				ctx = httputils.WithSecretRequestBody(ctx)
+			}
 
 			var body io.Reader
 			if tt.reqBody != "" {

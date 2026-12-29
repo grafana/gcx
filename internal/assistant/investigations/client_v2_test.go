@@ -138,6 +138,7 @@ func TestListLodestone_LosslessSummary(t *testing.T) {
 					"completionQuality": "degraded",
 					"degradedReason":    "token budget exhausted",
 					"labels":            map[string]string{"env": "prod"},
+					"sourceLabels":      map[string]string{"team": "payments"},
 					"ownerUserId":       "owner-1",
 					"activeLoopCount":   2,
 				}},
@@ -192,6 +193,7 @@ func TestListLodestone_LosslessSummary(t *testing.T) {
 	require.NotNil(t, s.DegradedReason)
 	assert.Equal(t, "token budget exhausted", *s.DegradedReason)
 	assert.Equal(t, map[string]string{"env": "prod"}, s.Labels)
+	assert.Equal(t, map[string]string{"team": "payments"}, s.SourceLabels)
 	assert.Equal(t, "owner-1", s.OwnerUserID)
 	assert.Equal(t, 2, s.ActiveLoopCount)
 }
@@ -208,7 +210,7 @@ func TestLodestoneSummary_RequiredFieldsSerialized(t *testing.T) {
 	for _, key := range []string{"id", "title", "description", "state", "chatId", "createdAt", "updatedAt"} {
 		assert.Contains(t, m, key, "required summary field %q must serialize even when empty", key)
 	}
-	for _, key := range []string{"variant", "tokensUsed", "source", "agents", "progress", "completionQuality", "degradedReason", "labels", "ownerUserId", "activeLoopCount"} {
+	for _, key := range []string{"variant", "tokensUsed", "source", "agents", "progress", "completionQuality", "degradedReason", "labels", "sourceLabels", "ownerUserId", "activeLoopCount"} {
 		assert.NotContains(t, m, key, "optional summary field %q must stay omitempty like the server's", key)
 	}
 
