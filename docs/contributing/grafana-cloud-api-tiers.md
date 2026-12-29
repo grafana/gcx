@@ -81,6 +81,10 @@ reflecting Grafana's 10-year evolution from REST to K8s-style to plugin-hosted:
 The K8s-style tier is where Grafana's architecture is heading. Legacy REST and
 plugin-resources coexist indefinitely because many products haven't moved.
 
+Plugin settings are stack data that a plugin admin can edit. A Tier 3 URL read
+from them (for example SM's `apiHost`) must pass `auth.ValidateEndpointURL`
+before it receives a Cloud token.
+
 ## Tier 3 — Regional runtime
 
 **Host**: dedicated per-product regional hostnames under `grafana.net`.

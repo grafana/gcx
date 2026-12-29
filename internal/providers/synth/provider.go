@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/grafana/gcx/internal/auth"
 	"github.com/grafana/gcx/internal/cloud"
 	"github.com/grafana/gcx/internal/config"
 	dsquery "github.com/grafana/gcx/internal/datasources/query"
@@ -400,6 +401,10 @@ func discoverSMURL(ctx context.Context, cfg config.NamespacedRESTConfig) (string
 
 	if settings.JSONData.APIHost == "" {
 		return "", errors.New("apiHost not found in SM plugin settings")
+	}
+	// Plugin settings are stack data, and this URL receives the Cloud token.
+	if err := auth.ValidateEndpointURL(settings.JSONData.APIHost); err != nil {
+		return "", fmt.Errorf("apiHost in SM plugin settings: %w; set providers.synth.sm-url to use another SM API", err)
 	}
 
 	return settings.JSONData.APIHost, nil
