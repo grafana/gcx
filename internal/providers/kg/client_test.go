@@ -21,7 +21,7 @@ func newTestClient(t *testing.T, server *httptest.Server) *kg.Client {
 		Config:    rest.Config{Host: server.URL},
 		Namespace: "stack-123",
 	}
-	c, err := kg.NewClient(cfg)
+	c, err := kg.NewClient(t.Context(), nil, cfg)
 	require.NoError(t, err)
 	return c
 }

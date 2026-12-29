@@ -105,7 +105,7 @@ and entries already written stay written if a later entry fails.`,
 			if err != nil {
 				return err
 			}
-			client, err := NewClient(cfg)
+			client, err := NewClient(cmd.Context(), loader, cfg)
 			if err != nil {
 				return err
 			}
@@ -294,7 +294,7 @@ This command uses the Knowledge Graph write API, which is gated server-side.`,
 			if err != nil {
 				return err
 			}
-			client, err := NewClient(cfg)
+			client, err := NewClient(cmd.Context(), loader, cfg)
 			if err != nil {
 				return err
 			}
@@ -451,7 +451,7 @@ and entries already written stay written if a later entry fails.`,
 			if err != nil {
 				return err
 			}
-			client, err := NewClient(cfg)
+			client, err := NewClient(cmd.Context(), loader, cfg)
 			if err != nil {
 				return err
 			}
@@ -641,7 +641,7 @@ This command uses the Knowledge Graph write API, which is gated server-side.`,
 			if err != nil {
 				return err
 			}
-			client, err := NewClient(cfg)
+			client, err := NewClient(cmd.Context(), loader, cfg)
 			if err != nil {
 				return err
 			}

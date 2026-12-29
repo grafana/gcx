@@ -28,15 +28,21 @@ type Client struct {
 	httpClient *http.Client
 	host       string
 	namespace  string
+	cfg        config.NamespacedRESTConfig
+	router     router
 }
 
 // NewClient creates a new KG client from the given REST config.
-func NewClient(cfg config.NamespacedRESTConfig) (*Client, error) {
+func NewClient(cfg config.NamespacedRESTConfig, opts ...Option) (*Client, error) {
 	httpClient, err := rest.HTTPClientFor(&cfg.Config)
 	if err != nil {
 		return nil, fmt.Errorf("kg: failed to create HTTP client: %w", err)
 	}
-	return &Client{httpClient: httpClient, host: cfg.Host, namespace: cfg.Namespace}, nil
+	c := &Client{httpClient: httpClient, host: cfg.Host, namespace: cfg.Namespace, cfg: cfg}
+	for _, opt := range opts {
+		opt(c)
+	}
+	return c, nil
 }
 
 // Host returns the configured stack host this client targets.
@@ -62,7 +68,11 @@ func (c *Client) GetJSONAllowEmpty(ctx context.Context, path string, v any) erro
 }
 
 func (c *Client) getJSON(ctx context.Context, path string, v any, allowEmpty bool) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.host+path, nil)
+	u, err := c.URL(ctx, path)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return fmt.Errorf("kg: create request: %w", err)
 	}
@@ -103,7 +113,11 @@ func (c *Client) DoJSON(ctx context.Context, method, path string, body, v any) e
 		bodyReader = bytes.NewReader(b)
 	}
 
-	req, err := http.NewRequestWithContext(ctx, method, c.host+path, bodyReader)
+	u, err := c.URL(ctx, path)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, method, u, bodyReader)
 	if err != nil {
 		return fmt.Errorf("kg: create request: %w", err)
 	}
@@ -137,7 +151,11 @@ func (c *Client) DoJSONStatus(ctx context.Context, method, path string, body, v 
 		}
 		bodyReader = bytes.NewReader(b)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, c.host+path, bodyReader)
+	u, err := c.URL(ctx, path)
+	if err != nil {
+		return 0, err
+	}
+	req, err := http.NewRequestWithContext(ctx, method, u, bodyReader)
 	if err != nil {
 		return 0, fmt.Errorf("kg: create request: %w", err)
 	}
@@ -162,7 +180,11 @@ func (c *Client) DoJSONStatus(ctx context.Context, method, path string, body, v 
 
 // DoYAML performs an HTTP request with a YAML body.
 func (c *Client) DoYAML(ctx context.Context, method, path, yamlContent string) error {
-	req, err := http.NewRequestWithContext(ctx, method, c.host+path, strings.NewReader(yamlContent))
+	u, err := c.URL(ctx, path)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, method, u, strings.NewReader(yamlContent))
 	if err != nil {
 		return fmt.Errorf("kg: create request: %w", err)
 	}

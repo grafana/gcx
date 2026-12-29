@@ -104,7 +104,7 @@ delete of the old one. Use "thresholds update -f" to replace the whole config.`,
 			if err != nil {
 				return err
 			}
-			client, err := NewClient(cfg)
+			client, err := NewClient(cmd.Context(), loader, cfg)
 			if err != nil {
 				return err
 			}
@@ -147,7 +147,7 @@ plain number.`,
 			if err != nil {
 				return err
 			}
-			client, err := NewClient(cfg)
+			client, err := NewClient(cmd.Context(), loader, cfg)
 			if err != nil {
 				return err
 			}
@@ -226,7 +226,7 @@ keys, a second YAML document, and numeric values where a string is expected
 			if err != nil {
 				return err
 			}
-			client, err := NewClient(cfg)
+			client, err := NewClient(cmd.Context(), loader, cfg)
 			if err != nil {
 				return err
 			}

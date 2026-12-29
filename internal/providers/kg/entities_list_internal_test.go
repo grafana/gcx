@@ -185,7 +185,7 @@ func newFakeClient(t *testing.T, f *fakeKG) *Client {
 	t.Helper()
 	server := httptest.NewServer(f.handler(t))
 	t.Cleanup(server.Close)
-	c, err := NewClient(config.NamespacedRESTConfig{Config: rest.Config{Host: server.URL}, Namespace: "stack-123"})
+	c, err := NewClient(t.Context(), nil, config.NamespacedRESTConfig{Config: rest.Config{Host: server.URL}, Namespace: "stack-123"})
 	require.NoError(t, err)
 	return c
 }
@@ -754,7 +754,7 @@ func TestSearchByTypesAllPagesFirstPageServerError(t *testing.T) {
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
 	t.Cleanup(server.Close)
-	client, err := NewClient(config.NamespacedRESTConfig{Config: rest.Config{Host: server.URL}, Namespace: "stack-123"})
+	client, err := NewClient(t.Context(), nil, config.NamespacedRESTConfig{Config: rest.Config{Host: server.URL}, Namespace: "stack-123"})
 	require.NoError(t, err)
 	var stderr bytes.Buffer
 	cmd := &cobra.Command{}

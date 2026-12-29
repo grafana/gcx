@@ -23,11 +23,12 @@ import (
 	"github.com/spf13/pflag"
 )
 
-// KPILoader loads config for the KPI commands and saves the Knowledge Graph
-// datasource that auto-discovery picks, so later runs skip the lookup.
+// KPILoader loads config for the KPI commands. They never save the Knowledge
+// Graph datasource that auto-discovery picks: other kg commands treat
+// datasources.knowledgegraph as an explicit choice that does not fall back to
+// the app plugin, so a saved guess would become one.
 type KPILoader interface {
 	dsquery.ConfigLoader
-	dsquery.DatasourceSaver
 }
 
 // newKPICommand builds the experimental 'kg kpi' tree. KPIs on the Knowledge
@@ -52,10 +53,13 @@ the reason the datasource reports.
 Datasource. A stack can have several Knowledge Graph datasources, some reading
 another stack's graph. Pick one with -d. Without it, gcx uses
 datasources.knowledgegraph from the context config, the only Knowledge Graph
-datasource, or the stack's grafanacloud-<stack>-knowledgegraph (saved to the
-context config for later runs), and fails listing the choices otherwise.
-'kg graph query' always reads the stack's own graph, so find entities and
-query KPIs on the same stack.`,
+datasource, the provisioned grafanacloud-knowledgegraph, or the stack's
+grafanacloud-<stack>-knowledgegraph, and fails listing the choices otherwise.
+It never saves the datasource it picks. Other kg commands, such as
+'kg graph query', take no -d: they read the datasource set in
+datasources.knowledgegraph, or try grafanacloud-knowledgegraph first. To find
+entities and query KPIs on the same graph, set datasources.knowledgegraph
+instead of passing -d.`,
 	}
 	cmd.AddCommand(newKPIListCommand(loader), newKPIQueryCommand(loader))
 	agent.MarkExperimental(cmd)
@@ -76,7 +80,7 @@ func newKPITarget(ctx context.Context, loader KPILoader, flagUID string) (*kpiTa
 	if err != nil {
 		return nil, err
 	}
-	uid, _, err := dsquery.ResolveValidateAndSaveDatasource(ctx, loader, flagUID, cfgCtx, cfg, knowledgegraph.Kind)
+	uid, _, err := dsquery.ResolveValidateAndSaveDatasource(ctx, nil, flagUID, cfgCtx, cfg, knowledgegraph.Kind)
 	if err != nil {
 		return nil, err
 	}

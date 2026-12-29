@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -90,6 +91,15 @@ func ResolveDatasource(ctx context.Context, flagValue string, cfgCtx *config.Con
 	stackSlug := configuredCloudStack(cfgCtx)
 
 	return discoverDatasourceUID(ctx, restCfg, kind, stackSlug)
+}
+
+// DiscoverDatasource finds a datasource of kind by listing datasources, as
+// ResolveDatasource does when neither a flag nor the context config names
+// one. Datasources whose UID is in exclude are never chosen, so a caller that
+// already ruled one out gets the next choice. They still count as candidates:
+// excluding one of two datasources leaves an ambiguity, not a single match.
+func DiscoverDatasource(ctx context.Context, cfgCtx *config.Context, restCfg config.NamespacedRESTConfig, kind string, exclude ...string) (DatasourceResolution, error) {
+	return discoverDatasourceUID(ctx, restCfg, kind, configuredCloudStack(cfgCtx), exclude...)
 }
 
 // ResolveAndSaveDatasource resolves a datasource UID and best-effort persists it
@@ -242,7 +252,7 @@ func GetDatasourceType(ctx context.Context, cfg config.NamespacedRESTConfig, uid
 	return ds.Type, nil
 }
 
-func discoverDatasourceUID(ctx context.Context, restCfg config.NamespacedRESTConfig, kind, stackSlug string) (DatasourceResolution, error) {
+func discoverDatasourceUID(ctx context.Context, restCfg config.NamespacedRESTConfig, kind, stackSlug string, exclude ...string) (DatasourceResolution, error) {
 	dsClient, err := datasources.NewClient(restCfg)
 	if err != nil {
 		return DatasourceResolution{}, fmt.Errorf("could not auto-discover %s datasource: failed to create datasource client: %w; use -d flag or set contexts.<name>.datasources.%s in config", kind, err, kind)
@@ -253,12 +263,22 @@ func discoverDatasourceUID(ctx context.Context, restCfg config.NamespacedRESTCon
 		return DatasourceResolution{}, fmt.Errorf("could not auto-discover %s datasource: %w; use -d flag or set contexts.<name>.datasources.%s in config", kind, err, kind)
 	}
 
-	matches := matchingDatasources(allDatasources, kind)
-	switch len(matches) {
-	case 0:
+	// The single-match rule counts excluded datasources too: excluding one of
+	// two must not make the other the only choice, since it may read another
+	// stack. Past that point only a named rule (provisioned, canonical) picks.
+	all := matchingDatasources(allDatasources, kind)
+	matches := slices.DeleteFunc(slices.Clone(all), func(ds *datasources.Datasource) bool {
+		return slices.Contains(exclude, ds.UID)
+	})
+	if len(matches) == 0 {
 		return DatasourceResolution{}, fmt.Errorf("no %s datasource found in Grafana: use -d flag or set contexts.<name>.datasources.%s in config", kind, kind)
-	case 1:
+	}
+	if len(all) == 1 {
 		return DatasourceResolution{UID: matches[0].UID, Type: matches[0].Type}, nil
+	}
+
+	if provisioned := provisionedCloudDatasource(matches, kind); provisioned != nil {
+		return DatasourceResolution{UID: provisioned.UID, Type: provisioned.Type, Persist: true}, nil
 	}
 
 	if stackSlug == "" {
@@ -270,6 +290,30 @@ func discoverDatasourceUID(ctx context.Context, restCfg config.NamespacedRESTCon
 	}
 
 	return DatasourceResolution{}, fmt.Errorf("multiple %s datasources found (%s): use -d flag or set contexts.<name>.datasources.%s in config", kind, formatDatasourceChoices(matches), kind)
+}
+
+// provisionedCloudDatasourceUID maps a kind to the fixed UID Grafana Cloud
+// provisions its datasource under, for kinds that have one. The Asserts app
+// UI picks the Knowledge Graph datasource by this UID when there are several
+// (asserts-app-plugin src/app/kg-datasource-routing.ts).
+func provisionedCloudDatasourceUID(kind string) string {
+	if kind == "knowledgegraph" {
+		return "grafanacloud-knowledgegraph"
+	}
+	return ""
+}
+
+func provisionedCloudDatasource(matches []*datasources.Datasource, kind string) *datasources.Datasource {
+	uid := provisionedCloudDatasourceUID(kind)
+	if uid == "" {
+		return nil
+	}
+	for _, ds := range matches {
+		if ds.UID == uid {
+			return ds
+		}
+	}
+	return nil
 }
 
 func configuredCloudStack(cfgCtx *config.Context) string {

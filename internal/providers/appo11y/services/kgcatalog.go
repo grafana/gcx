@@ -4,12 +4,14 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log/slog"
 	"strings"
 	"time"
 
 	"github.com/grafana/gcx/internal/config"
 	cmdio "github.com/grafana/gcx/internal/output"
 	kgquery "github.com/grafana/gcx/internal/query/kg"
+	"github.com/grafana/grafana-app-sdk/logging"
 	"github.com/prometheus/common/model"
 	"github.com/spf13/pflag"
 )
@@ -49,9 +51,9 @@ func (f *kgFlags) resolve() (kgMode, error) { return resolveKGMode(f.Mode) }
 // after opts.Validate, which already calls resolve and fails the command on
 // a bad value — by the time catalog runs, the mode is known good, so unlike
 // an earlier version of this method it does not re-surface that error.
-func (f *kgFlags) catalog(cfg config.NamespacedRESTConfig) *kgCatalog {
+func (f *kgFlags) catalog(ctx context.Context, loader kgquery.RouteLoader, cfg config.NamespacedRESTConfig) *kgCatalog {
 	mode, _ := f.resolve()
-	return newKGCatalog(cfg, mode)
+	return newKGCatalog(ctx, loader, cfg, mode)
 }
 
 // KGRef records what the Knowledge Graph knows about a service. Present
@@ -97,11 +99,24 @@ type kgCatalog struct {
 // rare (bad TLS/transport config) and, consistent with --kg auto's
 // best-effort contract, degrading to "no graph enrichment" is preferable to
 // failing an otherwise-working classic command over it.
-func newKGCatalog(cfg config.NamespacedRESTConfig, mode kgMode) *kgCatalog {
+//
+// The client routes like the kg commands do (kgquery.WithRouting). An invalid
+// kg route value fails those commands; here it only drops the routing, for
+// the same best-effort reason.
+func newKGCatalog(ctx context.Context, loader kgquery.RouteLoader, cfg config.NamespacedRESTConfig, mode kgMode) *kgCatalog {
 	if mode == kgModeOff {
 		return nil
 	}
-	client, err := kgquery.NewClient(cfg)
+	var opts []kgquery.Option
+	if loader != nil {
+		opt, err := kgquery.WithRouting(ctx, loader)
+		if err != nil {
+			logging.FromContext(ctx).Debug("appo11y: Knowledge Graph catalog uses the app plugin proxy", slog.String("error", err.Error()))
+		} else {
+			opts = append(opts, opt)
+		}
+	}
+	client, err := kgquery.NewClient(cfg, opts...)
 	if err != nil {
 		return nil
 	}
