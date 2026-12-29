@@ -2484,7 +2484,7 @@ func inspectScopeHint(ctx context.Context, client *Client, entityType, name stri
 	}
 	if inFailedScope {
 		return fmt.Sprintf("Search finds %s/%s in this scope, but the server returns no summary for it. "+
-			"This happens when a scope value is not text, such as a number.\n"+
+			"This can happen when a scope value is not text, such as a number.\n"+
 			"To read the entity, run:\n  gcx kg entities list --type %s --property name=%s", entityType, name, entityType, name)
 	}
 	return ""

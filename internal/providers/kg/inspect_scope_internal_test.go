@@ -35,6 +35,8 @@ func TestInspectScopeHintSkipsRequestedScope(t *testing.T) {
 	got := inspectScopeHint(t.Context(), c, "Service", "a", map[string]string{"env": "1797494140487", "namespace": "pulse"}, 0, 1)
 	assert.NotContains(t, got, "gcx kg entities inspect")
 	assert.Contains(t, got, "Search finds Service/a in this scope")
+	assert.Contains(t, got, "This can happen when a scope value is not text, such as a number.")
+	assert.NotContains(t, got, "This happens when")
 	assert.Contains(t, got, "gcx kg entities list --type Service --property name=a")
 }
 
