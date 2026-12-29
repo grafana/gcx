@@ -1,0 +1,53 @@
+# Hands an issue back to maintainers when its reporter answers. If the stale
+# job already closed the issue, it is reopened first.
+#
+# The job never checks out code and never reads the comment text; it only
+# compares who commented with who opened the issue. To switch it off:
+# gh workflow disable issue-author-reply.yml
+
+name: Issue author reply
+
+on:
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+concurrency:
+  group: issue-author-reply-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  swap:
+    if: |
+      github.repository == 'grafana/gcx' &&
+      github.event.issue.pull_request == null &&
+      contains(github.event.issue.labels.*.name, 'status/needs-author') &&
+      github.event.comment.user.login == github.event.issue.user.login &&
+      github.event.comment.user.type != 'Bot'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Return the issue to triage
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          ISSUE: ${{ github.event.issue.number }}
+          STATE: ${{ github.event.issue.state }}
+          STALE: >-
+            ${{ contains(github.event.issue.labels.*.name, 'status/stale') }}
+        run: |
+          set -euo pipefail
+          if [[ "$STATE" == closed ]]; then
+            # Only the stale job's closes are undone; leave other closes alone.
+            [[ "$STALE" == true ]] || exit 0
+            gh issue reopen "$ISSUE"
+          fi
+          gh issue edit "$ISSUE" \
+            --remove-label status/needs-author --add-label status/needs-triage
+          if [[ "$STALE" == true ]]; then
+            gh issue edit "$ISSUE" --remove-label status/stale
+          fi

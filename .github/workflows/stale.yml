@@ -1,0 +1,54 @@
+# Marks issues that wait on their reporter as stale after 30 quiet days and
+# closes them 14 days later. Only issues labelled status/needs-author are
+# considered. Pull requests are excluded on purpose (both PR timers are -1).
+# See docs/contributing/review-labels.md#stale-items-issues.
+#
+# To switch the job off: gh workflow disable stale.yml
+
+name: Stale issues
+
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch: {}
+
+permissions: {}
+
+concurrency:
+  group: stale
+  cancel-in-progress: false
+
+jobs:
+  stale:
+    if: github.repository == 'grafana/gcx'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # `actions: write` is not granted. actions/stale only uses it to keep a
+    # resume cursor in the Actions cache, which matters when operations-per-run
+    # runs out. At the pinned SHA, src/classes/state/state-cache-storage.ts
+    # logs a failed cache listing at debug level and a failed cache delete
+    # (HTTP error) as a warning; neither fails the run.
+    permissions:
+      issues: write
+    steps:
+      - name: Mark and close stale issues
+        uses: actions/stale@4391f3da665fdf50b6810c1a66712fb9ba21aa93 # v11.0.0
+        with:
+          only-labels: status/needs-author
+          days-before-stale: 30
+          days-before-close: 14
+          # Both PR timers must be -1. With only days-before-pr-stale set,
+          # pull requests that already carry status/stale would still close.
+          days-before-pr-stale: -1
+          days-before-pr-close: -1
+          stale-issue-label: status/stale
+          remove-stale-when-updated: true
+          exempt-issue-labels: status/frozen
+          close-issue-reason: not_planned
+          operations-per-run: 200
+          stale-issue-message: >-
+            This issue has been waiting on a reply from you for 30 days.
+            Any comment keeps it open; otherwise it closes in 14 days.
+          close-issue-message: >-
+            Closing, since we haven't heard back in 44 days.
+            If this still matters, comment here and it will reopen.
