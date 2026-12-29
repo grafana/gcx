@@ -32,8 +32,16 @@ func (opts *TimeRangeOpts) SetupInstantFlag(flags *pflag.FlagSet) {
 	flags.StringVar(&opts.Time, "time", "", "Evaluation time for an instant query (RFC3339, Unix timestamp, or relative like 'now-5m'). Mutually exclusive with --from/--to/--since")
 }
 
-// ValidateTimeRange validates --from/--to pairing and resolves --since into From/To.
+// ValidateTimeRange validates --from/--to pairing and resolves --since into From/To
+// relative to the current wall clock.
 func (opts *TimeRangeOpts) ValidateTimeRange() error {
+	return opts.ValidateTimeRangeAt(time.Now())
+}
+
+// ValidateTimeRangeAt validates --from/--to pairing and resolves --since into
+// From/To relative to a caller-supplied clock so an invocation resolves its
+// time range against one consistent timestamp.
+func (opts *TimeRangeOpts) ValidateTimeRangeAt(now time.Time) error {
 	// --time is mutually exclusive with --from, --to, and --since.
 	if opts.Time != "" {
 		if opts.From != "" || opts.To != "" {
@@ -68,7 +76,6 @@ func (opts *TimeRangeOpts) ValidateTimeRange() error {
 		return errors.New("--since must be greater than 0")
 	}
 
-	now := time.Now()
 	end, err := ParseTime(opts.To, now)
 	if err != nil {
 		return fmt.Errorf("invalid --to time: %w", err)
