@@ -111,7 +111,7 @@ not support this format return the standard response.`,
 			}
 			// Tempo reads Unix 0 as "not set", so it cannot search a range
 			// that ends at or before the epoch.
-			if !end.IsZero() && end.Unix() <= 0 {
+			if !end.IsZero() && !end.After(time.Unix(0, 0)) {
 				return gcxerrors.NewCommandUsageError(cmd, "", errors.New("invalid --to time: Tempo cannot search a range that ends at or before 1970-01-01T00:00:00Z"))
 			}
 

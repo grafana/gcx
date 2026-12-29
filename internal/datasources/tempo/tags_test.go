@@ -176,6 +176,27 @@ func TestLabelsCmd_TimeRange(t *testing.T) {
 			wantEnd:   "1767225602",
 		},
 		{
+			name:      "a one second fractional range covers its tail",
+			args:      []string{"--since", "1s", "--to", "2026-01-01T00:00:01.750Z"},
+			path:      tempoTagsPath,
+			wantStart: fromSeconds,
+			wantEnd:   "1767225602",
+		},
+		{
+			name:      "a fractional range just under seven days stays within the limit",
+			args:      []string{"--from", "2026-01-01T00:00:00.750Z", "--to", "2026-01-08T00:00:00.250Z"},
+			path:      tempoTagsPath,
+			wantStart: fromSeconds,
+			wantEnd:   "1767830400",
+		},
+		{
+			name:      "a fractional end just after the epoch is accepted",
+			args:      []string{"--from", "0", "--to", "0.75"},
+			path:      tempoTagsPath,
+			wantStart: "1",
+			wantEnd:   "2",
+		},
+		{
 			name:      "a seven day range with fractional bounds keeps its length",
 			args:      []string{"--since", "7d", "--to", "2026-01-08T00:00:00.750Z"},
 			path:      tempoTagsPath,

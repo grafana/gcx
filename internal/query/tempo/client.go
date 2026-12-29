@@ -412,13 +412,15 @@ func (c *Client) Diff(ctx context.Context, datasourceUID string, req DiffRequest
 	return result, nil
 }
 
+// tempoDefaultMaxSearch is Tempo's default limit on a search window.
+const tempoDefaultMaxSearch = 7 * 24 * time.Hour
+
 // setRangeParams sets start and end in whole Unix seconds. A zero bound is
-// omitted. The start rounds down. The end rounds down when the range is a whole
-// number of seconds, so a 7 day range stays 7 days (Tempo caps the search
-// window at 7 days by default). Any other range rounds the end up, so it still
-// covers what was asked. A range that would collapse to one second gets an end
-// one second after the start. Tempo reads a start or end of 0 as "not set", so
-// a start at or before the epoch goes out as 1.
+// omitted. The start rounds down and the end rounds up, so the range still
+// covers what was asked. If that pushes a range of 7 days or less over Tempo's
+// default search limit, the end is pulled back to the limit. A range that would
+// collapse to one second gets an end one second after the start. Tempo reads a
+// start or end of 0 as "not set", so a start at or before the epoch goes out as 1.
 func setRangeParams(q url.Values, start, end time.Time) {
 	var startSec int64
 	if !start.IsZero() {
@@ -427,12 +429,17 @@ func setRangeParams(q url.Values, start, end time.Time) {
 	}
 	if !end.IsZero() {
 		endSec := end.Unix()
-		wholeSpan := !start.IsZero() && end.Sub(start)%time.Second == 0
-		if end.Nanosecond() > 0 && !wholeSpan {
+		if end.Nanosecond() > 0 {
 			endSec++
 		}
-		if startSec > 0 && endSec <= startSec && !end.Before(start) {
-			endSec = startSec + 1
+		if startSec > 0 {
+			if endSec <= startSec && !end.Before(start) {
+				endSec = startSec + 1
+			}
+			limit := int64(tempoDefaultMaxSearch / time.Second)
+			if end.Sub(start) <= tempoDefaultMaxSearch && endSec-startSec > limit {
+				endSec = startSec + limit
+			}
 		}
 		q.Set("end", strconv.FormatInt(max(endSec, 1), 10))
 	}
