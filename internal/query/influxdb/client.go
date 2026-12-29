@@ -382,11 +382,14 @@ func convertGrafanaResponse(grafanaResp *GrafanaQueryResponse) *QueryResponse {
 	totalCols := numBaseCols + len(labelKeys)
 	columns := make([]string, totalCols)
 	copy(columns, baseColumns)
+	labelColumns := make(map[int]bool, len(labelKeys))
 	for i, key := range labelKeys {
 		columns[numBaseCols+i] = key
+		labelColumns[numBaseCols+i] = true
 	}
 	result.Columns = columns
 	result.TimeColumns = timeColumns
+	result.LabelColumns = labelColumns
 
 	// Collect rows from all frames, appending label values as extra columns.
 	for _, frame := range grafanaResult.Frames {
