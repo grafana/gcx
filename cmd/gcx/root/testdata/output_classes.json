@@ -816,6 +816,8 @@
  "gcx scim users update": "finite",
  "gcx scim users deactivate": "finite",
  "gcx scim endpoint get": "finite",
+ "gcx datasources onboard azure": "finite",
+ "gcx datasources onboard azure rotate": "finite",
  "gcx setup status": "finite",
  "gcx signup": "interactive",
  "gcx slo definitions delete": "finite",

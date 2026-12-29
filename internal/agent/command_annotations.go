@@ -123,6 +123,10 @@ var commandAnnotations = map[string]annotation{
 	"gcx datasources list":  {Cost: "small"},
 	"gcx datasources query": {Cost: "large", Hint: "Run gcx help-tree metrics (or logs, traces, profiles) to discover signal commands. Prefer gcx metrics query for PromQL, gcx logs query for LogQL, gcx traces query for TraceQL, gcx profiles query for profiling. Example: <datasource-uid> 'up' --since 1h -o json"},
 
+	// datasources onboard
+	"gcx datasources onboard azure":        {Cost: "small", Hint: "Mints Azure credentials and creates datasources; requires --force in agent mode (or --dry-run to preview). Example: gcx datasources onboard azure --force --types azure-monitor --subscription <sub-id> -o json. Clean up gcx-created artifacts with: gcx datasources onboard azure --cleanup --force -o json"},
+	"gcx datasources onboard azure rotate": {Cost: "small", Hint: "Rotates client secrets for gcx-created Azure datasources; requires --force in agent mode (or --dry-run to preview). Example: gcx datasources onboard azure rotate --force -o json"},
+
 	// datasources clickhouse
 	"gcx datasources clickhouse query":          {Cost: "medium", Hint: "-d UID 'SELECT count() FROM events' -o json"},
 	"gcx datasources clickhouse list-tables":    {Cost: "small"},

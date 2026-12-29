@@ -51,6 +51,8 @@
   "gcx datasources mssql describe-table",
   "gcx datasources mysql describe-table",
   "gcx datasources mysql describe-constraints",
+  "gcx datasources onboard azure",
+  "gcx datasources onboard azure rotate",
   "gcx datasources tempo baseline",
   "gcx datasources postgres describe-table",
   "gcx datasources postgres describe-constraints",
