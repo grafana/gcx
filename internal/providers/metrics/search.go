@@ -61,8 +61,8 @@ func searchMetricNamesCmd(loader *providers.ConfigLoader) *cobra.Command {
   # Include relevance score and metric metadata
   gcx metrics search metric-names http --include-score --include-metadata
 
-  # Get the next page with the cursor in GCX_SEARCH_CURSOR
-  gcx metrics search metric-names --next
+  # Get the next page with the next_cursor of the previous page
+  gcx metrics search metric-names --cursor CURSOR
 
   # Match either term on older servers that ignore EXPR
   gcx metrics search metric-names --search-deprecated http --search-deprecated grpc
@@ -130,8 +130,8 @@ func searchLabelValuesCmd(loader *providers.ConfigLoader) *cobra.Command {
   # Include relevance score
   gcx metrics search label-values job 'ingest OR query' --include-score
 
-  # Get the next page of a "job" label value search, with the cursor in GCX_SEARCH_CURSOR
-  gcx metrics search label-values job --next
+  # Get the next page of a "job" label value search, with the next_cursor of the previous page
+  gcx metrics search label-values job --cursor CURSOR
 
   # Match either term on older servers that ignore EXPR
   gcx metrics search label-values job --search-deprecated ingest --search-deprecated query

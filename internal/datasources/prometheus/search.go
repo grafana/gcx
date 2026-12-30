@@ -54,16 +54,12 @@ combine as OR.`
 
 const searchPagingNotes = `When a page has more results and the server gives a cursor, gcx shows the
 command for the next page, and the JSON and YAML output give the cursor in
-next_cursor. --cursor gets the next page from a cursor. --next reads the
-cursor from the ` + searchCursorEnvVar + ` environment variable, so each
-shell keeps its own cursor:
+next_cursor. --cursor gets the next page from a cursor.
 
-  export ` + searchCursorEnvVar + `="$(gcx ... -o json | jq -r .next_cursor)"
-
-The cursor holds the search terms and filters, so --cursor and --next take no
-search flags, such as --match, --since or --limit. Label value search still
-needs LABEL. Server releases without cursor pagination give no cursor: use a
-larger --limit.
+The cursor holds the search terms and filters, so --cursor takes no search
+flags, such as --match, --since or --limit. Label value search still needs
+LABEL. Server releases without cursor pagination give no cursor: use a larger
+--limit.
 
 When the stream of a page after the first is cut short, the JSON and YAML
 output give retry and no list_meta.continue. retry is the command that
@@ -97,7 +93,6 @@ type searchOpts struct {
 	IncludeMetadata bool
 
 	Cursor string
-	Next   bool
 
 	// Terms are the --search-deprecated values. gcx sends them as search[]
 	// and as an OR expression in search, so they work on server releases
@@ -125,7 +120,6 @@ func (opts *searchOpts) setup(cmd *cobra.Command, withMetric bool) {
 	flags.BoolVar(&opts.CaseSensitive, "case-sensitive", false, "Case-sensitive search expression matching (case-insensitive by default)")
 	flags.IntVar(&opts.Limit, "limit", 0, "Maximum results to return; must be 1 or more. Without --limit the server default applies, and the server rejects a value above its configured maximum")
 	flags.StringVar(&opts.Cursor, "cursor", "", "Get the next page of a search: give the next_cursor of the previous page. The cursor holds the search terms and filters")
-	flags.BoolVar(&opts.Next, "next", false, "Get the next page of a search: read the cursor from "+searchCursorEnvVar+". Same as --cursor \"$"+searchCursorEnvVar+"\"")
 	opts.SetupTimeFlags(flags)
 
 	flags.StringArrayVar(&opts.Terms, "search-deprecated", nil, "Literal search term to use instead of EXPR, for older server releases that ignore EXPR; repeatable, and repeated terms combine as OR")
@@ -156,43 +150,21 @@ var searchDefiningFlags = []string{ //nolint:gochecknoglobals // constant-like l
 	"sort-by", "sort-dir", "limit", "search-deprecated",
 }
 
-// searchCursorEnvVar holds the cursor that --next reads. gcx cannot set it in
-// the shell that runs gcx, so the caller sets it from next_cursor.
-const searchCursorEnvVar = "GCX_SEARCH_CURSOR"
-
-// cursorMode reports whether the command continues a search with --cursor
-// or --next. It reads Changed so that an explicit empty --cursor is
-// rejected by validateCursorMode instead of starting a new search.
+// cursorMode reports whether the command continues a search with --cursor.
+// It reads Changed so that an explicit empty --cursor is rejected by
+// validateCursorMode instead of starting a new search.
 func (opts *searchOpts) cursorMode() bool {
-	return opts.Next || (opts.flags != nil && opts.flags.Changed("cursor"))
-}
-
-// cursor returns the cursor of the page to get, or "" for a new search.
-func (opts *searchOpts) cursor() string {
-	if opts.Next {
-		return os.Getenv(searchCursorEnvVar)
-	}
-	return opts.Cursor
+	return opts.flags != nil && opts.flags.Changed("cursor")
 }
 
 func (opts *searchOpts) validateCursorMode(cmd *cobra.Command) error {
-	// Cobra's MarkFlagsMutuallyExclusive error is not a usage error, so it
-	// would exit 1. This check runs first, so that an empty --cursor with
-	// --next names the conflict.
-	if opts.Next && cmd.Flags().Changed("cursor") {
-		return errors.New("--cursor cannot be used with --next: pass one of them")
-	}
 	if err := rejectExplicitlyEmptyFlags(cmd, "cursor"); err != nil {
 		return err
 	}
 	for _, name := range searchDefiningFlags {
 		if cmd.Flags().Changed(name) {
-			return fmt.Errorf("--%s cannot be used with --cursor or --next: the cursor holds the search terms and filters of the first page", name)
+			return fmt.Errorf("--%s cannot be used with --cursor: the cursor holds the search terms and filters of the first page", name)
 		}
-	}
-	// Without a cursor the request would be a new search with no terms.
-	if opts.Next && os.Getenv(searchCursorEnvVar) == "" {
-		return fmt.Errorf("--next reads the cursor from %s, which is empty or not set: set it to the next_cursor of the previous page", searchCursorEnvVar)
 	}
 	return nil
 }
@@ -210,7 +182,7 @@ func (opts *searchOpts) searchArgs(fixedArgs int, required bool) cobra.Positiona
 		case exprs > 1:
 			return fmt.Errorf("accepts at most one EXPR, received %d: quote the whole expression, for example 'http OR grpc'", exprs)
 		case exprs == 1 && opts.cursorMode():
-			return errors.New("EXPR cannot be used with --cursor or --next: the cursor holds the search of the first page")
+			return errors.New("EXPR cannot be used with --cursor: the cursor holds the search of the first page")
 		case exprs == 1 && withTerms:
 			return errors.New("EXPR cannot be used with --search-deprecated: pass one of them")
 		case exprs == 0 && required && !withTerms && !opts.cursorMode():
@@ -425,7 +397,7 @@ func runSearch[T any](cmd *cobra.Command, loader *providers.ConfigLoader, opts *
 		return searchContinuation(cmd, opts, label, datasourceUID, continuationContext, tail...)
 	}
 
-	cursor := opts.cursor()
+	cursor := opts.Cursor
 	resp, err := call(cmd.Context(), client, datasourceUID, cursor)
 	if err != nil {
 		return searchCallError(cmd, opts, failure, err)
@@ -471,9 +443,9 @@ func runSearch[T any](cmd *cobra.Command, loader *providers.ConfigLoader, opts *
 		// the size limit again. A cursor request cannot refine filters.
 		emitSearchDiagnostics(w, resp.Warnings, nil)
 		if agent.IsAgentMode() {
-			cmdio.EmitHint(w, "the page reached the response size limit; run the search again without --next or --cursor, with a smaller --limit", cmd.UseLine())
+			cmdio.EmitHint(w, "the page reached the response size limit; run the search again without --cursor, with a smaller --limit", cmd.UseLine())
 		} else {
-			cmdio.EmitHint(w, "the page reached the response size limit. Run the search again without --next or --cursor, with a smaller --limit", cmd.UseLine())
+			cmdio.EmitHint(w, "the page reached the response size limit. Run the search again without --cursor, with a smaller --limit", cmd.UseLine())
 		}
 	case retryable:
 		// The safety cap hint says to refine filters, which a cursor request
@@ -502,13 +474,13 @@ func searchCallError(cmd *cobra.Command, opts *searchOpts, failure string, err e
 			Summary: gcxerrors.SummaryEndpointNotAvailable,
 			Parent:  fmt.Errorf("%s: %w", failure, err),
 			Suggestions: []string{
-				"Run the search again without --next or --cursor, with a larger --limit: " + cmd.UseLine(),
+				"Run the search again without --cursor, with a larger --limit: " + cmd.UseLine(),
 			},
 		}
 	// A bad_data error inside a 200 stream also maps to 400, and does not
 	// mean that the server refused the cursor.
 	case opts.cursorMode() && errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusBadRequest && apiErr.TransportStatus != http.StatusOK:
-		return fmt.Errorf("%s: the server refused the cursor; run the search without --next or --cursor to start a new one: %w", failure, err)
+		return fmt.Errorf("%s: the server refused the cursor; run the search without --cursor to start a new one: %w", failure, err)
 	case errors.Is(err, prometheus.ErrSearchIgnored):
 		return &gcxerrors.DetailedError{
 			Summary: gcxerrors.SummaryInvalidQuery,
@@ -551,7 +523,7 @@ func searchContinuation(cmd *cobra.Command, opts *searchOpts, label, datasourceU
 	}
 	cmd.Flags().Visit(func(f *pflag.Flag) {
 		switch f.Name {
-		case "datasource", "cursor", "next", "include-score", "include-metadata":
+		case "datasource", "cursor", "include-score", "include-metadata":
 			return
 		}
 		if slices.Contains(searchDefiningFlags, f.Name) {
@@ -584,8 +556,7 @@ type searchResult[T any] struct {
 	Results  []T             `json:"results" yaml:"results"`
 	Warnings []string        `json:"warnings,omitempty" yaml:"warnings,omitempty"`
 	ListMeta *cmdio.ListMeta `json:"list_meta,omitempty" yaml:"list_meta,omitempty"`
-	// NextCursor is the cursor of the next page, for --cursor and for
-	// GCX_SEARCH_CURSOR, which --next reads.
+	// NextCursor is the cursor of the next page, for --cursor.
 	NextCursor string `json:"next_cursor,omitempty" yaml:"next_cursor,omitempty"`
 	// Retry is the command that requests a page that was cut short again.
 	// Its results replace the results of this page. list_meta.continue
@@ -646,7 +617,7 @@ func SearchMetricNamesCmd(loader *providers.ConfigLoader) *cobra.Command {
 responses may change without following the normal semantic versioning conventions.
 
 Search metric names from a Prometheus/Mimir datasource. EXPR or
---search-deprecated is required, except with --next.
+--search-deprecated is required, except with --cursor.
 
 To list every metric name, use 'gcx metrics list-names'. That command is not
 experimental and works on servers without the search endpoint.
@@ -673,8 +644,8 @@ See also the sibling label-name search and label-value search commands.`,
   # Include relevance score and metric metadata
   gcx datasources prometheus search-metric-names http -d UID --include-score --include-metadata
 
-  # Get the next page with the cursor in GCX_SEARCH_CURSOR
-  gcx datasources prometheus search-metric-names -d UID --next
+  # Get the next page with the next_cursor of the previous page
+  gcx datasources prometheus search-metric-names -d UID --cursor CURSOR
 
   # Match either term on older servers that ignore EXPR
   gcx datasources prometheus search-metric-names -d UID --search-deprecated http --search-deprecated grpc
@@ -734,7 +705,7 @@ func SearchLabelNamesLong(labelsCmd string) string {
 responses may change without following the normal semantic versioning conventions.
 
 Search label names from a Prometheus/Mimir datasource. EXPR or
---search-deprecated is required, except with --next.
+--search-deprecated is required, except with --cursor.
 
 Use --metric, --metric-regex or --match to search only the series that match.
 
@@ -786,8 +757,8 @@ func SearchLabelNamesCmdFor(loader *providers.ConfigLoader, labelsCmd string) *c
   # Change search algorithm, ordering and limit
   gcx datasources prometheus search-label-names 'name or job' -d UID --algorithm=subsequence --threshold=85 --limit 5 --sort-by=alpha --sort-dir=dsc
 
-  # Get the next page with the cursor in GCX_SEARCH_CURSOR
-  gcx datasources prometheus search-label-names -d UID --next
+  # Get the next page with the next_cursor of the previous page
+  gcx datasources prometheus search-label-names -d UID --cursor CURSOR
 
   # Output as JSON
   gcx datasources prometheus search-label-names job -d UID -o json`,
@@ -910,8 +881,8 @@ func SearchLabelValuesCmd(loader *providers.ConfigLoader) *cobra.Command {
   # Include relevance score
   gcx datasources prometheus search-label-values job 'ingest OR query' -d UID --include-score
 
-  # Get the next page of a "job" label value search, with the cursor in GCX_SEARCH_CURSOR
-  gcx datasources prometheus search-label-values job -d UID --next
+  # Get the next page of a "job" label value search, with the next_cursor of the previous page
+  gcx datasources prometheus search-label-values job -d UID --cursor CURSOR
 
   # Match either term on older servers that ignore EXPR
   gcx datasources prometheus search-label-values job -d UID --search-deprecated ingest --search-deprecated query

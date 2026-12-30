@@ -50,7 +50,6 @@ func TestSearchCmds_CursorGetsTheNextPage(t *testing.T) {
 	assert.Equal(t, "test search-metric-names -d prom-uid --context=default --output=json --include-score --cursor c1", page.ListMeta.Continue,
 		"the continuation drops EXPR, --limit and --since, because the cursor holds them")
 	assert.Contains(t, stderr, page.ListMeta.Continue)
-	assert.NotContains(t, stderr, "--next")
 
 	// The table shows SCORE because the continuation gives --include-score.
 	stdout, _, err = p.run(strings.Fields(page.ListMeta.Continue)[1:]...)
@@ -71,32 +70,20 @@ func TestSearchCmds_CursorGetsTheNextPage(t *testing.T) {
 	assert.Empty(t, stderr)
 }
 
-// TestSearchCmds_NextReadsTheCursorEnvVar proves --next sends the cursor in
-// GCX_SEARCH_CURSOR, and only the cursor: it holds the label and filters.
-func TestSearchCmds_NextReadsTheCursorEnvVar(t *testing.T) {
+// TestSearchCmds_CursorSendsOnlyTheCursor proves a label value cursor
+// request sends only the cursor: it holds the label and filters.
+func TestSearchCmds_CursorSendsOnlyTheCursor(t *testing.T) {
 	p := newPagedSearch(t,
 		[]string{`{"results":[{"value":"a"}]}`, `{"status":"success","has_more":true,"next_cursor":"c2"}`},
 	)
-	t.Setenv("GCX_SEARCH_CURSOR", "c1")
 
-	stdout, _, err := p.run("search-label-values", "job", "-d", "prom-uid", "-o", "json", "--next")
+	stdout, _, err := p.run("search-label-values", "job", "-d", "prom-uid", "-o", "json", "--cursor", "c1")
 	require.NoError(t, err)
 	assert.Equal(t, "/api/datasources/uid/prom-uid/resources/api/v1/search/label_values", p.paths[0])
 	assert.Equal(t, url.Values{"cursor": []string{"c1"}}, p.lastQuery())
 	page := parseSearchPage(t, stdout)
 	assert.Equal(t, "c2", page.NextCursor)
 	assert.Equal(t, "test search-label-values -d prom-uid --context=default --output=json --cursor c2 -- job", page.ListMeta.Continue)
-}
-
-func TestSearchCmds_NextWithoutTheCursorEnvVarIsAUsageError(t *testing.T) {
-	p := newPagedSearch(t, []string{`{"results":[]}`, `{"status":"success"}`})
-
-	_, _, err := p.run("search-metric-names", "-d", "prom-uid", "--next")
-	var usage *gcxerrors.UsageError
-	require.ErrorAs(t, err, &usage)
-	assert.Contains(t, err.Error(), "--next reads the cursor from GCX_SEARCH_CURSOR, which is empty or not set")
-	requireExitCode(t, gcxerrors.ExitUsageError, err)
-	assert.Empty(t, p.queries, "without a cursor the request would be a new search with no terms")
 }
 
 // TestSearchCmds_ContinuationOfADashLabelRuns proves the continuation runs
@@ -114,12 +101,7 @@ func TestSearchCmds_ContinuationOfADashLabelRuns(t *testing.T) {
 	_, _, err = p.run(strings.Fields(page.ListMeta.Continue)[1:]...)
 	require.NoError(t, err, page.ListMeta.Continue)
 	assert.Equal(t, url.Values{"cursor": []string{"c1"}}, p.lastQuery())
-
-	t.Setenv("GCX_SEARCH_CURSOR", page.NextCursor)
-	_, _, err = p.run("search-label-values", "-d", "prom-uid", "--next", "--", "-synthetic")
-	require.NoError(t, err)
-	assert.Equal(t, url.Values{"cursor": []string{"c1"}}, p.lastQuery())
-	assert.Len(t, p.queries, 3)
+	assert.Len(t, p.queries, 2)
 }
 
 func TestSearchCmds_CursorModeRejectsSearchInputs(t *testing.T) {
@@ -131,25 +113,21 @@ func TestSearchCmds_CursorModeRejectsSearchInputs(t *testing.T) {
 		// root command converts the argument errors.
 		usage bool
 	}{
-		{"EXPR with --next", []string{"search-metric-names", "up", "--next"}, "EXPR cannot be used with --cursor or --next", false},
-		{"EXPR with --cursor", []string{"search-label-names", "job", "--cursor", "c1"}, "EXPR cannot be used with --cursor or --next", false},
-		{"no LABEL", []string{"search-label-values", "--next"}, "requires at least 1 arg", false},
-		{"LABEL and EXPR", []string{"search-label-values", "job", "pro", "--next"}, "EXPR cannot be used with --cursor or --next", false},
-		{"--search-deprecated", []string{"search-metric-names", "--next", "--search-deprecated", "up"}, "--search-deprecated cannot be used with --cursor or --next", true},
-		{"--limit", []string{"search-metric-names", "--next", "--limit", "5"}, "--limit cannot be used with --cursor or --next", true},
+		{"EXPR with --cursor", []string{"search-label-names", "job", "--cursor", "c1"}, "EXPR cannot be used with --cursor", false},
+		{"no LABEL", []string{"search-label-values", "--cursor", "c1"}, "requires at least 1 arg", false},
+		{"LABEL and EXPR", []string{"search-label-values", "job", "pro", "--cursor", "c1"}, "EXPR cannot be used with --cursor", false},
+		{"--search-deprecated", []string{"search-metric-names", "--cursor", "c1", "--search-deprecated", "up"}, "--search-deprecated cannot be used with --cursor", true},
+		{"--limit", []string{"search-metric-names", "--cursor", "c1", "--limit", "5"}, "--limit cannot be used with --cursor", true},
 		{"--match", []string{"search-label-names", "--cursor", "c1", "--match", `{job="api"}`}, "--match cannot be used", true},
-		{"--since", []string{"search-label-values", "job", "--next", "--since", "7d"}, "--since cannot be used", true},
-		{"deprecated alias", []string{"search-metric-names", "--next", "--fuzz-alg", "subsequence"}, "--fuzz-alg cannot be used", true},
-		{"explicit default", []string{"search-metric-names", "--next", "--sort-by", "score"}, "--sort-by cannot be used", true},
+		{"--since", []string{"search-label-values", "job", "--cursor", "c1", "--since", "7d"}, "--since cannot be used", true},
+		{"deprecated alias", []string{"search-metric-names", "--cursor", "c1", "--fuzz-alg", "subsequence"}, "--fuzz-alg cannot be used", true},
+		{"explicit default", []string{"search-metric-names", "--cursor", "c1", "--sort-by", "score"}, "--sort-by cannot be used", true},
 		{"empty cursor", []string{"search-metric-names", "--cursor", ""}, "invalid --cursor: value is empty", true},
-		{"both", []string{"search-metric-names", "--cursor", "c1", "--next"}, "--cursor cannot be used with --next", true},
-		{"both with an empty cursor", []string{"search-metric-names", "--cursor", "", "--next"}, "--cursor cannot be used with --next", true},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			p := newPagedSearch(t, []string{`{"results":[]}`, `{"status":"success"}`})
-			t.Setenv("GCX_SEARCH_CURSOR", "c1")
 			_, _, err := p.run(append(tc.args, "-d", "prom-uid")...)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tc.wantErr)
@@ -173,7 +151,6 @@ func TestSearchCmds_AgentModeHintNamesTheCursor(t *testing.T) {
 	_, stderr, err := p.run("search-metric-names", "up", "-d", "prom-uid", "-o", "json")
 	require.NoError(t, err)
 	assert.Contains(t, stderr, `"command":"test search-metric-names -d prom-uid --context=default --output=json --cursor c1"`)
-	assert.NotContains(t, stderr, "--next")
 }
 
 // TestSearchCmds_ServerWithoutCursors proves that on a server release
@@ -215,22 +192,16 @@ func TestSearchCmds_InterruptedCursorPageGivesARetry(t *testing.T) {
 	p := newPagedSearch(t,
 		[]string{`{"results":[{"name":"go"}]}`},
 	)
-	t.Setenv("GCX_SEARCH_CURSOR", "c1")
 
-	for _, args := range [][]string{
-		{"search-metric-names", "-d", "prom-uid", "-o", "json", "--cursor", "c1"},
-		{"search-metric-names", "-d", "prom-uid", "-o", "json", "--next"},
-	} {
-		stdout, stderr, err := p.run(args...)
-		require.NoError(t, err, args)
-		page := parseSearchPage(t, stdout)
-		assert.Equal(t, "test search-metric-names -d prom-uid --context=default --output=json --cursor c1", page.Retry, args)
-		assert.True(t, page.ListMeta.Truncated, args)
-		assert.Empty(t, page.ListMeta.Continue, args)
-		assert.Empty(t, page.NextCursor, args)
-		assert.Zero(t, page.ListMeta.Cap, "the same cursor gets the whole page, so no safety cap bounds it")
-		assert.Contains(t, stderr, "the page was cut short. Request it again with: "+page.Retry, args)
-	}
+	stdout, stderr, err := p.run("search-metric-names", "-d", "prom-uid", "-o", "json", "--cursor", "c1")
+	require.NoError(t, err)
+	page := parseSearchPage(t, stdout)
+	assert.Equal(t, "test search-metric-names -d prom-uid --context=default --output=json --cursor c1", page.Retry)
+	assert.True(t, page.ListMeta.Truncated)
+	assert.Empty(t, page.ListMeta.Continue)
+	assert.Empty(t, page.NextCursor)
+	assert.Zero(t, page.ListMeta.Cap, "the same cursor gets the whole page, so no safety cap bounds it")
+	assert.Contains(t, stderr, "the page was cut short. Request it again with: "+page.Retry)
 }
 
 // TestSearchCmds_SizeLimitedCursorPageSaysToUseASmallerLimit proves a cursor
@@ -255,7 +226,7 @@ func TestSearchCmds_SizeLimitedCursorPageSaysToUseASmallerLimit(t *testing.T) {
 	stdout, stderr, err := p.run("search-metric-names", "-d", "prom-uid", "-o", "json", "--cursor", "c1")
 	require.NoError(t, err)
 	assert.Contains(t, stderr, "search response exceeded the 50 MiB limit")
-	assert.Contains(t, stderr, "the page reached the response size limit. Run the search again without --next or --cursor, with a smaller --limit")
+	assert.Contains(t, stderr, "the page reached the response size limit. Run the search again without --cursor, with a smaller --limit")
 	assert.NotContains(t, stderr, "Request it again")
 	assert.NotContains(t, stdout, `"continue"`)
 	assert.NotContains(t, stdout, `"retry"`)
@@ -309,7 +280,7 @@ func TestSearchCmds_CursorIgnoredSaysToUseLimit(t *testing.T) {
 	require.ErrorAs(t, err, &detailed)
 	assert.Equal(t, gcxerrors.SummaryEndpointNotAvailable, detailed.Summary)
 	require.Len(t, detailed.Suggestions, 1)
-	assert.Contains(t, detailed.Suggestions[0], "without --next or --cursor, with a larger --limit: test search-metric-names [EXPR] [flags]")
+	assert.Contains(t, detailed.Suggestions[0], "without --cursor, with a larger --limit: test search-metric-names [EXPR] [flags]")
 	assert.Empty(t, stdout)
 }
 
@@ -332,17 +303,11 @@ func TestSearchCmds_RefusedCursorSaysHowToStartAgain(t *testing.T) {
 	p := newPagedSearch(t,
 		[]string{"400", `{"status":"error","errorType":"bad_data","error":"invalid cursor"}`},
 	)
-	t.Setenv("GCX_SEARCH_CURSOR", "c1")
 
-	for _, args := range [][]string{
-		{"search-metric-names", "-d", "prom-uid", "--cursor", "c1"},
-		{"search-metric-names", "-d", "prom-uid", "--next"},
-	} {
-		_, _, err := p.run(args...)
-		require.Error(t, err, args)
-		assert.Contains(t, err.Error(), "run the search without --next or --cursor to start a new one", args)
-		assert.Contains(t, err.Error(), "invalid cursor", args)
-	}
+	_, _, err := p.run("search-metric-names", "-d", "prom-uid", "--cursor", "c1")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "run the search without --cursor to start a new one")
+	assert.Contains(t, err.Error(), "invalid cursor")
 }
 
 // TestSearchCmds_ContinuationKeepsTheIncludeFlags proves the continuation
@@ -438,9 +403,9 @@ func TestSearchCmds_ContinuationKeepsTheInvokedExecutable(t *testing.T) {
 	assert.Contains(t, stderr, "./bin/test search-metric-names -d prom-uid --context=default --output=json --cursor c1")
 }
 
-// TestSearchCmds_CursorFlagsAreInTheHelp proves the help shows --cursor and
-// --next, and names the env var that --next reads.
-func TestSearchCmds_CursorFlagsAreInTheHelp(t *testing.T) {
+// TestSearchCmds_CursorFlagIsInTheHelp proves the help shows --cursor and
+// names next_cursor, which --cursor takes.
+func TestSearchCmds_CursorFlagIsInTheHelp(t *testing.T) {
 	for _, newCmd := range []func(*providers.ConfigLoader) *cobra.Command{
 		dsprometheus.SearchMetricNamesCmd,
 		dsprometheus.SearchLabelNamesCmd,
@@ -448,8 +413,6 @@ func TestSearchCmds_CursorFlagsAreInTheHelp(t *testing.T) {
 	} {
 		cmd := newCmd(&providers.ConfigLoader{})
 		assert.Contains(t, cmd.UsageString(), "--cursor", cmd.Name())
-		assert.Contains(t, cmd.UsageString(), "--next", cmd.Name())
-		assert.Contains(t, cmd.Long, "GCX_SEARCH_CURSOR", cmd.Name())
 		assert.Contains(t, cmd.Long, "next_cursor", cmd.Name())
 	}
 }
@@ -467,8 +430,7 @@ func TestSearchCmds_ExpressionThenCursor(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, stdout, `"continue": "test search-metric-names -d prom-uid --context=default --output=json --cursor e1"`)
 
-	t.Setenv("GCX_SEARCH_CURSOR", parseSearchPage(t, stdout).NextCursor)
-	_, _, err = p.run("search-metric-names", "-d", "prom-uid", "--next")
+	_, _, err = p.run("search-metric-names", "-d", "prom-uid", "--cursor", parseSearchPage(t, stdout).NextCursor)
 	require.NoError(t, err)
 	assert.Equal(t, url.Values{"cursor": []string{"e1"}}, p.lastQuery())
 }

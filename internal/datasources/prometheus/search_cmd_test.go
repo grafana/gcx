@@ -74,10 +74,6 @@ func newPagedSearch(t *testing.T, pages ...[]string) *pagedSearch {
 	p.configFile = writeSearchTestConfig(t, srv.URL)
 	p.caFile = filepath.Join(t.TempDir(), "ca.pem")
 	require.NoError(t, os.WriteFile(p.caFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0o600))
-
-	// --next reads the cursor from it, so a value from the shell that runs
-	// the tests must not reach them.
-	t.Setenv("GCX_SEARCH_CURSOR", "")
 	prev := agent.IsAgentMode()
 	agent.SetFlag(false)
 	t.Cleanup(func() { agent.SetFlag(prev) })
