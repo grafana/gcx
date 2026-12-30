@@ -44,6 +44,17 @@ func TestAppTableGolden(t *testing.T) {
 			testutils.Golden(t, "apps_"+name, buf.String())
 		})
 	}
+	testutils.AssertWideColumnsInJSON(t, faro.AppTable(), toTypedObjs(goldenApps())[0], map[string]bool{
+		"name":                     true,
+		"app_key":                  true,
+		"collect_endpoint_url":     true,
+		"app_type":                 true,
+		"runtime":                  true,
+		"otlp_ingest_endpoint_url": true,
+		"cors_origins":             true,
+		"extra_log_labels":         true,
+		"geolocation":              true,
+	})
 }
 
 func TestAppTableGoldenEmpty(t *testing.T) {
