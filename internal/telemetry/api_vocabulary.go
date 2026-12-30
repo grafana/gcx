@@ -13,7 +13,7 @@ package telemetry
 // always one the usage event can record. Unexported, like every table here,
 // so no caller can grow a vocabulary at runtime.
 //
-//nolint:gochecknoglobals
+//nolint:gochecknoglobals // fixed vocabulary; callers only get a clone from HTTPMethods.
 var httpMethods = []string{"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "TRACE"}
 
 // apiRouteTemplates is the closed vocabulary of classic-API routes the usage
@@ -24,7 +24,7 @@ var httpMethods = []string{"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPT
 // curated, not exhaustive: unmatched paths are recorded as "other", and the
 // share of "other" tells us when the table is worth growing.
 //
-//nolint:gochecknoglobals
+//nolint:gochecknoglobals // fixed route table, only read when matching a path.
 var apiRouteTemplates = []string{
 	"/api/health",
 	"/api/frontend/settings",
@@ -101,7 +101,7 @@ var apiRouteTemplates = []string{
 // the datasource-group rule in knownAPIGroup) because app plugins register
 // their own groups, whose names could identify a customer's private plugin.
 //
-//nolint:gochecknoglobals
+//nolint:gochecknoglobals // fixed lookup set, never written after init.
 var knownAPIGroups = map[string]bool{
 	"dashboard.grafana.app":              true,
 	"folder.grafana.app":                 true,
@@ -121,7 +121,7 @@ var knownAPIGroups = map[string]bool{
 // version position is user-typed, so an unlisted value is recorded as
 // "other" like any other unknown, never verbatim.
 //
-//nolint:gochecknoglobals
+//nolint:gochecknoglobals // fixed lookup set, never written after init.
 var knownK8sVersions = map[string]bool{
 	"v0alpha1": true,
 	"v0beta1":  true,
@@ -140,7 +140,7 @@ var knownK8sVersions = map[string]bool{
 // through verbatim. Curated like the route table; grow it when the share of
 // "other" says it is worth it.
 //
-//nolint:gochecknoglobals
+//nolint:gochecknoglobals // fixed lookup set, never written after init.
 var knownK8sResources = map[string]bool{
 	"alertrules":      true,
 	"connections":     true,
@@ -172,7 +172,7 @@ var knownK8sResources = map[string]bool{
 // coreDatasourceTypes lists the core datasource plugin IDs that predate the
 // grafana- publisher prefix. Grafana-published, from the fixed public list.
 //
-//nolint:gochecknoglobals
+//nolint:gochecknoglobals // fixed lookup set, never written after init.
 var coreDatasourceTypes = map[string]bool{
 	"alertmanager":  true,
 	"cloudwatch":    true,
@@ -207,7 +207,7 @@ var coreDatasourceTypes = map[string]bool{
 // Grafana has taken over keep their original publisher prefix while being
 // published by Grafana, which is exactly why the prefix cannot be the rule.
 //
-//nolint:gochecknoglobals
+//nolint:gochecknoglobals // fixed lookup set, never written after init.
 var grafanaDatasourceTypes = map[string]bool{
 	"dlopes7-appdynamics-datasource":         true,
 	"grafana-adobeanalytics-datasource":      true,

@@ -25,7 +25,7 @@ func TestHelpFunc_JSONTipShownWhenFlagExists(t *testing.T) {
 
 	defaultHelp := cmd.HelpFunc()
 	cmd.SetHelpFunc(style.HelpFunc(defaultHelp))
-	cmd.Help() //nolint:errcheck
+	cmd.Help() //nolint:errcheck // Help always returns nil; the output is asserted below.
 
 	assert.Contains(t, buf.String(), "Tip:")
 	assert.Contains(t, buf.String(), "--json list")
@@ -47,7 +47,7 @@ func TestHelpFunc_JSONTipHiddenWhenNoFlag(t *testing.T) {
 
 	defaultHelp := cmd.HelpFunc()
 	cmd.SetHelpFunc(style.HelpFunc(defaultHelp))
-	cmd.Help() //nolint:errcheck
+	cmd.Help() //nolint:errcheck // Help always returns nil; the output is asserted below.
 
 	assert.NotContains(t, buf.String(), "Tip:", "should not show tip without --json flag")
 }

@@ -6,7 +6,7 @@ import (
 	"charm.land/lipgloss/v2"
 )
 
-//nolint:gochecknoglobals
+//nolint:gochecknoglobals // constant artwork; Go has no slice constants.
 var asciiLogo = []string{
 	`                               `,
 	`   █████╗   █████╗██╗  ██╗   `,
