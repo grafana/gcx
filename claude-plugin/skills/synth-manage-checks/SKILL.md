@@ -104,6 +104,8 @@ gcx synthetic-monitoring checks create -f <file.yaml>
 
 For HTTP checks, `--validate-targets` pre-flights the target with a HEAD request (warning only). If client-side validation fails, fix the field named in the error and re-run.
 
+For Scripted and Browser checks, `--script <file.js>` (on `create` and `update`) reads the script from a JavaScript file and base64-encodes it into `settings.<type>.script`, replacing any script in the manifest. It exits 2 before any API call if the manifest is not a scripted/browser check or the file is unreadable or empty.
+
 After creation, verify with:
 ```bash
 gcx synthetic-monitoring checks list
