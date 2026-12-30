@@ -32,6 +32,12 @@ type SearchRequest struct {
 	Start time.Time
 	End   time.Time
 	Limit int
+	// PadTraceIDs opts in to normalizing returned trace IDs to the
+	// 32-character lowercase hex form. By default IDs are returned exactly
+	// as Tempo sent them; padding is normally Tempo's job (the tenant
+	// setting read.left_pad_trace_ids), so this is only for tenants that
+	// cannot enable it.
+	PadTraceIDs bool
 }
 
 // SearchResponse represents the response from a Tempo trace search.
