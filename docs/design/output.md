@@ -123,7 +123,7 @@ operation → complete response or disclosed page → projection / jq → codec 
 
 ### Select fields and discover their paths
 
-A command may leave backend bookkeeping out of its `agents` rendering, or shorten it, when a follow-up command has no use for it ([`kg`](../../internal/providers/kg/agent_view.go) does). It never drops items. `-o json`, `-o yaml`, `--json` and `--jq` (also with `-o agents`) must still return every field.
+A command may leave backend bookkeeping out of its `agents` rendering, or shorten it, when a follow-up command has no use for it ([`kg`](../../internal/providers/kg/agent_view.go) does). It keeps every result item and row; only fields inside them may be dropped or summarized. `-o json`, `-o yaml`, `--json` and `--jq` must still return every field, and so must `--jq` combined with `-o agents`.
 
 `--json <path>,<path>` projects dot paths into flat keys (`{"metadata.name":"my-dash"}`; missing fields are `null`). `--json list` and `--json '?'` print sorted paths and exit 0 (never add an extra API call solely for discovery).
 

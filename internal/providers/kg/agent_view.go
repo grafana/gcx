@@ -43,11 +43,19 @@ func agentSearchResults(results []SearchResult) []SearchResult {
 }
 
 // internalProperty reports whether an entity property is backend bookkeeping.
-// Two that look like it stay: _domain is part of an entity's identity for the
-// write commands, and _expired says when a gone entity was last there.
-func internalProperty(key string) bool {
+// Discovered and Updated count only as the backend's numbers: a property that
+// a caller sets through the write commands is a string. _domain stays, because
+// it is part of an entity's identity for those commands, and so does _expired,
+// which says when a gone entity was last there.
+func internalProperty(key string, value any) bool {
 	switch key {
-	case "Discovered", "Updated", "_definition_source":
+	case "Discovered", "Updated":
+		switch value.(type) {
+		case float64, json.Number:
+			return true
+		}
+		return false
+	case "_definition_source":
 		return true
 	}
 	return strings.HasPrefix(key, "_entity_source_")
@@ -55,7 +63,7 @@ func internalProperty(key string) bool {
 
 func agentProperties(props map[string]any) map[string]any {
 	out := maps.Clone(props)
-	maps.DeleteFunc(out, func(k string, _ any) bool { return internalProperty(k) })
+	maps.DeleteFunc(out, internalProperty)
 	return out
 }
 
@@ -90,27 +98,29 @@ func agentAssertion(assertion map[string]any, entityType string) map[string]any 
 	return out
 }
 
-// agentConnectedAssertion lists the connected entities' assertions by distinct
-// name, and keeps the summary severity and amend that --insight matches can
-// rest on. An entry without a name is kept whole.
+// agentConnectedAssertion replaces the connected entities' assertions with
+// their distinct names, grouped by severity: --insight matches a name and a
+// severity on one assertion, so the two stay together. A list with an entry
+// that lacks either is left as is.
 func agentConnectedAssertion(assertion map[string]any) map[string]any {
 	out := agentSummary(assertion)
 	list, ok := out["assertions"].([]any)
 	if !ok {
 		return out
 	}
-	names := make([]any, 0, len(list))
+	bySeverity := map[string][]string{}
 	for _, item := range list {
 		a, _ := item.(map[string]any)
-		name, ok := a["assertionName"].(string)
-		switch {
-		case !ok:
-			names = append(names, item)
-		case !slices.Contains(names, any(name)):
-			names = append(names, name)
+		name, hasName := a["assertionName"].(string)
+		severity, hasSeverity := a["severity"].(string)
+		if !hasName || !hasSeverity {
+			return out
+		}
+		if !slices.Contains(bySeverity[severity], name) {
+			bySeverity[severity] = append(bySeverity[severity], name)
 		}
 	}
-	out["assertions"] = names
+	out["assertions"] = bySeverity
 	return out
 }
 
@@ -172,7 +182,7 @@ func stripGraphElements(value any) bool {
 	case map[string]any:
 		if kind, props, ok := graphElement(v); ok {
 			before := len(props)
-			maps.DeleteFunc(props, func(k string, _ any) bool { return internalGraphProperty(kind, k) })
+			maps.DeleteFunc(props, func(k string, v any) bool { return internalGraphProperty(kind, k, v) })
 			return len(props) != before
 		}
 		for _, item := range v {
@@ -195,24 +205,24 @@ func graphElement(v map[string]any) (string, map[string]any, bool) {
 	case "node":
 		_, ok = v["labels"].([]any)
 	case "relationship":
+		_, hasType := v["type"].(string)
 		_, hasStart := v["startRef"].(string)
 		_, hasEnd := v["endRef"].(string)
-		ok = hasStart && hasEnd
+		ok = hasType && hasStart && hasEnd
 	default:
 		ok = false
 	}
 	return kind, props, ok
 }
 
-// internalGraphProperty is internalProperty plus the keys that only whole graph
-// elements carry. A relationship keeps _created, which dates a new dependency;
-// a node's goes, like its Discovered.
-func internalGraphProperty(kind, key string) bool {
-	if internalProperty(key) {
-		return true
-	}
+// internalGraphProperty reports whether a property of a whole node or
+// relationship is bookkeeping. A node has an entity's properties plus _created,
+// which goes like its Discovered; _scopes stays, because it names the keys that
+// form the node's scope. A relationship keeps _created, which dates a new
+// dependency, and every property that could be a caller's own.
+func internalGraphProperty(kind, key string, value any) bool {
 	if kind == "relationship" {
-		return key == "_rel_source" || key == "alertBackPropagate"
+		return key == "_rel_source" || (key == "alertBackPropagate" && value == false)
 	}
-	return key == "_created" || key == "_scopes"
+	return key == "_created" || internalProperty(key, value)
 }
