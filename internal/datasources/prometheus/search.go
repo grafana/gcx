@@ -59,7 +59,11 @@ no more results deletes the saved cursor, so --next then fails. The
 saved cursor holds the search terms and filters, so --next takes no search
 flags, such as --match, --since or --limit. Label value search still needs
 LABEL. Server releases without cursor pagination give no cursor: use a larger
---limit.`
+--limit.
+
+When the stream of a page after the first is cut short, the JSON and YAML
+output give retry and no list_meta.continue. retry is the command that
+requests the page again, and its results replace the results of the page.`
 
 // searchOpts holds the flags of the search subcommands.
 type searchOpts struct {
@@ -434,15 +438,20 @@ func runSearch[T any](cmd *cobra.Command, loader *providers.ConfigLoader, opts *
 
 	result, meta := buildSearchResult(resp.Results, resp.HasMore, resp.Incomplete, resp.Warnings, opts.Limit)
 	cursorPageCutShort := resp.Incomplete && cursor != ""
+	retryable := cursorPageCutShort && !resp.SizeLimited
+	if retryable {
+		// The same cursor requests the interrupted page again. Continue
+		// stays empty, so a caller that adds the results of each page does
+		// not add this page twice.
+		result.Retry = searchContinuation(cmd, opts, target.label, datasourceUID, "--cursor", cursor)
+	}
 	if meta != nil {
 		switch {
 		case resp.NextCursor != "":
 			meta.Continue = searchContinuation(cmd, opts, target.label, datasourceUID, "--cursor", resp.NextCursor)
-		case cursorPageCutShort && !resp.SizeLimited:
-			// The same cursor requests the interrupted page again, so no
-			// safety cap bounds the page.
+		case retryable:
+			// No safety cap bounds the page: the same cursor gets all of it.
 			meta.Cap = 0
-			meta.Continue = searchContinuation(cmd, opts, target.label, datasourceUID, "--cursor", cursor)
 		case opts.cursorMode():
 			// The argv continuation adds --limit, which a cursor request
 			// cannot send.
@@ -680,6 +689,10 @@ type searchResult[T any] struct {
 	Results  []T             `json:"results" yaml:"results"`
 	Warnings []string        `json:"warnings,omitempty" yaml:"warnings,omitempty"`
 	ListMeta *cmdio.ListMeta `json:"list_meta,omitempty" yaml:"list_meta,omitempty"`
+	// Retry is the command that requests a page that was cut short again.
+	// Its results replace the results of this page. list_meta.continue
+	// gives the next page, so a caller adds its results.
+	Retry string `json:"retry,omitempty" yaml:"retry,omitempty"`
 }
 
 // ListItemsKey makes --json select fields from each result. Without it, a

@@ -36,6 +36,7 @@ func TestSearchCmds_NextFollowsSavedCursors(t *testing.T) {
 	assert.Equal(t, "1", p.lastQuery().Get("limit"))
 	assert.Contains(t, stdout, `"continue": "test search-metric-names -d prom-uid --output=json --include-score --cursor c1"`,
 		"the continuation drops EXPR, --limit and --since, because the cursor holds them")
+	assert.NotContains(t, stdout, `"retry"`)
 	assert.Contains(t, stderr, "test search-metric-names -d prom-uid --output=json --include-score --next")
 	assert.NotContains(t, stderr, "--cursor")
 
@@ -329,23 +330,35 @@ func TestSearchCmds_IncompleteCursorPageKeepsTheCursor(t *testing.T) {
 	assert.Equal(t, url.Values{"cursor": []string{"c1"}}, p.lastQuery())
 }
 
-// TestSearchCmds_InterruptedCursorPageContinuesWithTheCursor proves the
-// JSON output of a cursor page that was cut short gives the command that
-// requests the page again.
-func TestSearchCmds_InterruptedCursorPageContinuesWithTheCursor(t *testing.T) {
+// TestSearchCmds_InterruptedCursorPageGivesARetry proves the JSON output of
+// a cursor page that was cut short gives the command that requests the page
+// again in retry, and no continue: a caller that adds the results of each
+// continue page would add the partial results twice.
+func TestSearchCmds_InterruptedCursorPageGivesARetry(t *testing.T) {
 	p := newPagedSearch(t,
-		[]string{`{"results":[{"name":"up"}]}`},
+		[]string{`{"results":[{"name":"up"}]}`, `{"status":"success","has_more":true,"next_cursor":"c1"}`},
+		[]string{`{"results":[{"name":"go"}]}`},
 	)
 
-	stdout, stderr, err := p.run("search-metric-names", "-d", "prom-uid", "-o", "json", "--cursor", "c1")
+	_, _, err := p.run("search-metric-names", "up", "-d", "prom-uid")
 	require.NoError(t, err)
-	var page struct {
-		ListMeta cmdio.ListMeta `json:"list_meta"`
+	for _, args := range [][]string{
+		{"search-metric-names", "-d", "prom-uid", "-o", "json", "--cursor", "c1"},
+		{"search-metric-names", "-d", "prom-uid", "-o", "json", "--next"},
+	} {
+		stdout, stderr, err := p.run(args...)
+		require.NoError(t, err, args)
+		var page struct {
+			ListMeta cmdio.ListMeta `json:"list_meta"`
+			Retry    string         `json:"retry"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(stdout), &page), args)
+		assert.Equal(t, "test search-metric-names -d prom-uid --output=json --cursor c1", page.Retry, args)
+		assert.True(t, page.ListMeta.Truncated, args)
+		assert.Empty(t, page.ListMeta.Continue, args)
+		assert.Zero(t, page.ListMeta.Cap, "the same cursor gets the whole page, so no safety cap bounds it")
+		assert.Contains(t, stderr, "the page was cut short. Request it again with: test search-metric-names -d prom-uid", args)
 	}
-	require.NoError(t, json.Unmarshal([]byte(stdout), &page))
-	assert.Equal(t, "test search-metric-names -d prom-uid --output=json --cursor c1", page.ListMeta.Continue)
-	assert.Zero(t, page.ListMeta.Cap, "the same cursor gets the whole page, so no safety cap bounds it")
-	assert.Contains(t, stderr, "the page was cut short. Request it again with: test search-metric-names -d prom-uid --output=json --cursor c1")
 }
 
 // TestSearchCmds_SizeLimitedCursorPageSaysToUseASmallerLimit proves a cursor
@@ -380,6 +393,7 @@ func TestSearchCmds_SizeLimitedCursorPageSaysToUseASmallerLimit(t *testing.T) {
 	assert.Contains(t, stderr, "the page reached the response size limit. Run the search again without --next or --cursor, with a smaller --limit")
 	assert.NotContains(t, stderr, "Request it again")
 	assert.NotContains(t, stdout, `"continue"`)
+	assert.NotContains(t, stdout, `"retry"`)
 }
 
 // TestSearchCmds_SlowNextKeepsTheNewerCursor proves a --next page does not
