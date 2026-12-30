@@ -98,29 +98,45 @@ func agentAssertion(assertion map[string]any, entityType string) map[string]any 
 	return out
 }
 
-// agentConnectedAssertion replaces the connected entities' assertions with
-// their distinct names, grouped by severity: --insight matches a name and a
-// severity on one assertion, so the two stay together. A list with an entry
-// that lacks either is left as is.
+// agentConnectedAssertion groups the connected entities' assertions that
+// differ only by name, and lists their distinct names. All other fields stay
+// with the names: entityType says where to look next, and --insight matches a
+// name and a severity on one assertion. A list with an entry that has no name
+// is left as is.
 func agentConnectedAssertion(assertion map[string]any) map[string]any {
 	out := agentSummary(assertion)
 	list, ok := out["assertions"].([]any)
 	if !ok {
 		return out
 	}
-	bySeverity := map[string][]string{}
+	var groups []map[string]any
+	index := map[string]int{}
 	for _, item := range list {
 		a, _ := item.(map[string]any)
-		name, hasName := a["assertionName"].(string)
-		severity, hasSeverity := a["severity"].(string)
-		if !hasName || !hasSeverity {
+		name, ok := a["assertionName"].(string)
+		if !ok {
 			return out
 		}
-		if !slices.Contains(bySeverity[severity], name) {
-			bySeverity[severity] = append(bySeverity[severity], name)
+		group := maps.Clone(a)
+		delete(group, "assertionName")
+		// Map keys are marshalled in order, so equal groups share a key.
+		key, err := json.Marshal(group)
+		if err != nil {
+			return out
+		}
+		i, seen := index[string(key)]
+		if !seen {
+			i = len(groups)
+			index[string(key)] = i
+			group["names"] = []string{}
+			groups = append(groups, group)
+		}
+		names, _ := groups[i]["names"].([]string)
+		if !slices.Contains(names, name) {
+			groups[i]["names"] = append(names, name)
 		}
 	}
-	out["assertions"] = bySeverity
+	out["assertions"] = groups
 	return out
 }
 
@@ -192,7 +208,7 @@ func stripGraphElements(value any) bool {
 	return changed
 }
 
-// graphElement recognizes a node or relationship by the whole shape that the
+// graphElement recognizes a node or relationship by the exact fields that the
 // query API gives it, so that a map which only resembles one is left alone.
 func graphElement(v map[string]any) (string, map[string]any, bool) {
 	kind, _ := v["kind"].(string)
@@ -204,11 +220,12 @@ func graphElement(v map[string]any) (string, map[string]any, bool) {
 	switch kind {
 	case "node":
 		_, ok = v["labels"].([]any)
+		ok = ok && len(v) == 4
 	case "relationship":
 		_, hasType := v["type"].(string)
 		_, hasStart := v["startRef"].(string)
 		_, hasEnd := v["endRef"].(string)
-		ok = hasType && hasStart && hasEnd
+		ok = hasType && hasStart && hasEnd && len(v) == 6
 	default:
 		ok = false
 	}

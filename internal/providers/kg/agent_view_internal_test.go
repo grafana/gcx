@@ -26,7 +26,9 @@ const viewSearchResponse = `{"data":{"lastPage":true,"entities":[{
   "connectedAssertion":{"amend":false,"severity":"warning","assertions":[
     {"assertionName":"KubePodCrashLooping","category":"failure","entityType":"Pod","severity":"warning"},
     {"assertionName":"KubePodCrashLooping","category":"failure","entityType":"Pod","severity":"warning"},
-    {"assertionName":"KubeContainerOomKiller","category":"failure","entityType":"Pod","severity":"critical"}]}
+    {"assertionName":"KubeContainerOomKiller","category":"failure","entityType":"Pod","severity":"critical"},
+    {"assertionName":"KubeContainerOomKiller","category":"failure","entityType":"Node","severity":"critical"},
+    {"assertionName":"KubeContainerWaiting","category":"failure","entityType":"Pod","severity":"warning"}]}
 },{
   "id":383,"name":"quiet","type":"Service",
   "assertion":{"amend":false},"connectedAssertion":{"amend":false}
@@ -35,15 +37,16 @@ const viewSearchResponse = `{"data":{"lastPage":true,"entities":[{
 const viewCypherSearchResponse = `{"lastPage":true,"entities":[{"type":"Service","name":"cart",
   "properties":{"Discovered":1,"_domain":"metrics","job":"shop/cart"}}],"edges":[]}`
 
-const viewCypherQueryResponse = `{"columns":["n","r","p","number","projected","lookalike","untyped"],"rows":[[
+const viewCypherQueryResponse = `{"columns":["n","r","p","number","projected","lookalike","untyped","extra"],"rows":[[
   {"kind":"node","ref":"n0","labels":["Service"],"properties":{"name":"cart","env":"prod","namespace":"shop","_created":1,"_scopes":"env:namespace","Discovered":1,"big":9007199254740993,"q":"a<b"}},
   {"kind":"relationship","ref":"e0","type":"CALLS","startRef":"n0","endRef":"n1","properties":{"_created":1,"_expired":2,"_domain":"core","_rel_source":"metrics","alertBackPropagate":false,"Updated":"mine"}},
   {"kind":"path","nodes":[{"kind":"node","ref":"n0","labels":["Service"],"properties":{"name":"cart","Updated":2}}],"relationships":[]},
   7,
   {"_domain":"core","Updated":2},
   {"kind":"node","ref":"custom","properties":{"Updated":2}},
-  {"kind":"relationship","ref":"custom","startRef":"a","endRef":"b","properties":{"_rel_source":"x"}}
-]],"stats":{"rowCount":1,"columnCount":7,"elapsedMs":1}}`
+  {"kind":"relationship","ref":"custom","startRef":"a","endRef":"b","properties":{"_rel_source":"x"}},
+  {"kind":"node","ref":"custom","labels":["Report"],"properties":{"Updated":42},"description":"mine"}
+]],"stats":{"rowCount":1,"columnCount":8,"elapsedMs":1}}`
 
 // runViewCommand runs a KG command against a fake server and returns stdout.
 func runViewCommand(t *testing.T, build func(RESTConfigLoader) *cobra.Command, agentMode bool, args ...string) string {
@@ -81,8 +84,10 @@ func TestEntitiesListAgentView(t *testing.T) {
 	   "properties":{"_domain":"metrics","_expired":3,"job":"shop/cart"},
 	   "assertion":{"severity":"critical","assertions":[
 	     {"assertionName":"ErrorRatioBreach","category":"error","severity":"critical"}]},
-	   "connectedAssertion":{"severity":"warning","assertions":{
-	     "critical":["KubeContainerOomKiller"],"warning":["KubePodCrashLooping"]}}},
+	   "connectedAssertion":{"severity":"warning","assertions":[
+	     {"category":"failure","entityType":"Pod","severity":"warning","names":["KubePodCrashLooping","KubeContainerWaiting"]},
+	     {"category":"failure","entityType":"Pod","severity":"critical","names":["KubeContainerOomKiller"]},
+	     {"category":"failure","entityType":"Node","severity":"critical","names":["KubeContainerOomKiller"]}]}},
 	  {"id":383,"name":"quiet","type":"Service"}
 	]`, out)
 }
@@ -139,10 +144,11 @@ func TestGraphQueryAgentView(t *testing.T) {
 	assert.JSONEq(t, `{"_domain":"core","Updated":2}`, string(row[4]))
 	assert.JSONEq(t, `{"kind":"node","ref":"custom","properties":{"Updated":2}}`, string(row[5]))
 	assert.Contains(t, string(row[6]), "_rel_source")
+	assert.Contains(t, string(row[7]), `"Updated":42`)
 
 	for _, args := range [][]string{{"-o", "json"}, {"-o", "agents", "--jq", "."}} {
 		full := runViewCommand(t, newGraphQueryCommand, true, append([]string{"RETURN 1 LIMIT 1"}, args...)...)
-		assert.Contains(t, full, "_rel_source", args)
+		assert.Contains(t, full, "alertBackPropagate", args)
 		assert.Contains(t, full, "Discovered", args)
 	}
 }
@@ -150,7 +156,7 @@ func TestGraphQueryAgentView(t *testing.T) {
 func TestAgentViewLeavesInputUnchanged(t *testing.T) {
 	results := []SearchResult{{
 		Name: "cart", Type: "Service",
-		Properties: map[string]any{"Discovered": 1},
+		Properties: map[string]any{"Discovered": float64(1), "_definition_source": "metrics"},
 		Assertion: map[string]any{"amend": false, "assertions": []any{
 			map[string]any{"assertionName": "X", "entityType": "Service"},
 		}},
@@ -166,7 +172,7 @@ func TestAgentViewLeavesInputUnchanged(t *testing.T) {
 func TestAgentConnectedAssertion(t *testing.T) {
 	assert.Empty(t, agentConnectedAssertion(nil))
 	assert.Empty(t, agentConnectedAssertion(map[string]any{"amend": false}))
-	incomplete := []any{map[string]any{"assertionName": "X"}}
+	incomplete := []any{map[string]any{"severity": "critical"}}
 	assert.Equal(t,
 		map[string]any{"amend": true, "assertions": incomplete},
 		agentConnectedAssertion(map[string]any{"amend": true, "assertions": incomplete}))
