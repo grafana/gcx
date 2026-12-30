@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -70,7 +71,7 @@ func (opts *snapshotOpts) setup(flags *pflag.FlagSet) {
 	flags.StringVar(&opts.Theme, "theme", "dark", "Grafana theme (light or dark)")
 	flags.StringVar(&opts.From, "from", "", "Start time (relative like 'now-1h', RFC3339, Unix seconds, or Unix milliseconds)")
 	flags.StringVar(&opts.To, "to", "", "End time (relative like 'now', RFC3339, Unix seconds, or Unix milliseconds)")
-	flags.StringVar(&opts.Since, "since", "", "Duration before now (e.g. '1h', '7d'); expands to --from now-{since} --to now; mutually exclusive with --from/--to")
+	flags.StringVar(&opts.Since, "since", "", "Duration before now (e.g. '1h', '7d', '1M', '1d/d'); expands to --from now-{since} --to now, with a compound value such as '1h30m' sent as whole seconds; mutually exclusive with --from/--to")
 	flags.StringVar(&opts.Tz, "tz", "", "Timezone (e.g. 'UTC', 'America/New_York')")
 	flags.IntVar(&opts.PanelID, "panel", 0, "Panel number to render a single panel instead of the full dashboard")
 	flags.IntVar(&opts.OrgID, "org-id", 0, "Grafana organization number (default: configured org-id, or 1)")
@@ -86,7 +87,11 @@ func (opts *snapshotOpts) Validate() error {
 	}
 
 	if opts.Since != "" {
-		opts.From = "now-" + opts.Since
+		from, err := sinceToFrom(opts.Since)
+		if err != nil {
+			return err
+		}
+		opts.From = from
 		opts.To = "now"
 	}
 
@@ -125,6 +130,33 @@ func (opts *snapshotOpts) Validate() error {
 	}
 
 	return opts.IO.Validate()
+}
+
+// singleUnitSince matches a value Grafana's relative time syntax reads
+// directly after "now-": one amount and unit, optionally rounded ("1M", "1d/d").
+// Capture 1 is the amount.
+var singleUnitSince = regexp.MustCompile(`^(\d+)[smhdwMy](?:/[smhdwMy])?$`)
+
+// sinceToFrom converts a --since duration into a relative --from value. Grafana
+// accepts only one amount and unit after "now-", so a compound duration such as
+// 1h30m is sent as whole seconds; the renderer would otherwise fall back to its
+// default time range without any error.
+func sinceToFrom(since string) (string, error) {
+	if m := singleUnitSince.FindStringSubmatch(since); m != nil {
+		if n, err := strconv.ParseUint(m[1], 10, 63); err != nil || n == 0 {
+			return "", &gcxerrors.UsageError{Message: fmt.Sprintf("invalid --since %q: must be greater than 0", since)}
+		}
+		return "now-" + since, nil
+	}
+	d, err := shared.ParseDuration(since)
+	if err != nil {
+		return "", &gcxerrors.UsageError{Message: fmt.Sprintf("invalid --since %q: %v", since, err)}
+	}
+	if d <= 0 {
+		return "", &gcxerrors.UsageError{Message: fmt.Sprintf("invalid --since %q: must be greater than 0", since)}
+	}
+	seconds := max(int64(d.Round(time.Second)/time.Second), 1)
+	return fmt.Sprintf("now-%ds", seconds), nil
 }
 
 // snapshotReceipt is the finite result document for `dashboards snapshot`: a
