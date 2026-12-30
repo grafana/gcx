@@ -2,7 +2,6 @@ package prometheus
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -53,18 +52,18 @@ then shows unfiltered results. For these servers, use --search-deprecated
 instead. Each --search-deprecated value is a literal term, and repeated values
 combine as OR.`
 
-const searchPagingNotes = `When a page has more results and the server gives a cursor, gcx saves the
-cursor and shows the command for the next page. --next gets the next page of
-the most recent search in this context, datasource and command. A search with
-no more results deletes the saved cursor, so --next then fails. The
-saved cursor holds the search terms and filters, so --next takes no search
-flags, such as --match, --since or --limit. Label value search still needs
-LABEL. Server releases without cursor pagination give no cursor: use a larger
---limit.
+const searchPagingNotes = `When a page has more results and the server gives a cursor, gcx shows the
+command for the next page, and the JSON and YAML output give the cursor in
+next_cursor. --cursor gets the next page from a cursor. --next reads the
+cursor from the ` + searchCursorEnvVar + ` environment variable, so each
+shell keeps its own cursor:
 
-In agent mode, a new search does not save or delete the saved cursor. --next
-can then get a page of an older search that ran outside agent mode. In agent
-mode, run the command that each page gives for the next page.
+  export ` + searchCursorEnvVar + `="$(gcx ... -o json | jq -r .next_cursor)"
+
+The cursor holds the search terms and filters, so --cursor and --next take no
+search flags, such as --match, --since or --limit. Label value search still
+needs LABEL. Server releases without cursor pagination give no cursor: use a
+larger --limit.
 
 When the stream of a page after the first is cut short, the JSON and YAML
 output give retry and no list_meta.continue. retry is the command that
@@ -125,13 +124,8 @@ func (opts *searchOpts) setup(cmd *cobra.Command, withMetric bool) {
 	flags.StringVarP(&opts.Datasource, "datasource", "d", "", "Datasource UID (required unless datasources.prometheus is configured)")
 	flags.BoolVar(&opts.CaseSensitive, "case-sensitive", false, "Case-sensitive search expression matching (case-insensitive by default)")
 	flags.IntVar(&opts.Limit, "limit", 0, "Maximum results to return; must be 1 or more. Without --limit the server default applies, and the server rejects a value above its configured maximum")
-	flags.StringVar(&opts.Cursor, "cursor", "", "Get the next page of a search: give the cursor from the continue command of the previous page. The cursor holds the search terms and filters")
-	flags.BoolVar(&opts.Next, "next", false, "Get the next page of the most recent search in this context, datasource and command (and LABEL, for label values). It fails when that search had no more results")
-	// Operators use --next. --cursor stays for agents, which can run
-	// searches in parallel that would overwrite one saved cursor, and for a
-	// state directory that cannot be written. The continue command in the
-	// output gives it with the token.
-	_ = flags.MarkHidden("cursor")
+	flags.StringVar(&opts.Cursor, "cursor", "", "Get the next page of a search: give the next_cursor of the previous page. The cursor holds the search terms and filters")
+	flags.BoolVar(&opts.Next, "next", false, "Get the next page of a search: read the cursor from "+searchCursorEnvVar+". Same as --cursor \"$"+searchCursorEnvVar+"\"")
 	opts.SetupTimeFlags(flags)
 
 	flags.StringArrayVar(&opts.Terms, "search-deprecated", nil, "Literal search term to use instead of EXPR, for older server releases that ignore EXPR; repeatable, and repeated terms combine as OR")
@@ -162,11 +156,23 @@ var searchDefiningFlags = []string{ //nolint:gochecknoglobals // constant-like l
 	"sort-by", "sort-dir", "limit", "search-deprecated",
 }
 
+// searchCursorEnvVar holds the cursor that --next reads. gcx cannot set it in
+// the shell that runs gcx, so the caller sets it from next_cursor.
+const searchCursorEnvVar = "GCX_SEARCH_CURSOR"
+
 // cursorMode reports whether the command continues a search with --cursor
 // or --next. It reads Changed so that an explicit empty --cursor is
 // rejected by validateCursorMode instead of starting a new search.
 func (opts *searchOpts) cursorMode() bool {
 	return opts.Next || (opts.flags != nil && opts.flags.Changed("cursor"))
+}
+
+// cursor returns the cursor of the page to get, or "" for a new search.
+func (opts *searchOpts) cursor() string {
+	if opts.Next {
+		return os.Getenv(searchCursorEnvVar)
+	}
+	return opts.Cursor
 }
 
 func (opts *searchOpts) validateCursorMode(cmd *cobra.Command) error {
@@ -183,6 +189,10 @@ func (opts *searchOpts) validateCursorMode(cmd *cobra.Command) error {
 		if cmd.Flags().Changed(name) {
 			return fmt.Errorf("--%s cannot be used with --cursor or --next: the cursor holds the search terms and filters of the first page", name)
 		}
+	}
+	// Without a cursor the request would be a new search with no terms.
+	if opts.Next && os.Getenv(searchCursorEnvVar) == "" {
+		return fmt.Errorf("--next reads the cursor from %s, which is empty or not set: set it to the next_cursor of the previous page", searchCursorEnvVar)
 	}
 	return nil
 }
@@ -357,37 +367,33 @@ func checkTerms(terms []string) error {
 }
 
 // resolveClient loads the config/context, resolves the datasource UID, and
-// builds a query client. Shared by the search subcommands. The returned key
-// has no Endpoint or Label. The returned name is the context for --context in
-// the continuation commands, or "" when the config files do not hold it.
-func resolveClient(cmd *cobra.Command, loader *providers.ConfigLoader, datasource string) (searchCursorKey, string, *prometheus.Client, error) {
+// builds a query client. Shared by all three search subcommands. The returned
+// name is the context for --context in the continuation commands, or "" when
+// the config files do not hold it.
+func resolveClient(cmd *cobra.Command, loader *providers.ConfigLoader, datasource string) (string, string, *prometheus.Client, error) {
 	ctx := cmd.Context()
 
 	stored := &storedContextLoader{ConfigLoader: loader}
 	cfgCtx, cfg, err := dsquery.LoadContextAndConfig(ctx, stored)
 	if err != nil {
-		return searchCursorKey{}, "", nil, err
+		return "", "", nil, err
 	}
 
 	datasourceUID, err := dsquery.ResolveAndSaveDatasource(ctx, loader, datasource, cfgCtx, cfg, "prometheus")
 	if err != nil {
-		return searchCursorKey{}, "", nil, err
+		return "", "", nil, err
 	}
 
 	client, err := prometheus.NewClient(cfg)
 	if err != nil {
-		return searchCursorKey{}, "", nil, fmt.Errorf("failed to create client: %w", err)
+		return "", "", nil, fmt.Errorf("failed to create client: %w", err)
 	}
 
-	key := searchCursorKey{Server: withoutUserinfo(cfg.GrafanaURL), Host: withoutUserinfo(cfg.Host), OrgID: cfg.OrgID, Datasource: datasourceUID}
 	var continuationContext string
-	if cfgCtx != nil {
-		key.Context = cfgCtx.Name
-		if stored.stored {
-			continuationContext = cfgCtx.Name
-		}
+	if cfgCtx != nil && stored.stored {
+		continuationContext = cfgCtx.Name
 	}
-	return key, continuationContext, client, nil
+	return datasourceUID, continuationContext, client, nil
 }
 
 // storedContextLoader records whether the config files hold the selected
@@ -404,67 +410,29 @@ func (l *storedContextLoader) LoadFullConfig(ctx context.Context) (*config.Confi
 	return cfg, err
 }
 
-// searchTarget names the search API endpoint a command calls and, for label
-// values, the label. Together with the context, Grafana server, request host,
-// organization and datasource it is the key of the cursor that --next reads.
-type searchTarget struct {
-	endpoint string
-	label    string
-}
-
 // searchCall sends the search of a command: the new search when cursor is
 // empty, else the page of cursor.
 type searchCall[T any] func(ctx context.Context, client *prometheus.Client, datasourceUID, cursor string) (*prometheus.SearchResponse[T], error)
 
-// runSearch sends one search request, writes the page, saves or deletes the
-// cursor for --next unless --cursor is given, and writes the diagnostics.
-func runSearch[T any](cmd *cobra.Command, loader *providers.ConfigLoader, opts *searchOpts, target searchTarget, call searchCall[T], failure string) error {
-	ctx := cmd.Context()
-
-	key, continuationContext, client, err := resolveClient(cmd, loader, opts.Datasource)
+// runSearch sends one search request, writes the page, and writes the
+// diagnostics. label is the LABEL of a label value search, else "".
+func runSearch[T any](cmd *cobra.Command, loader *providers.ConfigLoader, opts *searchOpts, label string, call searchCall[T], failure string) error {
+	datasourceUID, continuationContext, client, err := resolveClient(cmd, loader, opts.Datasource)
 	if err != nil {
 		return err
 	}
-	key.Endpoint, key.Label = target.endpoint, target.label
-	datasourceUID := key.Datasource
 	continuation := func(tail ...string) string {
-		return searchContinuation(cmd, opts, target.label, datasourceUID, continuationContext, tail...)
+		return searchContinuation(cmd, opts, label, datasourceUID, continuationContext, tail...)
 	}
 
-	var (
-		cursor string
-		// saved is the saved cursor that --next continues.
-		saved *savedSearchCursor
-	)
-	switch {
-	case opts.Next:
-		loaded, ok, err := loadSearchCursor(key)
-		if corrupt, isCorrupt := errors.AsType[*corruptSearchCursorsError](err); isCorrupt {
-			return noSavedCursorError(cmd, corrupt.Error())
-		}
-		if err != nil {
-			return err
-		}
-		if !ok {
-			return noSavedCursorError(cmd, "the most recent search in this context, datasource and command had no more results, or no search ran")
-		}
-		if err := checkSavedIncludeFlags(cmd, loaded); err != nil {
-			return gcxerrors.NewCommandUsageError(cmd, "", err)
-		}
-		saved = &loaded
-		cursor = loaded.Cursor
-		opts.IncludeScore = loaded.IncludeScore
-		opts.IncludeMetadata = loaded.IncludeMetadata
-	case opts.cursorMode():
-		cursor = opts.Cursor
-	}
-
-	resp, err := call(ctx, client, datasourceUID, cursor)
+	cursor := opts.cursor()
+	resp, err := call(cmd.Context(), client, datasourceUID, cursor)
 	if err != nil {
 		return searchCallError(cmd, opts, failure, err)
 	}
 
 	result, meta := buildSearchResult(resp.Results, resp.HasMore, resp.Incomplete, resp.Warnings, opts.Limit)
+	result.NextCursor = resp.NextCursor
 	cursorPageCutShort := resp.Incomplete && cursor != ""
 	retryable := cursorPageCutShort && !resp.SizeLimited
 	if retryable {
@@ -490,32 +458,14 @@ func runSearch[T any](cmd *cobra.Command, loader *providers.ConfigLoader, opts *
 	if err := opts.IO.Encode(cmd.OutOrStdout(), result); err != nil {
 		return err
 	}
-	// --json list prints the field names and not the page, so the cursor
-	// must not move past the page.
+	// --json list prints the field names and not the page, so no hint
+	// describes a page.
 	if opts.IO.JSONDiscovery {
 		return nil
 	}
 
-	savesCursor := opts.savesCursor()
-	var saveErr error
-	if savesCursor {
-		// The cursor changes only after the page is written, so a failed
-		// write does not make --next skip the page.
-		saveErr = updateSavedCursor(cmd, opts, key, resp, saved)
-	}
-
 	w := cmd.ErrOrStderr()
-	retryForm := func(c string) string {
-		if saveErr == nil && savesCursor && !agent.IsAgentMode() {
-			return continuation("--next")
-		}
-		return continuation("--cursor", c)
-	}
 	switch {
-	case meta != nil && resp.NextCursor != "":
-		hintMeta := *meta
-		hintMeta.Continue = retryForm(resp.NextCursor)
-		emitSearchDiagnostics(w, resp.Warnings, &hintMeta)
 	case cursorPageCutShort && resp.SizeLimited:
 		// A cursor keeps the limit of its search, so the same cursor reaches
 		// the size limit again. A cursor request cannot refine filters.
@@ -525,82 +475,19 @@ func runSearch[T any](cmd *cobra.Command, loader *providers.ConfigLoader, opts *
 		} else {
 			cmdio.EmitHint(w, "the page reached the response size limit. Run the search again without --next or --cursor, with a smaller --limit", cmd.UseLine())
 		}
-	case cursorPageCutShort:
+	case retryable:
 		// The safety cap hint says to refine filters, which a cursor request
 		// cannot do. The same cursor requests the page again.
 		emitSearchDiagnostics(w, resp.Warnings, nil)
 		if agent.IsAgentMode() {
-			cmdio.EmitHint(w, "the page was cut short; request it again", retryForm(cursor))
+			cmdio.EmitHint(w, "the page was cut short; request it again", result.Retry)
 		} else {
-			cmdio.EmitHint(w, "the page was cut short. Request it again with", retryForm(cursor))
+			cmdio.EmitHint(w, "the page was cut short. Request it again with", result.Retry)
 		}
 	default:
 		emitSearchDiagnostics(w, resp.Warnings, meta)
 	}
 	return nil
-}
-
-// savesCursor reports whether the page saves or deletes the saved cursor for
-// --next.
-func (opts *searchOpts) savesCursor() bool {
-	switch {
-	case opts.Next:
-		return true
-	case opts.cursorMode():
-		// --cursor does not read or change the saved cursors: the cursor can
-		// hold another LABEL or other include flags than the ones given, and
-		// agents run --cursor searches in parallel.
-		return false
-	default:
-		// In agent mode the output gives --cursor and never --next. A new
-		// search would only replace or delete the cursor of an operator, and
-		// warn when the state directory cannot be written.
-		return !agent.IsAgentMode()
-	}
-}
-
-// updateSavedCursor saves or deletes the saved cursor of key for --next
-// after a page, and warns when that fails. saved is the saved cursor that
-// the page continued, or nil for a new search. It returns the error of the
-// save or delete.
-func updateSavedCursor[T any](cmd *cobra.Command, opts *searchOpts, key searchCursorKey, resp *prometheus.SearchResponse[T], saved *savedSearchCursor) error {
-	ctx := cmd.Context()
-	var (
-		replaced bool
-		saveErr  error
-	)
-	saveFailure := "could not save the search cursor for --next: "
-	include := savedSearchCursor{IncludeScore: opts.IncludeScore, IncludeMetadata: opts.IncludeMetadata}
-	switch {
-	case resp.NextCursor != "":
-		include.Cursor = resp.NextCursor
-		if saved != nil {
-			include.Generation = saved.Generation
-		} else {
-			include.Generation = rand.Text()
-		}
-		replaced, saveErr = saveSearchCursor(ctx, key, include, saved)
-	case resp.Incomplete && saved != nil:
-		// Keep the cursor of the page that was cut short, so --next requests
-		// that page again. A page that reached the size limit keeps it too:
-		// without it --next would report that the search had no more results.
-		include.Cursor, include.Generation = saved.Cursor, saved.Generation
-		replaced, saveErr = saveSearchCursor(ctx, key, include, saved)
-	default:
-		// A new search deletes the saved cursor. --next deletes only the
-		// cursor it continued: another search can have saved a newer one.
-		saveFailure = "could not delete the saved search cursor, so --next can still use it: "
-		replaced, saveErr = deleteSearchCursor(ctx, key, saved)
-	}
-	if saveErr != nil {
-		cmdio.EmitWarn(cmd.ErrOrStderr(), saveFailure+saveErr.Error())
-	}
-	if replaced {
-		// replaced is true only after a write, so the path is known.
-		path, _ := searchCursorsPath()
-		cmdio.EmitWarn(cmd.ErrOrStderr(), "the search cursors file "+path+" did not parse, so gcx replaced it; the saved cursors of other searches are lost")
-	}
-	return saveErr
 }
 
 // searchCallError adds to err the next step for the failures that have one.
@@ -620,8 +507,8 @@ func searchCallError(cmd *cobra.Command, opts *searchOpts, failure string, err e
 		}
 	// A bad_data error inside a 200 stream also maps to 400, and does not
 	// mean that the server refused the cursor.
-	case opts.Next && errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusBadRequest && apiErr.TransportStatus != http.StatusOK:
-		return fmt.Errorf("%s: the server refused the saved cursor; run the search without --next to start a new one: %w", failure, err)
+	case opts.cursorMode() && errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusBadRequest && apiErr.TransportStatus != http.StatusOK:
+		return fmt.Errorf("%s: the server refused the cursor; run the search without --next or --cursor to start a new one: %w", failure, err)
 	case errors.Is(err, prometheus.ErrSearchIgnored):
 		return &gcxerrors.DetailedError{
 			Summary: gcxerrors.SummaryInvalidQuery,
@@ -644,38 +531,11 @@ func searchCallError(cmd *cobra.Command, opts *searchOpts, failure string, err e
 	}
 }
 
-// noSavedCursorError is the usage error for --next without a saved cursor.
-// reason says why there is none.
-func noSavedCursorError(cmd *cobra.Command, reason string) error {
-	err := gcxerrors.NewCommandUsageError(cmd, "no saved search cursor for --next: "+reason, nil)
-	err.Suggestions = append([]string{"Run the search without --next first: " + cmd.UseLine()}, err.Suggestions...)
-	if agent.IsAgentMode() {
-		err.Suggestions = append([]string{"In agent mode a new search saves no cursor: run the continue command of the page, which gives --cursor"}, err.Suggestions...)
-	}
-	return err
-}
-
-// checkSavedIncludeFlags rejects an include flag that differs from the saved
-// search. The server reads the include flags from the cursor, so a changed
-// flag would only change the table columns: a SCORE column with no scores,
-// for example.
-func checkSavedIncludeFlags(cmd *cobra.Command, saved savedSearchCursor) error {
-	for name, want := range map[string]bool{"include-score": saved.IncludeScore, "include-metadata": saved.IncludeMetadata} {
-		f := cmd.Flags().Lookup(name)
-		if f == nil || !f.Changed || f.Value.String() == strconv.FormatBool(want) {
-			continue
-		}
-		return fmt.Errorf("--%s=%s does not match the search that --next continues; run the search again with --%s=%s", name, f.Value.String(), name, f.Value.String())
-	}
-	return nil
-}
-
 // searchContinuation builds the command that gets the next page. It keeps
 // the flags that do not define the search, such as --context and -o, and
 // always names the resolved datasource. It names contextName, the resolved
 // context, when it is not empty and --context is not given. The include
-// flags are written from their values, because --next restores them from
-// the saved cursor.
+// flags are written from their values: the table of each page needs them.
 func searchContinuation(cmd *cobra.Command, opts *searchOpts, label, datasourceUID, contextName string, tail ...string) string {
 	args := strings.Fields(cmd.CommandPath())
 	// The command path starts with the base name of the executable. The
@@ -724,6 +584,9 @@ type searchResult[T any] struct {
 	Results  []T             `json:"results" yaml:"results"`
 	Warnings []string        `json:"warnings,omitempty" yaml:"warnings,omitempty"`
 	ListMeta *cmdio.ListMeta `json:"list_meta,omitempty" yaml:"list_meta,omitempty"`
+	// NextCursor is the cursor of the next page, for --cursor and for
+	// GCX_SEARCH_CURSOR, which --next reads.
+	NextCursor string `json:"next_cursor,omitempty" yaml:"next_cursor,omitempty"`
 	// Retry is the command that requests a page that was cut short again.
 	// Its results replace the results of this page. list_meta.continue
 	// gives the next page, so a caller adds its results.
@@ -810,7 +673,7 @@ See also the sibling label-name search and label-value search commands.`,
   # Include relevance score and metric metadata
   gcx datasources prometheus search-metric-names http -d UID --include-score --include-metadata
 
-  # Get the next page of the most recent metric name search
+  # Get the next page with the cursor in GCX_SEARCH_CURSOR
   gcx datasources prometheus search-metric-names -d UID --next
 
   # Match either term on older servers that ignore EXPR
@@ -845,7 +708,7 @@ See also the sibling label-name search and label-value search commands.`,
 				so.Cursor = cursor
 				return client.SearchMetricNames(ctx, datasourceUID, so)
 			}
-			return runSearch(cmd, loader, opts, searchTarget{endpoint: "metric_names"}, call, "failed to search metric names")
+			return runSearch(cmd, loader, opts, "", call, "failed to search metric names")
 		},
 	}
 
@@ -923,7 +786,7 @@ func SearchLabelNamesCmdFor(loader *providers.ConfigLoader, labelsCmd string) *c
   # Change search algorithm, ordering and limit
   gcx datasources prometheus search-label-names 'name or job' -d UID --algorithm=subsequence --threshold=85 --limit 5 --sort-by=alpha --sort-dir=dsc
 
-  # Get next page of results
+  # Get the next page with the cursor in GCX_SEARCH_CURSOR
   gcx datasources prometheus search-label-names -d UID --next
 
   # Output as JSON
@@ -961,7 +824,7 @@ func SearchLabelNamesCmdFor(loader *providers.ConfigLoader, labelsCmd string) *c
 				so.Cursor = cursor
 				return client.SearchLabelNames(ctx, datasourceUID, so)
 			}
-			return runSearch(cmd, loader, opts, searchTarget{endpoint: "label_names"}, call, "failed to search label names")
+			return runSearch(cmd, loader, opts, "", call, "failed to search label names")
 		},
 	}
 
@@ -1047,7 +910,7 @@ func SearchLabelValuesCmd(loader *providers.ConfigLoader) *cobra.Command {
   # Include relevance score
   gcx datasources prometheus search-label-values job 'ingest OR query' -d UID --include-score
 
-  # Get the next page of the most recent "job" label value search
+  # Get the next page of a "job" label value search, with the cursor in GCX_SEARCH_CURSOR
   gcx datasources prometheus search-label-values job -d UID --next
 
   # Match either term on older servers that ignore EXPR
@@ -1086,14 +949,14 @@ func SearchLabelValuesCmd(loader *providers.ConfigLoader) *cobra.Command {
 				}
 			}
 
-			// In cursor mode LABEL selects the saved cursor and goes into the
-			// continuation. The request does not send it: the cursor holds it.
+			// In cursor mode LABEL goes into the continuation. The request does
+			// not send it: the cursor holds it.
 			call := func(ctx context.Context, client *prometheus.Client, datasourceUID, cursor string) (*prometheus.SearchResponse[prometheus.LabelValueResult], error) {
 				so := searchOptions
 				so.Cursor = cursor
 				return client.SearchLabelValues(ctx, datasourceUID, label, so)
 			}
-			return runSearch(cmd, loader, opts, searchTarget{endpoint: "label_values", label: label}, call, "failed to search label values")
+			return runSearch(cmd, loader, opts, label, call, "failed to search label values")
 		},
 	}
 

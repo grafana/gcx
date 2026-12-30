@@ -61,7 +61,7 @@ func searchMetricNamesCmd(loader *providers.ConfigLoader) *cobra.Command {
   # Include relevance score and metric metadata
   gcx metrics search metric-names http --include-score --include-metadata
 
-  # Get the next page of the most recent metric name search
+  # Get the next page with the cursor in GCX_SEARCH_CURSOR
   gcx metrics search metric-names --next
 
   # Match either term on older servers that ignore EXPR
@@ -130,7 +130,7 @@ func searchLabelValuesCmd(loader *providers.ConfigLoader) *cobra.Command {
   # Include relevance score
   gcx metrics search label-values job 'ingest OR query' --include-score
 
-  # Get the next page of the most recent "job" label value search
+  # Get the next page of a "job" label value search, with the cursor in GCX_SEARCH_CURSOR
   gcx metrics search label-values job --next
 
   # Match either term on older servers that ignore EXPR

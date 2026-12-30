@@ -29,7 +29,7 @@ import (
 // every request after the last page with the last page. A page whose first
 // line is an HTTP status code is sent with that status and its second line
 // as the body. Each run uses a new command tree, as separate gcx invocations
-// do, and all runs share one cursor state directory.
+// do.
 type pagedSearch struct {
 	t           *testing.T
 	configFile  string
@@ -39,9 +39,6 @@ type pagedSearch struct {
 	paths       []string
 	// caFile holds the certificate of the server, for GRAFANA_TLS_CA_FILE.
 	caFile string
-	// beforeReply, when set, runs before the server answers request i, which
-	// counts from 0.
-	beforeReply func(i int)
 	// reply, when set, answers request i in place of its page when it
 	// returns true.
 	reply func(w http.ResponseWriter, i int) bool
@@ -57,9 +54,6 @@ func newPagedSearch(t *testing.T, pages ...[]string) *pagedSearch {
 			return
 		}
 		page := pages[min(len(p.queries), len(pages)-1)]
-		if p.beforeReply != nil {
-			p.beforeReply(len(p.queries))
-		}
 		i := len(p.queries)
 		p.queries = append(p.queries, r.URL.Query())
 		p.paths = append(p.paths, r.URL.Path)
@@ -81,6 +75,9 @@ func newPagedSearch(t *testing.T, pages ...[]string) *pagedSearch {
 	p.caFile = filepath.Join(t.TempDir(), "ca.pem")
 	require.NoError(t, os.WriteFile(p.caFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0o600))
 
+	// --next reads the cursor from it, so a value from the shell that runs
+	// the tests must not reach them.
+	t.Setenv("GCX_SEARCH_CURSOR", "")
 	prev := agent.IsAgentMode()
 	agent.SetFlag(false)
 	t.Cleanup(func() { agent.SetFlag(prev) })
