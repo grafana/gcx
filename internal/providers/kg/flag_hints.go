@@ -57,6 +57,42 @@ func rejectTimeFlags(cmd *cobra.Command) {
 
 var cypherLimitRE = regexp.MustCompile(`(?i)\bLIMIT\b`)
 
+// cypherCode returns query with its string literals, quoted names and comments
+// blanked out, and whether it has a line comment, which would hide text
+// appended to it.
+func cypherCode(query string) (string, bool) {
+	var b strings.Builder
+	hasLineComment := false
+	for i := 0; i < len(query); i++ {
+		switch c := query[i]; {
+		case c == '\'' || c == '"' || c == '`':
+			for i++; i < len(query) && query[i] != c; i++ {
+				if query[i] == '\\' && c != '`' {
+					i++
+				}
+			}
+			b.WriteByte(' ')
+		case strings.HasPrefix(query[i:], "//"):
+			hasLineComment = true
+			for i < len(query) && query[i] != '\n' {
+				i++
+			}
+			b.WriteByte(' ')
+		case strings.HasPrefix(query[i:], "/*"):
+			end := strings.Index(query[i+2:], "*/")
+			if end < 0 {
+				i = len(query)
+			} else {
+				i += end + 3
+			}
+			b.WriteByte(' ')
+		default:
+			b.WriteByte(c)
+		}
+	}
+	return b.String(), hasLineComment
+}
+
 // cypherQueryError adds a corrected example to a CYPHER_LIMIT_REQUIRED
 // refusal. The query is never changed and sent again: the caller picks n.
 func cypherQueryError(query string, err error) error {
@@ -64,9 +100,15 @@ func cypherQueryError(query string, err error) error {
 	if !ok || apiErr.Code != "CYPHER_LIMIT_REQUIRED" {
 		return err
 	}
-	suggestion := "Use a literal integer, such as LIMIT 50; parameters and expressions are not accepted"
-	if !cypherLimitRE.MatchString(query) {
-		suggestion = "Add LIMIT n at the end, for example: " + strings.TrimRight(strings.TrimSpace(query), ";") + " LIMIT 50"
+	code, hasLineComment := cypherCode(query)
+	var suggestion string
+	switch {
+	case cypherLimitRE.MatchString(code):
+		suggestion = "Use a literal integer, such as LIMIT 50; parameters and expressions are not accepted"
+	case hasLineComment:
+		suggestion = "Add LIMIT n at the end of the query, after any comment, such as LIMIT 50"
+	default:
+		suggestion = "Add LIMIT n at the end, for example: " + strings.TrimRight(strings.TrimSpace(query), "; \t\n") + " LIMIT 50"
 	}
 	return gcxerrors.DetailedError{
 		Summary: "the graph query needs a literal LIMIT (CYPHER_LIMIT_REQUIRED)",

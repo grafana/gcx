@@ -44,7 +44,7 @@ Read it to answer what exists and how it is connected:
     path between two entities. A CALLS edge is an observed call: it shows
     where errors could spread, not that they reached users. To show that,
     check that failed entry requests contain the service's failed spans, e.g.
-    gcx traces query '{ resource.service.name = "<entry>" && status = error } >> { resource.service.name = "<service>" && status = error }'
+    gcx traces query '{ resource.service.name = "<entry>" && kind = server && status = error } >> { resource.service.name = "<service>" && status = error }'
   - how many entities there are, of which types, and which are in an env,
     namespace or site
   - which entity types, properties and relationship types exist, and which
@@ -63,7 +63,9 @@ near-empty result means the window is wrong, not that nothing exists. Pass
 Read:
   graph query  what calls or depends on an entity, paths between entities,
                counts (read-only Cypher). Every query needs a literal LIMIT;
-               read 'graph query --help' before the first query
+               read 'graph query --help' before the first query. Example
+               (types and relationships come from 'meta schema'):
+               gcx kg graph query "MATCH (c:Service)-[:CALLS]->(s:Service {name: '<name>', env: '<env>'}) RETURN c.name AS caller, c.env AS env LIMIT 50" --from <start> --to <end>
   entities     'entities list --type <T>' lists entities of one type,
                optionally within an env, namespace or site, with their
                properties and active insights (--insight); correlate maps an
@@ -82,10 +84,6 @@ notifications change how the graph is built and when it raises insights.
 relabel-rules shows the relabel rules in effect (read-only). Custom entities
 and relationships are written with 'entities upsert|delete' and
 'relationships upsert|delete' (experimental).`,
-		// One bounded query here because agents often query before they read
-		// 'graph query --help', and the server rejects a query with no LIMIT.
-		Example: `  # Which services call one service in an env (types and relationships come from 'meta schema')
-  gcx kg graph query "MATCH (c:Service)-[:CALLS]->(s:Service {name: '<name>', env: '<env>'}) RETURN c.name AS caller, c.env AS env LIMIT 50" --from <start> --to <end>`,
 	}
 
 	loader.BindFlags(kgCmd.PersistentFlags())

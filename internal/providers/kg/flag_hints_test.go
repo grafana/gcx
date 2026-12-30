@@ -1,6 +1,7 @@
 package kg_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -20,7 +21,7 @@ func kgRootCommand() *cobra.Command { return (&kg.KGProvider{}).Commands()[0] }
 
 func TestKGHelpGraphQueryExampleHasLimit(t *testing.T) {
 	cmd := kgRootCommand()
-	queries := regexp.MustCompile(`gcx kg graph query "([^"]+)"`).FindAllStringSubmatch(cmd.Example, -1)
+	queries := regexp.MustCompile(`gcx kg graph query "([^"]+)"`).FindAllStringSubmatch(cmd.Long, -1)
 	require.NotEmpty(t, queries, "kg --help needs a graph query example")
 	for _, q := range queries {
 		assert.Regexp(t, `LIMIT \d+$`, q[1])
@@ -35,12 +36,19 @@ func TestGraphQueryLimitRequiredError(t *testing.T) {
 	}{
 		{"no limit", "MATCH (s:Service) RETURN s.name AS name;", "MATCH (s:Service) RETURN s.name AS name LIMIT 50"},
 		{"non-literal limit", "MATCH (s:Service) RETURN s.name LIMIT $n", "Use a literal integer, such as LIMIT 50"},
+		{"limit in a string", "MATCH (s:Service {name: 'rate-limit'}) RETURN s.name", "MATCH (s:Service {name: 'rate-limit'}) RETURN s.name LIMIT 50"},
+		{"limit in a comment", "MATCH (s:Service) /* LIMIT 5 */ RETURN s.name", "/* LIMIT 5 */ RETURN s.name LIMIT 50"},
+		{"trailing comment", "MATCH (s:Service) RETURN s.name // all", "after any comment"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			pinHumanMode(t)
 			calls := 0
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				calls++
+				var req kg.CypherQueryRequest
+				if assert.NoError(t, json.NewDecoder(r.Body).Decode(&req)) {
+					assert.Equal(t, tt.query, req.Query, "the query must be sent as given")
+				}
 				w.WriteHeader(http.StatusUnprocessableEntity)
 				_, _ = fmt.Fprint(w, `{"code":"CYPHER_LIMIT_REQUIRED","message":"LIMIT is required"}`)
 			}))
