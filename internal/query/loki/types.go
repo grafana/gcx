@@ -16,11 +16,14 @@ type QueryRequest struct {
 	End   time.Time
 	Step  time.Duration
 	Limit int
+	// Instant forces an instant query even when Start and End are set (for
+	// example an instant query evaluated at a --time timestamp).
+	Instant bool
 }
 
 // IsRange returns true if this is a range query.
 func (r QueryRequest) IsRange() bool {
-	return !r.Start.IsZero() && !r.End.IsZero()
+	return !r.Instant && !r.Start.IsZero() && !r.End.IsZero()
 }
 
 // QueryResponse represents the response from a Loki query.

@@ -284,6 +284,11 @@ func TestQueryRequestBody(t *testing.T) {
 			wantQueryType: "instant", wantFrom: "now-1m", wantTo: "now", wantInterval: 60000,
 		},
 		{
+			name: "metric instant query at a set time sends its window as instant", run: metricQuery,
+			req:           loki.QueryRequest{Query: metricExpr, Start: start, End: end, Step: 5 * time.Minute, Instant: true},
+			wantQueryType: "instant", wantFrom: "1000", wantTo: "2000", wantInterval: 60000,
+		},
+		{
 			name: "metric range query sends bounds and step", run: metricQuery,
 			req:           loki.QueryRequest{Query: metricExpr, Start: start, End: end, Step: 5 * time.Minute, Limit: 10},
 			wantQueryType: "range", wantFrom: "1000", wantTo: "2000", wantInterval: 300000,
@@ -613,4 +618,11 @@ func TestMetricQueryResultTypeFollowsRequest(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestQueryRequestIsRange(t *testing.T) {
+	start, end := time.Unix(1000, 0), time.Unix(2000, 0)
+	assert.True(t, loki.QueryRequest{Start: start, End: end}.IsRange())
+	assert.False(t, loki.QueryRequest{Start: start, End: end, Instant: true}.IsRange())
+	assert.False(t, loki.QueryRequest{Start: start}.IsRange())
 }

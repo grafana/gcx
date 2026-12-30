@@ -92,3 +92,37 @@ func TestBuildMetricsRequest_ExplicitRange(t *testing.T) {
 	assert.Equal(t, to, req.End)
 	assert.Equal(t, "30s", req.Step)
 }
+
+func TestBuildMetricsRequest_TimeInstant(t *testing.T) {
+	now := time.Date(2026, 12, 24, 9, 0, 0, 0, time.UTC)
+	at := time.Date(2026, 12, 21, 20, 12, 0, 0, time.UTC)
+	shared := &dsquery.SharedOpts{TimeRangeOpts: dsquery.TimeRangeOpts{Time: at.Format(time.RFC3339)}}
+
+	req, err := buildMetricsRequest(`{} | rate()`, shared, false, now)
+	require.NoError(t, err)
+
+	assert.True(t, req.Instant)
+	assert.Equal(t, at.Add(-defaultTraceMetricsWindow), req.Start)
+	assert.Equal(t, at, req.End)
+	assert.Empty(t, req.Step)
+}
+
+func TestBuildMetricsRequest_TimeInstantRejectsStep(t *testing.T) {
+	now := time.Date(2026, 12, 24, 9, 0, 0, 0, time.UTC)
+	shared := &dsquery.SharedOpts{
+		TimeRangeOpts: dsquery.TimeRangeOpts{Time: "2026-12-21T20:12:00Z"},
+		Step:          "30s",
+	}
+
+	_, err := buildMetricsRequest(`{} | rate()`, shared, false, now)
+	require.EqualError(t, err, "--step is not supported with --instant")
+}
+
+func TestBuildMetricsRequest_InvalidTime(t *testing.T) {
+	now := time.Date(2026, 12, 24, 9, 0, 0, 0, time.UTC)
+	shared := &dsquery.SharedOpts{TimeRangeOpts: dsquery.TimeRangeOpts{Time: "not-a-time"}}
+
+	_, err := buildMetricsRequest(`{} | rate()`, shared, false, now)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "invalid --time value")
+}
