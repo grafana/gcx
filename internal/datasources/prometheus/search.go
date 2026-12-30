@@ -456,6 +456,8 @@ func runSearch[T any](cmd *cobra.Command, loader *providers.ConfigLoader, opts *
 		} else {
 			cmdio.EmitHint(w, "the page was cut short. Request it again with", result.Retry)
 		}
+	case opts.cursorMode() && meta != nil:
+		emitCursorPageHint(w, resp.Warnings, meta.Returned, meta.Continue)
 	default:
 		emitSearchDiagnostics(w, resp.Warnings, meta)
 	}
@@ -597,6 +599,22 @@ func emitSearchDiagnostics(w io.Writer, warnings []string, meta *cmdio.ListMeta)
 		cmdio.EmitWarn(w, warning)
 	}
 	cmdio.EmitListTruncationHint(w, meta)
+}
+
+// emitCursorPageHint writes the hint of a cursor page that has more results.
+// The list hint says "showing first N", but a cursor page shows the results
+// after the previous page.
+func emitCursorPageHint(w io.Writer, warnings []string, returned int, continuation string) {
+	emitSearchDiagnostics(w, warnings, nil)
+	summary := fmt.Sprintf("showing %d more; more results are available", returned)
+	switch {
+	case continuation == "":
+		cmdio.EmitHint(w, summary, "")
+	case agent.IsAgentMode():
+		cmdio.EmitHint(w, summary, continuation)
+	default:
+		cmdio.EmitHint(w, summary+". See more with", continuation)
+	}
 }
 
 // SearchMetricNamesCmd returns the `search-metric-names` leaf command.

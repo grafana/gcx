@@ -153,6 +153,29 @@ func TestSearchCmds_AgentModeHintNamesTheCursor(t *testing.T) {
 	assert.Contains(t, stderr, `"command":"test search-metric-names -d prom-uid --context=default --output=json --cursor c1"`)
 }
 
+// TestSearchCmds_CursorPageHintSaysMore proves the hint of a cursor page
+// counts the results as more results, not as the first results.
+func TestSearchCmds_CursorPageHintSaysMore(t *testing.T) {
+	p := newPagedSearch(t,
+		[]string{`{"results":[{"name":"up2"}]}`, `{"status":"success","has_more":true,"next_cursor":"c2"}`},
+		[]string{`{"results":[{"name":"up3"}]}`, `{"status":"success","has_more":true,"warnings":["next_cursor omitted: the last result of this page is an empty string"]}`},
+		[]string{`{"results":[{"name":"up4"}]}`, `{"status":"success","has_more":true,"next_cursor":"c3"}`},
+	)
+
+	_, stderr, err := p.run("search-metric-names", "-d", "prom-uid", "--cursor", "c1")
+	require.NoError(t, err)
+	assert.Equal(t, "hint: showing 1 more; more results are available. See more with: test search-metric-names -d prom-uid --context=default --cursor c2\n", stderr)
+
+	_, stderr, err = p.run("search-metric-names", "-d", "prom-uid", "--cursor", "c2")
+	require.NoError(t, err)
+	assert.Equal(t, "warn: next_cursor omitted: the last result of this page is an empty string\nhint: showing 1 more; more results are available\n", stderr, "without a cursor the page gives no command")
+
+	agent.SetFlag(true)
+	_, stderr, err = p.run("search-metric-names", "-d", "prom-uid", "--cursor", "c2", "-o", "json")
+	require.NoError(t, err)
+	assert.Contains(t, stderr, `{"class":"hint","summary":"showing 1 more; more results are available","command":"test search-metric-names -d prom-uid --context=default --output=json --cursor c3"}`)
+}
+
 // TestSearchCmds_ServerWithoutCursors proves that on a server release
 // without cursor pagination the continuation stays the larger --limit.
 func TestSearchCmds_ServerWithoutCursors(t *testing.T) {
