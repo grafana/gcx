@@ -54,6 +54,7 @@ type API interface { //nolint:interfacebloat
 	ValidateTestOptions(ctx context.Context, req ValidateOptionsRequest) (*ValidateOptionsResult, error)
 
 	ListTestRuns(ctx context.Context, loadTestID int) ([]TestRunStatus, error)
+	ListTestRunsWithLimit(ctx context.Context, loadTestID, limit int) ([]TestRunStatus, error)
 	ListAllTestRuns(ctx context.Context, params TestRunListParams) (*TestRunList, error)
 	GetTestRun(ctx context.Context, id int) (*TestRun, error)
 	UpdateTestRun(ctx context.Context, id int, note string) error
