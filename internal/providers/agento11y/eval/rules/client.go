@@ -140,7 +140,7 @@ type actionUpdateRequest struct {
 }
 
 func (c *Client) CreateAction(ctx context.Context, ruleID string, action *eval.RuleAction) (*eval.RuleAction, error) {
-	req := actionCreateRequest{Condition: action.Condition, ActionConfig: action.ActionConfig, Enabled: &action.Enabled}
+	req := actionCreateRequest{Condition: action.Condition, ActionConfig: action.ActionConfig, Enabled: action.Enabled}
 	created, err := agento11yhttp.DoJSON[actionCreateRequest, eval.RuleAction](ctx, c.base, http.MethodPost, actionPath(ruleID), &req, http.StatusOK, http.StatusCreated)
 	if err != nil {
 		return nil, err
@@ -149,7 +149,7 @@ func (c *Client) CreateAction(ctx context.Context, ruleID string, action *eval.R
 }
 
 func (c *Client) UpdateAction(ctx context.Context, ruleID string, action *eval.RuleAction) (*eval.RuleAction, error) {
-	return c.PatchAction(ctx, ruleID, action, &action.Enabled)
+	return c.PatchAction(ctx, ruleID, action, action.Enabled)
 }
 
 // PatchAction updates an action's condition and config. A nil enabled leaves

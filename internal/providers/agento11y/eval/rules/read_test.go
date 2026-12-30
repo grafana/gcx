@@ -34,7 +34,7 @@ evaluator_ids:
 	def, err := rules.ReadRuleFile(path, nil)
 	require.NoError(t, err)
 	assert.Equal(t, "my-rule", def.RuleID)
-	assert.True(t, def.Enabled)
+	assert.Equal(t, new(true), def.Enabled)
 	// Generation-level rules carry no min_idle_seconds.
 	assert.Nil(t, def.MinIdleSeconds)
 }
@@ -84,6 +84,7 @@ actions:
 	require.NotNil(t, def.Actions)
 	require.Len(t, *def.Actions, 1)
 	assert.Equal(t, "ra_existing", (*def.Actions)[0].ActionID)
+	assert.Equal(t, new(false), (*def.Actions)[0].Enabled)
 	assert.Equal(t, "all_evaluators_fail", (*def.Actions)[0].Condition.Kind)
 	assert.Equal(t, []string{"needs-review", "regression"}, (*def.Actions)[0].ActionConfig.CollectionIDs)
 }

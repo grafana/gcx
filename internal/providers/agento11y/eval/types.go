@@ -50,10 +50,10 @@ type OutputKey struct {
 type RuleDefinition struct {
 	// User-provided fields (spec)
 	RuleID        string         `json:"rule_id"`
-	Enabled       bool           `json:"enabled"`
-	Selector      string         `json:"selector"` // user_visible_turn, all_assistant_generations, conversation, etc.
+	Enabled       *bool          `json:"enabled,omitempty"` // nil: omitted, so create gets the server default (true) and update keeps the stored value
+	Selector      string         `json:"selector"`          // user_visible_turn, all_assistant_generations, conversation, etc.
 	Match         map[string]any `json:"match,omitempty"`
-	SampleRate    float64        `json:"sample_rate"`
+	SampleRate    *float64       `json:"sample_rate,omitempty"` // nil: omitted, so create gets the server default and update keeps the stored value
 	EvaluatorIDs  []string       `json:"evaluator_ids"`
 	AlertRuleUIDs []string       `json:"alert_rule_uids,omitempty"`
 	// MinIdleSeconds is required by the backend when Selector is "conversation":
@@ -91,7 +91,7 @@ type RuleAction struct {
 	RuleID       string              `json:"rule_id,omitempty"`
 	Condition    RuleActionCondition `json:"condition"`
 	ActionConfig RuleActionConfig    `json:"action_config"`
-	Enabled      bool                `json:"enabled"`
+	Enabled      *bool               `json:"enabled,omitempty"` // nil: omitted, so create gets the server default (true) and update keeps the stored value
 	TenantID     string              `json:"tenant_id,omitempty"`
 	CreatedBy    string              `json:"created_by,omitempty"`
 	UpdatedBy    string              `json:"updated_by,omitempty"`

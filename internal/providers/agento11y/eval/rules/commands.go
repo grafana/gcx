@@ -192,6 +192,9 @@ func newCreateCommand(loader *providers.ConfigLoader) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "create",
 		Short: "Create an evaluation rule from a file.",
+		Long: `Create an evaluation rule from a file.
+
+When the file omits enabled, the server creates the rule enabled. When the file omits sample_rate, the server uses its default sample rate. An action in the file's actions list that omits enabled is created enabled.`,
 		Example: `  # Create a rule from a YAML file.
   gcx agento11y rules create -f rule.yaml
 
@@ -281,7 +284,9 @@ func newUpdateCommand(loader *providers.ConfigLoader) *cobra.Command {
 		Short: "Update an evaluation rule from a file.",
 		Long: `Update an evaluation rule from a file.
 
-Actions in the file's actions list are created, or updated when they carry an action_id. Existing actions that the file does not list are left in place; pass --prune to delete them. --on-pass-collection and --on-fail-collection add or update only the action they describe and never delete others.`,
+Actions in the file's actions list are created, or updated when they carry an action_id. Existing actions that the file does not list are left in place; pass --prune to delete them. --on-pass-collection and --on-fail-collection add or update only the action they describe and never delete others.
+
+When the file omits enabled or sample_rate, the stored values are left unchanged. A listed action that omits enabled keeps its stored state, or is created enabled when it is new.`,
 		Example: `  # Update a rule from a YAML file.
   gcx agento11y rules update my-rule -f rule.yaml`,
 		Args: cobra.ExactArgs(1),
@@ -431,7 +436,7 @@ func applyActionFlags(rule *eval.RuleDefinition, onPass, onFail []string) error 
 		return errors.New("action flags cannot be combined with actions in the rule file")
 	}
 	build := func(kind string, ids []string) eval.RuleAction {
-		return eval.RuleAction{Condition: eval.RuleActionCondition{Kind: kind}, ActionConfig: eval.RuleActionConfig{Kind: "add_to_collection", CollectionIDs: ids}, Enabled: true}
+		return eval.RuleAction{Condition: eval.RuleActionCondition{Kind: kind}, ActionConfig: eval.RuleActionConfig{Kind: "add_to_collection", CollectionIDs: ids}, Enabled: new(true)}
 	}
 	actions := make([]eval.RuleAction, 0, 2)
 	if len(onPass) > 0 {
@@ -450,13 +455,22 @@ func Table() cmdio.Table[eval.RuleDefinition] {
 	return cmdio.Table[eval.RuleDefinition]{Columns: []cmdio.Column[eval.RuleDefinition]{
 		{Header: "ID", Content: func(r eval.RuleDefinition) string { return r.RuleID }},
 		{Header: "ENABLED", Content: func(r eval.RuleDefinition) string {
-			if r.Enabled {
+			switch {
+			case r.Enabled == nil:
+				return "-"
+			case *r.Enabled:
 				return "yes"
+			default:
+				return "no"
 			}
-			return "no"
 		}},
 		{Header: "SELECTOR", Content: func(r eval.RuleDefinition) string { return r.Selector }},
-		{Header: "SAMPLE RATE", Content: func(r eval.RuleDefinition) string { return strconv.FormatFloat(r.SampleRate, 'f', -1, 64) }},
+		{Header: "SAMPLE RATE", Content: func(r eval.RuleDefinition) string {
+			if r.SampleRate == nil {
+				return "-"
+			}
+			return strconv.FormatFloat(*r.SampleRate, 'f', -1, 64)
+		}},
 		{Header: "EVALUATORS", Content: func(r eval.RuleDefinition) string { return cmdio.OrDash(strings.Join(r.EvaluatorIDs, ", ")) }},
 		{Header: "CREATED BY", Visible: cmdio.WideOnly, Content: func(r eval.RuleDefinition) string { return cmdio.OrDash(r.CreatedBy) }},
 		{Header: "CREATED AT", Visible: cmdio.WideOnly, Content: func(r eval.RuleDefinition) string { return agento11yhttp.FormatTime(r.CreatedAt) }},
