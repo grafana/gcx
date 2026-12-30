@@ -13,9 +13,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// execSeriesCmd runs the series command against a capture server and returns
+// execSeriesSelectorCmd runs the series command against a capture server and returns
 // the match[] selectors of each series request.
-func execSeriesCmd(t *testing.T, args ...string) ([][]string, error) {
+func execSeriesSelectorCmd(t *testing.T, args ...string) ([][]string, error) {
 	t.Helper()
 
 	var requests [][]string
@@ -91,7 +91,7 @@ func TestSeriesCmd_Selectors(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			requests, err := execSeriesCmd(t, tc.args...)
+			requests, err := execSeriesSelectorCmd(t, tc.args...)
 
 			if tc.wantErr != "" {
 				require.ErrorContains(t, err, tc.wantErr)
