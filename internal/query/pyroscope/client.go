@@ -251,6 +251,9 @@ func (c *Client) ProfileTypes(ctx context.Context, datasourceUID string, req Pro
 	if err := json.Unmarshal(respBody, &result); err != nil {
 		return nil, fmt.Errorf("failed to parse response: %w", err)
 	}
+	if result.ProfileTypes == nil {
+		result.ProfileTypes = []ProfileType{}
+	}
 
 	return &result, nil
 }
@@ -299,6 +302,9 @@ func (c *Client) LabelNames(ctx context.Context, datasourceUID string, req Label
 	var result LabelNamesResponse
 	if err := json.Unmarshal(respBody, &result); err != nil {
 		return nil, fmt.Errorf("failed to parse response: %w", err)
+	}
+	if result.Names == nil {
+		result.Names = []string{}
 	}
 
 	return &result, nil
@@ -349,6 +355,9 @@ func (c *Client) LabelValues(ctx context.Context, datasourceUID string, req Labe
 	var result LabelValuesResponse
 	if err := json.Unmarshal(respBody, &result); err != nil {
 		return nil, fmt.Errorf("failed to parse response: %w", err)
+	}
+	if result.Names == nil {
+		result.Names = []string{}
 	}
 
 	return &result, nil
