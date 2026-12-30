@@ -31,7 +31,7 @@ kubernetesDashboards = true
 
 Refer to [Configure Grafana](https://grafana.com/docs/grafana/latest/setup-grafana/configure-grafana/#feature_toggles) to learn more about enabling feature toggles.
 
-Although the local preview proxy supports service account token, Basic, and mTLS contexts, use a service account token instead of OAuth for `gcx dev serve`. OAuth is rejected before startup until refresh-token rotation can be persisted safely by the long-running server.
+The local preview proxy used by `gcx dev serve` authenticates to Grafana with the current context's credentials: service account token, Basic, mTLS, or OAuth. With OAuth, the server refreshes the access token as needed and saves rotated tokens to the config file.
 
 `gcx dev serve` listens on `127.0.0.1` by default. Its checks against requests from other websites are only complete on a loopback address, so it prints a warning if you pass `--address` with any other address. Only bind to another address if you need remote access.
 
