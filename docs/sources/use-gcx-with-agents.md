@@ -217,7 +217,7 @@ In agent mode, `gcx` returns structured output, reports incomplete results and e
 
 ### Parse compact JSON by default
 
-The default output in agent mode is compact JSON instead of tables. It has no colors, no layout, and no truncated columns, so agents can parse it directly without spending tokens on formatting.
+The default output in agent mode is compact JSON instead of tables. It has no colors, no layout, and no truncated columns, so agents can parse it directly without spending tokens on formatting. Some commands, such as `kg entities list`, also leave out internal fields that no follow-up command needs. To get every field, use `-o json`.
 
 `gcx` writes the data to `stdout`, and status messages and hints to `stderr`, with hints as JSON lines. Agents can parse `stdout` without filtering out those messages.
 

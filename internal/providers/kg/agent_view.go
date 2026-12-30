@@ -109,7 +109,7 @@ func agentConnectedAssertion(assertion map[string]any) map[string]any {
 	if !ok {
 		return out
 	}
-	var groups []map[string]any
+	groups := make([]map[string]any, 0, len(list))
 	index := map[string]int{}
 	for _, item := range list {
 		a, _ := item.(map[string]any)

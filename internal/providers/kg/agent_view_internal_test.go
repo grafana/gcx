@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/grafana/gcx/internal/agent"
@@ -51,6 +52,7 @@ const viewCypherQueryResponse = `{"columns":["n","r","p","number","projected","l
 // runViewCommand runs a KG command against a fake server and returns stdout.
 func runViewCommand(t *testing.T, build func(RESTConfigLoader) *cobra.Command, agentMode bool, args ...string) string {
 	t.Helper()
+	t.Setenv("GCX_AGENT_SPILL_BYTES", "0")
 	agent.SetFlag(agentMode)
 	t.Cleanup(func() { agent.SetFlag(false) })
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -114,6 +116,8 @@ func TestEntitiesListFullOutput(t *testing.T) {
 			}
 			// entityType Pod is only on the connected assertions.
 			assert.Regexp(t, `entityType"?: ?"?Pod\b`, out)
+			// The full response repeats a name that the agents view lists once.
+			assert.Equal(t, 2, strings.Count(out, "KubePodCrashLooping"))
 		})
 	}
 }
@@ -172,6 +176,9 @@ func TestAgentViewLeavesInputUnchanged(t *testing.T) {
 func TestAgentConnectedAssertion(t *testing.T) {
 	assert.Empty(t, agentConnectedAssertion(nil))
 	assert.Empty(t, agentConnectedAssertion(map[string]any{"amend": false}))
+	assert.Equal(t,
+		map[string]any{"assertions": []map[string]any{}},
+		agentConnectedAssertion(map[string]any{"assertions": []any{}}))
 	incomplete := []any{map[string]any{"severity": "critical"}}
 	assert.Equal(t,
 		map[string]any{"amend": true, "assertions": incomplete},
