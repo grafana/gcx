@@ -665,3 +665,16 @@ func TestDefinitionsTransferHelpNamesResource(t *testing.T) {
 		})
 	}
 }
+
+func TestListEncodesEmptyResultAsEmptyArray(t *testing.T) {
+	srv := newSLOServer(t, &sloAPIState{})
+	t.Cleanup(srv.Close)
+
+	for _, format := range []string{"json", "yaml"} {
+		t.Run(format, func(t *testing.T) {
+			stdout, _, err := runDefinitions(t, srv.URL, false, "", "list", "-o", format)
+			require.NoError(t, err)
+			assert.Equal(t, "[]", strings.TrimSpace(stdout))
+		})
+	}
+}

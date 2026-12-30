@@ -89,7 +89,7 @@ func newListCommand(resource providers.BoundResource[Report]) *cobra.Command {
 				return opts.IO.Encode(cmd.OutOrStdout(), rpts)
 			}
 
-			var objs []unstructured.Unstructured
+			objs := make([]unstructured.Unstructured, 0, len(rpts))
 			for _, report := range rpts {
 				obj, err := crud.ToUnstructured(report)
 				if err != nil {
