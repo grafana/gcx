@@ -18,6 +18,8 @@ type describeTableOpts struct {
 	IO         cmdio.Options
 	Datasource string
 	Database   string
+	Filter     string
+	Limit      int
 }
 
 // splitTableArg resolves a possibly database-qualified TABLE argument
@@ -44,6 +46,8 @@ func (opts *describeTableOpts) setup(flags *pflag.FlagSet) {
 	opts.IO.BindFlags(flags)
 	flags.StringVarP(&opts.Datasource, "datasource", "d", "", "Datasource UID (required unless datasources.mysql is configured)")
 	flags.StringVar(&opts.Database, "database", "", "Database of the table (exact match, case-sensitive; defaults to all databases)")
+	flags.StringVar(&opts.Filter, "filter", "", "Only show columns whose name contains this text (case-insensitive)")
+	opts.IO.BindListLimit(flags, &opts.Limit, "columns", 0)
 }
 
 func (opts *describeTableOpts) Validate() error {
@@ -66,7 +70,7 @@ how information_schema itself compares names depending on the server's
 platform and lower_case_table_names setting.`,
 		Example: `
   # Describe a table
-  gcx datasources mysql describe-table orders -d UID
+  gcx datasources mysql describe-table orders --filter SUBSTRING -d UID
 
   # Disambiguate by database
   gcx datasources mysql describe-table mydb.orders
@@ -118,7 +122,13 @@ platform and lower_case_table_names setting.`,
 				// describe never returns system-catalog columns.
 				sql += " AND table_schema NOT IN ('mysql', 'information_schema', 'performance_schema', 'sys')"
 			}
+			if clause := metadataFilterClause("column_name", opts.Filter); clause != "" {
+				sql += " AND " + clause
+			}
 			sql += " ORDER BY table_schema, ordinal_position"
+			if opts.Limit > 0 {
+				sql += fmt.Sprintf(" LIMIT %d", opts.Limit+1)
+			}
 
 			client, err := mysql.NewClient(cfg)
 			if err != nil {
@@ -129,6 +139,8 @@ platform and lower_case_table_names setting.`,
 			if err != nil {
 				return fmt.Errorf("query failed: %w", err)
 			}
+
+			warnIfMetadataTruncated(cmd.ErrOrStderr(), resp, "columns", opts.Limit)
 
 			if len(resp.Rows) == 0 {
 				if database != "" {
@@ -143,7 +155,7 @@ platform and lower_case_table_names setting.`,
 
 	cmd.Annotations = map[string]string{
 		agent.AnnotationTokenCost: "small",
-		agent.AnnotationLLMHint:   `gcx datasources mysql describe-table orders -d UID`,
+		agent.AnnotationLLMHint:   `gcx datasources mysql describe-table orders --filter SUBSTRING -d UID`,
 	}
 
 	opts.setup(cmd.Flags())

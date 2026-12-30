@@ -16,6 +16,8 @@ type listTablesOpts struct {
 	IO         cmdio.Options
 	Datasource string
 	Database   string
+	Filter     string
+	Limit      int
 }
 
 func (opts *listTablesOpts) setup(flags *pflag.FlagSet) {
@@ -24,11 +26,33 @@ func (opts *listTablesOpts) setup(flags *pflag.FlagSet) {
 	opts.IO.BindFlags(flags)
 	flags.StringVarP(&opts.Datasource, "datasource", "d", "", "Datasource UID (required unless datasources.clickhouse is configured)")
 	flags.StringVar(&opts.Database, "database", "", "Filter tables to this database")
+	flags.StringVar(&opts.Filter, "filter", "", "Only list tables whose name contains this text (case-insensitive)")
+	opts.IO.BindListLimit(flags, &opts.Limit, "tables", listTablesRowCap)
 }
 
 func (opts *listTablesOpts) Validate() error {
 	return opts.IO.Validate()
 }
+
+// buildListTablesSQL builds the system.tables query, requesting limit+1 rows
+// when limit is positive so truncation can be detected; limit 0 emits no cap.
+func buildListTablesSQL(database, filter string, limit int) string {
+	sql := "SELECT database, name, engine, total_rows, total_bytes FROM system.tables WHERE database NOT IN ('system', 'INFORMATION_SCHEMA', 'information_schema')"
+	if database != "" {
+		sql += fmt.Sprintf(" AND database = '%s'", clickhouse.EscapeSQLString(database))
+	}
+	if clause := metadataFilterClause("name", filter); clause != "" {
+		sql += " AND " + clause
+	}
+	sql += " ORDER BY database, name"
+	if limit > 0 {
+		sql += fmt.Sprintf(" LIMIT %d", limit+1)
+	}
+	return sql
+}
+
+// listTablesRowCap is the default maximum number of tables returned.
+const listTablesRowCap = 500
 
 // ListTablesCmd returns the `list-tables` subcommand for a ClickHouse datasource parent.
 func ListTablesCmd(loader *providers.ConfigLoader) *cobra.Command {
@@ -72,11 +96,7 @@ Shows database, name, engine, total_rows, and total_bytes for each table.`,
 				return err
 			}
 
-			sql := "SELECT database, name, engine, total_rows, total_bytes FROM system.tables WHERE database NOT IN ('system', 'INFORMATION_SCHEMA', 'information_schema')"
-			if opts.Database != "" {
-				sql += fmt.Sprintf(" AND database = '%s'", clickhouse.EscapeSQLString(opts.Database))
-			}
-			sql += " ORDER BY database, name LIMIT 500"
+			sql := buildListTablesSQL(opts.Database, opts.Filter, opts.Limit)
 
 			client, err := clickhouse.NewClient(cfg)
 			if err != nil {
@@ -88,6 +108,7 @@ Shows database, name, engine, total_rows, and total_bytes for each table.`,
 				return fmt.Errorf("query failed: %w", err)
 			}
 
+			warnIfMetadataTruncated(cmd.ErrOrStderr(), resp, "tables", opts.Limit)
 			tables := clickhouse.ParseTableInfoRows(resp)
 			return opts.IO.Encode(cmd.OutOrStdout(), tables)
 		},
@@ -95,7 +116,7 @@ Shows database, name, engine, total_rows, and total_bytes for each table.`,
 
 	cmd.Annotations = map[string]string{
 		agent.AnnotationTokenCost: "small",
-		agent.AnnotationLLMHint:   `gcx datasources clickhouse list-tables -d UID -o json`,
+		agent.AnnotationLLMHint:   `gcx datasources clickhouse list-tables --filter SUBSTRING -d UID -o json`,
 	}
 
 	opts.setup(cmd.Flags())

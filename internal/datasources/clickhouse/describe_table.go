@@ -16,6 +16,8 @@ type describeTableOpts struct {
 	IO         cmdio.Options
 	Datasource string
 	Database   string
+	Filter     string
+	Limit      int
 }
 
 func (opts *describeTableOpts) setup(flags *pflag.FlagSet) {
@@ -24,6 +26,8 @@ func (opts *describeTableOpts) setup(flags *pflag.FlagSet) {
 	opts.IO.BindFlags(flags)
 	flags.StringVarP(&opts.Datasource, "datasource", "d", "", "Datasource UID (required unless datasources.clickhouse is configured)")
 	flags.StringVar(&opts.Database, "database", "", "Database name (default: \"default\")")
+	flags.StringVar(&opts.Filter, "filter", "", "Only show columns whose name contains this text (case-insensitive)")
+	opts.IO.BindListLimit(flags, &opts.Limit, "columns", 0)
 }
 
 func (opts *describeTableOpts) Validate() error {
@@ -80,10 +84,17 @@ func DescribeTableCmd(loader *providers.ConfigLoader) *cobra.Command {
 			}
 
 			sql := fmt.Sprintf(
-				"SELECT name, type, default_kind AS default_type, default_expression, comment FROM system.columns WHERE database = '%s' AND table = '%s' ORDER BY position",
+				"SELECT name, type, default_kind AS default_type, default_expression, comment FROM system.columns WHERE database = '%s' AND table = '%s'",
 				clickhouse.EscapeSQLString(db),
 				clickhouse.EscapeSQLString(table),
 			)
+			if clause := metadataFilterClause("name", opts.Filter); clause != "" {
+				sql += " AND " + clause
+			}
+			sql += " ORDER BY position"
+			if opts.Limit > 0 {
+				sql += fmt.Sprintf(" LIMIT %d", opts.Limit+1)
+			}
 
 			client, err := clickhouse.NewClient(cfg)
 			if err != nil {
@@ -95,6 +106,7 @@ func DescribeTableCmd(loader *providers.ConfigLoader) *cobra.Command {
 				return fmt.Errorf("query failed: %w", err)
 			}
 
+			warnIfMetadataTruncated(cmd.ErrOrStderr(), resp, "columns", opts.Limit)
 			cols := clickhouse.ParseColumnInfoRows(resp)
 			return opts.IO.Encode(cmd.OutOrStdout(), cols)
 		},
@@ -102,7 +114,7 @@ func DescribeTableCmd(loader *providers.ConfigLoader) *cobra.Command {
 
 	cmd.Annotations = map[string]string{
 		agent.AnnotationTokenCost: "small",
-		agent.AnnotationLLMHint:   `gcx datasources clickhouse describe-table TABLE -d UID --database default -o json`,
+		agent.AnnotationLLMHint:   `gcx datasources clickhouse describe-table TABLE --filter SUBSTRING -d UID --database default -o json`,
 	}
 
 	opts.setup(cmd.Flags())

@@ -17,6 +17,8 @@ type describeTableOpts struct {
 	IO         cmdio.Options
 	Datasource string
 	Schema     string
+	Filter     string
+	Limit      int
 }
 
 func (opts *describeTableOpts) setup(flags *pflag.FlagSet) {
@@ -25,6 +27,8 @@ func (opts *describeTableOpts) setup(flags *pflag.FlagSet) {
 	opts.IO.BindFlags(flags)
 	flags.StringVarP(&opts.Datasource, "datasource", "d", "", "Datasource UID (required unless datasources.mssql is configured)")
 	flags.StringVar(&opts.Schema, "schema", "", "Schema the table belongs to (e.g. dbo)")
+	flags.StringVar(&opts.Filter, "filter", "", "Only show columns whose name contains this text (case-insensitive)")
+	opts.IO.BindListLimit(flags, &opts.Limit, "columns", 0)
 }
 
 func (opts *describeTableOpts) Validate() error {
@@ -104,12 +108,19 @@ database on the same server.`,
 				return err
 			}
 
+			top := ""
+			if opts.Limit > 0 {
+				top = fmt.Sprintf("TOP (%d) ", opts.Limit+1)
+			}
 			sql := fmt.Sprintf(
-				"SELECT COLUMN_NAME, DATA_TYPE, IS_NULLABLE, CHARACTER_MAXIMUM_LENGTH, COLUMN_DEFAULT FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = '%s'",
+				"SELECT "+top+"COLUMN_NAME, DATA_TYPE, IS_NULLABLE, CHARACTER_MAXIMUM_LENGTH, COLUMN_DEFAULT FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = '%s'",
 				mssql.EscapeSQLString(table),
 			)
 			if schema != "" {
 				sql += fmt.Sprintf(" AND TABLE_SCHEMA = '%s'", mssql.EscapeSQLString(schema))
+			}
+			if clause := metadataFilterClause("COLUMN_NAME", opts.Filter); clause != "" {
+				sql += " AND " + clause
 			}
 			sql += " ORDER BY ORDINAL_POSITION"
 
@@ -127,6 +138,7 @@ database on the same server.`,
 			// limited to N ..."); this command injects no cap of its own, so
 			// capped/eff/maxLimit are all zero.
 			dsquery.SurfaceRowLimits(cmd.ErrOrStderr(), resp, false, 0, 0)
+			warnIfMetadataTruncated(cmd.ErrOrStderr(), resp, "columns", opts.Limit)
 
 			return opts.IO.Encode(cmd.OutOrStdout(), resp)
 		},
@@ -134,7 +146,7 @@ database on the same server.`,
 
 	cmd.Annotations = map[string]string{
 		agent.AnnotationTokenCost: "small",
-		agent.AnnotationLLMHint:   `gcx datasources mssql describe-table WORLD_DATA --schema dbo -o json`,
+		agent.AnnotationLLMHint:   `gcx datasources mssql describe-table WORLD_DATA --schema dbo --filter SUBSTRING -o json`,
 	}
 
 	opts.setup(cmd.Flags())
