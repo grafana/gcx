@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
@@ -49,10 +50,16 @@ const viewCypherQueryResponse = `{"columns":["n","r","p","number","projected","l
   {"kind":"node","ref":"custom","labels":["Report"],"properties":{"Updated":42},"description":"mine"}
 ]],"stats":{"rowCount":1,"columnCount":8,"elapsedMs":1}}`
 
-// runViewCommand runs a KG command against a fake server and returns stdout.
+// runViewCommand runs a KG command against a fake server and returns stdout,
+// with spilling off.
 func runViewCommand(t *testing.T, build func(RESTConfigLoader) *cobra.Command, agentMode bool, args ...string) string {
 	t.Helper()
 	t.Setenv("GCX_AGENT_SPILL_BYTES", "0")
+	return runViewCommandKeepingEnv(t, build, agentMode, args...)
+}
+
+func runViewCommandKeepingEnv(t *testing.T, build func(RESTConfigLoader) *cobra.Command, agentMode bool, args ...string) string {
+	t.Helper()
 	agent.SetFlag(agentMode)
 	t.Cleanup(func() { agent.SetFlag(false) })
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -157,6 +164,33 @@ func TestGraphQueryAgentView(t *testing.T) {
 	}
 }
 
+// A RETURN that builds a map can forge a node, so nothing is trimmed.
+func TestGraphQueryAgentViewKeepsBuiltMaps(t *testing.T) {
+	out := runViewCommand(t, newGraphQueryCommand, true,
+		"MATCH (s:Service {name: 'cart'}) return {kind: 'node'} LIMIT 1")
+	assert.Contains(t, out, "_rel_source")
+	assert.Contains(t, out, "Discovered")
+
+	// A brace before RETURN is a match pattern.
+	out = runViewCommand(t, newGraphQueryCommand, true, "MATCH (s:Service {name: 'cart'}) RETURN s LIMIT 1")
+	assert.NotContains(t, out, "Discovered")
+}
+
+// A spill file holds the same rendering as inline output.
+func TestEntitiesListAgentViewSpill(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	inline := runViewCommand(t, newEntitiesListCommand, true, "--type", "Service")
+	t.Setenv("GCX_AGENT_SPILL_BYTES", "1")
+	receipt := runViewCommandKeepingEnv(t, newEntitiesListCommand, true, "--type", "Service")
+	var got struct {
+		SpilledTo string `json:"spilled_to"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(receipt), &got))
+	spilled, err := os.ReadFile(got.SpilledTo)
+	require.NoError(t, err)
+	assert.Equal(t, inline, string(spilled))
+}
+
 func TestAgentViewLeavesInputUnchanged(t *testing.T) {
 	results := []SearchResult{{
 		Name: "cart", Type: "Service",
@@ -179,6 +213,10 @@ func TestAgentConnectedAssertion(t *testing.T) {
 	assert.Equal(t,
 		map[string]any{"assertions": []map[string]any{}},
 		agentConnectedAssertion(map[string]any{"assertions": []any{}}))
+	taken := []any{map[string]any{"assertionName": "X", "names": "theirs"}}
+	assert.Equal(t,
+		map[string]any{"assertions": taken},
+		agentConnectedAssertion(map[string]any{"assertions": taken}))
 	incomplete := []any{map[string]any{"severity": "critical"}}
 	assert.Equal(t,
 		map[string]any{"amend": true, "assertions": incomplete},

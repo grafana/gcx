@@ -285,7 +285,7 @@ A large result can fill an agent's context window. When a result is larger than 
 }
 ```
 
-The receipt includes a `preview_sample` of at most 2 KiB, never the complete result. The optional `preview_truncated` field is `true` when the preview leaves out entries to stay under 2 KiB. The agent reads the file in `spilled_to` for the full data.
+The receipt includes a `preview_sample` of at most 2 KiB, never the complete result. The optional `preview_truncated` field is `true` when the preview leaves out entries to stay under 2 KiB. The agent reads the file in `spilled_to` for the full result, in the same form as inline output.
 
 To avoid spilling, agents can pass `-o json` or redirect `stdout` to a file. To change the threshold, set [`GCX_AGENT_SPILL_BYTES`](../cli-reference/#gcx_agent_spill_bytes) in the agent's environment (`0` turns spilling off).
 

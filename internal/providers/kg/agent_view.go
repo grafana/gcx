@@ -14,6 +14,18 @@ import (
 	cmdio "github.com/grafana/gcx/internal/output"
 )
 
+// agentGraphView is agentView for a graph query. A map that the query builds
+// can have the exact shape of a node, and only the query text tells them apart:
+// the language builds maps in RETURN only, so a brace from there on leaves the
+// response whole.
+func agentGraphView(opts *cmdio.Options, query string, resp *CypherQueryResponse) any {
+	upper := strings.ToUpper(query)
+	if i := strings.Index(upper, "RETURN"); i >= 0 && strings.Contains(upper[i:], "{") {
+		return resp
+	}
+	return agentView(opts, resp)
+}
+
 // agentView returns the rendering of value for the selected output. A jq
 // expression gets the full value, also with -o agents: a field that it names
 // must not read as absent.
@@ -101,8 +113,8 @@ func agentAssertion(assertion map[string]any, entityType string) map[string]any 
 // agentConnectedAssertion groups the connected entities' assertions that
 // differ only by name, and lists their distinct names. All other fields stay
 // with the names: entityType says where to look next, and --insight matches a
-// name and a severity on one assertion. A list with an entry that has no name
-// is left as is.
+// name and a severity on one assertion. A list with an entry that has no name,
+// or that has a names field of its own, is left as is.
 func agentConnectedAssertion(assertion map[string]any) map[string]any {
 	out := agentSummary(assertion)
 	list, ok := out["assertions"].([]any)
@@ -114,7 +126,7 @@ func agentConnectedAssertion(assertion map[string]any) map[string]any {
 	for _, item := range list {
 		a, _ := item.(map[string]any)
 		name, ok := a["assertionName"].(string)
-		if !ok {
+		if _, taken := a["names"]; !ok || taken {
 			return out
 		}
 		group := maps.Clone(a)
@@ -209,7 +221,7 @@ func stripGraphElements(value any) bool {
 }
 
 // graphElement recognizes a node or relationship by the exact fields that the
-// query API gives it, so that a map which only resembles one is left alone.
+// query API gives it.
 func graphElement(v map[string]any) (string, map[string]any, bool) {
 	kind, _ := v["kind"].(string)
 	props, ok := v["properties"].(map[string]any)
