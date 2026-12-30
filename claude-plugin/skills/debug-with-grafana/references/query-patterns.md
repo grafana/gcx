@@ -39,7 +39,8 @@ The list commands return all results in one response. On a large tenant the
 request can fail with a size limit error, from gcx or from the server.
 `gcx metrics list-names` prints at most `--limit` names and then adds
 `list_meta`. The search commands return pages. To get every result, run the
-continue command of each page until a page has no `list_meta`.
+continue command of each page until a page has no `list_meta`. A page with
+`retry` was cut short: see [Pages](#pages).
 
 `gcx metrics list-names --contains` gets every metric name from the server
 before it filters on the client, and `--limit` trims only the output. Use it
@@ -211,10 +212,11 @@ search the help text in the output.
 
 ### Pages
 
-When a page ends with a continue command, run that command as given. Do not
-use `--next`. It takes no EXPR and no search flags, and each search saves over
-the cursor that it reads. A cursor resumes after the last result: it is not a
-snapshot.
+When a page ends with a continue command, run that command as given. It
+gives the cursor of the next page with `--cursor`. A cursor resumes after the
+last result: it is not a snapshot.
+When a page has `retry` and no continue command, the page was cut short. Run
+the `retry` command, and use its results in place of the results of the page.
 After a server upgrade, a cursor can fail. Then run the search again from the
 start.
 
