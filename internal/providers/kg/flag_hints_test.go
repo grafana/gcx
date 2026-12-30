@@ -38,7 +38,8 @@ func TestGraphQueryLimitRequiredError(t *testing.T) {
 		{"non-literal limit", "MATCH (s:Service) RETURN s.name LIMIT $n", "Use a literal integer, such as LIMIT 50"},
 		{"limit in a string", "MATCH (s:Service {name: 'rate-limit'}) RETURN s.name", "MATCH (s:Service {name: 'rate-limit'}) RETURN s.name LIMIT 50"},
 		{"limit in a comment", "MATCH (s:Service) /* LIMIT 5 */ RETURN s.name", "/* LIMIT 5 */ RETURN s.name LIMIT 50"},
-		{"trailing comment", "MATCH (s:Service) RETURN s.name // all", "after any comment"},
+		{"limit property", "MATCH (s:Service) RETURN s.limit", "MATCH (s:Service) RETURN s.limit LIMIT 50"},
+		{"trailing comment", "MATCH (s:Service) RETURN s.name // all", "on a new line"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			pinHumanMode(t)

@@ -55,7 +55,8 @@ func rejectTimeFlags(cmd *cobra.Command) {
 	})
 }
 
-var cypherLimitRE = regexp.MustCompile(`(?i)\bLIMIT\b`)
+// cypherLimitRE matches a LIMIT clause, not a property such as n.limit.
+var cypherLimitRE = regexp.MustCompile(`(?i)(?:^|[^.\w])LIMIT\b`)
 
 // cypherCode returns query with its string literals, quoted names and comments
 // blanked out, and whether it has a line comment, which would hide text
@@ -106,13 +107,13 @@ func cypherQueryError(query string, err error) error {
 	case cypherLimitRE.MatchString(code):
 		suggestion = "Use a literal integer, such as LIMIT 50; parameters and expressions are not accepted"
 	case hasLineComment:
-		suggestion = "Add LIMIT n at the end of the query, after any comment, such as LIMIT 50"
+		suggestion = "Add LIMIT n, such as LIMIT 50, at the end of the query on a new line, or before the trailing // comment"
 	default:
 		suggestion = "Add LIMIT n at the end, for example: " + strings.TrimRight(strings.TrimSpace(query), "; \t\n") + " LIMIT 50"
 	}
 	return gcxerrors.DetailedError{
 		Summary: "the graph query needs a literal LIMIT (CYPHER_LIMIT_REQUIRED)",
-		Details: "Every query needs one, also a count such as RETURN count(n) AS n LIMIT 1. The cap is 300 rows unless the stack sets another.",
+		Details: "Every query needs one, also a count such as MATCH (n) RETURN count(n) AS total LIMIT 1. The cap is 300 rows unless the stack sets another.",
 		Parent:  err,
 		Suggestions: []string{
 			suggestion,
