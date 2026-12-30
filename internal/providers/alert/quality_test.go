@@ -109,6 +109,10 @@ func TestQualityListFlagsMapToQuery(t *testing.T) {
 		"--rule-name", "r1",
 		"--label", "team=payments",
 		"--label", "env=~prod.*",
+		"--label", " region != a=~b ",
+		"--label", "flavor!~(dev|test)",
+		"--label", "optional=",
+		"--label", `note="prod"`,
 		"--missing", "annotation:runbook_url",
 		"--enforcement", "enforced",
 		"--limit", "25",
@@ -119,7 +123,7 @@ func TestQualityListFlagsMapToQuery(t *testing.T) {
 	assert.Equal(t, "t1", got.Get("team"))
 	assert.Equal(t, "g1", got.Get("group"))
 	assert.Equal(t, "r1", got.Get("ruleName"))
-	assert.Equal(t, []string{"team=payments", "env=~prod.*"}, got["label"])
+	assert.Equal(t, []string{"team=payments", "env=~prod.*", " region != a=~b ", "flavor!~(dev|test)", "optional=", `note="prod"`}, got["label"])
 	assert.Equal(t, "annotation:runbook_url", got.Get("missingField"))
 	assert.False(t, got.Has("missing"))
 	assert.Equal(t, "enforced", got.Get("enforcement"))
@@ -133,7 +137,8 @@ func TestQualityListFlagsMapToQuery(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, map[string]any{
 		"--folder": "Operations/Payments", "--team": "t1", "--group": "g1", "--rule-name": "r1",
-		"--label": []any{"team=payments", "env=~prod.*"}, "--missing": "annotation:runbook_url", "--enforcement": "enforced",
+		"--label":   []any{"team=payments", "env=~prod.*", " region != a=~b ", "flavor!~(dev|test)", "optional=", `note="prod"`},
+		"--missing": "annotation:runbook_url", "--enforcement": "enforced",
 	}, filters["applied"])
 	assert.Equal(t, []any{"--enforcement", "--folder", "--group", "--label", "--missing", "--rule-name", "--team"}, filters["available"])
 	assert.Equal(t, map[string]any{"requested": float64(25), "hardcap": nil}, meta["limits"])
@@ -299,8 +304,34 @@ func TestQualityListAllFailsWhenEndpointIgnoresOffset(t *testing.T) {
 
 	stdout, _, err := runCmdSplit(t, alert.NewQualityListCommandForTest(loader), []string{"list", "--all"}, "")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "not advancing")
+	assert.Contains(t, err.Error(), "duplicate rule UID")
 	assert.Equal(t, 2, calls)
+	assert.Empty(t, stdout)
+}
+
+func TestQualityListAllRejectsOverlapOnFinalPage(t *testing.T) {
+	setAgentMode(t, true)
+
+	var offsets []string
+	loader := newQualityFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		offset := r.URL.Query().Get("offset")
+		offsets = append(offsets, offset)
+		page := alert.QualityList{NonCompliant: 501, Total: 501, Matched: 501}
+		if offset == "" {
+			for i := 1; i <= 500; i++ {
+				page.Rules = append(page.Rules, alert.QualityRule{RuleUID: "rule-" + strconv.Itoa(i)})
+			}
+		} else {
+			page.Rules = []alert.QualityRule{{RuleUID: "rule-500"}}
+		}
+		writeJSON(w, page)
+	})
+
+	stdout, _, err := runCmdSplit(t, alert.NewQualityListCommandForTest(loader), []string{"list", "--all"}, "")
+	require.ErrorContains(t, err, `duplicate rule UID "rule-500"`)
+	assert.Contains(t, err.Error(), "retry")
+	assert.Contains(t, err.Error(), "--limit")
+	assert.Equal(t, []string{"", "500"}, offsets)
 	assert.Empty(t, stdout)
 }
 
@@ -410,6 +441,27 @@ func TestQualityListRejectsRouteWithoutPagingAndFiltering(t *testing.T) {
 	stdout, _, err := runCmdSplit(t, alert.NewQualityListCommandForTest(loader), []string{"list", "--team", "t1"}, "")
 	require.ErrorContains(t, err, "matched")
 	assert.Equal(t, gcxerrors.SummaryEndpointNotAvailable, fail.ErrorToDetailedError(err).Summary)
+	assert.Empty(t, stdout)
+}
+
+func TestQualityListRejectsPageLargerThanLimit(t *testing.T) {
+	setAgentMode(t, true)
+
+	loader := newQualityFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "3", r.URL.Query().Get("limit"))
+		page := alert.QualityList{NonCompliant: 4, Total: 4, Matched: 4}
+		for i := range 4 {
+			page.Rules = append(page.Rules, alert.QualityRule{RuleUID: "rule-" + strconv.Itoa(i)})
+		}
+		writeJSON(w, page)
+	})
+
+	stdout, _, err := runCmdSplit(t, alert.NewQualityListCommandForTest(loader), []string{"list", "--limit", "3"}, "")
+	require.Error(t, err)
+	diagnostic := fail.ErrorToDetailedError(err)
+	assert.Equal(t, gcxerrors.SummaryEndpointNotAvailable, diagnostic.Summary)
+	assert.Contains(t, diagnostic.Details, "4 rules for limit 3")
+	assert.Contains(t, strings.Join(diagnostic.Suggestions, " "), "pagination")
 	assert.Empty(t, stdout)
 }
 
@@ -535,22 +587,27 @@ func TestQualityListFlagValidation(t *testing.T) {
 	})
 
 	for name, args := range map[string][]string{
-		"all with limit":  {"list", "--all", "--limit", "10"},
-		"limit over cap":  {"list", "--limit", "501"},
-		"bad enforcement": {"list", "--enforcement", "nope"},
-		"negative limit":  {"list", "--limit", "-1"},
-		"limit zero":      {"list", "--limit", "0"},
-		"empty folder":    {"list", "--folder", ""},
-		"empty team":      {"list", "--team="},
-		"empty group":     {"list", "--group", ""},
-		"empty rule name": {"list", "--rule-name", ""},
-		"empty missing":   {"list", "--missing", ""},
-		"empty enforce":   {"list", "--enforcement", ""},
-		"empty label":     {"list", "--label", ""},
-		"blank label":     {"list", "--label", "  "},
-		"bare missing":    {"list", "--missing", "runbook_url"},
-		"unknown kind":    {"list", "--missing", "tag:owner"},
-		"missing key":     {"list", "--missing", "label:"},
+		"all with limit":         {"list", "--all", "--limit", "10"},
+		"limit over cap":         {"list", "--limit", "501"},
+		"bad enforcement":        {"list", "--enforcement", "nope"},
+		"negative limit":         {"list", "--limit", "-1"},
+		"limit zero":             {"list", "--limit", "0"},
+		"empty folder":           {"list", "--folder", ""},
+		"empty team":             {"list", "--team="},
+		"empty group":            {"list", "--group", ""},
+		"empty rule name":        {"list", "--rule-name", ""},
+		"empty missing":          {"list", "--missing", ""},
+		"empty enforce":          {"list", "--enforcement", ""},
+		"empty label":            {"list", "--label", ""},
+		"blank label":            {"list", "--label", "  "},
+		"bare label":             {"list", "--label", "env"},
+		"braced selector":        {"list", "--label", "{env=prod}"},
+		"missing label name":     {"list", "--label", " =prod"},
+		"invalid label regex":    {"list", "--label", "env=~("},
+		"invalid repeated label": {"list", "--label", "valid=one", "--label", "env!~(", "--label", "also=valid"},
+		"bare missing":           {"list", "--missing", "runbook_url"},
+		"unknown kind":           {"list", "--missing", "tag:owner"},
+		"missing key":            {"list", "--missing", "label:"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, _, err := runCmdSplit(t, alert.NewQualityListCommandForTest(loader), args, "")

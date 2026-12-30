@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"strings"
 
 	"github.com/grafana/gcx/internal/agent"
@@ -53,7 +54,7 @@ func (o *qualityListOpts) setup(flags *pflag.FlagSet) {
 	flags.StringVar(&o.Team, "team", "", "Only rules in folders owned by this team UID, directly or through an ancestor.")
 	flags.StringVar(&o.Group, "group", "", "Only rules in this exact, case-sensitive group name.")
 	flags.StringVar(&o.RuleName, "rule-name", "", "Only rules whose title contains this text, ignoring case.")
-	flags.StringArrayVar(&o.Labels, "label", nil, "Label matcher (e.g. team=payments or env=~prod.*). Repeatable; all must match. Matching is case-sensitive by default.")
+	flags.StringArrayVar(&o.Labels, "label", nil, "Label matcher with =, !=, =~, or !~ (e.g. env=~prod.*). Repeatable; all must match. Matching is case-sensitive by default.")
 	flags.StringVar(&o.Missing, "missing", "", "Only rules missing this field, as annotation:<key> or label:<key> (case-sensitive).")
 	flags.StringVar(&o.Enforcement, "enforcement", "", "Only rules with enforced findings (enforced) or only detect-only ones (detect-only).")
 	flags.IntVar(&o.Limit, "limit", qualityDefaultLimit, fmt.Sprintf("Rules per page (max %d). Use --all for every matching rule.", qualityMaxLimit))
@@ -74,8 +75,8 @@ func (o *qualityListOpts) Validate(flags *pflag.FlagSet) error {
 		}
 	}
 	for _, label := range o.Labels {
-		if strings.TrimSpace(label) == "" {
-			return errors.New("--label must not be empty")
+		if err := validateQualityLabel(label); err != nil {
+			return err
 		}
 	}
 	if o.Missing != "" {
@@ -97,6 +98,27 @@ func (o *qualityListOpts) Validate(flags *pflag.FlagSet) error {
 	case "", QualityEnforced, QualityDetectOnly:
 	default:
 		return fmt.Errorf("invalid --enforcement %q: must be one of %s, %s", o.Enforcement, QualityEnforced, QualityDetectOnly)
+	}
+	return nil
+}
+
+var qualityLabelMatcher = regexp.MustCompile(`(?s)^(.*?)(=~|!~|!=|=)(.*)$`)
+
+func validateQualityLabel(label string) error {
+	trimmed := strings.TrimSpace(label)
+	if trimmed == "" {
+		return errors.New("--label must not be empty")
+	}
+
+	// The endpoint uses the first operator and keeps the value verbatim, not PromQL quoting.
+	parts := qualityLabelMatcher.FindStringSubmatch(label)
+	if parts == nil || strings.TrimSpace(parts[1]) == "" || (strings.HasPrefix(trimmed, "{") && strings.HasSuffix(trimmed, "}")) {
+		return fmt.Errorf("invalid --label %q: expected a single matcher with =, !=, =~, or !~ and no enclosing braces", label)
+	}
+	if parts[2] == "=~" || parts[2] == "!~" {
+		if _, err := regexp.Compile("^(?:" + parts[3] + ")$"); err != nil {
+			return fmt.Errorf("invalid --label %q: %w", label, err)
+		}
 	}
 	return nil
 }

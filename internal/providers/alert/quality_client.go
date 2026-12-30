@@ -3,7 +3,6 @@ package alert
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -111,13 +110,9 @@ func (c *Client) ListNonCompliantRules(ctx context.Context, q QualityQuery) (*Qu
 	if err := json.Unmarshal(body, &keys); err != nil {
 		return nil, fmt.Errorf("failed to decode response: %w", err)
 	}
-	// Older responses omit matched. Its presence does not guarantee support for every filter.
+	// The matched count predates team filtering and pagination.
 	if matched := keys["matched"]; len(matched) == 0 || string(matched) == "null" {
-		return nil, &gcxerrors.DetailedError{
-			Summary:     gcxerrors.SummaryEndpointNotAvailable,
-			Details:     "The alert quality response lacks a matched count.",
-			Suggestions: []string{"Use a Grafana instance that supports alert quality filters and pagination"},
-		}
+		return nil, qualityCompatibilityError("The alert quality response lacks a matched count.")
 	}
 	for _, k := range []string{"rules", "nonCompliant", "total"} {
 		if _, ok := keys[k]; !ok {
@@ -128,7 +123,18 @@ func (c *Client) ListNonCompliantRules(ctx context.Context, q QualityQuery) (*Qu
 	if err := json.Unmarshal(body, &list); err != nil {
 		return nil, fmt.Errorf("failed to decode response: %w", err)
 	}
+	if q.Limit > 0 && len(list.Rules) > q.Limit {
+		return nil, qualityCompatibilityError(fmt.Sprintf("The alert quality endpoint returned %d rules for limit %d.", len(list.Rules), q.Limit))
+	}
 	return &list, nil
+}
+
+func qualityCompatibilityError(details string) error {
+	return &gcxerrors.DetailedError{
+		Summary:     gcxerrors.SummaryEndpointNotAvailable,
+		Details:     details,
+		Suggestions: []string{"Use a Grafana instance that supports alert quality filters and pagination"},
+	}
 }
 
 func qualityStatusError(resp *http.Response) error {
@@ -155,26 +161,26 @@ func (c *Client) ListAllNonCompliantRules(ctx context.Context, q QualityQuery) (
 	q.Offset = 0
 
 	var all *QualityList
-	var prevFirst string
+	seen := map[string]struct{}{}
 	for {
 		page, err := c.ListNonCompliantRules(ctx, q)
 		if err != nil {
 			return nil, err
 		}
+		for _, rule := range page.Rules {
+			if _, duplicate := seen[rule.RuleUID]; duplicate {
+				return nil, fmt.Errorf("list non-compliant rules: duplicate rule UID %q while paging, retry --all when the rules are stable or use --limit to fetch a single page", rule.RuleUID)
+			}
+			seen[rule.RuleUID] = struct{}{}
+		}
 		if all == nil {
 			all = page
 		} else {
-			// A page that repeats the previous one means the endpoint ignores the offset.
-			if len(page.Rules) > 0 && page.Rules[0].RuleUID == prevFirst {
-				return nil, errors.New("list non-compliant rules: the endpoint is not advancing through pages, use --limit to fetch a single page")
-			}
 			all.Rules = append(all.Rules, page.Rules...)
 		}
-		// Only a short page ends the loop.
 		if len(page.Rules) < q.Limit {
 			return all, nil
 		}
-		prevFirst = page.Rules[0].RuleUID
 		q.Offset += len(page.Rules)
 	}
 }
