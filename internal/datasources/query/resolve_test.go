@@ -303,6 +303,7 @@ func TestNormalizeKind(t *testing.T) {
 		{"synthetic-monitoring-datasource", "synthetic-monitoring"},
 		{"grafana-knowledgegraph-datasource", "knowledgegraph"},
 		{"grafana-amazonprometheus-datasource", "prometheus"},
+		{"victoriametrics-datasource", "prometheus"},
 		{"grafana-azureprometheus-datasource", "prometheus"},
 		{"cloudwatch", "cloudwatch"},
 		{"mssql", "mssql"},

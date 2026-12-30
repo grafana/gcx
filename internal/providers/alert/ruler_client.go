@@ -50,7 +50,12 @@ func NewRulerClient(cfg config.NamespacedRESTConfig, dsUID, subtype string) (*Ru
 // The plugin type is normalized first, so Prometheus forks (Mimir, Amazon
 // Managed Prometheus, ...) map to "mimir" like plain Prometheus.
 func rulerSubtypeForDatasourceType(dsType string) (string, error) {
-	switch query.NormalizeKind(dsType) {
+	kind := query.NormalizeKind(dsType)
+	if dsType == query.VictoriaMetricsPluginID {
+		// Prometheus-compatible for queries only.
+		kind = dsType
+	}
+	switch kind {
 	case "prometheus":
 		return "mimir", nil
 	case "loki":

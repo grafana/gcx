@@ -183,6 +183,7 @@ func TestRulerSubtypeForDatasourceType(t *testing.T) {
 		{dsType: "loki", want: ""},
 		{dsType: "mysql", wantErr: true},
 		{dsType: "tempo", wantErr: true},
+		{dsType: "victoriametrics-datasource", wantErr: true},
 	}
 
 	for _, tt := range tests {
