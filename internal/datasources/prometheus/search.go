@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/grafana/gcx/internal/agent"
+	"github.com/grafana/gcx/internal/config"
 	dsquery "github.com/grafana/gcx/internal/datasources/query"
 	"github.com/grafana/gcx/internal/format"
 	"github.com/grafana/gcx/internal/gcxerrors"
@@ -353,30 +354,50 @@ func checkTerms(terms []string) error {
 
 // resolveClient loads the config/context, resolves the datasource UID, and
 // builds a query client. Shared by the search subcommands. The returned key
-// has no Endpoint or Label.
-func resolveClient(cmd *cobra.Command, loader *providers.ConfigLoader, datasource string) (searchCursorKey, *prometheus.Client, error) {
+// has no Endpoint or Label. The returned name is the context for --context in
+// the continuation commands, or "" when the config files do not hold it.
+func resolveClient(cmd *cobra.Command, loader *providers.ConfigLoader, datasource string) (searchCursorKey, string, *prometheus.Client, error) {
 	ctx := cmd.Context()
 
-	cfgCtx, cfg, err := dsquery.LoadContextAndConfig(ctx, loader)
+	stored := &storedContextLoader{ConfigLoader: loader}
+	cfgCtx, cfg, err := dsquery.LoadContextAndConfig(ctx, stored)
 	if err != nil {
-		return searchCursorKey{}, nil, err
+		return searchCursorKey{}, "", nil, err
 	}
 
 	datasourceUID, err := dsquery.ResolveAndSaveDatasource(ctx, loader, datasource, cfgCtx, cfg, "prometheus")
 	if err != nil {
-		return searchCursorKey{}, nil, err
+		return searchCursorKey{}, "", nil, err
 	}
 
 	client, err := prometheus.NewClient(cfg)
 	if err != nil {
-		return searchCursorKey{}, nil, fmt.Errorf("failed to create client: %w", err)
+		return searchCursorKey{}, "", nil, fmt.Errorf("failed to create client: %w", err)
 	}
 
 	key := searchCursorKey{Server: withoutUserinfo(cfg.GrafanaURL), Host: withoutUserinfo(cfg.Host), OrgID: cfg.OrgID, Datasource: datasourceUID}
+	var continuationContext string
 	if cfgCtx != nil {
 		key.Context = cfgCtx.Name
+		if stored.stored {
+			continuationContext = cfgCtx.Name
+		}
 	}
-	return key, client, nil
+	return key, continuationContext, client, nil
+}
+
+// storedContextLoader records whether the config files hold the selected
+// context, while dsquery.LoadContextAndConfig loads the config.
+type storedContextLoader struct {
+	*providers.ConfigLoader
+
+	stored bool
+}
+
+func (l *storedContextLoader) LoadFullConfig(ctx context.Context) (*config.Config, error) {
+	cfg, stored, err := l.LoadFullConfigWithStoredContext(ctx)
+	l.stored = stored
+	return cfg, err
 }
 
 // searchTarget names the search API endpoint a command calls and, for label
@@ -396,12 +417,15 @@ type searchCall[T any] func(ctx context.Context, client *prometheus.Client, data
 func runSearch[T any](cmd *cobra.Command, loader *providers.ConfigLoader, opts *searchOpts, target searchTarget, call searchCall[T], failure string) error {
 	ctx := cmd.Context()
 
-	key, client, err := resolveClient(cmd, loader, opts.Datasource)
+	key, continuationContext, client, err := resolveClient(cmd, loader, opts.Datasource)
 	if err != nil {
 		return err
 	}
 	key.Endpoint, key.Label = target.endpoint, target.label
 	datasourceUID := key.Datasource
+	continuation := func(tail ...string) string {
+		return searchContinuation(cmd, opts, target.label, datasourceUID, continuationContext, tail...)
+	}
 
 	var (
 		cursor string
@@ -443,12 +467,12 @@ func runSearch[T any](cmd *cobra.Command, loader *providers.ConfigLoader, opts *
 		// The same cursor requests the interrupted page again. Continue
 		// stays empty, so a caller that adds the results of each page does
 		// not add this page twice.
-		result.Retry = searchContinuation(cmd, opts, target.label, datasourceUID, "--cursor", cursor)
+		result.Retry = continuation("--cursor", cursor)
 	}
 	if meta != nil {
 		switch {
 		case resp.NextCursor != "":
-			meta.Continue = searchContinuation(cmd, opts, target.label, datasourceUID, "--cursor", resp.NextCursor)
+			meta.Continue = continuation("--cursor", resp.NextCursor)
 		case retryable:
 			// No safety cap bounds the page: the same cursor gets all of it.
 			meta.Cap = 0
@@ -479,9 +503,9 @@ func runSearch[T any](cmd *cobra.Command, loader *providers.ConfigLoader, opts *
 	w := cmd.ErrOrStderr()
 	retryForm := func(c string) string {
 		if saveErr == nil && savesCursor && !agent.IsAgentMode() {
-			return searchContinuation(cmd, opts, target.label, datasourceUID, "--next")
+			return continuation("--next")
 		}
-		return searchContinuation(cmd, opts, target.label, datasourceUID, "--cursor", c)
+		return continuation("--cursor", c)
 	}
 	switch {
 	case meta != nil && resp.NextCursor != "":
@@ -644,9 +668,11 @@ func checkSavedIncludeFlags(cmd *cobra.Command, saved savedSearchCursor) error {
 
 // searchContinuation builds the command that gets the next page. It keeps
 // the flags that do not define the search, such as --context and -o, and
-// always names the resolved datasource. The include flags are written from
-// their values, because --next restores them from the saved cursor.
-func searchContinuation(cmd *cobra.Command, opts *searchOpts, label, datasourceUID string, tail ...string) string {
+// always names the resolved datasource. It names contextName, the resolved
+// context, when it is not empty and --context is not given. The include
+// flags are written from their values, because --next restores them from
+// the saved cursor.
+func searchContinuation(cmd *cobra.Command, opts *searchOpts, label, datasourceUID, contextName string, tail ...string) string {
 	args := strings.Fields(cmd.CommandPath())
 	// The command path starts with the base name of the executable. The
 	// invoked path runs the same executable when gcx is not on PATH.
@@ -654,6 +680,11 @@ func searchContinuation(cmd *cobra.Command, opts *searchOpts, label, datasourceU
 		args[0] = os.Args[0]
 	}
 	args = append(args, "-d", datasourceUID)
+	if contextName != "" && !cmd.Flags().Changed("context") {
+		// The current context can change before the command runs, and the
+		// Grafana of another context can have a datasource with this UID.
+		args = append(args, "--context="+contextName)
+	}
 	cmd.Flags().Visit(func(f *pflag.Flag) {
 		switch f.Name {
 		case "datasource", "cursor", "next", "include-score", "include-metadata":

@@ -867,17 +867,35 @@ func (l *ConfigLoader) ConfigSource(ctx context.Context) config.Source {
 // LoadFullConfig loads the full config from the config file, applying env var
 // overrides and context flags. Returns a pointer to the resolved Config.
 func (l *ConfigLoader) LoadFullConfig(ctx context.Context) (*config.Config, error) {
+	loaded, _, err := l.LoadFullConfigWithStoredContext(ctx)
+	return loaded, err
+}
+
+// LoadFullConfigWithStoredContext is LoadFullConfig, and also reports whether
+// the config files hold the selected context. When they do not, the env var
+// overrides create the context, and --context cannot select it.
+func (l *ConfigLoader) LoadFullConfigWithStoredContext(ctx context.Context) (*config.Config, bool, error) {
 	ctxName := l.resolvedContextName(ctx)
+	var stored bool
 	overrides := []config.Override{
 		contextSelectionOverride(ctxName),
+		func(cfg *config.Config) error {
+			// envOverride selects this context, and creates it when it is missing.
+			name := cfg.CurrentContext
+			if name == "" {
+				name = config.DefaultContextName
+			}
+			stored = cfg.HasContext(name)
+			return nil
+		},
 		envOverride,
 		contextMustExist,
 	}
 
 	loaded, err := config.LoadLayered(ctx, l.resolvedConfigFile(ctx), overrides...)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
-	return &loaded, nil
+	return &loaded, stored, nil
 }

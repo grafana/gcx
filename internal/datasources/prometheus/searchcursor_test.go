@@ -34,10 +34,10 @@ func TestSearchCmds_NextFollowsSavedCursors(t *testing.T) {
 	stdout, stderr, err := p.run("search-metric-names", "up", "-d", "prom-uid", "-o", "json", "--include-score", "--limit", "1", "--since", "7d")
 	require.NoError(t, err)
 	assert.Equal(t, "1", p.lastQuery().Get("limit"))
-	assert.Contains(t, stdout, `"continue": "test search-metric-names -d prom-uid --output=json --include-score --cursor c1"`,
+	assert.Contains(t, stdout, `"continue": "test search-metric-names -d prom-uid --context=default --output=json --include-score --cursor c1"`,
 		"the continuation drops EXPR, --limit and --since, because the cursor holds them")
 	assert.NotContains(t, stdout, `"retry"`)
-	assert.Contains(t, stderr, "test search-metric-names -d prom-uid --output=json --include-score --next")
+	assert.Contains(t, stderr, "test search-metric-names -d prom-uid --context=default --output=json --include-score --next")
 	assert.NotContains(t, stderr, "--cursor")
 
 	// The table output shows SCORE because --next restores --include-score
@@ -78,7 +78,7 @@ func TestSearchCmds_CursorFlagSendsOnlyTheCursor(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "/api/datasources/uid/prom-uid/resources/api/v1/search/label_values", p.paths[1])
 	assert.Equal(t, url.Values{"cursor": []string{"c2"}}, p.lastQuery(), "the cursor holds the label, so the request does not send it")
-	assert.Contains(t, stdout, `"continue": "test search-label-values -d prom-uid --output=json --cursor c3 -- instance"`)
+	assert.Contains(t, stdout, `"continue": "test search-label-values -d prom-uid --context=default --output=json --cursor c3 -- instance"`)
 	assert.Contains(t, stderr, "--cursor c3", "nothing is saved, so the hint gives the cursor itself")
 	assert.NotContains(t, stderr, "--next")
 
@@ -190,7 +190,7 @@ func TestSearchCmds_AgentModeHintNamesTheCursor(t *testing.T) {
 
 	_, stderr, err := p.run("search-metric-names", "up", "-d", "prom-uid", "-o", "json")
 	require.NoError(t, err)
-	assert.Contains(t, stderr, `"command":"test search-metric-names -d prom-uid --output=json --cursor c1"`)
+	assert.Contains(t, stderr, `"command":"test search-metric-names -d prom-uid --context=default --output=json --cursor c1"`)
 	assert.NotContains(t, stderr, "--next")
 }
 
@@ -320,7 +320,7 @@ func TestSearchCmds_IncompleteCursorPageKeepsTheCursor(t *testing.T) {
 	require.NoError(t, err)
 	_, stderr, err := p.run("search-metric-names", "-d", "prom-uid", "--next")
 	require.NoError(t, err)
-	assert.Contains(t, stderr, "the page was cut short. Request it again with: test search-metric-names -d prom-uid --next")
+	assert.Contains(t, stderr, "the page was cut short. Request it again with: test search-metric-names -d prom-uid --context=default --next")
 	after, err := os.ReadFile(path)
 	require.NoError(t, err)
 	assert.Equal(t, string(before), string(after), "the saved cursor keeps its generation")
@@ -353,7 +353,7 @@ func TestSearchCmds_InterruptedCursorPageGivesARetry(t *testing.T) {
 			Retry    string         `json:"retry"`
 		}
 		require.NoError(t, json.Unmarshal([]byte(stdout), &page), args)
-		assert.Equal(t, "test search-metric-names -d prom-uid --output=json --cursor c1", page.Retry, args)
+		assert.Equal(t, "test search-metric-names -d prom-uid --context=default --output=json --cursor c1", page.Retry, args)
 		assert.True(t, page.ListMeta.Truncated, args)
 		assert.Empty(t, page.ListMeta.Continue, args)
 		assert.Zero(t, page.ListMeta.Cap, "the same cursor gets the whole page, so no safety cap bounds it")
@@ -745,6 +745,72 @@ func TestSearchCmds_SavedCursorKeyIncludesContext(t *testing.T) {
 	assert.Equal(t, url.Values{"cursor": []string{"c1"}}, p.lastQuery())
 }
 
+// TestSearchCmds_ContinuationNamesTheContext proves the continuation commands
+// keep the Grafana of their search when the current context changes: the
+// Grafana of another context can have a datasource with the same UID, and it
+// would accept the cursor.
+func TestSearchCmds_ContinuationNamesTheContext(t *testing.T) {
+	p := newPagedSearch(t,
+		[]string{`{"results":[{"name":"up"}]}`, `{"status":"success","has_more":true,"next_cursor":"c1"}`},
+	)
+	grafana := func(server string) string {
+		return fmt.Sprintf("\n    grafana:\n      server: %q\n      token: \"test-token\"\n      org-id: 1\n      tls:\n        insecure-skip-verify: true", server)
+	}
+	writeConfig := func(current string) {
+		// Nothing listens on port 1, so a request to context b fails.
+		content := "contexts:\n  a:" + grafana(p.serverURL) + "\n  b:" + grafana("https://127.0.0.1:1") + "\ncurrent-context: " + current + "\n"
+		require.NoError(t, os.WriteFile(p.configFile, []byte(content), 0o600))
+	}
+	p.configFile = filepath.Join(t.TempDir(), "config.yaml")
+	writeConfig("a")
+
+	stdout, stderr, err := p.run("search-metric-names", "up", "-d", "prom-uid", "-o", "json")
+	require.NoError(t, err)
+	var page struct {
+		ListMeta cmdio.ListMeta `json:"list_meta"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(stdout), &page))
+	assert.Equal(t, "test search-metric-names -d prom-uid --context=a --output=json --cursor c1", page.ListMeta.Continue)
+	next := regexp.MustCompile(`test search-metric-names [^\n]*--next`).FindString(stderr)
+	assert.Equal(t, "test search-metric-names -d prom-uid --context=a --output=json --next", next)
+
+	writeConfig("b")
+	for _, continuation := range []string{page.ListMeta.Continue, next} {
+		_, _, err := p.run(strings.Fields(continuation)[1:]...)
+		require.NoError(t, err, continuation)
+		assert.Equal(t, url.Values{"cursor": []string{"c1"}}, p.lastQuery(), continuation)
+	}
+
+	_, stderr, err = p.run("search-metric-names", "up", "-d", "prom-uid", "--context", "a")
+	require.NoError(t, err)
+	assert.Equal(t, 1, strings.Count(stderr, "--context=a"), "the continuation gives an explicit --context once: %s", stderr)
+	assert.Len(t, p.queries, 4)
+}
+
+// TestSearchCmds_ContinuationOmitsAContextFromEnvVars proves the continuation
+// commands give no --context when the config files do not hold the context.
+// The env var overrides then create it, and --context cannot select it.
+func TestSearchCmds_ContinuationOmitsAContextFromEnvVars(t *testing.T) {
+	p := newPagedSearch(t,
+		[]string{`{"results":[{"name":"up"}]}`, `{"status":"success","has_more":true,"next_cursor":"c1"}`},
+	)
+	p.configFile = filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(p.configFile, []byte("contexts: {}\n"), 0o600))
+	t.Setenv("GRAFANA_SERVER", p.serverURL)
+	t.Setenv("GRAFANA_TOKEN", "test-token")
+	t.Setenv("GRAFANA_ORG_ID", "1")
+	t.Setenv("GRAFANA_TLS_CA_FILE", p.caFile)
+
+	stdout, stderr, err := p.run("search-metric-names", "up", "-d", "prom-uid", "-o", "json")
+	require.NoError(t, err)
+	assert.Contains(t, stdout, `"continue": "test search-metric-names -d prom-uid --output=json --cursor c1"`)
+	assert.NotContains(t, stderr, "--context")
+
+	_, _, err = p.run("search-metric-names", "-d", "prom-uid", "-o", "json", "--cursor", "c1")
+	require.NoError(t, err)
+	assert.Equal(t, url.Values{"cursor": []string{"c1"}}, p.lastQuery())
+}
+
 // TestSearchCmds_CursorKeyHasServerAndOrg proves --next does not send the
 // cursor of one Grafana to another when the context name stays the same.
 func TestSearchCmds_CursorKeyHasServerAndOrg(t *testing.T) {
@@ -916,8 +982,8 @@ func TestSearchCmds_ContinuationKeepsTheInvokedExecutable(t *testing.T) {
 
 	stdout, stderr, err := p.run("search-metric-names", "up", "-d", "prom-uid", "-o", "json")
 	require.NoError(t, err)
-	assert.Contains(t, stdout, `"continue": "./bin/test search-metric-names -d prom-uid --output=json --cursor c1"`)
-	assert.Contains(t, stderr, "./bin/test search-metric-names -d prom-uid --output=json --next")
+	assert.Contains(t, stdout, `"continue": "./bin/test search-metric-names -d prom-uid --context=default --output=json --cursor c1"`)
+	assert.Contains(t, stderr, "./bin/test search-metric-names -d prom-uid --context=default --output=json --next")
 }
 
 func TestSearchCmds_CursorDeleteFailureIsAWarning(t *testing.T) {
@@ -982,8 +1048,8 @@ func TestSearchCmds_ExpressionThenNext(t *testing.T) {
 
 	stdout, stderr, err := p.run("search-metric-names", "a AND NOT b", "-d", "prom-uid", "-o", "json")
 	require.NoError(t, err)
-	assert.Contains(t, stdout, `"continue": "test search-metric-names -d prom-uid --output=json --cursor e1"`)
-	assert.Contains(t, stderr, "test search-metric-names -d prom-uid --output=json --next")
+	assert.Contains(t, stdout, `"continue": "test search-metric-names -d prom-uid --context=default --output=json --cursor e1"`)
+	assert.Contains(t, stderr, "test search-metric-names -d prom-uid --context=default --output=json --next")
 
 	_, _, err = p.run("search-metric-names", "-d", "prom-uid", "--next")
 	require.NoError(t, err)

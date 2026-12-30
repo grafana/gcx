@@ -1028,6 +1028,36 @@ current-context: default
 	assert.Equal(t, "default", cfg.CurrentContext)
 }
 
+// TestConfigLoader_LoadFullConfigWithStoredContext proves the config files
+// hold the selected context unless the env var overrides create it.
+func TestConfigLoader_LoadFullConfigWithStoredContext(t *testing.T) {
+	tests := []struct {
+		name        string
+		content     string
+		contextName string
+		wantCurrent string
+		wantStored  bool
+	}{
+		{"current context", "contexts:\n  prod: {}\ncurrent-context: prod\n", "", "prod", true},
+		{"selected context", "contexts:\n  prod: {}\n  dev: {}\ncurrent-context: prod\n", "dev", "dev", true},
+		{"default context without current-context", "contexts:\n  default: {}\n", "", "default", true},
+		{"no contexts", "contexts: {}\n", "", "default", false},
+		{"missing current context", "contexts:\n  prod: {}\ncurrent-context: gone\n", "", "gone", false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			loader := &providers.ConfigLoader{}
+			loader.SetConfigFile(writeConfigFile(t, tc.content))
+			loader.SetContextName(tc.contextName)
+
+			cfg, stored, err := loader.LoadFullConfigWithStoredContext(context.Background())
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantCurrent, cfg.CurrentContext)
+			assert.Equal(t, tc.wantStored, stored)
+		})
+	}
+}
+
 // TestConfigLoader_LoadGrafanaConfig_PersistsRefreshedTokens verifies that
 // LoadGrafanaConfig wires SetOnRefresh so that a token refresh persists the
 // new tokens back to the config file on disk.

@@ -3,11 +3,13 @@ package prometheus_test
 import (
 	"bytes"
 	"encoding/json"
+	"encoding/pem"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -35,6 +37,8 @@ type pagedSearch struct {
 	contextName string
 	queries     []url.Values
 	paths       []string
+	// caFile holds the certificate of the server, for GRAFANA_TLS_CA_FILE.
+	caFile string
 	// beforeReply, when set, runs before the server answers request i, which
 	// counts from 0.
 	beforeReply func(i int)
@@ -74,6 +78,8 @@ func newPagedSearch(t *testing.T, pages ...[]string) *pagedSearch {
 	t.Cleanup(srv.Close)
 	p.serverURL = srv.URL
 	p.configFile = writeSearchTestConfig(t, srv.URL)
+	p.caFile = filepath.Join(t.TempDir(), "ca.pem")
+	require.NoError(t, os.WriteFile(p.caFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0o600))
 
 	prev := agent.IsAgentMode()
 	agent.SetFlag(false)
@@ -99,6 +105,14 @@ func (p *pagedSearch) runTo(stdout io.Writer, args ...string) (string, error) {
 	loader.SetContextName(p.contextName)
 
 	root := &cobra.Command{Use: "test", SilenceUsage: true, SilenceErrors: true}
+	// The gcx root owns --context, and the continuation commands give it.
+	var contextName string
+	root.PersistentFlags().StringVar(&contextName, "context", "", "")
+	root.PersistentPreRun = func(*cobra.Command, []string) {
+		if contextName != "" {
+			loader.SetContextName(contextName)
+		}
+	}
 	root.AddCommand(
 		dsprometheus.SearchMetricNamesCmd(loader),
 		dsprometheus.SearchLabelNamesCmd(loader),
