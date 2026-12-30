@@ -1,0 +1,107 @@
+package loki_test
+
+import (
+	"bytes"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	dsloki "github.com/grafana/gcx/internal/datasources/loki"
+	"github.com/grafana/gcx/internal/providers"
+	"github.com/spf13/cobra"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// execSeriesCmd runs the series command against a capture server and returns
+// the match[] selectors of each series request.
+func execSeriesCmd(t *testing.T, args ...string) ([][]string, error) {
+	t.Helper()
+
+	var requests [][]string
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/datasources/uid/loki-uid/resources/series" {
+			http.Error(w, `{"message":"not found"}`, http.StatusNotFound)
+			return
+		}
+		requests = append(requests, r.URL.Query()["match[]"])
+		w.Header().Set("Content-Type", "application/json")
+		_, err := w.Write([]byte(`{"status":"success","data":[{"job":"varlogs"}]}`))
+		assert.NoError(t, err)
+	}))
+	defer srv.Close()
+
+	cfgFile := writeLabelsTestConfig(t, `
+contexts:
+  default:
+    grafana:
+      server: "`+srv.URL+`"
+      token: "test-token"
+      org-id: 1
+      tls:
+        insecure-skip-verify: true
+current-context: default
+`)
+
+	loader := &providers.ConfigLoader{}
+	loader.SetConfigFile(cfgFile)
+
+	root := &cobra.Command{Use: "test", SilenceUsage: true, SilenceErrors: true}
+	root.AddCommand(dsloki.SeriesCmd(loader))
+	root.SetOut(&bytes.Buffer{})
+	root.SetErr(&bytes.Buffer{})
+	root.SetArgs(append([]string{"series", "-d", "loki-uid", "-o", "json"}, args...))
+
+	err := root.Execute()
+	return requests, err
+}
+
+func TestSeriesCmd_Selectors(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    []string
+		want    []string
+		wantErr string
+	}{
+		{
+			name: "positional selector",
+			args: []string{`{job="varlogs"}`},
+			want: []string{`{job="varlogs"}`},
+		},
+		{
+			name: "match flag",
+			args: []string{"--match", `{job="varlogs"}`},
+			want: []string{`{job="varlogs"}`},
+		},
+		{
+			name: "positional selector and match flags all apply",
+			args: []string{`{job="varlogs"}`, "-M", `{namespace="default"}`, "--match", `{app="api"}`},
+			want: []string{`{namespace="default"}`, `{app="api"}`, `{job="varlogs"}`},
+		},
+		{
+			name:    "second positional is rejected",
+			args:    []string{`{job="varlogs"}`, "junk"},
+			wantErr: "accepts between 0 and 1 arg(s), received 2",
+		},
+		{
+			name:    "no selector",
+			wantErr: "at least one selector is required (positional arg or --match)",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			requests, err := execSeriesCmd(t, tc.args...)
+
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+				assert.Empty(t, requests)
+				return
+			}
+
+			require.NoError(t, err)
+			require.Len(t, requests, 1)
+			assert.Equal(t, tc.want, requests[0])
+		})
+	}
+}
