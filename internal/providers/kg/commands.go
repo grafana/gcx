@@ -2064,6 +2064,7 @@ analysis, use 'gcx kg entities inspect' instead.`,
 	listCmd.Flags().StringVar(&listType, "type", "", "Entity type to list (run 'gcx kg meta schema' to see available types)")
 	listCmd.Flags().IntVar(&listPage, "page", 0, "Return only this backend page (0-based); without --page, list follows the backend's pages until --limit is reached")
 	listCmd.Flags().StringArrayVar(&listPropertyRaw, "property", nil, "Filter by property: name=value (exact) or name=~value (contains); repeatable (run 'gcx kg meta schema' to list property names)")
+	withFlagErrorHint(listCmd, insightNeedsValue)
 	listCmd.Flags().StringArrayVar(&listInsightRaw, "insight", nil, "Filter to entities with an active insight: 'any' (has any insight) or key=value (key=~value for substring; name only); valid keys: name, severity (critical|warning|info); repeatable — multiple predicates must match the same assertion")
 	listScope.register(listCmd)
 	listCmd.Flags().Lookup("env").Usage = "Environment scope (run 'gcx kg meta scopes' to see valid values)"
@@ -2110,7 +2111,7 @@ func rejectFlagLikeInsight(cmd *cobra.Command, insightRaw, argv []string) error 
 			continue
 		}
 		if followsBareFlag(argv, "--insight", raw) {
-			return gcxerrors.NewCommandUsageError(cmd, fmt.Sprintf("--insight needs a value, but it took the next argument %q as its value; use --insight any to match any insight, or --insight key=value", raw), nil)
+			return gcxerrors.NewCommandUsageError(cmd, fmt.Sprintf("--insight needs a value, but it took the next argument %q as its value; %s", raw, insightValueHint), nil)
 		}
 		_, err := parseInsightFlag(raw)
 		return gcxerrors.NewCommandUsageError(cmd, "", err)
@@ -3660,6 +3661,11 @@ func newDescribeCommand(loader RESTConfigLoader) *cobra.Command {
 		newDescribeMetricsCmd(loader),
 		newDescribeAllCmd(loader),
 	)
+	for _, sub := range cmd.Commands() {
+		if sub.Flags().Lookup("from") == nil {
+			rejectTimeFlags(sub)
+		}
+	}
 	return cmd
 }
 

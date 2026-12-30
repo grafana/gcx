@@ -145,7 +145,7 @@ if several entities match, it fails with one command per candidate.`,
 			}
 			resp, err := client.CypherQuery(cmd.Context(), opts.request)
 			if err != nil {
-				return err
+				return cypherQueryError(opts.query, err)
 			}
 			return opts.IO.Encode(cmd.OutOrStdout(), resp)
 		},

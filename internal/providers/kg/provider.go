@@ -23,7 +23,7 @@ func (p *KGProvider) Name() string { return "kg" }
 
 // ShortDesc returns a one-line description of the provider.
 func (p *KGProvider) ShortDesc() string {
-	return "Query and configure the Knowledge Graph: entities of any type, how they relate (what calls, depends on or affects what), environments and namespaces, and insights"
+	return "Query and configure the Knowledge Graph: entities of any type, how they relate (what calls or depends on what), environments and namespaces, and insights"
 }
 
 // Commands returns the Cobra commands contributed by this provider.
@@ -40,8 +40,11 @@ and relationship types exist depends on the stack; look them up with
 'meta schema' instead of assuming.
 
 Read it to answer what exists and how it is connected:
-  - what an entity is connected to: who calls it, what it depends on, what a
-    failure would affect, the path between two entities
+  - what an entity is connected to: who calls it, what it depends on, the
+    path between two entities. A CALLS edge is an observed call: it shows
+    where errors could spread, not that they reached users. To show that,
+    check that failed entry requests contain the service's failed spans, e.g.
+    gcx traces query '{ resource.service.name = "<entry>" && kind = server && status = error } >> { resource.service.name = "<service>" && status = error }'
   - how many entities there are, of which types, and which are in an env,
     namespace or site
   - which entity types, properties and relationship types exist, and which
@@ -58,8 +61,11 @@ near-empty result means the window is wrong, not that nothing exists. Pass
 --from/--to (or --since) to the command.
 
 Read:
-  graph query  what calls or depends on an entity, what a failure would
-               affect, paths between entities, counts (read-only Cypher)
+  graph query  what calls or depends on an entity, paths between entities,
+               counts (read-only Cypher). Every query needs a literal LIMIT;
+               read 'graph query --help' before the first query. Example
+               (types and relationships come from 'meta schema'):
+               gcx kg graph query "MATCH (c:Service)-[:CALLS]->(s:Service {name: '<name>', env: '<env>'}) RETURN c.name AS caller, c.env AS env LIMIT 50" --from <start> --to <end>
   entities     'entities list --type <T>' lists entities of one type,
                optionally within an env, namespace or site, with their
                properties and active insights (--insight); correlate maps an
