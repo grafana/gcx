@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	dsloki "github.com/grafana/gcx/internal/datasources/loki"
+	"github.com/grafana/gcx/internal/gcxerrors"
 	"github.com/grafana/gcx/internal/providers"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
@@ -58,10 +59,11 @@ current-context: default
 
 func TestSeriesCmd_Selectors(t *testing.T) {
 	tests := []struct {
-		name    string
-		args    []string
-		want    []string
-		wantErr string
+		name      string
+		args      []string
+		want      []string
+		wantErr   string
+		wantUsage bool // a UsageError exits 2
 	}{
 		{
 			name: "positional selector",
@@ -84,8 +86,21 @@ func TestSeriesCmd_Selectors(t *testing.T) {
 			wantErr: "accepts between 0 and 1 arg(s), received 2",
 		},
 		{
-			name:    "no selector",
-			wantErr: "at least one selector is required (positional arg or --match)",
+			name:      "no selector",
+			wantErr:   "at least one selector is required (positional arg or --match)",
+			wantUsage: true,
+		},
+		{
+			name:      "empty positional selector is rejected",
+			args:      []string{""},
+			wantErr:   "selector must not be empty",
+			wantUsage: true,
+		},
+		{
+			name:      "blank match flag is rejected next to a valid selector",
+			args:      []string{`{job="varlogs"}`, "--match", "  "},
+			wantErr:   "selector must not be empty",
+			wantUsage: true,
 		},
 	}
 
@@ -95,6 +110,10 @@ func TestSeriesCmd_Selectors(t *testing.T) {
 
 			if tc.wantErr != "" {
 				require.ErrorContains(t, err, tc.wantErr)
+				if tc.wantUsage {
+					var usageErr *gcxerrors.UsageError
+					require.ErrorAs(t, err, &usageErr)
+				}
 				assert.Empty(t, requests)
 				return
 			}

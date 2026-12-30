@@ -4,10 +4,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
+	"strings"
 
 	"github.com/grafana/gcx/internal/agent"
 	dsquery "github.com/grafana/gcx/internal/datasources/query"
 	"github.com/grafana/gcx/internal/format"
+	"github.com/grafana/gcx/internal/gcxerrors"
 	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/grafana/gcx/internal/providers"
 	"github.com/grafana/gcx/internal/query/loki"
@@ -35,7 +38,10 @@ func (opts *seriesOpts) Validate() error {
 		return err
 	}
 	if len(opts.Matchers) == 0 {
-		return errors.New("at least one selector is required (positional arg or --match)")
+		return &gcxerrors.UsageError{Message: "at least one selector is required (positional arg or --match)"}
+	}
+	if slices.ContainsFunc(opts.Matchers, func(m string) bool { return strings.TrimSpace(m) == "" }) {
+		return &gcxerrors.UsageError{Message: "selector must not be empty"}
 	}
 	return nil
 }
