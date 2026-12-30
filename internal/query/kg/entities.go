@@ -24,11 +24,11 @@ type Entity struct {
 	// provider's own decode of the identical response falls back to it
 	// (internal/providers/kg SearchResult/table codec); resolveType keeps
 	// that fallback in one place.
-	EntityType string            `json:"entityType,omitempty"`
-	Name       string            `json:"name"`
-	Active     bool              `json:"active,omitempty"`
-	Scope      map[string]string `json:"scope,omitempty"`
-	Properties map[string]any    `json:"properties,omitempty"`
+	EntityType string         `json:"entityType,omitempty"`
+	Name       string         `json:"name"`
+	Active     bool           `json:"active,omitempty"`
+	Scope      ScopeLabels    `json:"scope,omitempty"`
+	Properties map[string]any `json:"properties,omitempty"`
 }
 
 // resolveType applies the Type/EntityType fallback in place, mirroring the

@@ -246,6 +246,17 @@ func toAnyMap(m map[string]string) map[string]any {
 	return out
 }
 
+// scopeArgs gives the scope flags that select scope, as 'inspect' takes them.
+func scopeArgs(scope map[string]string) []string {
+	var args []string
+	for _, dim := range []string{"env", "namespace", "site"} {
+		if v := scope[dim]; v != "" {
+			args = append(args, fmt.Sprintf("--%s %s", dim, v))
+		}
+	}
+	return args
+}
+
 func scopeStr(scope map[string]string) string {
 	if len(scope) == 0 {
 		return ""
@@ -2439,8 +2450,10 @@ func assertionMatchesAll(a map[string]any, matchers []insightMatcher) bool {
 
 // inspectScopeHint searches for an entity by exact name across all scopes and
 // returns formatted retry suggestions when LLMSummary returns 404. This helps
-// agents and users recover when the scope is incomplete or wrong.
-func inspectScopeHint(ctx context.Context, client *Client, entityType, name string, startMs, endMs int64) string {
+// agents and users recover when the scope is incomplete or wrong. A match in
+// the scope that just failed gets no retry, which would fail the same way:
+// the server cannot summarize an entity whose scope holds a number.
+func inspectScopeHint(ctx context.Context, client *Client, entityType, name string, scope map[string]string, startMs, endMs int64) string {
 	req := SampleSearchRequest{
 		TimeCriteria: &TimeCriteria{Start: startMs, End: endMs},
 		FilterCriteria: []EntityMatcher{{
@@ -2450,21 +2463,46 @@ func inspectScopeHint(ctx context.Context, client *Client, entityType, name stri
 		SampleSize: 10,
 	}
 	results, err := client.SearchSample(ctx, req)
-	if err != nil || len(results) == 0 {
+	if err != nil {
 		return ""
 	}
-	var lines []string
-	lines = append(lines, fmt.Sprintf("Found %d matching %s entr%s in other scopes — retry with:", len(results), entityType, map[bool]string{true: "y", false: "ies"}[len(results) == 1]))
+	failed := strings.Join(scopeArgs(scope), " ")
+	var retries []string
+	inFailedScope := false
 	for _, r := range results {
-		parts := []string{fmt.Sprintf("  gcx kg entities inspect %s--%s", r.Type, r.Name)}
-		for _, dim := range []string{"env", "namespace", "site"} {
-			if v := r.Scope[dim]; v != "" {
-				parts = append(parts, fmt.Sprintf("--%s %s", dim, v))
-			}
+		args := scopeArgs(r.Scope)
+		if strings.Join(args, " ") == failed {
+			inFailedScope = true
+			continue
 		}
-		lines = append(lines, strings.Join(parts, " "))
+		parts := append([]string{fmt.Sprintf("  gcx kg entities inspect %s--%s", r.Type, r.Name)}, args...)
+		retries = append(retries, strings.Join(parts, " "))
 	}
-	return strings.Join(lines, "\n")
+	if len(retries) > 0 {
+		header := fmt.Sprintf("Found %d matching %s entr%s in other scopes — retry with:", len(retries), entityType, map[bool]string{true: "y", false: "ies"}[len(retries) == 1])
+		return strings.Join(append([]string{header}, retries...), "\n")
+	}
+	if inFailedScope {
+		cause := ""
+		if hasNonTextScopeValue(scope) {
+			cause = "This can happen when a scope value is not text, such as a number.\n"
+		}
+		return fmt.Sprintf("Search finds %s/%s in this scope, but the server returns no summary for it.\n%s"+
+			"To read the entity, run:\n  gcx kg entities list --type %s --property name=%s", entityType, name, cause, entityType, name)
+	}
+	return ""
+}
+
+// hasNonTextScopeValue reports whether a scope value reads as a number or a
+// boolean. Scope values arrive as text, so this is the only trace a stored
+// non-text value leaves.
+func hasNonTextScopeValue(scope map[string]string) bool {
+	for _, v := range scope {
+		if _, err := strconv.ParseFloat(v, 64); err == nil || v == "true" || v == "false" {
+			return true
+		}
+	}
+	return false
 }
 
 // isEmptyLLMResult returns true when llm-summary returns 200 but no real data.
@@ -2510,12 +2548,7 @@ func discoverEntityScope(cmd *cobra.Command, client *Client, entityType, name, d
 		var lines []string
 		lines = append(lines, fmt.Sprintf("found %d entities named %q — re-run with one of:", len(results), name))
 		for _, r := range results {
-			parts := []string{fmt.Sprintf("  gcx kg entities inspect %s--%s", r.Type, r.Name)}
-			for _, dim := range []string{"env", "namespace", "site"} {
-				if v := r.Scope[dim]; v != "" {
-					parts = append(parts, fmt.Sprintf("--%s %s", dim, v))
-				}
-			}
+			parts := append([]string{fmt.Sprintf("  gcx kg entities inspect %s--%s", r.Type, r.Name)}, scopeArgs(r.Scope)...)
 			lines = append(lines, strings.Join(parts, " "))
 		}
 		return nil, errors.New(strings.Join(lines, "\n"))
@@ -2622,7 +2655,7 @@ fields returns healthStates only.`,
 				if err != nil {
 					var apiErr *APIError
 					if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound {
-						if hint := inspectScopeHint(cmd.Context(), client, entityType, name, startMs, endMs); hint != "" {
+						if hint := inspectScopeHint(cmd.Context(), client, entityType, name, scope, startMs, endMs); hint != "" {
 							return nil, nil, true, fmt.Errorf("%w\n\n%s", err, hint)
 						}
 						return nil, nil, true, err
@@ -2640,7 +2673,7 @@ fields returns healthStates only.`,
 					if len(scope) > 0 {
 						scopeDesc = " in " + scopeStr(scope)
 					}
-					if hint := inspectScopeHint(cmd.Context(), client, entityType, name, startMs, endMs); hint != "" {
+					if hint := inspectScopeHint(cmd.Context(), client, entityType, name, scope, startMs, endMs); hint != "" {
 						return nil, nil, true, fmt.Errorf("%s/%s not found%s\n\n%s", entityType, name, scopeDesc, hint)
 					}
 					return nil, nil, true, fmt.Errorf("%s/%s not found%s\nRun 'gcx kg entities list --type %s --property name=~%s' to find matching entities and their correct scope", entityType, name, scopeDesc, entityType, name)
