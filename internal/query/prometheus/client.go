@@ -151,6 +151,9 @@ func (c *Client) Labels(ctx context.Context, datasourceUID string, match []strin
 	if err := json.Unmarshal(respBody, &result); err != nil {
 		return nil, fmt.Errorf("failed to parse response: %w", err)
 	}
+	if result.Data == nil {
+		result.Data = []string{}
+	}
 
 	return &result, nil
 }
@@ -185,6 +188,9 @@ func (c *Client) LabelValues(ctx context.Context, datasourceUID, labelName strin
 	var result LabelsResponse
 	if err := json.Unmarshal(respBody, &result); err != nil {
 		return nil, fmt.Errorf("failed to parse response: %w", err)
+	}
+	if result.Data == nil {
+		result.Data = []string{}
 	}
 
 	return &result, nil
@@ -223,6 +229,9 @@ func (c *Client) Metadata(ctx context.Context, datasourceUID string, metric stri
 	var result MetadataResponse
 	if err := json.Unmarshal(respBody, &result); err != nil {
 		return nil, fmt.Errorf("failed to parse response: %w", err)
+	}
+	if result.Data == nil {
+		result.Data = map[string][]MetadataEntry{}
 	}
 
 	return &result, nil

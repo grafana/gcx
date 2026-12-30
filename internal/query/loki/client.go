@@ -243,6 +243,9 @@ func (c *Client) LabelsInRange(ctx context.Context, datasourceUID, query string,
 	if err := json.Unmarshal(respBody, &result); err != nil {
 		return nil, fmt.Errorf("failed to parse response: %w", err)
 	}
+	if result.Data == nil {
+		result.Data = []string{}
+	}
 
 	return &result, nil
 }
@@ -282,6 +285,9 @@ func (c *Client) LabelValues(ctx context.Context, datasourceUID, labelName, quer
 	if err := json.Unmarshal(respBody, &result); err != nil {
 		return nil, fmt.Errorf("failed to parse response: %w", err)
 	}
+	if result.Data == nil {
+		result.Data = []string{}
+	}
 
 	return &result, nil
 }
@@ -320,6 +326,9 @@ func (c *Client) Series(ctx context.Context, datasourceUID string, matchers []st
 	var result SeriesResponse
 	if err := json.Unmarshal(respBody, &result); err != nil {
 		return nil, fmt.Errorf("failed to parse response: %w", err)
+	}
+	if result.Data == nil {
+		result.Data = []map[string]string{}
 	}
 
 	return &result, nil
@@ -380,6 +389,9 @@ func (c *Client) Patterns(ctx context.Context, datasourceUID, query string, star
 	var result PatternsResponse
 	if err := json.Unmarshal(respBody, &result); err != nil {
 		return nil, fmt.Errorf("failed to parse response: %w", err)
+	}
+	if result.Data == nil {
+		result.Data = []Pattern{}
 	}
 
 	summarizePatterns(result.Data)
