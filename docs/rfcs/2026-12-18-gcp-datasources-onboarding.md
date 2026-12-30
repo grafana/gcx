@@ -150,6 +150,8 @@ Design decisions:
 - Should this live in gcx core or as an extension? Undecided; the onboarding logic is kept free of command-layer dependencies so either works.
 - Can Grafana's Google Cloud datasources authenticate without a long-lived key, and should gcx prefer that where available? Resolve by checking the datasource authentication options.
 - May the person also ask for an owner-only copy of the key on disk?
+- What does `--key-file` (bring your own key) mean when the plan covers many projects? A key file belongs to one service account, while milestone 1 plans one account per project. Options: (a) require a project selection so the key serves exactly one project, (b) use the one account for every datasource in the plan and skip account, grant and key creation, or (c) defer it until grouping can put several projects under one account. Under (a) and (b), should gcx check that the key's account already holds the roles the plan lists, and should preflight drop the account and key creation checks?
+- How should grouping choose group boundaries: by folder, by a person-supplied mapping, or by labels on projects? Folder discovery is not yet part of the milestone 1 code.
 - Who may apply a plan an administrator received, and should the plan record who wrote it and when?
 - At what number of projects should a grant move from a project list to a folder?
 - With one account per project in milestone 1, what does `--key-file` do? A supplied key belongs to one account that may reach many projects, so it is unclear whether it replaces discovery, which projects and datasources it maps to, and how it is compared with a plan. Phase 6 should not add the flag until this is decided.
