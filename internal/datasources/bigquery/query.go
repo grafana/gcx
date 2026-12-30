@@ -100,7 +100,7 @@ open it in your browser after the query succeeds.`,
 			}
 
 			now := time.Now()
-			start, end, _, err := shared.ParseTimes(now)
+			start, end, step, err := shared.ParseTimes(now)
 			if err != nil {
 				return err
 			}
@@ -111,9 +111,10 @@ open it in your browser after the query succeeds.`,
 			}
 
 			resp, err := client.Query(ctx, datasourceUID, bigquery.QueryRequest{
-				RawSQL: sql,
-				Start:  start,
-				End:    end,
+				RawSQL:     sql,
+				Start:      start,
+				End:        end,
+				IntervalMs: step.Milliseconds(),
 			})
 			if err != nil {
 				return fmt.Errorf("query failed: %w", err)

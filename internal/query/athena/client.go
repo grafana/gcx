@@ -103,6 +103,9 @@ func (c *Client) Query(ctx context.Context, datasourceUID string, req QueryReque
 		"rawSql":     req.RawSQL,
 		"format":     QueryFormatTable,
 	}
+	if req.IntervalMs > 0 {
+		queryMap["intervalMs"] = req.IntervalMs
+	}
 	if len(connectionArgs) > 0 {
 		queryMap["connectionArgs"] = connectionArgs
 	}

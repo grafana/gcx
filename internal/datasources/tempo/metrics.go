@@ -145,6 +145,7 @@ represent — use 'tempo query' for Drilldown links.`,
 
 	cmdio.RegisterCSV(&shared.IO)
 	shared.Setup(cmd.Flags(), true)
+	shared.SetupStepFlag(cmd.Flags())
 	shared.SetupErrorOnEmptyFlag(cmd.Flags())
 	cmd.Flags().StringVarP(&datasource, "datasource", "d", "", "Datasource UID (required unless datasources.tempo is configured)")
 	cmd.Flags().BoolVar(&instant, "instant", false, "Run an instant query over the selected time range instead of a range query")
@@ -161,7 +162,7 @@ func buildMetricsRequest(expr string, shared *dsquery.SharedOpts, instantFlag bo
 		return tempo.MetricsRequest{}, errors.New("--step is not supported with --instant")
 	}
 
-	start, end, _, err := shared.ParseTimes(now)
+	start, end, stepDur, err := shared.ParseTimes(now)
 	if err != nil {
 		return tempo.MetricsRequest{}, err
 	}
@@ -170,7 +171,10 @@ func buildMetricsRequest(expr string, shared *dsquery.SharedOpts, instantFlag bo
 		start = now.Add(-defaultTraceMetricsWindow)
 	}
 
-	step := shared.Step
+	step := stepDur.String()
+	if stepDur == 0 {
+		step = ""
+	}
 	if step == "" && !instant {
 		step = "60s"
 	}

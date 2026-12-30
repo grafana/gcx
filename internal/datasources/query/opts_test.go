@@ -354,3 +354,15 @@ func TestResolveDatasourceFlag(t *testing.T) {
 		})
 	}
 }
+
+func TestSharedOptsSetup_StepFlagIsOptIn(t *testing.T) {
+	opts := &dsquery.SharedOpts{}
+	flags := pflag.NewFlagSet("test", pflag.ContinueOnError)
+	opts.Setup(flags, false)
+	assert.Nil(t, flags.Lookup("step"), "Setup must not register --step")
+
+	opts.SetupStepFlag(flags)
+	require.NotNil(t, flags.Lookup("step"))
+	require.NoError(t, flags.Parse([]string{"--step", "5m"}))
+	assert.Equal(t, "5m", opts.Step)
+}

@@ -23,6 +23,7 @@ type queryOpts struct {
 func (opts *queryOpts) setup(flags *pflag.FlagSet) {
 	cmdio.RegisterCSV(&opts.IO)
 	opts.Setup(flags, false)
+	opts.SetupStepFlag(flags)
 	opts.Share.Setup(flags, "executed query")
 	flags.StringVarP(&opts.Datasource, "datasource", "d", "", "Datasource UID (required unless datasources.influxdb is configured)")
 }
@@ -96,7 +97,7 @@ it in your browser after the query succeeds.`,
 			}
 
 			now := time.Now()
-			start, end, _, err := opts.ParseTimes(now)
+			start, end, step, err := opts.ParseTimes(now)
 			if err != nil {
 				return err
 			}
@@ -110,6 +111,7 @@ it in your browser after the query succeeds.`,
 				Query: expr,
 				Start: start,
 				End:   end,
+				Step:  step,
 				Mode:  influxdb.Mode(modeStr),
 			}
 
@@ -144,7 +146,6 @@ it in your browser after the query succeeds.`,
 	}
 
 	opts.setup(cmd.Flags())
-	_ = cmd.Flags().MarkHidden("step")
 
 	return cmd
 }

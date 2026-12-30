@@ -93,7 +93,7 @@ the Exceptions tab instead of the trace list. The view requires
 			}
 
 			now := time.Now()
-			start, end, _, err := shared.ParseTimes(now)
+			start, end, err := shared.ParseTimeRange(now)
 			if err != nil {
 				return err
 			}
@@ -174,6 +174,8 @@ the Exceptions tab instead of the trace list. The view requires
 
 	cmdio.RegisterCSV(&shared.IO)
 	shared.Setup(cmd.Flags(), false)
+	shared.SetupStepFlag(cmd.Flags())
+	_ = cmd.Flags().MarkDeprecated("step", "has no effect on trace search")
 	shared.SetupErrorOnEmptyFlag(cmd.Flags())
 	cmd.Flags().StringVarP(&datasource, "datasource", "d", "", "Datasource UID (required unless datasources.tempo is configured)")
 	cmd.Flags().IntVar(&limit, "limit", 20, "Maximum number of traces to return (0 means no limit)")

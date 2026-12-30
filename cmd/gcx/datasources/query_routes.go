@@ -339,6 +339,9 @@ func dispatchBigQuery(ctx context.Context, req genericQueryRequest) (any, error)
 		Start:  req.start,
 		End:    req.end,
 	}
+	if req.step > 0 {
+		bqReq.IntervalMs = req.step.Milliseconds()
+	}
 
 	resp, err := client.Query(ctx, req.uid, bqReq)
 	if err != nil {

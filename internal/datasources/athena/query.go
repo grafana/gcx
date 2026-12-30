@@ -96,7 +96,7 @@ open it in your browser after the query succeeds.`,
 			displaySQL := athena.EnforceLimit(expr, limit, maxLimit)
 
 			now := time.Now()
-			start, end, _, err := shared.ParseTimes(now)
+			start, end, step, err := shared.ParseTimes(now)
 			if err != nil {
 				return err
 			}
@@ -115,6 +115,7 @@ open it in your browser after the query succeeds.`,
 				Database:                   database,
 				ResultReuseEnabled:         resultReuse,
 				ResultReuseMaxAgeInMinutes: ttlMinutes,
+				IntervalMs:                 step.Milliseconds(),
 			})
 			if err != nil {
 				return fmt.Errorf("query failed: %w", err)

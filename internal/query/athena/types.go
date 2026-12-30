@@ -28,6 +28,9 @@ type QueryRequest struct {
 	Database                   string
 	ResultReuseEnabled         bool
 	ResultReuseMaxAgeInMinutes int
+	// IntervalMs sets the query interval the plugin uses to resolve the
+	// $__interval macro. Zero omits intervalMs from the request.
+	IntervalMs int64
 }
 
 // StringList wraps a []string discovery result with a header for table formatting.
