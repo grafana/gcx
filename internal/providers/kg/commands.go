@@ -2058,7 +2058,7 @@ analysis, use 'gcx kg entities inspect' instead.`,
 			if listOpts.Limit > 0 && int64(len(results)) >= listOpts.Limit {
 				cmdio.EmitHint(cmd.ErrOrStderr(), listLimitHint(listOpts.Limit, cmd.Flags().Changed("page")), "")
 			}
-			return listOpts.IO.Encode(cmd.OutOrStdout(), results)
+			return listOpts.IO.Encode(cmd.OutOrStdout(), agentView(listOpts.IO.OutputFormat, results))
 		},
 	}
 	listCmd.Flags().StringVar(&listType, "type", "", "Entity type to list (run 'gcx kg meta schema' to see available types)")
@@ -3154,7 +3154,7 @@ Tips:
 			if err != nil {
 				return err
 			}
-			return ioOpts.IO.Encode(cmd.OutOrStdout(), resp)
+			return ioOpts.IO.Encode(cmd.OutOrStdout(), agentView(ioOpts.IO.OutputFormat, resp))
 		},
 	}
 	cmd.Flags().StringVar(&cypherScope.from, "from", "", "Start time (RFC3339, Unix timestamp, or relative like 'now-1h')")
