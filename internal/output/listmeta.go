@@ -227,3 +227,16 @@ func (opts *Options) BindListLimit(flags *pflag.FlagSet, p *int, subject string,
 	flags.IntVar(p, "limit", def, fmt.Sprintf("Maximum number of %s to return. 0 means all results are returned", subject))
 	opts.listLimit = p
 }
+
+// EncodeListPage encodes v through opts and then, only if encoding succeeded,
+// writes the truncation hint for meta to stderr. Emitting the hint after the
+// payload keeps it below the table on a TTY and keeps a failed encode from
+// reporting a truncation for output that was never written. A nil meta (a
+// complete result set) emits nothing.
+func (opts *Options) EncodeListPage(dst, stderr io.Writer, v any, meta *ListMeta) error {
+	if err := opts.Encode(dst, v); err != nil {
+		return err
+	}
+	EmitListTruncationHint(stderr, meta)
+	return nil
+}

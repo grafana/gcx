@@ -232,6 +232,8 @@ func isEnvelopeFormat(f string) bool {
 // bare envelope maps, never a bare array.
 type envelopeList struct {
 	Items []map[string]any `json:"items" yaml:"items"`
+	// ListMeta is set only when more integrations exist beyond the page.
+	ListMeta *cmdio.ListMeta `json:"list_meta,omitempty" yaml:"list_meta,omitempty"`
 }
 
 // mcpServerEnvelopes converts already-fetched client Servers into the same
@@ -342,9 +344,10 @@ json, yaml, or agents for machine-readable output.`,
 }
 
 // runList fetches a single bounded page of MCP servers and, when more
-// integrations may exist beyond it, prints a STDERR hint. The hint never
+// integrations may exist beyond it, attaches list_meta to the envelope and
+// prints the shared truncation hint to STDERR after the output. The hint never
 // presents the underlying integration total as an MCP-server count -- it
-// reads "showing first N -- use --limit for more", never "N of TOTAL",
+// reads "showing first N; more results are available", never "N of TOTAL",
 // because MCP servers are narrowed client-side and the total spans all
 // assistant integrations.
 //
@@ -352,21 +355,35 @@ json, yaml, or agents for machine-readable output.`,
 // envelope shape gcx resources get mcpservers emits instead of the flat
 // Server view; other formats are unaffected.
 func runList(cmd *cobra.Command, client *assistantmcp.Client, namespace string, opts *listOpts) error {
+	return runListWithArgv(cmd, client, namespace, opts, os.Args)
+}
+
+// runListWithArgv is runList with the invocation argv injected, so the
+// continuation command in list_meta can be asserted.
+func runListWithArgv(cmd *cobra.Command, client *assistantmcp.Client, namespace string, opts *listOpts, argv []string) error {
 	result, err := client.ListBounded(cmd.Context(), assistantmcp.ListOptions{Limit: opts.Limit, Offset: opts.Offset})
 	if err != nil {
 		return err
 	}
+	// Returned counts the MCP servers in this page. Servers are narrowed
+	// client-side, so the page may hold fewer (or none) than the integration
+	// page size; the continuation still doubles that integration page size,
+	// which is what the server was actually asked for.
+	var meta *cmdio.ListMeta
 	if result.HasMore {
-		cmdio.EmitHint(cmd.ErrOrStderr(), fmt.Sprintf("showing first %d — use --limit for more", result.Limit), "")
+		meta = cmdio.PagedListMeta(len(result.Servers), result.Limit, true, 0)
+		if len(argv) > 0 {
+			meta.Continue = cmdio.BuildListLimitCommand(argv, 2*result.Limit)
+		}
 	}
 	if isEnvelopeFormat(opts.IO.OutputFormat) {
 		items, err := mcpServerEnvelopes(client, namespace, result.Servers)
 		if err != nil {
 			return err
 		}
-		return opts.IO.Encode(cmd.OutOrStdout(), envelopeList{Items: items})
+		return opts.IO.EncodeListPage(cmd.OutOrStdout(), cmd.ErrOrStderr(), envelopeList{Items: items, ListMeta: meta}, meta)
 	}
-	return opts.IO.Encode(cmd.OutOrStdout(), result.Servers)
+	return opts.IO.EncodeListPage(cmd.OutOrStdout(), cmd.ErrOrStderr(), result.Servers, meta)
 }
 
 type getOpts struct {

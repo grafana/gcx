@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 
+	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/grafana/gcx/internal/query/prometheus"
 	"github.com/grafana/promql-builder/go/promql"
 )
@@ -264,6 +265,8 @@ func parseJob(job string) (string, string) {
 // truncation flags) without changing the JSON contract.
 type ServicesResponse struct {
 	Items []Service `json:"items" yaml:"items"`
+	// ListMeta is set only when --limit truncated the list.
+	ListMeta *cmdio.ListMeta `json:"list_meta,omitempty" yaml:"list_meta,omitempty"`
 }
 
 // LanguageCount is one row of a per-language summary.
@@ -1484,6 +1487,8 @@ type OperationsResponse struct {
 	SpanKinds   string      `json:"span_kinds" yaml:"span_kinds"`
 	GroupBy     []string    `json:"group_by,omitempty" yaml:"group_by,omitempty"`
 	Items       []Operation `json:"items" yaml:"items"`
+	// ListMeta is set only when --limit truncated the operations.
+	ListMeta *cmdio.ListMeta `json:"list_meta,omitempty" yaml:"list_meta,omitempty"`
 }
 
 // opAggKey identifies an operations row: the span_name plus the

@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 
+	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/grafana/gcx/internal/query/prometheus"
 	"github.com/grafana/promql-builder/go/promql"
 )
@@ -154,6 +155,8 @@ type Instance struct {
 // InstancesResponse is the top-level shape returned by `instances list`.
 type InstancesResponse struct {
 	Items []Instance `json:"items" yaml:"items"`
+	// ListMeta is set only when --limit truncated the list.
+	ListMeta *cmdio.ListMeta `json:"list_meta,omitempty" yaml:"list_meta,omitempty"`
 }
 
 // unknownProviderValue is what the Alloy component emits for provider_* labels
