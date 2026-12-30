@@ -396,6 +396,23 @@ func (opts *ioOpts) Validate() error {
 	return opts.IO.Validate()
 }
 
+// layerWriteOpts is the shared options struct for config subcommands that
+// write to a single config layer selected with --file.
+type layerWriteOpts struct {
+	ioOpts
+
+	FileType string
+}
+
+func (opts *layerWriteOpts) setup(flags *pflag.FlagSet, defaultFormat string, codec format.Codec) {
+	flags.StringVar(&opts.FileType, "file", "", "Config layer to write to (system, user, local)")
+	opts.ioOpts.setup(flags, defaultFormat, codec)
+}
+
+func (opts *layerWriteOpts) Validate() error {
+	return opts.ioOpts.Validate()
+}
+
 // currentContextResult is the structured result of `config current-context`.
 // The key matches the config-file field so agents see the same name in
 // `config view` and here.
@@ -820,8 +837,7 @@ func (c *useContextTextCodec) Encode(w io.Writer, value any) error {
 }
 
 func useContextCmd(configOpts *Options) *cobra.Command {
-	var fileType string
-	opts := &ioOpts{}
+	opts := &layerWriteOpts{}
 
 	cmd := &cobra.Command{
 		Use:     "use-context [CONTEXT_NAME]",
@@ -873,7 +889,7 @@ user config), use --file to choose which layer to update.`,
 			}
 
 			// Load only the target layer so we don't write cross-layer entries.
-			cfg, src, err := config.LoadForWrite(cmd.Context(), configOpts.ConfigFile, fileType)
+			cfg, src, err := config.LoadForWrite(cmd.Context(), configOpts.ConfigFile, opts.FileType)
 			if err != nil {
 				return err
 			}
@@ -904,7 +920,6 @@ user config), use --file to choose which layer to update.`,
 		},
 	}
 
-	cmd.Flags().StringVar(&fileType, "file", "", "Config layer to write to (system, user, local)")
 	opts.setup(cmd.Flags(), "text", &useContextTextCodec{})
 
 	return cmd
@@ -1046,8 +1061,7 @@ func (c *silentTextCodec) Decode(io.Reader, any) error {
 func (c *silentTextCodec) Encode(io.Writer, any) error { return nil }
 
 func setCmd(configOpts *Options) *cobra.Command {
-	var fileType string
-	opts := &ioOpts{}
+	opts := &layerWriteOpts{}
 
 	cmd := &cobra.Command{
 		Use:   "set PROPERTY_NAME PROPERTY_VALUE",
@@ -1082,14 +1096,14 @@ PROPERTY_VALUE is the new value to set.`,
 			// pre-mutation config. MutateKeychainPolicy runs the whole
 			// transaction under the intended policy and one held lock.
 			if args[0] == "credentials.keychain" {
-				target, err := config.MutateKeychainPolicy(cmd.Context(), configOpts.ConfigFile, fileType, &args[1])
+				target, err := config.MutateKeychainPolicy(cmd.Context(), configOpts.ConfigFile, opts.FileType, &args[1])
 				if err != nil {
 					return err
 				}
 				return opts.IO.Encode(cmd.OutOrStdout(), newConfigMutation("set", args[0], target))
 			}
 
-			cfg, target, err := config.LoadForWrite(cmd.Context(), configOpts.ConfigFile, fileType)
+			cfg, target, err := config.LoadForWrite(cmd.Context(), configOpts.ConfigFile, opts.FileType)
 			if err != nil && (configOpts.ConfigFile == "" || !config.CanInitializeMissingSource(cfg, err)) {
 				return err
 			}
@@ -1116,7 +1130,6 @@ PROPERTY_VALUE is the new value to set.`,
 		},
 	}
 
-	cmd.Flags().StringVar(&fileType, "file", "", "Config layer to write to (system, user, local)")
 	opts.setup(cmd.Flags(), "text", &silentTextCodec{})
 
 	return cmd
@@ -1167,8 +1180,7 @@ func setConfigValue(cfg *config.Config, path, value string) error {
 }
 
 func unsetCmd(configOpts *Options) *cobra.Command {
-	var fileType string
-	opts := &ioOpts{}
+	opts := &layerWriteOpts{}
 
 	cmd := &cobra.Command{
 		Use:   "unset PROPERTY_NAME",
@@ -1197,14 +1209,14 @@ Paths are literal: they name the exact location in the configuration file, start
 			// policy the write must run under, so it takes the locked
 			// keychain-policy transaction rather than the generic path.
 			if args[0] == "credentials.keychain" || args[0] == "credentials" {
-				target, err := config.MutateKeychainPolicy(cmd.Context(), configOpts.ConfigFile, fileType, nil)
+				target, err := config.MutateKeychainPolicy(cmd.Context(), configOpts.ConfigFile, opts.FileType, nil)
 				if err != nil {
 					return err
 				}
 				return opts.IO.Encode(cmd.OutOrStdout(), newConfigMutation("unset", args[0], target))
 			}
 
-			cfg, target, err := config.LoadForWrite(cmd.Context(), configOpts.ConfigFile, fileType)
+			cfg, target, err := config.LoadForWrite(cmd.Context(), configOpts.ConfigFile, opts.FileType)
 			if err != nil {
 				return err
 			}
@@ -1230,7 +1242,6 @@ Paths are literal: they name the exact location in the configuration file, start
 		},
 	}
 
-	cmd.Flags().StringVar(&fileType, "file", "", "Config layer to write to (system, user, local)")
 	opts.setup(cmd.Flags(), "text", &silentTextCodec{})
 
 	return cmd

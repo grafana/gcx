@@ -14,10 +14,23 @@ import (
 	internalConfig "github.com/grafana/gcx/internal/config"
 	"github.com/grafana/gcx/internal/gcxerrors"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 )
 
+type editOpts struct {
+	Create bool
+}
+
+func (opts *editOpts) setup(flags *pflag.FlagSet) {
+	flags.BoolVar(&opts.Create, "create", false, "Create the config file if it doesn't exist")
+}
+
+func (opts *editOpts) Validate() error {
+	return nil
+}
+
 func editCmd(configOpts *Options) *cobra.Command {
-	var create bool
+	opts := &editOpts{}
 
 	cmd := &cobra.Command{
 		Use:   "edit [type]",
@@ -29,6 +42,10 @@ If only one config file exists, it is opened directly.`,
 		Args:      cobra.MaximumNArgs(1),
 		ValidArgs: []string{"system", "user", "local"},
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := opts.Validate(); err != nil {
+				return err
+			}
+
 			// The editor protocol is unconditionally interactive. Agent mode
 			// is an intentional non-interactive contract: never launch an
 			// editor (it would hang or fail against a pipe); hand back a
@@ -44,7 +61,7 @@ If only one config file exists, it is opened directly.`,
 				}
 			}
 
-			target, err := resolveRawEditTarget(configOpts.ConfigFile, args, create)
+			target, err := resolveRawEditTarget(configOpts.ConfigFile, args, opts.Create)
 			if err != nil {
 				return err
 			}
@@ -52,7 +69,7 @@ If only one config file exists, it is opened directly.`,
 		},
 	}
 
-	cmd.Flags().BoolVar(&create, "create", false, "Create the config file if it doesn't exist")
+	opts.setup(cmd.Flags())
 
 	return cmd
 }
