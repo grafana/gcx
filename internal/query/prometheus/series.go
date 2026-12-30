@@ -59,6 +59,9 @@ func (c *Client) Series(ctx context.Context, datasourceUID string, match []strin
 	if err := json.Unmarshal(respBody, &result); err != nil {
 		return nil, fmt.Errorf("failed to parse response: %w", err)
 	}
+	if result.Data == nil {
+		result.Data = []map[string]string{}
+	}
 
 	return &result, nil
 }
