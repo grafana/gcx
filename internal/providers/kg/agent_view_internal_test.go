@@ -148,7 +148,7 @@ func TestGraphQueryAgentView(t *testing.T) {
 	require.Len(t, got.Rows, 1)
 	row := got.Rows[0]
 	// Checked as text: large integers and HTML characters must survive.
-	assert.Contains(t, string(row[0]), `"properties":{"_scopes":"env:namespace","big":9007199254740993,"env":"prod","name":"cart","namespace":"shop","q":"a<b"}`)
+	assert.Contains(t, string(row[0]), `"properties":{"_created":1,"_scopes":"env:namespace","big":9007199254740993,"env":"prod","name":"cart","namespace":"shop","q":"a<b"}`)
 	assert.JSONEq(t, `{"kind":"relationship","ref":"e0","type":"CALLS","startRef":"n0","endRef":"n1","properties":{"_created":1,"_expired":2,"_domain":"core","Updated":"mine"}}`, string(row[1]))
 	assert.JSONEq(t, `{"kind":"path","nodes":[{"kind":"node","ref":"n0","labels":["Service"],"properties":{"name":"cart"}}],"relationships":[]}`, string(row[2]))
 	// A projected map is not a graph element, so it stays as the query asked.
@@ -213,14 +213,17 @@ func TestAgentConnectedAssertion(t *testing.T) {
 	assert.Equal(t,
 		map[string]any{"assertions": []map[string]any{}},
 		agentConnectedAssertion(map[string]any{"assertions": []any{}}))
-	taken := []any{map[string]any{"assertionName": "X", "names": "theirs"}}
 	assert.Equal(t,
-		map[string]any{"assertions": taken},
-		agentConnectedAssertion(map[string]any{"assertions": taken}))
-	incomplete := []any{map[string]any{"severity": "critical"}}
-	assert.Equal(t,
-		map[string]any{"amend": true, "assertions": incomplete},
-		agentConnectedAssertion(map[string]any{"amend": true, "assertions": incomplete}))
+		map[string]any{"amend": true, "assertions": []map[string]any{
+			{"severity": "critical", "names": []string{"X"}},
+			{"severity": "warning", "names": []string{}},
+			{"assertionName": "Y", "names": "theirs"},
+		}},
+		agentConnectedAssertion(map[string]any{"amend": true, "assertions": []any{
+			map[string]any{"severity": "critical", "assertionName": "X"},
+			map[string]any{"severity": "warning"},
+			map[string]any{"assertionName": "Y", "names": "theirs"},
+		}}))
 }
 
 // A string is a caller's own property, whatever its name.

@@ -113,8 +113,8 @@ func agentAssertion(assertion map[string]any, entityType string) map[string]any 
 // agentConnectedAssertion groups the connected entities' assertions that
 // differ only by name, and lists their distinct names. All other fields stay
 // with the names: entityType says where to look next, and --insight matches a
-// name and a severity on one assertion. A list with an entry that has no name,
-// or that has a names field of its own, is left as is.
+// name and a severity on one assertion. Every group has the same shape, so one
+// filter reads them all; an entry that has a names field of its own stays as is.
 func agentConnectedAssertion(assertion map[string]any) map[string]any {
 	out := agentSummary(assertion)
 	list, ok := out["assertions"].([]any)
@@ -124,13 +124,19 @@ func agentConnectedAssertion(assertion map[string]any) map[string]any {
 	groups := make([]map[string]any, 0, len(list))
 	index := map[string]int{}
 	for _, item := range list {
-		a, _ := item.(map[string]any)
-		name, ok := a["assertionName"].(string)
-		if _, taken := a["names"]; !ok || taken {
+		a, ok := item.(map[string]any)
+		if !ok {
 			return out
 		}
+		if _, taken := a["names"]; taken {
+			groups = append(groups, a)
+			continue
+		}
 		group := maps.Clone(a)
-		delete(group, "assertionName")
+		name, named := group["assertionName"].(string)
+		if named {
+			delete(group, "assertionName")
+		}
 		// Map keys are marshalled in order, so equal groups share a key.
 		key, err := json.Marshal(group)
 		if err != nil {
@@ -144,7 +150,7 @@ func agentConnectedAssertion(assertion map[string]any) map[string]any {
 			groups = append(groups, group)
 		}
 		names, _ := groups[i]["names"].([]string)
-		if !slices.Contains(names, name) {
+		if named && !slices.Contains(names, name) {
 			groups[i]["names"] = append(names, name)
 		}
 	}
@@ -245,13 +251,12 @@ func graphElement(v map[string]any) (string, map[string]any, bool) {
 }
 
 // internalGraphProperty reports whether a property of a whole node or
-// relationship is bookkeeping. A node has an entity's properties plus _created,
-// which goes like its Discovered; _scopes stays, because it names the keys that
-// form the node's scope. A relationship keeps _created, which dates a new
-// dependency, and every property that could be a caller's own.
+// relationship is bookkeeping. A node has an entity's properties; its _created
+// stays, to tell apart the lifetimes of the elements of a path. A relationship
+// keeps every property that could be a caller's own.
 func internalGraphProperty(kind, key string, value any) bool {
 	if kind == "relationship" {
 		return key == "_rel_source" || (key == "alertBackPropagate" && value == false)
 	}
-	return key == "_created" || internalProperty(key, value)
+	return internalProperty(key, value)
 }
