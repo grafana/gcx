@@ -28,11 +28,6 @@ func Command() *cobra.Command {
 		sub := &cobra.Command{
 			Use:   dp.Kind(),
 			Short: dp.ShortDesc(),
-			PersistentPreRun: func(cmd *cobra.Command, args []string) {
-				if root := cmd.Root(); root.PersistentPreRun != nil {
-					root.PersistentPreRun(cmd, args)
-				}
-			},
 		}
 		loader.BindFlags(sub.PersistentFlags())
 		sub.AddCommand(dp.QueryCmd(loader))

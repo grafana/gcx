@@ -535,6 +535,6 @@ Use `clickhouse` as the reference for an expression datasource (Shape A), and
 | Datasource proxy path varies | Check if `/api/datasources/proxy/uid/` or `/api/datasources/uid/.../resources/` |
 | Plugin ID vs short kind | Add mapping to `NormalizeKind()` in `internal/datasources/query/resolve.go` |
 | Missing agent annotations | Every leaf needs a `token_cost` annotation on the built command. Setting it inline via `cmd.Annotations` in the constructor satisfies this, as does an entry in `internal/agent/command_annotations.go` — `agent.ApplyAnnotations` merges that map into the tree at startup. Per-kind datasource leaves normally do it inline |
-| PersistentPreRun chain | Always propagate to root in the DatasourceProvider parent command |
+| PersistentPreRun chain | Do not add a hand-forwarding PersistentPreRun to group commands; the root sets `cobra.EnableTraverseRunHooks`, so the root hook already runs for every command |
 | Explore URL opens an empty pane | See the rules in Step 1c |
 | Duplicated request-body code | Reuse `internal/query/sql` for SQL datasources. Do not copy another client's `Query` method. |

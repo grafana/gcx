@@ -45,11 +45,6 @@ func (p *Agento11yProvider) Commands() []*cobra.Command {
 	agento11yCmd := &cobra.Command{
 		Use:   "agento11y",
 		Short: p.ShortDesc(),
-		PersistentPreRun: func(cmd *cobra.Command, args []string) {
-			if root := cmd.Root(); root.PersistentPreRun != nil {
-				root.PersistentPreRun(cmd, args)
-			}
-		},
 	}
 
 	loader.BindFlags(agento11yCmd.PersistentFlags())

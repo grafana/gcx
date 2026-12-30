@@ -62,22 +62,11 @@ identity and its permissions.
 Note: Grafana Assistant is billed based on tokens consumed, including requests
 made through gcx. See ` + docs.AssistantPricing + `.`,
 	}
-	// We need a "before each run" hook to block assistant commands on self-hosted
-	// instances. Defining one here replaces the root command's hook (cobra doesn't
-	// stack them), so we call the root's hook manually first. The root != cmd
-	// guard avoids self-recursion when there's no parent (in tests). Running the
-	// root hook first also threads --context into c.Context() before the loader
-	// resolves it.
-	cmd.PersistentPreRunE = func(c *cobra.Command, args []string) error {
-		if root := c.Root(); root != cmd {
-			if root.PersistentPreRunE != nil {
-				if err := root.PersistentPreRunE(c, args); err != nil {
-					return err
-				}
-			} else if root.PersistentPreRun != nil {
-				root.PersistentPreRun(c, args)
-			}
-		}
+	// We need a "before each run" hook to block assistant commands on
+	// self-hosted instances. Cobra's EnableTraverseRunHooks (set on the root
+	// command) has already run the root hook, so --context is threaded into
+	// c.Context() before the loader resolves it.
+	cmd.PersistentPreRunE = func(c *cobra.Command, _ []string) error {
 		cfg, err := loader.LoadConfigTolerant(c.Context())
 		if err != nil {
 			return err

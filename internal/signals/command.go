@@ -46,11 +46,6 @@ func Command(desc Descriptor) *cobra.Command {
 		Use:   desc.Name,
 		Short: desc.Short,
 		Long:  desc.Long,
-		PersistentPreRun: func(cmd *cobra.Command, args []string) {
-			if root := cmd.Root(); root.PersistentPreRun != nil {
-				root.PersistentPreRun(cmd, args)
-			}
-		},
 	}
 
 	loader.BindFlags(cmd.PersistentFlags())
