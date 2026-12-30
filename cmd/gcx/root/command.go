@@ -199,6 +199,10 @@ func newCommand(version string, pp []providers.Provider) *cobra.Command {
 				style.SetEnabled(false)
 			}
 
+			// Decide the status symbol set once from the locale (ASCII when the
+			// charset is not UTF-8). Packages default to Unicode otherwise.
+			output.SetASCIISymbols(output.DetectASCIISymbols())
+
 			logLevel := new(slog.LevelVar)
 			logLevel.Set(slog.LevelError)
 			// Multiplying the number of occurrences of the `-v` flag by 4 (gap between log levels in slog)
