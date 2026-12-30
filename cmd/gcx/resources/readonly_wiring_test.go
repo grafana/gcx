@@ -200,7 +200,11 @@ func TestMutation_ReadOnlySkipReasonWiring(t *testing.T) {
 						var result cmdio.BatchMutation
 						require.NoError(t, json.Unmarshal(stdout.Bytes(), &result))
 						require.Equal(t, map[string]int{"read-only": 1}, result.SkippedReasons)
-						require.Equal(t, cmdio.MutationSummary{Skipped: 1}, result.Summary)
+						expected := cmdio.MutationSummary{Skipped: 1}
+						if operation == "push" {
+							expected.Created, expected.Updated = new(int), new(int)
+						}
+						require.Equal(t, expected, result.Summary)
 					}
 					require.Zero(t, f.writes.Load())
 					if operation == "delete-selector" {

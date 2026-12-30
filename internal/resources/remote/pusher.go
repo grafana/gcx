@@ -323,7 +323,7 @@ func (p *Pusher) pushSingleResource(
 	}
 
 	logger.Info("Resource pushed")
-	summary.RecordSuccess()
+	summary.RecordUpsert(action)
 	if request.IncludeSuccesses && !request.DryRun && applied != nil && applied.GetName() != "" {
 		summary.RecordApplied(OperationSuccess{RequestedName: name, SourcePath: res.SourcePath(), Action: action, Kind: desc.Kind, Name: applied.GetName(), UID: string(applied.GetUID()), Namespace: applied.GetNamespace()})
 	}
@@ -388,7 +388,7 @@ func (p *Pusher) upsertResource(
 		}
 
 		log.Info("Resource updated")
-		return applied, "updated", nil
+		return applied, actionUpdated, nil
 	}
 
 	// If the error is not a NotFound, it's an unexpected API error — surface it.
@@ -418,7 +418,7 @@ func (p *Pusher) upsertResource(
 			return nil, "", err
 		}
 		log.Info("Resource updated via natural key match", "remoteName", remoteName)
-		return applied, "updated", nil
+		return applied, actionUpdated, nil
 	}
 
 	// No natural key match — create as new resource.
@@ -434,7 +434,7 @@ func (p *Pusher) upsertResource(
 	}
 
 	log.Info("Resource created")
-	return applied, "created", nil
+	return applied, actionCreated, nil
 }
 
 // preserveManagerIdentity keeps the live kubectl identity on updates. Grafana

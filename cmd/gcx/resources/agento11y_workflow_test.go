@@ -274,7 +274,11 @@ current-context: workflow
 									assert.Equal(t, group == "sigil", strings.Contains(stderr, "apiVersion"), stderr)
 									var result output.BatchMutation
 									require.NoError(t, json.Unmarshal(stdout, &result))
-									assert.Equal(t, output.MutationSummary{Succeeded: 1}, result.Summary)
+									expected := output.MutationSummary{Succeeded: 1, Created: new(0), Updated: new(1)}
+									if operation == "create" {
+										expected.Created, expected.Updated = new(1), new(0)
+									}
+									assert.Equal(t, expected, result.Summary)
 									assert.Empty(t, result.Failures)
 
 									method := kind.updateMethod

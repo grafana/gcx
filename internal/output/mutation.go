@@ -42,9 +42,11 @@ type MutationTarget struct {
 // Invariant: every matched target is counted exactly once —
 // succeeded + failed + skipped covers the whole batch.
 type MutationSummary struct {
-	Succeeded int `json:"succeeded" yaml:"succeeded"`
-	Failed    int `json:"failed" yaml:"failed"`
-	Skipped   int `json:"skipped,omitempty" yaml:"skipped,omitempty"`
+	Succeeded int  `json:"succeeded" yaml:"succeeded"`
+	Created   *int `json:"created,omitempty" yaml:"created,omitempty"`
+	Updated   *int `json:"updated,omitempty" yaml:"updated,omitempty"`
+	Failed    int  `json:"failed" yaml:"failed"`
+	Skipped   int  `json:"skipped,omitempty" yaml:"skipped,omitempty"`
 }
 
 // MutationFailure is one failed target with the reason.

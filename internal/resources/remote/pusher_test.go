@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/grafana/gcx/internal/resources"
+	"github.com/grafana/gcx/internal/resources/adapter"
 	"github.com/grafana/gcx/internal/resources/remote"
 	"github.com/stretchr/testify/require"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -885,4 +886,44 @@ func TestPusher_Push_GrantsCreatorPermissionsOnCreateOnly(t *testing.T) {
 	// Push never marks dashboards as drafts: like Terraform and Git Sync it
 	// creates published dashboards, whatever the org's draft mode.
 	require.NotContains(t, mockClient.createdObjects["dash-new"].GetLabels(), "grafana.app/lifecycle")
+}
+
+func TestPusher_Push_CountsCreatedAndUpdated(t *testing.T) {
+	const group = "upsertcount.test.grafana.app"
+	gvk := makeTestGVK(group)
+	adapter.RegisterNaturalKey(gvk, adapter.SpecFieldKey("name"))
+	existing := makeTestUnstructured(group, "known", "Known", "1")
+	matched := makeTestUnstructured(group, "remote-uuid", "Matched", "1")
+
+	for _, dryRun := range []bool{false, true} {
+		t.Run(fmt.Sprintf("dryRun=%v", dryRun), func(t *testing.T) {
+			client := &mockPushClient{
+				existingResources: map[string]*unstructured.Unstructured{"known": &existing},
+				listResults: map[schema.GroupVersionKind]*unstructured.UnstructuredList{
+					gvk: {Items: []unstructured.Unstructured{existing, matched}},
+				},
+				shouldFail:   map[string]bool{"broken": true},
+				failureError: errors.New("denied"),
+			}
+			registry := &mockPushRegistry{supportedResources: resources.Descriptors{makeTestDescriptor(group)}}
+			summary, err := remote.NewPusher(client, registry).Push(t.Context(), remote.PushRequest{
+				Resources: resources.NewResources(
+					makeTestResource(group, "new-1", "New 1"),
+					makeTestResource(group, "new-2", "New 2"),
+					makeTestResource(group, "known", "Known"),
+					makeTestResource(group, "local-uuid", "Matched"),
+					makeTestResource(group, "broken", "Broken"),
+				),
+				IncludeManaged: true,
+				DryRun:         dryRun,
+			})
+			require.NoError(t, err)
+			created, updated, ok := summary.UpsertCounts()
+			require.True(t, ok)
+			require.Equal(t, 2, created)
+			require.Equal(t, 2, updated, "the existing name and the natural-key match")
+			require.Equal(t, 4, summary.SuccessCount())
+			require.Equal(t, 1, summary.FailedCount())
+		})
+	}
 }

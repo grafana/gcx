@@ -117,6 +117,8 @@ Batch counts cover every matched target exactly once. Count successes and skips;
 
 `gcx.mutation_batch` and `gcx.artifact_receipt` may include `skipped_reasons`, a top-level map from reason to count, omitted when there are no skips. `summary.skipped` remains the total. Human summaries show the same reason counts that structured output exposes. Reasons include `read-only`, `not server-verified` and `not listable`. Optional fields are additive within schema version `1`; consumers must tolerate them.
 
+`resources push` splits `summary.succeeded` into `summary.created` and `summary.updated`, also for `--dry-run`. The two always add up to `succeeded`; a natural-key match counts as updated. Both are omitted when any success came from an adapter that does not report which writes created a resource. `updated` means that an update was sent, not that the content changed.
+
 Human codecs render the command's summary on stdout, with progress and advisory diagnostics on stderr. Agent results include enough failure detail to explain the outcome without stderr. A command that has emitted its complete failure result returns `gcxerrors.EmittedError` to prevent a second document and preserve its nonzero status. The shared family does not add success arrays for `-v` or `-o wide`.
 
 These shapes do not replace released result contracts incidentally. Use the shared family for new operations; preserve existing provider envelopes through an explicit compatibility decision. The [agent conformance tests](../../cmd/gcx/root/agentconformance_test.go) check declared result protocols.
@@ -136,7 +138,7 @@ A batch reports completed work, a failed input and a skip in the same document:
   "type": "gcx.mutation_batch",
   "schema_version": "1",
   "action": "pushed",
-  "summary": {"succeeded": 2, "failed": 1, "skipped": 1},
+  "summary": {"succeeded": 2, "created": 1, "updated": 1, "failed": 1, "skipped": 1},
   "skipped_reasons": {"read-only": 1},
   "failures": [{
     "target": {"kind": "dashboard", "name": "revenue-overview"},

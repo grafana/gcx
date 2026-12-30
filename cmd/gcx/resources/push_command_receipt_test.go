@@ -66,6 +66,11 @@ func TestPushCommandReturnedIdentity(t *testing.T) {
 			err := root.Execute()
 			require.NoError(t, err, stdout.String())
 			var result struct {
+				Summary struct {
+					Succeeded int  `json:"succeeded"`
+					Created   *int `json:"created"`
+					Updated   *int `json:"updated"`
+				} `json:"summary"`
 				Successes []struct {
 					Source string `json:"source"`
 					Target struct {
@@ -80,6 +85,13 @@ func TestPushCommandReturnedIdentity(t *testing.T) {
 				require.NoError(t, err)
 			}
 			require.NoError(t, json.Unmarshal(jsonData, &result))
+			pushed := 1
+			if tc.dryRun {
+				pushed = 0
+			}
+			require.Equal(t, pushed, result.Summary.Succeeded)
+			require.Equal(t, &pushed, result.Summary.Created)
+			require.Equal(t, new(0), result.Summary.Updated)
 			if !include {
 				var document map[string]any
 				require.NoError(t, json.Unmarshal(jsonData, &document))
@@ -161,7 +173,7 @@ func TestPushCommandAbortPreservesReturnedIdentity(t *testing.T) {
 			require.ErrorContains(t, emitted, "write denied")
 			if tc.format == "text" {
 				require.Contains(t, stderr.String(), "write denied")
-				require.Contains(t, stdout.String(), "1 resources pushed, 1 errors")
+				require.Contains(t, stdout.String(), "1 resources pushed, 1 errors (1 created, 0 updated)")
 				return
 			}
 			var result struct {
