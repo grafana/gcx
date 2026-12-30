@@ -125,6 +125,20 @@ type MetricsResponse struct {
 	Series []MetricSeries `json:"series"`
 }
 
+// TruncateSeries drops series beyond eff and reports whether any were
+// dropped — i.e. whether more terms groups matched than eff allows. The
+// terms bucket is already ordered by count descending (AggsQueryModel's
+// orderBy:"_count"/order:"desc"), so trimming keeps the largest eff groups.
+// Callers request eff+1 groups via AggsRequest.GroupSize before calling
+// Aggregations, then call this on the result.
+func TruncateSeries(resp *MetricsResponse, eff int) bool {
+	if eff <= 0 || len(resp.Series) <= eff {
+		return false
+	}
+	resp.Series = resp.Series[:eff]
+	return true
+}
+
 // IndexInfo describes an Elasticsearch index from the _mapping response.
 type IndexInfo struct {
 	Name   string `json:"name"`
