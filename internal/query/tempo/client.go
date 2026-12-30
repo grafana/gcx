@@ -47,6 +47,9 @@ func (c *Client) Search(ctx context.Context, datasourceUID string, req SearchReq
 	if err := json.Unmarshal(respBody, &result); err != nil {
 		return nil, fmt.Errorf("failed to parse response: %w", err)
 	}
+	if result.Traces == nil {
+		result.Traces = []SearchTrace{}
+	}
 
 	return &result, nil
 }
@@ -216,6 +219,9 @@ func (c *Client) Tags(ctx context.Context, datasourceUID string, req TagsRequest
 	if err := json.Unmarshal(respBody, &result); err != nil {
 		return nil, fmt.Errorf("failed to parse response: %w", err)
 	}
+	if result.Scopes == nil {
+		result.Scopes = []TagScope{}
+	}
 
 	return &result, nil
 }
@@ -306,6 +312,9 @@ func (c *Client) MetricsRange(ctx context.Context, datasourceUID string, req Met
 	if err := json.Unmarshal(respBody, &result); err != nil {
 		return nil, fmt.Errorf("failed to parse response: %w", err)
 	}
+	if result.Series == nil {
+		result.Series = []MetricsSeries{}
+	}
 	result.Instant = false
 
 	return &result, nil
@@ -348,6 +357,9 @@ func (c *Client) MetricsInstant(ctx context.Context, datasourceUID string, req M
 	var result MetricsResponse
 	if err := json.Unmarshal(respBody, &result); err != nil {
 		return nil, fmt.Errorf("failed to parse response: %w", err)
+	}
+	if result.Series == nil {
+		result.Series = []MetricsSeries{}
 	}
 	result.Instant = true
 

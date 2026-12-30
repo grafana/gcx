@@ -191,6 +191,9 @@ func decodeStandardTagValuesResponse(data []byte) (*TagValuesResponse, error) {
 	if err := json.Unmarshal(data, &wire); err != nil {
 		return nil, err
 	}
+	if wire.TagValues == nil {
+		wire.TagValues = []TagValue{}
+	}
 	return &TagValuesResponse{
 		TagValues: wire.TagValues,
 		Metrics:   wire.Metrics,
