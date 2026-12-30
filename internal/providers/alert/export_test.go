@@ -112,6 +112,11 @@ func NewRoutingTreesCommandForTest(binding native.Binding) *cobra.Command {
 	return newRoutingTreesCommand(binding)
 }
 
+// NewQualityListCommandForTest wraps newQualityListCommand.
+func NewQualityListCommandForTest(loader GrafanaConfigLoader) *cobra.Command {
+	return newQualityListCommand(loader)
+}
+
 // NewTemplatesListCommandForTest wraps newTemplatesListCommand.
 func NewTemplatesListCommandForTest(loader GrafanaConfigLoader) *cobra.Command {
 	return newTemplatesListCommand(loader)
