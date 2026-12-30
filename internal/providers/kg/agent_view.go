@@ -10,11 +10,15 @@ import (
 	"maps"
 	"slices"
 	"strings"
+
+	cmdio "github.com/grafana/gcx/internal/output"
 )
 
-// agentView returns the rendering of value for the selected output format.
-func agentView(format string, value any) any {
-	if format != "agents" {
+// agentView returns the rendering of value for the selected output. A jq
+// expression gets the full value, also with -o agents: a field that it names
+// must not read as absent.
+func agentView(opts *cmdio.Options, value any) any {
+	if opts.OutputFormat != "agents" || opts.JQActive() {
 		return value
 	}
 	switch v := value.(type) {
@@ -28,42 +32,22 @@ func agentView(format string, value any) any {
 	return value
 }
 
-// agentSearchResult is SearchResult without the internal id.
-type agentSearchResult struct {
-	Name       string            `json:"name"`
-	Type       string            `json:"type"`
-	EntityType string            `json:"entityType,omitempty"`
-	Active     bool              `json:"active,omitempty"`
-	Scope      map[string]string `json:"scope,omitempty"`
-	Properties map[string]any    `json:"properties,omitempty"`
-	Assertion  map[string]any    `json:"assertion,omitempty"`
-	// ConnectedAssertion is a list of assertion names, or the backend's object
-	// when it holds no names to list.
-	ConnectedAssertion any `json:"connectedAssertion,omitempty"`
-}
-
-func agentSearchResults(results []SearchResult) []agentSearchResult {
-	out := make([]agentSearchResult, len(results))
-	for i, r := range results {
-		out[i] = agentSearchResult{
-			Name:               r.Name,
-			Type:               r.Type,
-			EntityType:         r.EntityType,
-			Active:             r.Active,
-			Scope:              r.Scope,
-			Properties:         agentProperties(r.Properties),
-			Assertion:          agentAssertion(r.Assertion, resultType(r)),
-			ConnectedAssertion: agentConnectedAssertion(r.ConnectedAssertion),
-		}
+func agentSearchResults(results []SearchResult) []SearchResult {
+	out := slices.Clone(results)
+	for i := range out {
+		out[i].Properties = agentProperties(out[i].Properties)
+		out[i].Assertion = agentAssertion(out[i].Assertion, resultType(out[i]))
+		out[i].ConnectedAssertion = agentConnectedAssertion(out[i].ConnectedAssertion)
 	}
 	return out
 }
 
 // internalProperty reports whether an entity property is backend bookkeeping.
-// _expired is not: it says when a gone entity was last there.
+// Two that look like it stay: _domain is part of an entity's identity for the
+// write commands, and _expired says when a gone entity was last there.
 func internalProperty(key string) bool {
 	switch key {
-	case "Discovered", "Updated", "_definition_source", "_domain":
+	case "Discovered", "Updated", "_definition_source":
 		return true
 	}
 	return strings.HasPrefix(key, "_entity_source_")
@@ -75,13 +59,19 @@ func agentProperties(props map[string]any) map[string]any {
 	return out
 }
 
-// agentAssertion drops what repeats the entity or says nothing: amend=false,
-// and each assertion's entityType when it is the entity's own type.
-func agentAssertion(assertion map[string]any, entityType string) map[string]any {
+// agentSummary returns a copy of an assertion object without amend=false.
+func agentSummary(assertion map[string]any) map[string]any {
 	out := maps.Clone(assertion)
 	if out["amend"] == false {
 		delete(out, "amend")
 	}
+	return out
+}
+
+// agentAssertion also drops each assertion's entityType when it repeats the
+// entity's own type.
+func agentAssertion(assertion map[string]any, entityType string) map[string]any {
+	out := agentSummary(assertion)
 	list, ok := out["assertions"].([]any)
 	if !ok {
 		return out
@@ -100,25 +90,28 @@ func agentAssertion(assertion map[string]any, entityType string) map[string]any 
 	return out
 }
 
-// agentConnectedAssertion reduces the connected entities' assertions to their
-// distinct names. An object with no names is returned as is, unless it only
-// says amend=false.
-func agentConnectedAssertion(assertion map[string]any) any {
-	list, _ := assertion["assertions"].([]any)
-	var names []string
+// agentConnectedAssertion lists the connected entities' assertions by distinct
+// name, and keeps the summary severity and amend that --insight matches can
+// rest on. An entry without a name is kept whole.
+func agentConnectedAssertion(assertion map[string]any) map[string]any {
+	out := agentSummary(assertion)
+	list, ok := out["assertions"].([]any)
+	if !ok {
+		return out
+	}
+	names := make([]any, 0, len(list))
 	for _, item := range list {
 		a, _ := item.(map[string]any)
-		if name, ok := a["assertionName"].(string); ok && !slices.Contains(names, name) {
+		name, ok := a["assertionName"].(string)
+		switch {
+		case !ok:
+			names = append(names, item)
+		case !slices.Contains(names, any(name)):
 			names = append(names, name)
 		}
 	}
-	if len(names) > 0 {
-		return names
-	}
-	if rest := agentAssertion(assertion, ""); len(rest) > 0 {
-		return rest
-	}
-	return nil
+	out["assertions"] = names
+	return out
 }
 
 func agentCypherSearch(resp *CypherSearchResponse) *CypherSearchResponse {
@@ -168,8 +161,7 @@ func agentCell(cell json.RawMessage) json.RawMessage {
 
 // stripGraphElements deletes bookkeeping properties, in place, from every node
 // and relationship in value, including those inside paths and lists. It reports
-// whether it deleted any. A node or relationship is recognized by the kind, ref
-// and properties fields that the query API gives it.
+// whether it deleted any.
 func stripGraphElements(value any) bool {
 	changed := false
 	switch v := value.(type) {
@@ -178,10 +170,7 @@ func stripGraphElements(value any) bool {
 			changed = stripGraphElements(item) || changed
 		}
 	case map[string]any:
-		kind, _ := v["kind"].(string)
-		_, hasRef := v["ref"].(string)
-		props, hasProps := v["properties"].(map[string]any)
-		if hasRef && hasProps && (kind == "node" || kind == "relationship") {
+		if kind, props, ok := graphElement(v); ok {
 			before := len(props)
 			maps.DeleteFunc(props, func(k string, _ any) bool { return internalGraphProperty(kind, k) })
 			return len(props) != before
@@ -193,9 +182,31 @@ func stripGraphElements(value any) bool {
 	return changed
 }
 
+// graphElement recognizes a node or relationship by the whole shape that the
+// query API gives it, so that a map which only resembles one is left alone.
+func graphElement(v map[string]any) (string, map[string]any, bool) {
+	kind, _ := v["kind"].(string)
+	props, ok := v["properties"].(map[string]any)
+	_, hasRef := v["ref"].(string)
+	if !ok || !hasRef {
+		return "", nil, false
+	}
+	switch kind {
+	case "node":
+		_, ok = v["labels"].([]any)
+	case "relationship":
+		_, hasStart := v["startRef"].(string)
+		_, hasEnd := v["endRef"].(string)
+		ok = hasStart && hasEnd
+	default:
+		ok = false
+	}
+	return kind, props, ok
+}
+
 // internalGraphProperty is internalProperty plus the keys that only whole graph
 // elements carry. A relationship keeps _created, which dates a new dependency;
-// on a node it repeats Discovered.
+// a node's goes, like its Discovered.
 func internalGraphProperty(kind, key string) bool {
 	if internalProperty(key) {
 		return true

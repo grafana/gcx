@@ -147,7 +147,7 @@ if several entities match, it fails with one command per candidate.`,
 			if err != nil {
 				return err
 			}
-			return opts.IO.Encode(cmd.OutOrStdout(), agentView(opts.IO.OutputFormat, resp))
+			return opts.IO.Encode(cmd.OutOrStdout(), agentView(&opts.IO, resp))
 		},
 	}
 	opts.setup(cmd.Flags())

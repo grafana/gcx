@@ -34,13 +34,14 @@ const viewSearchResponse = `{"data":{"lastPage":true,"entities":[{
 const viewCypherSearchResponse = `{"lastPage":true,"entities":[{"type":"Service","name":"cart",
   "properties":{"Discovered":1,"_domain":"metrics","job":"shop/cart"}}],"edges":[]}`
 
-const viewCypherQueryResponse = `{"columns":["n","r","p","projected","map"],"rows":[[
+const viewCypherQueryResponse = `{"columns":["n","r","p","number","projected","lookalike"],"rows":[[
   {"kind":"node","ref":"n0","labels":["Service"],"properties":{"name":"cart","_created":1,"_scopes":"env","Discovered":1,"big":9007199254740993,"q":"a<b"}},
   {"kind":"relationship","ref":"e0","type":"CALLS","startRef":"n0","endRef":"n1","properties":{"_created":1,"_expired":2,"_domain":"core","_rel_source":"metrics","alertBackPropagate":false}},
   {"kind":"path","nodes":[{"kind":"node","ref":"n0","labels":["Service"],"properties":{"name":"cart","Updated":2}}],"relationships":[]},
   7,
-  {"_domain":"core","Updated":2}
-]],"stats":{"rowCount":1,"columnCount":5,"elapsedMs":1}}`
+  {"_domain":"core","Updated":2},
+  {"kind":"node","ref":"custom","properties":{"Updated":2}}
+]],"stats":{"rowCount":1,"columnCount":6,"elapsedMs":1}}`
 
 // runViewCommand runs a KG command against a fake server and returns stdout.
 func runViewCommand(t *testing.T, build func(RESTConfigLoader) *cobra.Command, agentMode bool, args ...string) string {
@@ -73,13 +74,13 @@ func runViewCommand(t *testing.T, build func(RESTConfigLoader) *cobra.Command, a
 func TestEntitiesListAgentView(t *testing.T) {
 	out := runViewCommand(t, newEntitiesListCommand, true, "--type", "Service")
 	assert.JSONEq(t, `[
-	  {"name":"cart","type":"Service","active":true,
+	  {"id":382,"name":"cart","type":"Service","active":true,
 	   "scope":{"env":"prod","namespace":"shop"},
-	   "properties":{"_expired":3,"job":"shop/cart"},
+	   "properties":{"_domain":"metrics","_expired":3,"job":"shop/cart"},
 	   "assertion":{"severity":"critical","assertions":[
 	     {"assertionName":"ErrorRatioBreach","category":"error","severity":"critical"}]},
-	   "connectedAssertion":["KubePodCrashLooping"]},
-	  {"name":"quiet","type":"Service"}
+	   "connectedAssertion":{"severity":"warning","assertions":["KubePodCrashLooping"]}},
+	  {"id":383,"name":"quiet","type":"Service"}
 	]`, out)
 }
 
@@ -94,12 +95,14 @@ func TestEntitiesListFullOutput(t *testing.T) {
 		{name: "human yaml", args: []string{"-o", "yaml"}},
 		{name: "agent json", agent: true, args: []string{"-o", "json"}},
 		{name: "agent yaml", agent: true, args: []string{"-o", "yaml"}},
-		{name: "agent field selection", agent: true, args: []string{"--json", "id,properties,connectedAssertion"}},
+		{name: "agent field selection", agent: true, args: []string{"--json", "properties,connectedAssertion"}},
 		{name: "agent jq", agent: true, args: []string{"--jq", "."}},
+		{name: "agents format with jq", agent: true, args: []string{"-o", "agents", "--jq", "."}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			out := runViewCommand(t, newEntitiesListCommand, tt.agent, append([]string{"--type", "Service"}, tt.args...)...)
-			for _, want := range []string{"382", "Discovered", "_entity_source_3", "assertionName"} {
+			// entityType "Pod" is only on the connected assertions.
+			for _, want := range []string{"Discovered", "_entity_source_3", "Pod"} {
 				assert.Contains(t, out, want)
 			}
 		})
@@ -108,10 +111,12 @@ func TestEntitiesListFullOutput(t *testing.T) {
 
 func TestCypherSearchAgentView(t *testing.T) {
 	out := runViewCommand(t, newCypherCommand, true, "MATCH (s) RETURN s")
-	assert.Contains(t, out, `"properties":{"job":"shop/cart"}`)
+	assert.Contains(t, out, `"properties":{"_domain":"metrics","job":"shop/cart"}`)
 
-	full := runViewCommand(t, newCypherCommand, true, "MATCH (s) RETURN s", "-o", "json")
-	assert.Contains(t, full, "Discovered")
+	for _, args := range [][]string{{"-o", "json"}, {"-o", "agents", "--jq", "."}} {
+		full := runViewCommand(t, newCypherCommand, true, append([]string{"MATCH (s) RETURN s"}, args...)...)
+		assert.Contains(t, full, "Discovered", args)
+	}
 }
 
 func TestGraphQueryAgentView(t *testing.T) {
@@ -124,14 +129,17 @@ func TestGraphQueryAgentView(t *testing.T) {
 	row := got.Rows[0]
 	// Checked as text: large integers and HTML characters must survive.
 	assert.Contains(t, string(row[0]), `"properties":{"big":9007199254740993,"name":"cart","q":"a<b"}`)
-	assert.JSONEq(t, `{"kind":"relationship","ref":"e0","type":"CALLS","startRef":"n0","endRef":"n1","properties":{"_created":1,"_expired":2}}`, string(row[1]))
+	assert.JSONEq(t, `{"kind":"relationship","ref":"e0","type":"CALLS","startRef":"n0","endRef":"n1","properties":{"_created":1,"_expired":2,"_domain":"core"}}`, string(row[1]))
 	assert.JSONEq(t, `{"kind":"path","nodes":[{"kind":"node","ref":"n0","labels":["Service"],"properties":{"name":"cart"}}],"relationships":[]}`, string(row[2]))
 	// A projected map is not a graph element, so it stays as the query asked.
 	assert.JSONEq(t, `{"_domain":"core","Updated":2}`, string(row[4]))
+	assert.JSONEq(t, `{"kind":"node","ref":"custom","properties":{"Updated":2}}`, string(row[5]))
 
-	full := runViewCommand(t, newGraphQueryCommand, true, "RETURN 1 LIMIT 1", "-o", "json")
-	assert.Contains(t, full, "_rel_source")
-	assert.Contains(t, full, "Discovered")
+	for _, args := range [][]string{{"-o", "json"}, {"-o", "agents", "--jq", "."}} {
+		full := runViewCommand(t, newGraphQueryCommand, true, append([]string{"RETURN 1 LIMIT 1"}, args...)...)
+		assert.Contains(t, full, "_rel_source", args)
+		assert.Contains(t, full, "Discovered", args)
+	}
 }
 
 func TestAgentViewLeavesInputUnchanged(t *testing.T) {
@@ -144,14 +152,19 @@ func TestAgentViewLeavesInputUnchanged(t *testing.T) {
 	}}
 	before, err := json.Marshal(results)
 	require.NoError(t, err)
-	agentView("agents", results)
+	agentSearchResults(results)
 	after, err := json.Marshal(results)
 	require.NoError(t, err)
 	assert.Equal(t, string(before), string(after))
 }
 
-func TestAgentConnectedAssertionWithoutNames(t *testing.T) {
-	assert.Nil(t, agentConnectedAssertion(nil))
-	assert.Nil(t, agentConnectedAssertion(map[string]any{"amend": false}))
-	assert.Equal(t, map[string]any{"severity": "warning"}, agentConnectedAssertion(map[string]any{"amend": false, "severity": "warning"}))
+func TestAgentConnectedAssertion(t *testing.T) {
+	assert.Empty(t, agentConnectedAssertion(nil))
+	assert.Empty(t, agentConnectedAssertion(map[string]any{"amend": false}))
+	unnamed := map[string]any{"severity": "critical"}
+	assert.Equal(t,
+		map[string]any{"amend": true, "assertions": []any{"X", unnamed}},
+		agentConnectedAssertion(map[string]any{"amend": true, "assertions": []any{
+			map[string]any{"assertionName": "X"}, unnamed,
+		}}))
 }
