@@ -18,7 +18,7 @@ import (
 
 // Grafana Neon Dark — color palette derived from Grafana's official dark theme.
 //
-//nolint:gochecknoglobals
+//nolint:gochecknoglobals // constant palette; lipgloss.Color is a function call, so it cannot be const.
 var (
 	// Semantic colors.
 	ColorPrimary = lipgloss.Color("#6E9FFF")
@@ -46,7 +46,7 @@ var (
 
 // disabledOverride allows --no-color to force styling off even on a TTY.
 //
-//nolint:gochecknoglobals
+//nolint:gochecknoglobals // process-wide switch, set by SetEnabled and read by IsStylingEnabled.
 var disabledOverride atomic.Bool
 
 // SetEnabled controls whether styling is active. Pass false to force plain
@@ -103,8 +103,7 @@ func colorToRGB(c color.Color) (uint8, uint8, uint8) {
 	if c == nil {
 		return 0, 0, 0
 	}
-	// RGBAModel.Convert always returns color.RGBA.
-	//nolint:forcetypeassert
+	//nolint:forcetypeassert // RGBAModel.Convert always returns color.RGBA.
 	rgb := color.RGBAModel.Convert(c).(color.RGBA)
 	return rgb.R, rgb.G, rgb.B
 }

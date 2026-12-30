@@ -5,7 +5,7 @@ import "charm.land/lipgloss/v2"
 // Threshold colors used by ColorPercent / ColorCell. These mirror the
 // Grafana classic palette: error/critical red, warning yellow, muted gray.
 //
-//nolint:gochecknoglobals
+//nolint:gochecknoglobals // constant colors; lipgloss.Color is a function call, so they cannot be const.
 var (
 	colorErrorRed  = lipgloss.Color("#E24D42")
 	colorWarnAmber = lipgloss.Color("#EAB839")

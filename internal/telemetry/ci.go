@@ -10,7 +10,7 @@ import (
 // vendored dependency. Order matters: first match wins. We only ever read
 // these variables to detect presence — their values are never emitted (CI
 // env vars carry repo names, URLs, and sometimes tokens).
-var ciProviders = []struct{ name, envVar string }{ //nolint:gochecknoglobals
+var ciProviders = []struct{ name, envVar string }{ //nolint:gochecknoglobals // fixed detection table, only read by detectCI.
 	{"github_actions", "GITHUB_ACTIONS"},
 	{"gitlab", "GITLAB_CI"},
 	{"circleci", "CIRCLECI"},
@@ -29,7 +29,7 @@ var ciProviders = []struct{ name, envVar string }{ //nolint:gochecknoglobals
 }
 
 // genericCIVars signal CI without identifying the provider.
-var genericCIVars = []string{"CI", "CONTINUOUS_INTEGRATION", "BUILD_NUMBER"} //nolint:gochecknoglobals
+var genericCIVars = []string{"CI", "CONTINUOUS_INTEGRATION", "BUILD_NUMBER"} //nolint:gochecknoglobals // fixed detection list, only read by detectCI.
 
 // DetectCI reports the CI provider label and whether gcx is running under
 // CI. A recognised provider returns its fixed label; a generic CI signal
