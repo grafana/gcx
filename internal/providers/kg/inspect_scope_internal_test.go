@@ -53,3 +53,25 @@ func TestInspectScopeHintListsOtherScopes(t *testing.T) {
 	got := inspectScopeHint(t.Context(), c, "Service", "a", map[string]string{"env": "prod", "namespace": "ns1"}, 0, 1)
 	assert.Equal(t, "Found 1 matching Service entry in other scopes — retry with:\n  gcx kg entities inspect Service--a --env dev --namespace ns1", got)
 }
+
+func TestInspectScopeHintStaysNeutralForTextScope(t *testing.T) {
+	// Every scope value is text, so a non-text value cannot explain the missing summary.
+	c := sampleClient(t, `{"entities":[{"type":"Service","name":"a","scope":{"env":"prod","namespace":"ns1"}}]}`)
+	got := inspectScopeHint(t.Context(), c, "Service", "a", map[string]string{"env": "prod", "namespace": "ns1"}, 0, 1)
+	assert.Contains(t, got, "Search finds Service/a in this scope, but the server returns no summary for it.")
+	assert.NotContains(t, got, "not text")
+	assert.Contains(t, got, "gcx kg entities list --type Service --property name=a")
+}
+
+func TestInspectScopeHintStaysNeutralForEmptyScope(t *testing.T) {
+	c := sampleClient(t, `{"entities":[{"type":"Service","name":"a","scope":{}}]}`)
+	got := inspectScopeHint(t.Context(), c, "Service", "a", map[string]string{}, 0, 1)
+	assert.NotContains(t, got, "not text")
+	assert.Contains(t, got, "gcx kg entities list --type Service --property name=a")
+}
+
+func TestInspectScopeHintNamesABooleanScopeValue(t *testing.T) {
+	c := sampleClient(t, `{"entities":[{"type":"Service","name":"a","scope":{"env":true}}]}`)
+	got := inspectScopeHint(t.Context(), c, "Service", "a", map[string]string{"env": "true"}, 0, 1)
+	assert.Contains(t, got, "This can happen when a scope value is not text")
+}

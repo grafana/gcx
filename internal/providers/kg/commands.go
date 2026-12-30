@@ -2483,11 +2483,26 @@ func inspectScopeHint(ctx context.Context, client *Client, entityType, name stri
 		return strings.Join(append([]string{header}, retries...), "\n")
 	}
 	if inFailedScope {
-		return fmt.Sprintf("Search finds %s/%s in this scope, but the server returns no summary for it. "+
-			"This can happen when a scope value is not text, such as a number.\n"+
-			"To read the entity, run:\n  gcx kg entities list --type %s --property name=%s", entityType, name, entityType, name)
+		cause := ""
+		if hasNonTextScopeValue(scope) {
+			cause = "This can happen when a scope value is not text, such as a number.\n"
+		}
+		return fmt.Sprintf("Search finds %s/%s in this scope, but the server returns no summary for it.\n%s"+
+			"To read the entity, run:\n  gcx kg entities list --type %s --property name=%s", entityType, name, cause, entityType, name)
 	}
 	return ""
+}
+
+// hasNonTextScopeValue reports whether a scope value reads as a number or a
+// boolean. Scope values arrive as text, so this is the only trace a stored
+// non-text value leaves.
+func hasNonTextScopeValue(scope map[string]string) bool {
+	for _, v := range scope {
+		if _, err := strconv.ParseFloat(v, 64); err == nil || v == "true" || v == "false" {
+			return true
+		}
+	}
+	return false
 }
 
 // isEmptyLLMResult returns true when llm-summary returns 200 but no real data.
