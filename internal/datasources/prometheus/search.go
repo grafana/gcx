@@ -644,9 +644,6 @@ func searchContinuation(cmd *cobra.Command, opts *searchOpts, label, datasourceU
 	if len(os.Args) > 0 && os.Args[0] != "" {
 		args[0] = os.Args[0]
 	}
-	if label != "" {
-		args = append(args, label)
-	}
 	args = append(args, "-d", datasourceUID)
 	cmd.Flags().Visit(func(f *pflag.Flag) {
 		switch f.Name {
@@ -670,7 +667,13 @@ func searchContinuation(cmd *cobra.Command, opts *searchOpts, label, datasourceU
 	if opts.IncludeMetadata {
 		args = append(args, "--include-metadata")
 	}
-	return cmdio.ShellCommand(append(args, tail...))
+	args = append(args, tail...)
+	if label != "" {
+		// A label name can start with "-", and without "--" the command
+		// would read it as a flag.
+		args = append(args, "--", label)
+	}
+	return cmdio.ShellCommand(args)
 }
 
 type searchResult[T any] struct {

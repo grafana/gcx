@@ -77,7 +77,7 @@ func TestSearchCmds_CursorFlagSendsOnlyTheCursor(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "/api/datasources/uid/prom-uid/resources/api/v1/search/label_values", p.paths[1])
 	assert.Equal(t, url.Values{"cursor": []string{"c2"}}, p.lastQuery(), "the cursor holds the label, so the request does not send it")
-	assert.Contains(t, stdout, `"continue": "test search-label-values instance -d prom-uid --output=json --cursor c3"`)
+	assert.Contains(t, stdout, `"continue": "test search-label-values -d prom-uid --output=json --cursor c3 -- instance"`)
 	assert.Contains(t, stderr, "--cursor c3", "nothing is saved, so the hint gives the cursor itself")
 	assert.NotContains(t, stderr, "--next")
 
@@ -87,6 +87,33 @@ func TestSearchCmds_CursorFlagSendsOnlyTheCursor(t *testing.T) {
 	_, _, err = p.run("search-label-values", "job", "-d", "prom-uid", "--next")
 	require.NoError(t, err)
 	assert.Equal(t, url.Values{"cursor": []string{"c1"}}, p.lastQuery())
+}
+
+// TestSearchCmds_ContinuationOfADashLabelRuns proves both continuation forms
+// run for a label that starts with "-": the label goes after "--", so the
+// command does not read it as a flag.
+func TestSearchCmds_ContinuationOfADashLabelRuns(t *testing.T) {
+	p := newPagedSearch(t,
+		[]string{`{"results":[{"value":"a"}]}`, `{"status":"success","has_more":true,"next_cursor":"c1"}`},
+	)
+	stdout, stderr, err := p.run("search-label-values", "-d", "prom-uid", "-o", "json", "--", "-synthetic")
+	require.NoError(t, err)
+	assert.Equal(t, "-synthetic", p.lastQuery().Get("label"))
+	var page struct {
+		ListMeta cmdio.ListMeta `json:"list_meta"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(stdout), &page))
+	next := regexp.MustCompile(`test search-label-values [^\n]*--next[^\n]*`).FindString(stderr)
+	require.NotEmpty(t, next, stderr)
+
+	for _, continuation := range []string{page.ListMeta.Continue, next} {
+		args := strings.Fields(continuation)
+		require.Equal(t, "test", args[0], continuation)
+		_, _, err := p.run(args[1:]...)
+		require.NoError(t, err, continuation)
+		assert.Equal(t, url.Values{"cursor": []string{"c1"}}, p.lastQuery(), continuation)
+	}
+	assert.Len(t, p.queries, 3)
 }
 
 func TestSearchCmds_SavedCursorKeyIncludesEndpointAndLabel(t *testing.T) {
