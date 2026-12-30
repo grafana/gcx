@@ -1,0 +1,163 @@
+package gcp
+
+import (
+	"context"
+	"fmt"
+	"time"
+)
+
+// revokeTimeout bounds the cleanup that revokes an unused key.
+const revokeTimeout = 30 * time.Second
+
+// Status of one project after apply.
+const (
+	ProjectCreated = "created"
+	ProjectExists  = "exists"
+	ProjectFailed  = "failed"
+)
+
+// DatasourceResult is one datasource created in a project.
+type DatasourceResult struct {
+	Name   string `json:"name"`
+	UID    string `json:"uid"`
+	Health string `json:"health"`
+}
+
+// ProjectResult is the outcome for one project.
+type ProjectResult struct {
+	Project     string             `json:"project"`
+	Status      string             `json:"status"`
+	Datasources []DatasourceResult `json:"datasources,omitempty"`
+	// Step names the step that failed, and Err why. Err never holds credentials.
+	Step     string `json:"step,omitempty"`
+	Err      string `json:"error,omitempty"`
+	NextStep string `json:"nextStep,omitempty"`
+}
+
+// Result is the outcome of applying a plan.
+type Result struct {
+	Projects []ProjectResult `json:"projects"`
+}
+
+// Failed counts the projects that did not finish.
+func (r Result) Failed() int {
+	n := 0
+	for _, p := range r.Projects {
+		if p.Status == ProjectFailed {
+			n++
+		}
+	}
+	return n
+}
+
+func requiredAPIs() []string {
+	return []string{"monitoring.googleapis.com", "bigquery.googleapis.com"}
+}
+
+// Apply carries out the plan one project at a time. A failure in one project is
+// recorded and does not stop the others. Re-running is safe: a project whose
+// datasources already exist is left alone, so no new key is created for it.
+// If ctx is cancelled, the projects not yet started are reported as failed.
+func Apply(ctx context.Context, api *API, gf Grafana, p Plan, existing []ExistingDatasource) Result {
+	var res Result
+	for _, a := range p.Accounts {
+		// After an interrupt, do not start more projects: each would only fail
+		// on its first call. Report them so a re-run picks them up.
+		if err := ctx.Err(); err != nil {
+			res.Projects = append(res.Projects, ProjectResult{
+				Project:  a.Project,
+				Status:   ProjectFailed,
+				Step:     "not started",
+				Err:      err.Error(),
+				NextStep: "Run the command again to onboard " + a.Project,
+			})
+			continue
+		}
+		res.Projects = append(res.Projects, applyProject(ctx, api, gf, p, a, existing))
+	}
+	return res
+}
+
+func applyProject(ctx context.Context, api *API, gf Grafana, p Plan, a Account, existing []ExistingDatasource) ProjectResult {
+	out := ProjectResult{Project: a.Project}
+	fail := func(step string, err error, next string) ProjectResult {
+		out.Status, out.Step, out.Err, out.NextStep = ProjectFailed, step, err.Error(), next
+		return out
+	}
+
+	var missing []Datasource
+	for _, d := range p.Datasources {
+		if d.Account != a.Email() {
+			continue
+		}
+		if _, ok := findExisting(existing, d.Service, a.Email()); !ok {
+			missing = append(missing, d)
+		}
+	}
+	if len(missing) == 0 {
+		out.Status = ProjectExists
+		return out
+	}
+
+	if err := api.EnableServices(ctx, a.Project, requiredAPIs()); err != nil {
+		return fail("enable APIs", err, fmt.Sprintf("Enable monitoring.googleapis.com and bigquery.googleapis.com in %s, or ask an administrator to", a.Project))
+	}
+	if _, err := api.CreateServiceAccount(ctx, a.Project, a.Name, "Grafana"); err != nil {
+		return fail("create service account", err, fmt.Sprintf("Grant iam.serviceAccounts.create on %s, or ask an administrator to create %s", a.Project, a.Email()))
+	}
+	member := "serviceAccount:" + a.Email()
+	for _, g := range a.Grants {
+		if err := api.AddBinding(ctx, g.Scope.ID, g.Role, member); err != nil {
+			return fail("grant "+g.Role, err, fmt.Sprintf("Grant %s to %s on %s, or ask an administrator to", g.Role, a.Email(), g.Scope.ID))
+		}
+	}
+	key, err := api.CreateKey(ctx, a.Project, a.Email())
+	if err != nil {
+		return fail("create key", err, "Check that the organization policy iam.disableServiceAccountKeyCreation allows keys in "+a.Project)
+	}
+
+	for _, d := range missing {
+		spec, err := specFor(d.Service, d.DefaultProject, key.Credentials)
+		if err != nil {
+			return fail("build datasource", err, revokeUnused(ctx, api, key, out, ""))
+		}
+		uid, err := gf.Create(ctx, spec)
+		if err != nil {
+			return fail("create datasource "+spec.Name, err, revokeUnused(ctx, api, key, out, "Check your Grafana connection and permissions with gcx config check"))
+		}
+		status, msg, herr := gf.Health(ctx, uid)
+		r := DatasourceResult{Name: spec.Name, UID: uid, Health: status}
+		switch {
+		case herr != nil:
+			r.Health = "error"
+			out.NextStep = fmt.Sprintf("Health check failed for %s: %v", spec.Name, herr)
+		case !healthy(status):
+			out.NextStep = fmt.Sprintf("%s is not healthy: %s", spec.Name, msg)
+		}
+		out.Datasources = append(out.Datasources, r)
+	}
+	out.Status = ProjectCreated
+	return out
+}
+
+// revokeUnused deletes a key that no datasource uses, so a failed run does not
+// leave a long-lived credential behind. A key that a created datasource already
+// uses is kept. It returns the next step to show: base, plus a warning when the
+// key could not be revoked.
+func revokeUnused(ctx context.Context, api *API, key Key, out ProjectResult, base string) string {
+	if len(out.Datasources) > 0 {
+		return base
+	}
+	// Revoke even when the run was interrupted: a cancelled ctx would fail the
+	// call and leave the credential behind.
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), revokeTimeout)
+	defer cancel()
+	if err := api.DeleteKey(rctx, key.Name); err != nil {
+		warn := fmt.Sprintf("Revoke key %s manually: it was created but no datasource uses it", key.Name)
+		if base == "" {
+			return warn
+		}
+		return base + ". " + warn
+	}
+	return base
+}
