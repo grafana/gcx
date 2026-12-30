@@ -173,6 +173,10 @@ func ResolveTypedArgs(args []string, defaultUID string, kind string) (string, st
 	}
 }
 
+// VictoriaMetricsPluginID is the plugin ID of the VictoriaMetrics datasource. It
+// serves the Prometheus query API but not the Mimir ruler API.
+const VictoriaMetricsPluginID = "victoriametrics-datasource"
+
 // NormalizeKind converts a Grafana datasource plugin ID to its short kind name.
 // Some plugins use the short name directly (e.g., "prometheus"), while others
 // use a longer ID (e.g., "grafana-pyroscope-datasource").
@@ -203,6 +207,8 @@ func NormalizeKind(pluginID string) string {
 		return "synthetic-monitoring"
 	case "grafana-knowledgegraph-datasource":
 		return "knowledgegraph"
+	case VictoriaMetricsPluginID:
+		return "prometheus"
 	case "stackdriver":
 		return "cloudmonitoring"
 	default:
