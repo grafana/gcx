@@ -1321,3 +1321,165 @@ func TestRegistryIndex_QualifiedGroupPrecedence(t *testing.T) {
 		})
 	}
 }
+
+func TestRegistryIndex_NonPreferredVersionFallback(t *testing.T) {
+	// Group advertises v1alpha1, v1beta1, v1, and v2 with v2 preferred:
+	// - Dashboard is in v1 and v2 (preferred v2 must win).
+	// - LegacyWidget is only in v1 (unversioned lookup falls back to v1).
+	// - PreviewItem is in v1alpha1 and v1beta1 (unversioned lookup deterministically picks v1beta1).
+	groups := []*metav1.APIGroup{{
+		Name: "beyond.grafana.app",
+		Versions: []metav1.GroupVersionForDiscovery{
+			{GroupVersion: "beyond.grafana.app/v1alpha1", Version: "v1alpha1"},
+			{GroupVersion: "beyond.grafana.app/v1beta1", Version: "v1beta1"},
+			{GroupVersion: "beyond.grafana.app/v1", Version: "v1"},
+			{GroupVersion: "beyond.grafana.app/v2", Version: "v2"},
+		},
+		PreferredVersion: metav1.GroupVersionForDiscovery{
+			GroupVersion: "beyond.grafana.app/v2", Version: "v2",
+		},
+	}}
+	lists := []*metav1.APIResourceList{
+		{
+			GroupVersion: "beyond.grafana.app/v1alpha1",
+			APIResources: []metav1.APIResource{
+				{Name: "previewitems", SingularName: "previewitem", Kind: "PreviewItem", Namespaced: true},
+			},
+		},
+		{
+			GroupVersion: "beyond.grafana.app/v1beta1",
+			APIResources: []metav1.APIResource{
+				{Name: "previewitems", SingularName: "previewitem", Kind: "PreviewItem", Namespaced: true},
+			},
+		},
+		{
+			GroupVersion: "beyond.grafana.app/v1",
+			APIResources: []metav1.APIResource{
+				{Name: "dashboards", SingularName: "dashboard", Kind: "Dashboard", Namespaced: true},
+				{Name: "legacywidgets", SingularName: "legacywidget", Kind: "LegacyWidget", Namespaced: true},
+			},
+		},
+		{
+			GroupVersion: "beyond.grafana.app/v2",
+			APIResources: []metav1.APIResource{
+				{Name: "dashboards", SingularName: "dashboard", Kind: "Dashboard", Namespaced: true},
+			},
+		},
+	}
+
+	dashboardV1 := resources.Descriptor{
+		GroupVersion: schema.GroupVersion{Group: "beyond.grafana.app", Version: "v1"},
+		Kind:         "Dashboard", Singular: "dashboard", Plural: "dashboards",
+	}
+	dashboardV2 := resources.Descriptor{
+		GroupVersion: schema.GroupVersion{Group: "beyond.grafana.app", Version: "v2"},
+		Kind:         "Dashboard", Singular: "dashboard", Plural: "dashboards",
+	}
+	legacyWidgetV1 := resources.Descriptor{
+		GroupVersion: schema.GroupVersion{Group: "beyond.grafana.app", Version: "v1"},
+		Kind:         "LegacyWidget", Singular: "legacywidget", Plural: "legacywidgets",
+	}
+	previewItemV1Alpha1 := resources.Descriptor{
+		GroupVersion: schema.GroupVersion{Group: "beyond.grafana.app", Version: "v1alpha1"},
+		Kind:         "PreviewItem", Singular: "previewitem", Plural: "previewitems",
+	}
+	previewItemV1Beta1 := resources.Descriptor{
+		GroupVersion: schema.GroupVersion{Group: "beyond.grafana.app", Version: "v1beta1"},
+		Kind:         "PreviewItem", Singular: "previewitem", Plural: "previewitems",
+	}
+
+	idx := discovery.NewRegistryIndex()
+	require.NoError(t, idx.Update(t.Context(), groups, lists))
+
+	for _, tt := range []struct {
+		name   string
+		gvk    resources.PartialGVK
+		want   resources.Descriptor
+		wantOK bool
+	}{
+		{
+			name:   "unversioned lookup falls back to non-preferred v1",
+			gvk:    resources.PartialGVK{Resource: "legacywidgets"},
+			want:   legacyWidgetV1,
+			wantOK: true,
+		},
+		{
+			name:   "unversioned lookup with short group falls back to non-preferred v1",
+			gvk:    resources.PartialGVK{Resource: "LegacyWidget", Group: "beyond"},
+			want:   legacyWidgetV1,
+			wantOK: true,
+		},
+		{
+			name:   "unversioned lookup with long group falls back to non-preferred v1",
+			gvk:    resources.PartialGVK{Resource: "legacywidget", Group: "beyond.grafana.app"},
+			want:   legacyWidgetV1,
+			wantOK: true,
+		},
+		{
+			name:   "explicit v1 selector resolves legacy kind",
+			gvk:    resources.PartialGVK{Resource: "legacywidgets", Group: "beyond.grafana.app", Version: "v1"},
+			want:   legacyWidgetV1,
+			wantOK: true,
+		},
+		{
+			name:   "explicit v2 selector fails without fallback for v1-only kind",
+			gvk:    resources.PartialGVK{Resource: "legacywidgets", Group: "beyond.grafana.app", Version: "v2"},
+			wantOK: false,
+		},
+		{
+			name:   "explicit v2 without group fails without fallback for v1-only kind",
+			gvk:    resources.PartialGVK{Resource: "legacywidgets", Version: "v2"},
+			wantOK: false,
+		},
+		{
+			name:   "preferred v2 retains precedence over v1",
+			gvk:    resources.PartialGVK{Resource: "dashboards", Group: "beyond.grafana.app"},
+			want:   dashboardV2,
+			wantOK: true,
+		},
+		{
+			name:   "explicit v1 selector resolves non-preferred version of multi-version kind",
+			gvk:    resources.PartialGVK{Resource: "dashboards", Group: "beyond.grafana.app", Version: "v1"},
+			want:   dashboardV1,
+			wantOK: true,
+		},
+		{
+			name:   "multiple non-preferred versions resolve deterministically by Kubernetes version priority",
+			gvk:    resources.PartialGVK{Resource: "previewitems", Group: "beyond.grafana.app"},
+			want:   previewItemV1Beta1,
+			wantOK: true,
+		},
+		{
+			name:   "explicit v1alpha1 selector resolves lower-priority non-preferred version",
+			gvk:    resources.PartialGVK{Resource: "previewitems", Group: "beyond.grafana.app", Version: "v1alpha1"},
+			want:   previewItemV1Alpha1,
+			wantOK: true,
+		},
+		{
+			name:   "unavailable kind returns not found",
+			gvk:    resources.PartialGVK{Resource: "nonexistent", Group: "beyond.grafana.app"},
+			wantOK: false,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got, ok := idx.LookupPartialGVK(tt.gvk)
+			assert.Equal(t, tt.wantOK, ok)
+			assert.Equal(t, tt.want, got)
+
+			perGroup, ok := idx.LookupPreferredPerGroup(tt.gvk)
+			assert.Equal(t, tt.wantOK, ok)
+			if tt.wantOK {
+				assert.Equal(t, resources.Descriptors{tt.want}, perGroup)
+			} else {
+				assert.Nil(t, perGroup)
+			}
+		})
+	}
+
+	// GetPreferredVersions must stay consistent with single-resource resolution.
+	assert.ElementsMatch(t, resources.Descriptors{
+		dashboardV2,
+		legacyWidgetV1,
+		previewItemV1Beta1,
+	}, idx.GetPreferredVersions())
+}
