@@ -62,6 +62,10 @@ flags, such as --match, --since or --limit. Label value search still needs
 LABEL. Server releases without cursor pagination give no cursor: use a larger
 --limit.
 
+In agent mode, a new search does not save or delete the saved cursor. --next
+can then get a page of an older search that ran outside agent mode. In agent
+mode, run the command that each page gives for the next page.
+
 When the stream of a page after the first is cut short, the JSON and YAML
 output give retry and no list_meta.continue. retry is the command that
 requests the page again, and its results replace the results of the page.`
