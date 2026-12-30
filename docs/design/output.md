@@ -123,6 +123,8 @@ operation → complete response or disclosed page → projection / jq → codec 
 
 ### Select fields and discover their paths
 
+A command may leave backend bookkeeping out of its `agents` rendering, or shorten it, when a follow-up command has no use for it ([`kg`](../../internal/providers/kg/agent_view.go) does). It keeps every result item and row; only fields inside them may be dropped or summarized, and a spill file holds that same rendering. `-o json` and `-o yaml` must still return every field. `--json` and `--jq` must read the full response, `--jq` also with `-o agents`.
+
 `--json <path>,<path>` projects dot paths into flat keys (`{"metadata.name":"my-dash"}`; missing fields are `null`). `--json list` and `--json '?'` print sorted paths and exit 0 (never add an extra API call solely for discovery).
 
 Projection preserves collection shape: single objects stay flat, bare arrays stay bare arrays, resource lists keep `items` + pagination, and multi-key typed provider envelopes opt in by implementing `output.ListEnvelope` (`ListItemsKey() string`). See [`field_select.go`](../../internal/output/field_select.go) and [`listmeta_selection_test.go`](../../internal/output/listmeta_selection_test.go).

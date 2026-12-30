@@ -217,7 +217,7 @@ In agent mode, `gcx` returns structured output, reports incomplete results and e
 
 ### Parse compact JSON by default
 
-The default output in agent mode is compact JSON instead of tables. It has no colors, no layout, and no truncated columns, so agents can parse it directly without spending tokens on formatting.
+The default output in agent mode is compact JSON instead of tables. It has no colors, no layout, and no truncated columns, so agents can parse it directly without spending tokens on formatting. Some commands, such as `kg entities list`, also leave out internal fields that no follow-up command needs. To get every field, use `-o json`. The same command groups connected assertions that differ only by name into `connectedAssertion.assertions[].names`; `-o json`, `--json` and `--jq` read the original entries.
 
 `gcx` writes the data to `stdout`, and status messages and hints to `stderr`, with hints as JSON lines. Agents can parse `stdout` without filtering out those messages.
 
@@ -285,7 +285,7 @@ A large result can fill an agent's context window. When a result is larger than 
 }
 ```
 
-The receipt includes a `preview_sample` of at most 2 KiB, never the complete result. The optional `preview_truncated` field is `true` when the preview leaves out entries to stay under 2 KiB. The agent reads the file in `spilled_to` for the full data.
+The receipt includes a `preview_sample` of at most 2 KiB, never the complete result. The optional `preview_truncated` field is `true` when the preview leaves out entries to stay under 2 KiB. The agent reads the file in `spilled_to` for the full result, in the same form as inline output.
 
 To avoid spilling, agents can pass `-o json` or redirect `stdout` to a file. To change the threshold, set [`GCX_AGENT_SPILL_BYTES`](../cli-reference/#gcx_agent_spill_bytes) in the agent's environment (`0` turns spilling off).
 
