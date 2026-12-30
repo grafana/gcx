@@ -4,10 +4,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
+	"strings"
 
 	"github.com/grafana/gcx/internal/agent"
 	dsquery "github.com/grafana/gcx/internal/datasources/query"
 	"github.com/grafana/gcx/internal/format"
+	"github.com/grafana/gcx/internal/gcxerrors"
 	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/grafana/gcx/internal/providers"
 	"github.com/grafana/gcx/internal/query/loki"
@@ -27,15 +30,18 @@ func (opts *seriesOpts) setup(flags *pflag.FlagSet) {
 	opts.IO.BindFlags(flags)
 
 	flags.StringVarP(&opts.Datasource, "datasource", "d", "", "Datasource UID (required unless datasources.loki is configured)")
-	flags.StringArrayVarP(&opts.Matchers, "match", "M", nil, "LogQL stream selector (required, e.g., '{job=\"varlogs\"}')")
+	flags.StringArrayVarP(&opts.Matchers, "match", "M", nil, "Additional LogQL stream selector(s); repeatable")
 }
 
-func (opts *seriesOpts) Validate() error {
+func (opts *seriesOpts) Validate(cmd *cobra.Command) error {
 	if err := opts.IO.Validate(); err != nil {
 		return err
 	}
 	if len(opts.Matchers) == 0 {
-		return errors.New("at least one --match selector is required")
+		return gcxerrors.NewCommandUsageError(cmd, "at least one selector is required (positional arg or --match)", nil)
+	}
+	if slices.ContainsFunc(opts.Matchers, func(m string) bool { return strings.TrimSpace(m) == "" }) {
+		return gcxerrors.NewCommandUsageError(cmd, "selector must not be empty", nil)
 	}
 	return nil
 }
@@ -44,12 +50,15 @@ func SeriesCmd(loader *providers.ConfigLoader) *cobra.Command {
 	opts := &seriesOpts{}
 
 	cmd := &cobra.Command{
-		Use:   "series",
+		Use:   "series [SELECTOR]",
 		Short: "List log streams",
-		Long:  "List log streams (series) from a Loki datasource using LogQL stream selectors. At least one --match selector is required.",
+		Long: `List log streams (series) from a Loki datasource using LogQL stream selectors.
+
+A selector can be passed as a positional argument and/or via --match (repeatable).
+At least one selector is required.`,
 		Example: `
 	# List series matching a selector (use datasource UID, not name)
-	gcx datasources loki series -d UID --match '{job="varlogs"}'
+	gcx datasources loki series -d UID '{job="varlogs"}'
 
 	# Match with regex and multiple labels
 	gcx datasources loki series -d UID --match '{container_name=~"prometheus.*", component="server"}'
@@ -59,8 +68,10 @@ func SeriesCmd(loader *providers.ConfigLoader) *cobra.Command {
 
 	# Output as JSON
 	gcx datasources loki series -d UID --match '{job="varlogs"}' -o json`,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := opts.Validate(); err != nil {
+		Args: cobra.RangeArgs(0, 1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			opts.Matchers = append(opts.Matchers, args...)
+			if err := opts.Validate(cmd); err != nil {
 				return err
 			}
 

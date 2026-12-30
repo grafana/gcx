@@ -91,7 +91,7 @@ func (p *Provider) descriptor() signals.Descriptor {
 				LLMHint:   `gcx logs series -d abc123 --match '{job="varlogs"}' -o json`,
 				Example: `
   # List series matching a selector (use datasource UID, not name)
-  gcx logs series -d UID --match '{job="varlogs"}'
+  gcx logs series -d UID '{job="varlogs"}'
 
   # Multiple matchers (OR logic)
   gcx logs series -d UID --match '{job="varlogs"}' --match '{namespace="default"}'
