@@ -194,3 +194,30 @@ func TestNamespacedClient_List(t *testing.T) {
 		})
 	}
 }
+
+func TestNamespacedClient_ListUnboundedUsesDefaultPageSize(t *testing.T) {
+	req := require.New(t)
+
+	const totalObjects = 250
+	objects := make([]*unstructured.Unstructured, totalObjects)
+	for i := range totalObjects {
+		objects[i] = testDashboard(fmt.Sprintf("dash-%03d", i))
+	}
+
+	fakeClient := newFakeClientWithPagination(objects)
+	var observedLimits []int64
+	fakeClient.PrependReactor("list", "dashboards", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		if listAction, ok := action.(k8stesting.ListActionImpl); ok {
+			observedLimits = append(observedLimits, listAction.ListOptions.Limit)
+		}
+		return false, nil, nil
+	})
+
+	client := dynamic.NewNamespacedClient("default", fakeClient)
+	result, err := client.List(t.Context(), testDescriptor(), metav1.ListOptions{})
+	req.NoError(err)
+	req.NotNil(result)
+	req.Len(result.Items, totalObjects)
+	req.Empty(result.GetContinue())
+	req.Equal([]int64{100, 100, 100}, observedLimits)
+}
