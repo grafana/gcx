@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -32,6 +33,9 @@ func clientFromLoader(ctx context.Context, loader RESTConfigLoader) (*Client, er
 }
 
 // ---- list ----
+
+// defaultListLimit is the page size Grafana applies when no limit is sent.
+const defaultListLimit = 100
 
 type listOpts struct {
 	IO    cmdio.Options
@@ -104,28 +108,39 @@ to widen the window, or --from/--to for an explicit time range (RFC3339, Unix se
 		Example: "  gcx annotations list\n" +
 			"  gcx annotations list --since 168h\n" +
 			"  gcx annotations list --tags deploy,prod\n" +
+			"  gcx annotations list --from now-6h --to now\n" +
 			"  gcx annotations list --limit 20",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := opts.Validate(); err != nil {
-				return err
+				return usageError(cmd, err)
 			}
 
 			from, to, err := opts.resolveRange(cmd)
 			if err != nil {
-				return err
+				return usageError(cmd, err)
 			}
-			if opts.Limit < 0 || from < 0 || to < 0 || (to > 0 && from > to) {
-				return errors.New("invalid annotation time range or limit")
+			if opts.Limit < 0 {
+				return usageError(cmd, errors.New("--limit must be zero or positive"))
+			}
+			if from < 0 || to < 0 || (to > 0 && from > to) {
+				return usageError(cmd, errors.New("invalid annotation time range: the start must not be after the end"))
 			}
 
 			ctx := cmd.Context()
 
+			effectiveLimit := opts.Limit
+			if effectiveLimit == 0 {
+				effectiveLimit = defaultListLimit
+			}
+
+			// Ask for one row more than the page so a spare row proves the
+			// result was cut off; an exact fit is not reported as truncated.
 			base := ListOptions{
 				From:  from,
 				To:    to,
 				Tags:  opts.Tags,
-				Limit: opts.Limit,
+				Limit: effectiveLimit + 1,
 			}
 
 			crud, _, err := newCommandCRUD(ctx, loader, base)
@@ -140,13 +155,8 @@ to widen the window, or --from/--to for an explicit time range (RFC3339, Unix se
 			if err != nil {
 				return err
 			}
-			effectiveLimit := opts.Limit
-			if effectiveLimit == 0 {
-				effectiveLimit = 100
-			}
-			if len(typedObjs) >= effectiveLimit {
-				fmt.Fprintf(cmd.ErrOrStderr(), "warning: results may be incomplete at limit %d; increase --limit or narrow the time range\n", effectiveLimit)
-			}
+			typedObjs, meta := cmdio.TruncatePagedList(typedObjs, effectiveLimit)
+			cmdio.EmitListTruncationHint(cmd.ErrOrStderr(), cmdio.AttachListMeta(meta, os.Args))
 
 			return opts.IO.Encode(cmd.OutOrStdout(), typedObjs)
 		},
@@ -225,13 +235,13 @@ func newGetCommand(loader RESTConfigLoader) *cobra.Command {
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := opts.Validate(); err != nil {
-				return err
+				return usageError(cmd, err)
 			}
 
 			// Validate the ID up front so users get a clear error before we
 			// open a client connection.
 			if err := validateID(args[0]); err != nil {
-				return err
+				return usageError(cmd, err)
 			}
 
 			ctx := cmd.Context()
@@ -276,10 +286,10 @@ func newCreateCommand(loader RESTConfigLoader) *cobra.Command {
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := opts.Validate(); err != nil {
-				return err
+				return usageError(cmd, err)
 			}
 			if opts.File == "" {
-				return errors.New("--file is required")
+				return usageError(cmd, errors.New("--file is required"))
 			}
 
 			a, err := readAnnotationFromFile(cmd.InOrStdin(), opts.File)
@@ -287,7 +297,7 @@ func newCreateCommand(loader RESTConfigLoader) *cobra.Command {
 				return err
 			}
 			if a.Text == "" {
-				return errors.New("annotation text is required")
+				return usageError(cmd, errors.New("annotation text is required"))
 			}
 
 			ctx := cmd.Context()
@@ -337,13 +347,13 @@ func newUpdateCommand(loader RESTConfigLoader) *cobra.Command {
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := opts.Validate(); err != nil {
-				return err
+				return usageError(cmd, err)
 			}
 			if err := validateID(args[0]); err != nil {
-				return err
+				return usageError(cmd, err)
 			}
 			if opts.File == "" {
-				return errors.New("--file is required")
+				return usageError(cmd, errors.New("--file is required"))
 			}
 
 			var patch map[string]any
@@ -351,11 +361,11 @@ func newUpdateCommand(loader RESTConfigLoader) *cobra.Command {
 				return err
 			}
 			if len(patch) == 0 {
-				return errors.New("annotation patch must be a non-empty JSON object")
+				return usageError(cmd, errors.New("annotation patch must be a non-empty JSON object"))
 			}
 			delete(patch, "id")
 			if len(patch) == 0 {
-				return errors.New("annotation patch must contain a field other than id")
+				return usageError(cmd, errors.New("annotation patch must contain a field other than id"))
 			}
 			ctx := cmd.Context()
 			client, err := clientFromLoader(ctx, loader)
@@ -455,7 +465,10 @@ An ID and selector flags are mutually exclusive.`,
   gcx annotations delete 1
 
   # Delete annotations for one panel
-  gcx annotations delete --dashboard-uid abcdef123 --panel-id 3`,
+  gcx annotations delete --dashboard-uid abcdef123 --panel-id 3
+
+  # Delete annotations for one panel by numeric dashboard ID, skipping the prompt
+  gcx annotations delete --dashboard-id 12 --panel-id 3 --force`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := opts.Validate(args, cmd.Flags()); err != nil {
@@ -506,14 +519,14 @@ func newTagsCommand(loader RESTConfigLoader) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "list-tags",
 		Short:   "List annotation tags with usage counts.",
-		Example: "  gcx annotations list-tags",
+		Example: "  gcx annotations list-tags\n  gcx annotations list-tags --limit 20",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := opts.Validate(); err != nil {
-				return err
+				return usageError(cmd, err)
 			}
 			if opts.Limit <= 0 {
-				return errors.New("--limit must be positive")
+				return usageError(cmd, errors.New("--limit must be positive"))
 			}
 
 			ctx := cmd.Context()
@@ -522,13 +535,14 @@ func newTagsCommand(loader RESTConfigLoader) *cobra.Command {
 				return err
 			}
 
-			tags, err := client.Tags(ctx, opts.Limit)
+			// Ask for one tag more than the page to tell a cut-off result
+			// from an exact fit.
+			tags, err := client.Tags(ctx, opts.Limit+1)
 			if err != nil {
 				return err
 			}
-			if len(tags) >= opts.Limit {
-				fmt.Fprintf(cmd.ErrOrStderr(), "warning: tags may be incomplete at limit %d; increase --limit\n", opts.Limit)
-			}
+			tags, meta := cmdio.TruncatePagedList(tags, opts.Limit)
+			cmdio.EmitListTruncationHint(cmd.ErrOrStderr(), cmdio.AttachListMeta(meta, os.Args))
 
 			return opts.IO.Encode(cmd.OutOrStdout(), tags)
 		},
@@ -562,6 +576,11 @@ func (c *TagsTableCodec) Decode(_ io.Reader, _ any) error {
 }
 
 // ---- helpers ----
+
+// usageError marks an invalid flag or argument so the CLI exits with code 2.
+func usageError(cmd *cobra.Command, err error) error {
+	return gcxerrors.NewCommandUsageError(cmd, "", err)
+}
 
 func validateID(s string) error {
 	id, err := strconv.ParseInt(s, 10, 64)

@@ -205,7 +205,7 @@ func TestListEmptyAndLimitWarning(t *testing.T) {
 	for _, tt := range []struct {
 		name, payload string
 		truncated     bool
-	}{{"empty", "[]", false}, {"limit", `[{"id":42}]`, true}} {
+	}{{"empty", "[]", false}, {"exact fit", `[{"id":42}]`, false}, {"limit", `[{"id":42},{"id":43}]`, true}} {
 		t.Run(tt.name, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(tt.payload)) }))
 			defer srv.Close()
@@ -216,9 +216,9 @@ func TestListEmptyAndLimitWarning(t *testing.T) {
 			cmd.SetArgs([]string{"--limit", "1", "-o", "json"})
 			require.NoError(t, cmd.Execute())
 			if tt.truncated {
-				assert.Contains(t, stderr.String(), "may be incomplete")
+				assert.Contains(t, stderr.String(), "showing first 1")
+				assert.Equal(t, 1, strings.Count(stdout.String(), `"kind"`))
 			} else {
-				assert.JSONEq(t, "[]", stdout.String())
 				assert.Empty(t, stderr.String())
 			}
 		})
@@ -232,4 +232,37 @@ func TestUpdateRejectsIDOnlyPatch(t *testing.T) {
 	cmd.SetErr(io.Discard)
 	cmd.SetArgs([]string{"42", "-f", "-"})
 	require.ErrorContains(t, cmd.Execute(), "field other than id")
+}
+
+func TestListTagsTruncation(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		tags      string
+		truncated bool
+	}{
+		{"exact fit", `{"result":{"tags":[{"tag":"a","count":1}]}}`, false},
+		{"cut off", `{"result":{"tags":[{"tag":"a","count":1},{"tag":"b","count":2}]}}`, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var gotLimit string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				gotLimit = r.URL.Query().Get("limit")
+				_, _ = w.Write([]byte(tt.tags))
+			}))
+			defer srv.Close()
+			cmd := annotations.NewTagsCommandForTest(mutationLoader{host: srv.URL})
+			var stdout, stderr bytes.Buffer
+			cmd.SetOut(&stdout)
+			cmd.SetErr(&stderr)
+			cmd.SetArgs([]string{"--limit", "1", "-o", "json"})
+			require.NoError(t, cmd.Execute())
+			assert.Equal(t, "2", gotLimit)
+			assert.JSONEq(t, `[{"tag":"a","count":1}]`, stdout.String())
+			if tt.truncated {
+				assert.Contains(t, stderr.String(), "showing first 1")
+			} else {
+				assert.Empty(t, stderr.String())
+			}
+		})
+	}
 }
