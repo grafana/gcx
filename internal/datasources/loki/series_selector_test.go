@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"testing"
 
 	dsloki "github.com/grafana/gcx/internal/datasources/loki"
@@ -18,6 +19,13 @@ import (
 // the match[] selectors of each series request.
 func execSeriesSelectorCmd(t *testing.T, args ...string) ([][]string, error) {
 	t.Helper()
+
+	// The environment overrides the config file, even when empty, so a
+	// developer's own GRAFANA_SERVER would receive the requests.
+	for _, key := range []string{"GRAFANA_SERVER", "GRAFANA_TOKEN"} {
+		t.Setenv(key, "") // restores the value after the test
+		require.NoError(t, os.Unsetenv(key))
+	}
 
 	var requests [][]string
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -113,6 +121,8 @@ func TestSeriesCmd_Selectors(t *testing.T) {
 				if tc.wantUsage {
 					var usageErr *gcxerrors.UsageError
 					require.ErrorAs(t, err, &usageErr)
+					assert.Contains(t, usageErr.Expected, "series [SELECTOR]")
+					assert.NotEmpty(t, usageErr.Suggestions)
 				}
 				assert.Empty(t, requests)
 				return

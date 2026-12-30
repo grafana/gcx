@@ -33,15 +33,15 @@ func (opts *seriesOpts) setup(flags *pflag.FlagSet) {
 	flags.StringArrayVarP(&opts.Matchers, "match", "M", nil, "Additional LogQL stream selector(s); repeatable")
 }
 
-func (opts *seriesOpts) Validate() error {
+func (opts *seriesOpts) Validate(cmd *cobra.Command) error {
 	if err := opts.IO.Validate(); err != nil {
 		return err
 	}
 	if len(opts.Matchers) == 0 {
-		return &gcxerrors.UsageError{Message: "at least one selector is required (positional arg or --match)"}
+		return gcxerrors.NewCommandUsageError(cmd, "at least one selector is required (positional arg or --match)", nil)
 	}
 	if slices.ContainsFunc(opts.Matchers, func(m string) bool { return strings.TrimSpace(m) == "" }) {
-		return &gcxerrors.UsageError{Message: "selector must not be empty"}
+		return gcxerrors.NewCommandUsageError(cmd, "selector must not be empty", nil)
 	}
 	return nil
 }
@@ -71,7 +71,7 @@ At least one selector is required.`,
 		Args: cobra.RangeArgs(0, 1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			opts.Matchers = append(opts.Matchers, args...)
-			if err := opts.Validate(); err != nil {
+			if err := opts.Validate(cmd); err != nil {
 				return err
 			}
 
