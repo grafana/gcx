@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/grafana/gcx/internal/config"
+	"github.com/grafana/gcx/internal/telemetry/capture"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -247,7 +248,7 @@ contexts:
 
 			_, err := config.LoadLayered(t.Context(), "", testEnvOverride)
 			require.NoError(t, err)
-			assert.Equal(t, tt.want, config.CapturedTargetKind())
+			assert.Equal(t, tt.want, capture.CurrentTargetKind())
 		})
 	}
 }
@@ -279,7 +280,7 @@ current-context: dev
 	}
 	_, err := config.LoadLayered(t.Context(), "", selectLocal, testEnvOverride)
 	require.NoError(t, err)
-	assert.Equal(t, "self-hosted", config.CapturedTargetKind())
+	assert.Equal(t, "self-hosted", capture.CurrentTargetKind())
 }
 
 func TestCapturedTargetKind_ExplicitConfigFile(t *testing.T) {
@@ -311,7 +312,7 @@ current-context: dev
 
 	_, err := config.LoadLayered(t.Context(), explicit, testEnvOverride)
 	require.NoError(t, err)
-	assert.Equal(t, "self-hosted", config.CapturedTargetKind())
+	assert.Equal(t, "self-hosted", capture.CurrentTargetKind())
 }
 
 func TestCapturedTargetKind_FailedOverrideStillRecordsTarget(t *testing.T) {
@@ -346,7 +347,7 @@ current-context: dev
 
 	_, err := config.LoadLayered(t.Context(), "", testEnvOverride, failValidation)
 	require.Error(t, err)
-	assert.Equal(t, "self-hosted", config.CapturedTargetKind())
+	assert.Equal(t, "self-hosted", capture.CurrentTargetKind())
 }
 
 func TestCapturedTargetKind_ContextSelectionFailureLeavesTargetUnreported(t *testing.T) {
@@ -366,7 +367,7 @@ current-context: dev
 
 	// Start from a genuinely unset value so the assertion below is about the
 	// label being absent, not about some earlier value happening to survive.
-	config.ClearCapturedTargetKind()
+	capture.SetTargetKind("")
 
 	// --context naming a context that does not exist fails selection without
 	// changing CurrentContext, so the merged config still describes the
@@ -378,7 +379,7 @@ current-context: dev
 
 	_, err := config.LoadLayered(t.Context(), "", selectMissing, testEnvOverride)
 	require.ErrorIs(t, err, config.ErrContextNotFound)
-	assert.Empty(t, config.CapturedTargetKind())
+	assert.Empty(t, capture.CurrentTargetKind())
 }
 
 func TestCapturedTargetKind_CloudCredentialOnlyContextIsUnclassified(t *testing.T) {
@@ -404,7 +405,7 @@ current-context: dev
 
 	_, err := config.LoadLayered(t.Context(), "", testEnvOverride)
 	require.NoError(t, err)
-	assert.Empty(t, config.CapturedTargetKind())
+	assert.Empty(t, capture.CurrentTargetKind())
 }
 
 func TestCaptureTargetKindForServer(t *testing.T) {
@@ -420,7 +421,7 @@ func TestCaptureTargetKindForServer(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			config.CaptureTargetKindForServer(tt.server)
-			assert.Equal(t, tt.want, config.CapturedTargetKind())
+			assert.Equal(t, tt.want, capture.CurrentTargetKind())
 		})
 	}
 }
@@ -428,5 +429,5 @@ func TestCaptureTargetKindForServer(t *testing.T) {
 func TestCaptureTargetKindForServer_EmptyServerKeepsCapturedKind(t *testing.T) {
 	config.CaptureTargetKindForServer("https://mystack.grafana.net")
 	config.CaptureTargetKindForServer("")
-	assert.Equal(t, "cloud", config.CapturedTargetKind())
+	assert.Equal(t, "cloud", capture.CurrentTargetKind())
 }

@@ -1,6 +1,6 @@
 package config
 
-import "sync/atomic"
+import "github.com/grafana/gcx/internal/telemetry/capture"
 
 // TargetKind classifies the Grafana instance a command targeted. The values are
 // the ones sent in the usage-stats event.
@@ -13,33 +13,10 @@ const (
 	TargetKindSelfHosted TargetKind = "self-hosted"
 )
 
-// capturedTargetKind holds the target kind for the invocation. LoadLayered
-// stores it once per call, from the effective context after all layers are
-// merged and every override (context selection, env vars) has been applied —
-// not once per layer. When a command loads config more than once, the last
-// load wins, which is the most specific view of what the command actually
-// targeted. It is read once at exit by the usage-stats emitter.
-//
-// It stays unset for paths that never reach LoadLayered, notably the
-// LoadForWrite shortcuts for --config and --file. Those load a single named
-// layer instead of the merged view, so classifying from them could report a
-// kind the invocation never targeted, and an absent value is preferable to a
-// wrong one.
-//
-//nolint:gochecknoglobals
-var capturedTargetKind atomic.Value
-
-// CapturedTargetKind returns target kind of the config loaded by the command invocation.
-func CapturedTargetKind() string {
-	kind, _ := capturedTargetKind.Load().(string)
-	return kind
-}
-
-// captureTargetKind classifies the config's effective context and records it.
-// Unlike CaptureTargetKind it records TargetKindUnknown too: a load that
-// resolved no context is itself the answer for that invocation.
+// captureTargetKind records the effective context after LoadLayered applies its
+// overrides. The last load wins, including a load that resolves no target.
 func captureTargetKind(cfg *Config) {
-	capturedTargetKind.Store(string(targetKindForContext(cfg.GetCurrentContext())))
+	capture.SetTargetKind(string(targetKindForContext(cfg.GetCurrentContext())))
 }
 
 // CaptureTargetKind records a target kind the caller determined for itself.
@@ -54,18 +31,7 @@ func CaptureTargetKind(kind TargetKind) {
 	if kind == TargetKindUnknown {
 		return
 	}
-	capturedTargetKind.Store(string(kind))
-}
-
-// ClearCapturedTargetKind resets the captured kind to unknown.
-//
-// gcx login uses it once it has resolved neither a context nor a server: the
-// kind the config load took from whichever context happened to be current
-// describes a target this invocation is not aiming at, and reporting nothing is
-// the honest answer. Prefer CaptureTargetKind for a kind that is merely
-// undecided — that leaves an established value alone rather than erasing it.
-func ClearCapturedTargetKind() {
-	capturedTargetKind.Store(string(TargetKindUnknown))
+	capture.SetTargetKind(string(kind))
 }
 
 // CaptureTargetKindForServer records the target kind implied by a Grafana server

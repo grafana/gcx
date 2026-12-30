@@ -1014,7 +1014,7 @@ func loadLoginSourceContext(ctx context.Context, flags *loginOpts, contextName s
 		if selectionServer == "" {
 			// A new context with no server yet: nothing about the target is
 			// known, and an unrelated context must not stand in for it.
-			config.ClearCapturedTargetKind()
+			capture.SetTargetKind("")
 		} else {
 			config.CaptureTargetKindForServer(selectionServer)
 		}

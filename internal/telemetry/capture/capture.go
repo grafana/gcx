@@ -4,28 +4,10 @@
 // Why a package of globals: a command's result never reaches main. Commands
 // return only an error, so a successful push has nothing to hand back, and
 // threading a telemetry argument through every pipeline would touch the whole
-// call graph to serve one consumer. The established alternative in this repo is
-// a process-global written mid-run and read at exit — see
-// config.CapturedTargetKind, which does exactly this for target_kind. This
-// package is that pattern given one home, so the next signal does not add a
-// fourth bespoke global to a fourth unrelated package.
-//
-// Be accurate about why this is its own package rather than living beside Event
-// in internal/telemetry: it is not an import cycle. Nothing internal/telemetry
-// depends on writes a capture, so Batch could sit next to Event and still
-// compile.
-//
-// The reason is the writers. A captured fact is set wherever it is observed,
-// which past the first signal means inside internal packages rather than the
-// command tree — internal/config decides the Grafana auth method, cmd/gcx/fail
-// sees the error that ended the invocation — and a leaf that imports nothing
-// from gcx can absorb a writer from anywhere without anyone first having to
-// check the import graph. Keeping it separate also means writing one signal does
-// not pull the wire vocabulary and the HTTP exporter in behind it.
-//
-// Still not finished state: config.CapturedTargetKind and root.TelemetryInfo are
-// read by the same buildUsageEvent without living here. Moving target_kind in is
-// tracked as #1179.
+// call graph to serve one consumer. Capture lets commands and internal
+// packages record those facts wherever they are observed. It is a leaf
+// package, so writers can record a signal without importing the wire
+// vocabulary or HTTP exporter.
 //
 // This package holds no vocabulary and makes no privacy promise of its own: a
 // slot stores whatever raw value its probe found, and for the Kubernetes reason
@@ -250,6 +232,26 @@ func CurrentLoginStage() string {
 	return ""
 }
 
+// targetKind is the invocation's Grafana target classification, recorded by
+// config loads and login and read once at exit.
+//
+//nolint:gochecknoglobals // process-wide invocation fact; see package doc.
+var targetKind atomic.Pointer[string]
+
+// SetTargetKind records the invocation's target kind. The last write wins.
+// An empty kind clears the slot when an invocation resolves no target.
+func SetTargetKind(kind string) {
+	targetKind.Store(&kind)
+}
+
+// CurrentTargetKind returns the recorded target kind, or "" when none is known.
+func CurrentTargetKind() string {
+	if kind := targetKind.Load(); kind != nil {
+		return *kind
+	}
+	return ""
+}
+
 // Reset clears every captured value.
 //
 // Production code never needs this — the process exits after one invocation.
@@ -262,4 +264,5 @@ func Reset() {
 	k8sReason.Store(nil)
 	grafanaAuthMethod.Store(nil)
 	loginStage.Store(nil)
+	targetKind.Store(nil)
 }

@@ -1045,7 +1045,7 @@ func TestLoadLoginSourceContextClassifiesUnmatchedServerForTelemetry(t *testing.
 	_, sourceCtx, _, err := loadLoginSourceContext(t.Context(), flags, "")
 	require.NoError(t, err)
 	require.Nil(t, sourceCtx)
-	assert.Equal(t, "cloud", config.CapturedTargetKind())
+	assert.Equal(t, "cloud", capture.CurrentTargetKind())
 }
 
 func TestCaptureLoginTargetKind(t *testing.T) {
@@ -1089,7 +1089,7 @@ func TestCaptureLoginTargetKind(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			config.CaptureTargetKind(tt.seed)
 			captureLoginTargetKind(&tt.opts)
-			assert.Equal(t, tt.want, config.CapturedTargetKind())
+			assert.Equal(t, tt.want, capture.CurrentTargetKind())
 		})
 	}
 }
@@ -1097,7 +1097,7 @@ func TestCaptureLoginTargetKind(t *testing.T) {
 func TestCaptureLoginTargetKindKeepsKindWhenNothingIsKnown(t *testing.T) {
 	config.CaptureTargetKind(config.TargetKindCloud)
 	captureLoginTargetKind(&internallogin.Options{})
-	assert.Equal(t, "cloud", config.CapturedTargetKind())
+	assert.Equal(t, "cloud", capture.CurrentTargetKind())
 }
 
 // Login's auth-method capture is authoritative: it forces past anything a
@@ -1172,7 +1172,7 @@ func TestLoginNewContextWithoutServerReportsNoTarget(t *testing.T) {
 	// reported in its place.
 	err := cmd.ExecuteContext(t.Context())
 	require.ErrorContains(t, err, "server")
-	assert.Empty(t, config.CapturedTargetKind())
+	assert.Empty(t, capture.CurrentTargetKind())
 }
 
 func TestLoginRejectedStoredTokenReportsRequestedTarget(t *testing.T) {
@@ -1205,7 +1205,7 @@ func TestLoginRejectedStoredTokenReportsRequestedTarget(t *testing.T) {
 	// stack that was requested, not the self-hosted server being replaced.
 	err := cmd.ExecuteContext(t.Context())
 	require.ErrorContains(t, err, "Stored Grafana token cannot be reused")
-	assert.Equal(t, "cloud", config.CapturedTargetKind())
+	assert.Equal(t, "cloud", capture.CurrentTargetKind())
 }
 
 func TestRunLoginLoopReportsDetectedCloudTargetOnCustomDomain(t *testing.T) {
@@ -1239,7 +1239,7 @@ func TestRunLoginLoopReportsDetectedCloudTargetOnCustomDomain(t *testing.T) {
 	_, err := runLoginLoop(cmd, opts, nil, nil, false, nil, false)
 	require.Error(t, err)
 	require.True(t, detected, "detection did not run; the test no longer covers the recapture")
-	assert.Equal(t, "cloud", config.CapturedTargetKind())
+	assert.Equal(t, "cloud", capture.CurrentTargetKind())
 }
 
 func TestLoginRejectedByServerOverridePreflightReportsRequestedTarget(t *testing.T) {
@@ -1268,7 +1268,7 @@ func TestLoginRejectedByServerOverridePreflightReportsRequestedTarget(t *testing
 	// rather than the self-hosted server the existing context holds.
 	err := cmd.ExecuteContext(t.Context())
 	require.ErrorContains(t, err, "--allow-server-override")
-	assert.Equal(t, "cloud", config.CapturedTargetKind())
+	assert.Equal(t, "cloud", capture.CurrentTargetKind())
 }
 
 func TestLoginForcedCloudTargetOnCustomDomainReportsCloud(t *testing.T) {
@@ -1297,7 +1297,7 @@ func TestLoginForcedCloudTargetOnCustomDomainReportsCloud(t *testing.T) {
 	// network call.
 	err := cmd.ExecuteContext(t.Context())
 	require.Error(t, err)
-	assert.Equal(t, "cloud", config.CapturedTargetKind())
+	assert.Equal(t, "cloud", capture.CurrentTargetKind())
 }
 
 func TestPersistedLoginSourceContextIgnoresRuntimeEnvironmentOverrides(t *testing.T) {
@@ -1917,7 +1917,7 @@ current-context: default
 			require.ErrorContains(t, err, "auto-discovered repository config")
 			require.ErrorContains(t, err, "--config "+localPath)
 			assert.Zero(t, requests.Load(), "fresh credentials must fail before target detection or validation")
-			assert.Equal(t, tt.wantKind, config.CapturedTargetKind(),
+			assert.Equal(t, tt.wantKind, capture.CurrentTargetKind(),
 				"the earliest rejection gate must still report the requested target")
 			raw, readErr := os.ReadFile(localPath)
 			require.NoError(t, readErr)

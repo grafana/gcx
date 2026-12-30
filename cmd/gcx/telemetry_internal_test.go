@@ -9,7 +9,6 @@ import (
 
 	"github.com/grafana/gcx/cmd/gcx/root"
 	"github.com/grafana/gcx/internal/agent"
-	internalconfig "github.com/grafana/gcx/internal/config"
 	"github.com/grafana/gcx/internal/gcxerrors"
 	"github.com/grafana/gcx/internal/providers"
 	"github.com/grafana/gcx/internal/queryerror"
@@ -35,11 +34,6 @@ import (
 // output. Verified: the swap fails TestConfigCheckProcessExit and
 // TestConfigSetPlaintextFallbackWarningProcess.
 //
-// buildUsageEvent reads a second process-global besides this package's, so
-// target_kind is cleared here too: it is set by whichever case last loaded a
-// config and would otherwise bleed into unrelated cases, which is the exact
-// cross-case leak this helper exists to stop.
-//
 // Agent identity is pinned by agenttelemetry_process_test.go against the real
 // receiver path. Assertions here on agent identity, CI, or TTY must pin their
 // environment inputs locally. This helper does not clear those host inputs.
@@ -48,8 +42,6 @@ func isolate(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	capture.Reset()
 	t.Cleanup(capture.Reset)
-	internalconfig.ClearCapturedTargetKind()
-	t.Cleanup(internalconfig.ClearCapturedTargetKind)
 }
 
 func pushInfo() *root.TelemetryInfo {
