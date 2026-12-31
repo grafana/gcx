@@ -47,20 +47,21 @@ func TestSearchCmds_CursorGetsTheNextPage(t *testing.T) {
 	assert.Equal(t, "1", p.lastQuery().Get("limit"))
 	page := parseSearchPage(t, stdout)
 	assert.Equal(t, "c1", page.NextCursor)
-	assert.Equal(t, "test search-metric-names -d prom-uid --context=default --output=json --include-score --cursor c1", page.ListMeta.Continue,
-		"the continuation drops EXPR, --limit and --since, because the cursor holds them")
+	assert.Equal(t, "test search-metric-names -d prom-uid --context=default --output=json --cursor c1", page.ListMeta.Continue,
+		"the continuation drops EXPR, --limit, --since and --include-score, because the cursor holds them")
 	assert.Contains(t, stderr, page.ListMeta.Continue)
 
-	// The table shows SCORE because the continuation gives --include-score.
 	stdout, _, err = p.run(strings.Fields(page.ListMeta.Continue)[1:]...)
 	require.NoError(t, err)
 	assert.Equal(t, url.Values{"cursor": []string{"c1"}}, p.lastQuery())
 	assert.Equal(t, "c2", parseSearchPage(t, stdout).NextCursor)
 
-	stdout, _, err = p.run("search-metric-names", "-d", "prom-uid", "--include-score", "--cursor", "c2")
+	// The table shows SCORE because the results have scores.
+	stdout, _, err = p.run("search-metric-names", "-d", "prom-uid", "--cursor", "c2")
 	require.NoError(t, err)
 	assert.Equal(t, url.Values{"cursor": []string{"c2"}}, p.lastQuery())
 	assert.Contains(t, stdout, "SCORE")
+	assert.Contains(t, stdout, "0.7000")
 	assert.Contains(t, stdout, "up3")
 
 	stdout, stderr, err = p.run("search-metric-names", "-d", "prom-uid", "-o", "json", "--cursor", "c2")
@@ -77,18 +78,18 @@ func TestSearchCmds_CursorSendsOnlyTheCursor(t *testing.T) {
 		[]string{`{"results":[{"value":"a"}]}`, `{"status":"success","has_more":true,"next_cursor":"c2"}`},
 	)
 
-	stdout, _, err := p.run("search-label-values", "job", "-d", "prom-uid", "-o", "json", "--cursor", "c1")
+	stdout, _, err := p.run("search-label-values", "-d", "prom-uid", "-o", "json", "--cursor", "c1")
 	require.NoError(t, err)
 	assert.Equal(t, "/api/datasources/uid/prom-uid/resources/api/v1/search/label_values", p.paths[0])
 	assert.Equal(t, url.Values{"cursor": []string{"c1"}}, p.lastQuery())
 	page := parseSearchPage(t, stdout)
 	assert.Equal(t, "c2", page.NextCursor)
-	assert.Equal(t, "test search-label-values -d prom-uid --context=default --output=json --cursor c2 -- job", page.ListMeta.Continue)
+	assert.Equal(t, "test search-label-values -d prom-uid --context=default --output=json --cursor c2", page.ListMeta.Continue)
 }
 
 // TestSearchCmds_ContinuationOfADashLabelRuns proves the continuation runs
-// for a label that starts with "-": the label goes after "--", so the
-// command does not read it as a flag.
+// for a label that starts with "-": the continuation gives no LABEL, because
+// the cursor holds it.
 func TestSearchCmds_ContinuationOfADashLabelRuns(t *testing.T) {
 	p := newPagedSearch(t,
 		[]string{`{"results":[{"value":"a"}]}`, `{"status":"success","has_more":true,"next_cursor":"c1"}`},
@@ -114,12 +115,15 @@ func TestSearchCmds_CursorModeRejectsSearchInputs(t *testing.T) {
 		usage bool
 	}{
 		{"EXPR with --cursor", []string{"search-label-names", "job", "--cursor", "c1"}, "EXPR cannot be used with --cursor", false},
-		{"no LABEL", []string{"search-label-values", "--cursor", "c1"}, "requires at least 1 arg", false},
-		{"LABEL and EXPR", []string{"search-label-values", "job", "pro", "--cursor", "c1"}, "EXPR cannot be used with --cursor", false},
+		{"LABEL with --cursor", []string{"search-label-values", "job", "--cursor", "c1"}, "LABEL cannot be used with --cursor", false},
+		{"LABEL and EXPR", []string{"search-label-values", "job", "pro", "--cursor", "c1"}, "LABEL cannot be used with --cursor", false},
 		{"--search-deprecated", []string{"search-metric-names", "--cursor", "c1", "--search-deprecated", "up"}, "--search-deprecated cannot be used with --cursor", true},
 		{"--limit", []string{"search-metric-names", "--cursor", "c1", "--limit", "5"}, "--limit cannot be used with --cursor", true},
 		{"--match", []string{"search-label-names", "--cursor", "c1", "--match", `{job="api"}`}, "--match cannot be used", true},
-		{"--since", []string{"search-label-values", "job", "--cursor", "c1", "--since", "7d"}, "--since cannot be used", true},
+		{"--since", []string{"search-label-values", "--cursor", "c1", "--since", "7d"}, "--since cannot be used", true},
+		{"--include-score", []string{"search-label-values", "--cursor", "c1", "--include-score"}, "--include-score cannot be used with --cursor", true},
+		{"--include-metadata", []string{"search-metric-names", "--cursor", "c1", "--include-metadata"}, "--include-metadata cannot be used with --cursor", true},
+		{"--metric", []string{"search-label-names", "--cursor", "c1", "--metric", "up"}, "--metric cannot be used", true},
 		{"deprecated alias", []string{"search-metric-names", "--cursor", "c1", "--fuzz-alg", "subsequence"}, "--fuzz-alg cannot be used", true},
 		{"explicit default", []string{"search-metric-names", "--cursor", "c1", "--sort-by", "score"}, "--sort-by cannot be used", true},
 		{"empty cursor", []string{"search-metric-names", "--cursor", ""}, "invalid --cursor: value is empty", true},
@@ -333,23 +337,43 @@ func TestSearchCmds_RefusedCursorSaysHowToStartAgain(t *testing.T) {
 	assert.Contains(t, err.Error(), "invalid cursor")
 }
 
-// TestSearchCmds_ContinuationKeepsTheIncludeFlags proves the continuation
-// gives the include flags: the server reads them from the cursor, but the
-// table of each page needs them for its columns.
-func TestSearchCmds_ContinuationKeepsTheIncludeFlags(t *testing.T) {
+// TestSearchCmds_CursorPageShowsTheColumnsOfItsResults proves a cursor page
+// shows the score and metadata columns of the first page without the
+// include flags: the server reads them from the cursor and sends the fields.
+func TestSearchCmds_CursorPageShowsTheColumnsOfItsResults(t *testing.T) {
 	p := newPagedSearch(t,
-		[]string{`{"results":[{"name":"up","type":"gauge"}]}`, `{"status":"success","has_more":true,"next_cursor":"c1"}`},
-		[]string{`{"results":[{"name":"up2","type":"counter"}]}`, `{"status":"success","has_more":true,"next_cursor":"c2"}`},
+		[]string{`{"results":[{"name":"up","score":0.9,"type":"gauge"}]}`, `{"status":"success","has_more":true,"next_cursor":"c1"}`},
+		[]string{`{"results":[{"name":"up2","score":0.8,"type":"counter"}]}`, `{"status":"success","has_more":true,"next_cursor":"c2"}`},
+		[]string{`{"results":[{"name":"up3"}]}`, `{"status":"success","has_more":false}`},
 	)
 
-	_, stderr, err := p.run("search-metric-names", "up", "-d", "prom-uid", "--include-metadata")
+	_, stderr, err := p.run("search-metric-names", "up", "-d", "prom-uid", "--include-score", "--include-metadata")
 	require.NoError(t, err)
-	assert.Contains(t, stderr, "test search-metric-names -d prom-uid --context=default --include-metadata --cursor c1")
+	assert.Contains(t, stderr, "test search-metric-names -d prom-uid --context=default --cursor c1\n")
 
-	stdout, _, err := p.run("search-metric-names", "-d", "prom-uid", "--context=default", "--include-metadata", "--cursor", "c1")
+	stdout, _, err := p.run("search-metric-names", "-d", "prom-uid", "--context=default", "--cursor", "c1")
 	require.NoError(t, err)
-	assert.Contains(t, stdout, "TYPE")
-	assert.Contains(t, stdout, "counter")
+	for _, want := range []string{"SCORE", "0.8000", "TYPE", "counter"} {
+		assert.Contains(t, stdout, want)
+	}
+
+	stdout, _, err = p.run("search-metric-names", "-d", "prom-uid", "--context=default", "--cursor", "c2")
+	require.NoError(t, err)
+	assert.NotContains(t, stdout, "SCORE")
+	assert.NotContains(t, stdout, "TYPE")
+}
+
+// TestSearchCmds_MissingScoreIsAnEmptyCell proves a result without a score
+// shows an empty SCORE cell, not 0, which would read as a poor match.
+func TestSearchCmds_MissingScoreIsAnEmptyCell(t *testing.T) {
+	p := newPagedSearch(t,
+		[]string{`{"results":[{"value":"api","score":0.5},{"value":"db"}]}`, `{"status":"success","has_more":false}`},
+	)
+
+	stdout, _, err := p.run("search-label-values", "job", "-d", "prom-uid", "--include-score")
+	require.NoError(t, err)
+	assert.Contains(t, stdout, "0.5000")
+	assert.NotContains(t, stdout, "0.0000")
 }
 
 // TestSearchCmds_ContinuationNamesTheContext proves the continuation commands

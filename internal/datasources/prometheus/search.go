@@ -56,10 +56,11 @@ const searchPagingNotes = `When a page has more results and the server gives a c
 command for the next page, and the JSON and YAML output give the cursor in
 next_cursor. --cursor gets the next page from a cursor.
 
-The cursor holds the search terms and filters, so --cursor takes no search
-flags, such as --match, --since or --limit. Label value search still needs
-LABEL. Server releases without cursor pagination give no cursor: use a larger
---limit.
+The cursor holds the search terms, filters and include flags, so --cursor
+takes no EXPR, no LABEL and no search flags, such as --match, --limit or
+--include-score. The table shows the score and metadata columns when the
+results have them. Server releases without cursor pagination give no cursor:
+use a larger --limit.
 
 When the stream of a page after the first is cut short, the JSON and YAML
 output give retry and no list_meta.continue. retry is the command that
@@ -142,13 +143,10 @@ func (opts *searchOpts) setup(cmd *cobra.Command, withMetric bool) {
 	flags.BoolVar(&opts.IncludeScore, "include-score", false, "Include each result's relevance score (0 to 1; higher is a closer match)")
 }
 
-// searchDefiningFlags are the flags whose values a cursor holds. Servers
-// reject a cursor request that sends any of them.
-var searchDefiningFlags = []string{ //nolint:gochecknoglobals // constant-like lookup table
-	"match", "metric", "metric-regex", "from", "to", "since",
-	"case-sensitive", "algorithm", "threshold", "fuzz-alg", "fuzz-threshold",
-	"sort-by", "sort-dir", "limit", "search-deprecated",
-}
+// cursorFlags are the only flags of a search command that --cursor accepts.
+// The cursor holds the search terms, filters and include flags of the first
+// page, so a cursor page takes only the datasource and the output flags.
+var cursorFlags = []string{"cursor", "datasource", "output", "json", "jq"} //nolint:gochecknoglobals // constant-like lookup table
 
 // cursorMode reports whether the command continues a search with --cursor.
 // It reads Changed so that an explicit empty --cursor is rejected by
@@ -161,12 +159,15 @@ func (opts *searchOpts) validateCursorMode(cmd *cobra.Command) error {
 	if err := rejectExplicitlyEmptyFlags(cmd, "cursor"); err != nil {
 		return err
 	}
-	for _, name := range searchDefiningFlags {
-		if cmd.Flags().Changed(name) {
-			return fmt.Errorf("--%s cannot be used with --cursor: the cursor holds the search terms and filters of the first page", name)
+	var err error
+	// LocalFlags is a copy that does not record which flags were set, so
+	// Visit would visit none of them.
+	cmd.LocalFlags().VisitAll(func(f *pflag.Flag) {
+		if err == nil && f.Changed && !slices.Contains(cursorFlags, f.Name) {
+			err = fmt.Errorf("--%s cannot be used with --cursor: the cursor holds the search terms, filters and include flags of the first page", f.Name)
 		}
-	}
-	return nil
+	})
+	return err
 }
 
 // searchArgs returns the positional argument rule for a search command.
@@ -174,6 +175,16 @@ func (opts *searchOpts) validateCursorMode(cmd *cobra.Command) error {
 // required is true when the command needs EXPR or --search-deprecated.
 func (opts *searchOpts) searchArgs(fixedArgs int, required bool) cobra.PositionalArgs {
 	return func(cmd *cobra.Command, args []string) error {
+		if opts.cursorMode() {
+			switch {
+			case len(args) == 0:
+				return nil
+			case fixedArgs > 0:
+				return errors.New("LABEL cannot be used with --cursor: the cursor holds the label and the search of the first page")
+			default:
+				return errors.New("EXPR cannot be used with --cursor: the cursor holds the search of the first page")
+			}
+		}
 		if err := cobra.MinimumNArgs(fixedArgs)(cmd, args); err != nil {
 			return err
 		}
@@ -181,11 +192,9 @@ func (opts *searchOpts) searchArgs(fixedArgs int, required bool) cobra.Positiona
 		switch exprs := len(args) - fixedArgs; {
 		case exprs > 1:
 			return fmt.Errorf("accepts at most one EXPR, received %d: quote the whole expression, for example 'http OR grpc'", exprs)
-		case exprs == 1 && opts.cursorMode():
-			return errors.New("EXPR cannot be used with --cursor: the cursor holds the search of the first page")
 		case exprs == 1 && withTerms:
 			return errors.New("EXPR cannot be used with --search-deprecated: pass one of them")
-		case exprs == 0 && required && !withTerms && !opts.cursorMode():
+		case exprs == 0 && required && !withTerms:
 			if opts.listHint != "" {
 				return errors.New("requires EXPR or --search-deprecated; " + opts.listHint)
 			}
@@ -387,14 +396,14 @@ func (l *storedContextLoader) LoadFullConfig(ctx context.Context) (*config.Confi
 type searchCall[T any] func(ctx context.Context, client *prometheus.Client, datasourceUID, cursor string) (*prometheus.SearchResponse[T], error)
 
 // runSearch sends one search request, writes the page, and writes the
-// diagnostics. label is the LABEL of a label value search, else "".
-func runSearch[T any](cmd *cobra.Command, loader *providers.ConfigLoader, opts *searchOpts, label string, call searchCall[T], failure string) error {
+// diagnostics.
+func runSearch[T any](cmd *cobra.Command, loader *providers.ConfigLoader, opts *searchOpts, call searchCall[T], failure string) error {
 	datasourceUID, continuationContext, client, err := resolveClient(cmd, loader, opts.Datasource)
 	if err != nil {
 		return err
 	}
 	continuation := func(tail ...string) string {
-		return searchContinuation(cmd, opts, label, datasourceUID, continuationContext, tail...)
+		return searchContinuation(cmd, datasourceUID, continuationContext, tail...)
 	}
 
 	cursor := opts.Cursor
@@ -506,12 +515,12 @@ func searchCallError(cmd *cobra.Command, opts *searchOpts, failure string, err e
 }
 
 // searchContinuation builds the command that gets the next page. It keeps
-// the flags that do not define the search, such as -o, and always names the
-// resolved datasource. It gives --context from contextName, the resolved
-// context, and not from the --context flag: an empty --context selects the
-// current context. The include flags are written from their values: the
-// table of each page needs them.
-func searchContinuation(cmd *cobra.Command, opts *searchOpts, label, datasourceUID, contextName string, tail ...string) string {
+// the output flags and the gcx root flags, and always names the resolved
+// datasource. It gives --context from contextName, the resolved context, and
+// not from the --context flag: an empty --context selects the current
+// context. It gives no EXPR, LABEL or other search command flags, because
+// --cursor rejects them.
+func searchContinuation(cmd *cobra.Command, datasourceUID, contextName string, tail ...string) string {
 	args := strings.Fields(cmd.CommandPath())
 	// The command path starts with the base name of the executable. The
 	// invoked path runs the same executable when gcx is not on PATH.
@@ -524,12 +533,13 @@ func searchContinuation(cmd *cobra.Command, opts *searchOpts, label, datasourceU
 		// Grafana of another context can have a datasource with this UID.
 		args = append(args, "--context="+contextName)
 	}
+	local := cmd.LocalFlags()
 	cmd.Flags().Visit(func(f *pflag.Flag) {
 		switch f.Name {
-		case "datasource", "context", "cursor", "include-score", "include-metadata":
+		case "datasource", "context", "cursor":
 			return
 		}
-		if slices.Contains(searchDefiningFlags, f.Name) {
+		if local.Lookup(f.Name) != nil && !slices.Contains(cursorFlags, f.Name) {
 			return
 		}
 		if sv, ok := f.Value.(pflag.SliceValue); ok {
@@ -540,18 +550,7 @@ func searchContinuation(cmd *cobra.Command, opts *searchOpts, label, datasourceU
 		}
 		args = append(args, "--"+f.Name+"="+f.Value.String())
 	})
-	if opts.IncludeScore {
-		args = append(args, "--include-score")
-	}
-	if opts.IncludeMetadata {
-		args = append(args, "--include-metadata")
-	}
 	args = append(args, tail...)
-	if label != "" {
-		// A label name can start with "-", and without "--" the command
-		// would read it as a flag.
-		args = append(args, "--", label)
-	}
 	return cmdio.ShellCommand(args)
 }
 
@@ -698,7 +697,7 @@ See also the sibling label-name search and label-value search commands.`,
 				so.Cursor = cursor
 				return client.SearchMetricNames(ctx, datasourceUID, so)
 			}
-			return runSearch(cmd, loader, opts, "", call, "failed to search metric names")
+			return runSearch(cmd, loader, opts, call, "failed to search metric names")
 		},
 	}
 
@@ -814,7 +813,7 @@ func SearchLabelNamesCmdFor(loader *providers.ConfigLoader, labelsCmd string) *c
 				so.Cursor = cursor
 				return client.SearchLabelNames(ctx, datasourceUID, so)
 			}
-			return runSearch(cmd, loader, opts, "", call, "failed to search label names")
+			return runSearch(cmd, loader, opts, call, "failed to search label names")
 		},
 	}
 
@@ -826,7 +825,7 @@ func SearchLabelNamesCmdFor(loader *providers.ConfigLoader, labelsCmd string) *c
 
 	opts.IO.RegisterCustomCodec("table", &searchValueTableCodec[prometheus.LabelNameResult]{
 		header:       "NAME",
-		row:          func(r prometheus.LabelNameResult) (string, float64) { return r.Name, r.Score },
+		row:          func(r prometheus.LabelNameResult) (string, *float64) { return r.Name, r.Score },
 		includeScore: &opts.IncludeScore,
 	})
 	opts.IO.DefaultFormat("table")
@@ -843,7 +842,8 @@ func SearchLabelValuesLong(labelsCmd string) string {
 responses may change without following the normal semantic versioning conventions.
 
 Search the values of a single label from a Prometheus/Mimir datasource. LABEL
-is required. EXPR is optional: LABEL alone lists the values of that label. Use
+is required, except with --cursor. EXPR is optional: LABEL alone lists the
+values of that label. Use
 EXPR or --search-deprecated, not both. Use --metric or --metric-regex, not
 both.
 
@@ -900,8 +900,8 @@ func SearchLabelValuesCmd(loader *providers.ConfigLoader) *cobra.Command {
   # Include relevance score
   gcx datasources prometheus search-label-values job 'ingest OR query' -d UID --include-score
 
-  # Get the next page of a "job" label value search, with the next_cursor of the previous page
-  gcx datasources prometheus search-label-values job -d UID --cursor CURSOR
+  # Get the next page with the next_cursor of the previous page
+  gcx datasources prometheus search-label-values -d UID --cursor CURSOR
 
   # Match either term on older servers that ignore EXPR
   gcx datasources prometheus search-label-values job -d UID --search-deprecated ingest --search-deprecated query
@@ -914,39 +914,31 @@ func SearchLabelValuesCmd(loader *providers.ConfigLoader) *cobra.Command {
 				return gcxerrors.NewCommandUsageError(cmd, "", err)
 			}
 
-			label := args[0]
-			if strings.TrimSpace(label) == "" {
-				return gcxerrors.NewCommandUsageError(cmd, "", errors.New("invalid LABEL: value is empty or blank (unset shell variable?)"))
-			}
-
 			if err := rejectExplicitlyEmptyFlags(cmd, "metric", "metric-regex"); err != nil {
 				return gcxerrors.NewCommandUsageError(cmd, "", err)
 			}
 
+			// label stays empty in cursor mode: the cursor holds it.
+			var label string
 			var searchOptions prometheus.SearchOptions
 			if opts.cursorMode() {
 				if err := opts.validateCursorMode(cmd); err != nil {
 					return gcxerrors.NewCommandUsageError(cmd, "", err)
 				}
 			} else {
-				expr, err := searchExpressionArg(args, 1)
-				if err != nil {
-					return gcxerrors.NewCommandUsageError(cmd, "", err)
-				}
-				searchOptions, err = opts.toOptions(expr, cmd.Flags().Changed("sort-by"))
+				var err error
+				label, searchOptions, err = opts.labelValuesSearch(cmd, args)
 				if err != nil {
 					return gcxerrors.NewCommandUsageError(cmd, "", err)
 				}
 			}
 
-			// In cursor mode LABEL goes into the continuation. The request does
-			// not send it: the cursor holds it.
 			call := func(ctx context.Context, client *prometheus.Client, datasourceUID, cursor string) (*prometheus.SearchResponse[prometheus.LabelValueResult], error) {
 				so := searchOptions
 				so.Cursor = cursor
 				return client.SearchLabelValues(ctx, datasourceUID, label, so)
 			}
-			return runSearch(cmd, loader, opts, label, call, "failed to search label values")
+			return runSearch(cmd, loader, opts, call, "failed to search label values")
 		},
 	}
 
@@ -958,7 +950,7 @@ func SearchLabelValuesCmd(loader *providers.ConfigLoader) *cobra.Command {
 
 	opts.IO.RegisterCustomCodec("table", &searchValueTableCodec[prometheus.LabelValueResult]{
 		header:       "VALUE",
-		row:          func(r prometheus.LabelValueResult) (string, float64) { return r.Value, r.Score },
+		row:          func(r prometheus.LabelValueResult) (string, *float64) { return r.Value, r.Score },
 		includeScore: &opts.IncludeScore,
 	})
 	opts.IO.DefaultFormat("table")
@@ -966,6 +958,21 @@ func SearchLabelValuesCmd(loader *providers.ConfigLoader) *cobra.Command {
 	opts.setup(cmd, true)
 
 	return cmd
+}
+
+// labelValuesSearch returns LABEL and the search options of a new label
+// value search.
+func (opts *searchOpts) labelValuesSearch(cmd *cobra.Command, args []string) (string, prometheus.SearchOptions, error) {
+	label := args[0]
+	if strings.TrimSpace(label) == "" {
+		return "", prometheus.SearchOptions{}, errors.New("invalid LABEL: value is empty or blank (unset shell variable?)")
+	}
+	expr, err := searchExpressionArg(args, 1)
+	if err != nil {
+		return "", prometheus.SearchOptions{}, err
+	}
+	searchOptions, err := opts.toOptions(expr, cmd.Flags().Changed("sort-by"))
+	return label, searchOptions, err
 }
 
 type searchMetricNamesTableCodec struct {
@@ -981,21 +988,29 @@ func (c *searchMetricNamesTableCodec) Encode(w io.Writer, data any) error {
 		return errors.New("invalid data type for search metric-names table codec")
 	}
 
+	// A cursor page takes no include flags, so the results show which
+	// columns the search asked for.
+	withScore, withMetadata := *c.includeScore, *c.includeMetadata
+	for _, r := range resp.Results {
+		withScore = withScore || r.Score != nil
+		withMetadata = withMetadata || r.Type != "" || r.Help != "" || r.Unit != ""
+	}
+
 	headers := []string{"NAME"}
-	if *c.includeScore {
+	if withScore {
 		headers = append(headers, "SCORE")
 	}
-	if *c.includeMetadata {
+	if withMetadata {
 		headers = append(headers, "TYPE", "HELP", "UNIT")
 	}
 
 	t := style.NewTable(headers...)
 	for _, r := range resp.Results {
 		row := []string{r.Name}
-		if *c.includeScore {
-			row = append(row, strconv.FormatFloat(r.Score, 'f', 4, 64))
+		if withScore {
+			row = append(row, formatSearchScore(r.Score))
 		}
-		if *c.includeMetadata {
+		if withMetadata {
 			row = append(row, r.Type, r.Help, r.Unit)
 		}
 		t.Row(row...)
@@ -1007,11 +1022,21 @@ func (c *searchMetricNamesTableCodec) Decode(io.Reader, any) error {
 	return errors.New("search metric-names table codec does not support decoding")
 }
 
+// formatSearchScore formats a score for a table cell. A nil score is an empty
+// cell: 0 would read as a poor match.
+func formatSearchScore(score *float64) string {
+	if score == nil {
+		return ""
+	}
+	return strconv.FormatFloat(*score, 'f', 4, 64)
+}
+
 // searchValueTableCodec renders a label-name or label-value search result as
-// a single-column table, plus a SCORE column when scores were requested.
+// a single-column table, plus a SCORE column when the search asked for
+// scores.
 type searchValueTableCodec[T any] struct {
 	header       string
-	row          func(T) (value string, score float64)
+	row          func(T) (value string, score *float64)
 	includeScore *bool
 }
 
@@ -1023,8 +1048,18 @@ func (c *searchValueTableCodec[T]) Encode(w io.Writer, data any) error {
 		return errors.New("invalid data type for search table codec")
 	}
 
+	// A cursor page takes no --include-score, so the results show whether
+	// the search asked for scores.
+	withScore := *c.includeScore
+	for _, r := range resp.Results {
+		if _, score := c.row(r); score != nil {
+			withScore = true
+			break
+		}
+	}
+
 	headers := []string{c.header}
-	if *c.includeScore {
+	if withScore {
 		headers = append(headers, "SCORE")
 	}
 
@@ -1032,8 +1067,8 @@ func (c *searchValueTableCodec[T]) Encode(w io.Writer, data any) error {
 	for _, r := range resp.Results {
 		value, score := c.row(r)
 		row := []string{value}
-		if *c.includeScore {
-			row = append(row, strconv.FormatFloat(score, 'f', 4, 64))
+		if withScore {
+			row = append(row, formatSearchScore(score))
 		}
 		t.Row(row...)
 	}

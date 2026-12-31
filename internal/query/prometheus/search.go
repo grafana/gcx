@@ -75,23 +75,26 @@ type SearchOptions struct {
 
 // MetricNameResult is one result from SearchMetricNames.
 type MetricNameResult struct {
-	Name  string  `json:"name"`
-	Score float64 `json:"score,omitempty"`
-	Type  string  `json:"type,omitempty"`
-	Help  string  `json:"help,omitempty"`
-	Unit  string  `json:"unit,omitempty"`
+	Name string `json:"name"`
+	// Score is nil when the search did not ask for scores.
+	Score *float64 `json:"score,omitempty"`
+	Type  string   `json:"type,omitempty"`
+	Help  string   `json:"help,omitempty"`
+	Unit  string   `json:"unit,omitempty"`
 }
 
 // LabelNameResult is one result from SearchLabelNames.
 type LabelNameResult struct {
-	Name  string  `json:"name"`
-	Score float64 `json:"score,omitempty"`
+	Name string `json:"name"`
+	// Score is nil when the search did not ask for scores.
+	Score *float64 `json:"score,omitempty"`
 }
 
 // LabelValueResult is one result from SearchLabelValues.
 type LabelValueResult struct {
-	Value string  `json:"value"`
-	Score float64 `json:"score,omitempty"`
+	Value string `json:"value"`
+	// Score is nil when the search did not ask for scores.
+	Score *float64 `json:"score,omitempty"`
 }
 
 // SearchResponse is the response from a search endpoint. Results is never

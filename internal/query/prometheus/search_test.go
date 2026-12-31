@@ -79,11 +79,13 @@ func TestClient_SearchMetricNames(t *testing.T) {
 	require.NotNil(t, resp)
 	require.Len(t, resp.Results, 2)
 	assert.Equal(t, "up", resp.Results[0].Name)
-	assert.InDelta(t, 95.0, resp.Results[0].Score, 0)
+	require.NotNil(t, resp.Results[0].Score)
+	assert.InDelta(t, 95.0, *resp.Results[0].Score, 0)
 	assert.Equal(t, "gauge", resp.Results[0].Type)
 	assert.Equal(t, "1 if up", resp.Results[0].Help)
 	assert.Equal(t, "go_goroutines", resp.Results[1].Name)
-	assert.InDelta(t, 80.0, resp.Results[1].Score, 0)
+	require.NotNil(t, resp.Results[1].Score)
+	assert.InDelta(t, 80.0, *resp.Results[1].Score, 0)
 	assert.True(t, resp.HasMore)
 	assert.Equal(t, []string{"limit reached"}, resp.Warnings)
 }
@@ -171,7 +173,8 @@ func TestClient_SearchMetricNames_FractionalScore(t *testing.T) {
 	require.NoError(t, err)
 
 	require.Len(t, resp.Results, 1)
-	assert.InDelta(t, 0.925, resp.Results[0].Score, 0)
+	require.NotNil(t, resp.Results[0].Score)
+	assert.InDelta(t, 0.925, *resp.Results[0].Score, 0)
 }
 
 // TestClient_SearchMetricNames_IncompleteStreamReturnsPartialResults proves

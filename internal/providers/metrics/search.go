@@ -130,8 +130,8 @@ func searchLabelValuesCmd(loader *providers.ConfigLoader) *cobra.Command {
   # Include relevance score
   gcx metrics search label-values job 'ingest OR query' --include-score
 
-  # Get the next page of a "job" label value search, with the next_cursor of the previous page
-  gcx metrics search label-values job --cursor CURSOR
+  # Get the next page with the next_cursor of the previous page
+  gcx metrics search label-values --cursor CURSOR
 
   # Match either term on older servers that ignore EXPR
   gcx metrics search label-values job --search-deprecated ingest --search-deprecated query
