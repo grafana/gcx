@@ -506,10 +506,11 @@ func searchCallError(cmd *cobra.Command, opts *searchOpts, failure string, err e
 }
 
 // searchContinuation builds the command that gets the next page. It keeps
-// the flags that do not define the search, such as --context and -o, and
-// always names the resolved datasource. It names contextName, the resolved
-// context, when it is not empty and --context is not given. The include
-// flags are written from their values: the table of each page needs them.
+// the flags that do not define the search, such as -o, and always names the
+// resolved datasource. It gives --context from contextName, the resolved
+// context, and not from the --context flag: an empty --context selects the
+// current context. The include flags are written from their values: the
+// table of each page needs them.
 func searchContinuation(cmd *cobra.Command, opts *searchOpts, label, datasourceUID, contextName string, tail ...string) string {
 	args := strings.Fields(cmd.CommandPath())
 	// The command path starts with the base name of the executable. The
@@ -518,14 +519,14 @@ func searchContinuation(cmd *cobra.Command, opts *searchOpts, label, datasourceU
 		args[0] = os.Args[0]
 	}
 	args = append(args, "-d", datasourceUID)
-	if contextName != "" && !cmd.Flags().Changed("context") {
+	if contextName != "" {
 		// The current context can change before the command runs, and the
 		// Grafana of another context can have a datasource with this UID.
 		args = append(args, "--context="+contextName)
 	}
 	cmd.Flags().Visit(func(f *pflag.Flag) {
 		switch f.Name {
-		case "datasource", "cursor", "include-score", "include-metadata":
+		case "datasource", "context", "cursor", "include-score", "include-metadata":
 			return
 		}
 		if slices.Contains(searchDefiningFlags, f.Name) {

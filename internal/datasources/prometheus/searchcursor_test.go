@@ -386,6 +386,20 @@ func TestSearchCmds_ContinuationNamesTheContext(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, strings.Count(stderr, "--context=a"), "the continuation gives an explicit --context once: %s", stderr)
 	assert.Len(t, p.queries, 3)
+
+	// An empty --context selects the current context, so the continuation
+	// names the resolved context in its place.
+	writeConfig("a")
+	stdout, _, err = p.run("search-metric-names", "up", "-d", "prom-uid", "--context=", "-o", "json")
+	require.NoError(t, err)
+	page = parseSearchPage(t, stdout)
+	assert.Equal(t, "test search-metric-names -d prom-uid --context=a --output=json --cursor c1", page.ListMeta.Continue)
+
+	writeConfig("b")
+	_, _, err = p.run(strings.Fields(page.ListMeta.Continue)[1:]...)
+	require.NoError(t, err)
+	assert.Equal(t, url.Values{"cursor": []string{"c1"}}, p.lastQuery())
+	assert.Len(t, p.queries, 5)
 }
 
 // TestSearchCmds_ContinuationOmitsAContextFromEnvVars proves the continuation
