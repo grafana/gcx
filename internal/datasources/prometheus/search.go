@@ -5,18 +5,22 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/grafana/gcx/internal/agent"
+	"github.com/grafana/gcx/internal/config"
 	dsquery "github.com/grafana/gcx/internal/datasources/query"
 	"github.com/grafana/gcx/internal/format"
 	"github.com/grafana/gcx/internal/gcxerrors"
 	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/grafana/gcx/internal/providers"
 	"github.com/grafana/gcx/internal/query/prometheus"
+	"github.com/grafana/gcx/internal/queryerror"
 	"github.com/grafana/gcx/internal/style"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -28,6 +32,8 @@ const searchAPINotes = `Without --from/--to or --since, gcx searches the last ho
 example --since 7d, to look further back.
 
 ` + searchExpressionNotes + `
+
+` + searchPagingNotes + `
 
 This API is experimental and disabled by default on both self-hosted
 Prometheus (requires --enable-feature=search-api) and self-hosted Mimir
@@ -45,6 +51,22 @@ results. Some of these releases do not report it: with --sort-by=alpha, gcx
 then shows unfiltered results. For these servers, use --search-deprecated
 instead. Each --search-deprecated value is a literal term, and repeated values
 combine as OR.`
+
+const searchPagingNotes = `When a page has more results and the server gives a cursor, gcx shows the
+command for the next page, and the JSON and YAML output give the cursor in
+next_cursor. --cursor gets the next page from a cursor.
+
+The cursor holds the search terms, filters and include flags, so --cursor
+takes no EXPR, no LABEL and no search flags, such as --match, --limit or
+--include-score. The table shows the score and metadata columns when the
+results have them. The cursor does not hold the datasource or the context:
+use the -d and --context of the first page, as the continue command does.
+Server releases without cursor pagination give no cursor: use a larger
+--limit.
+
+When the stream of a page after the first is cut short, the JSON and YAML
+output give retry and no list_meta.continue. retry is the command that
+requests the page again, and its results replace the results of the page.`
 
 // searchOpts holds the flags of the search subcommands.
 type searchOpts struct {
@@ -73,6 +95,8 @@ type searchOpts struct {
 	IncludeScore    bool
 	IncludeMetadata bool
 
+	Cursor string
+
 	// Terms are the --search-deprecated values. gcx sends them as search[]
 	// and as an OR expression in search, so they work on server releases
 	// from before and after the rename. The flag has no deprecation notice,
@@ -84,7 +108,8 @@ type searchOpts struct {
 	listHint string
 
 	// flags is kept so validation can tell an explicit --limit 0 from the
-	// unset default, and searchArgs whether --search-deprecated was given.
+	// unset default, cursorMode an explicit empty --cursor from no --cursor,
+	// and searchArgs whether --search-deprecated was given.
 	flags *pflag.FlagSet
 }
 
@@ -97,6 +122,7 @@ func (opts *searchOpts) setup(cmd *cobra.Command, withMetric bool) {
 	flags.StringVarP(&opts.Datasource, "datasource", "d", "", "Datasource UID (required unless datasources.prometheus is configured)")
 	flags.BoolVar(&opts.CaseSensitive, "case-sensitive", false, "Case-sensitive search expression matching (case-insensitive by default)")
 	flags.IntVar(&opts.Limit, "limit", 0, "Maximum results to return; must be 1 or more. Without --limit the server default applies, and the server rejects a value above its configured maximum")
+	flags.StringVar(&opts.Cursor, "cursor", "", "Get the next page of a search: give the next_cursor of the previous page. The cursor holds the search terms and filters")
 	opts.SetupTimeFlags(flags)
 
 	flags.StringArrayVar(&opts.Terms, "search-deprecated", nil, "Literal search term to use instead of EXPR, for older server releases that ignore EXPR; repeatable, and repeated terms combine as OR")
@@ -119,11 +145,48 @@ func (opts *searchOpts) setup(cmd *cobra.Command, withMetric bool) {
 	flags.BoolVar(&opts.IncludeScore, "include-score", false, "Include each result's relevance score (0 to 1; higher is a closer match)")
 }
 
+// cursorFlags are the only flags of a search command that --cursor accepts.
+// The cursor holds the search terms, filters and include flags of the first
+// page, so a cursor page takes only the datasource and the output flags.
+var cursorFlags = []string{"cursor", "datasource", "output", "json", "jq"} //nolint:gochecknoglobals // constant-like lookup table
+
+// cursorMode reports whether the command continues a search with --cursor.
+// It reads Changed so that an explicit empty --cursor is rejected by
+// validateCursorMode instead of starting a new search.
+func (opts *searchOpts) cursorMode() bool {
+	return opts.flags != nil && opts.flags.Changed("cursor")
+}
+
+func (opts *searchOpts) validateCursorMode(cmd *cobra.Command) error {
+	if err := rejectExplicitlyEmptyFlags(cmd, "cursor"); err != nil {
+		return err
+	}
+	var err error
+	// LocalFlags is a copy that does not record which flags were set, so
+	// Visit would visit none of them.
+	cmd.LocalFlags().VisitAll(func(f *pflag.Flag) {
+		if err == nil && f.Changed && !slices.Contains(cursorFlags, f.Name) {
+			err = fmt.Errorf("--%s cannot be used with --cursor: the cursor holds the search terms, filters and include flags of the first page", f.Name)
+		}
+	})
+	return err
+}
+
 // searchArgs returns the positional argument rule for a search command.
 // fixedArgs is the number of arguments before EXPR: 1 for LABEL, else 0.
 // required is true when the command needs EXPR or --search-deprecated.
 func (opts *searchOpts) searchArgs(fixedArgs int, required bool) cobra.PositionalArgs {
 	return func(cmd *cobra.Command, args []string) error {
+		if opts.cursorMode() {
+			switch {
+			case len(args) == 0:
+				return nil
+			case fixedArgs > 0:
+				return errors.New("LABEL cannot be used with --cursor: the cursor holds the label and the search of the first page")
+			default:
+				return errors.New("EXPR cannot be used with --cursor: the cursor holds the search of the first page")
+			}
+		}
 		if err := cobra.MinimumNArgs(fixedArgs)(cmd, args); err != nil {
 			return err
 		}
@@ -287,49 +350,128 @@ func checkTerms(terms []string) error {
 }
 
 // resolveClient loads the config/context, resolves the datasource UID, and
-// builds a query client. Shared by all three search subcommands.
-func resolveClient(cmd *cobra.Command, loader *providers.ConfigLoader, datasource string) (string, *prometheus.Client, error) {
+// builds a query client. Shared by all three search subcommands. The returned
+// name is the context for --context in the continuation commands, or "" when
+// the config files do not hold it.
+func resolveClient(cmd *cobra.Command, loader *providers.ConfigLoader, datasource string) (string, string, *prometheus.Client, error) {
 	ctx := cmd.Context()
 
-	cfgCtx, cfg, err := dsquery.LoadContextAndConfig(ctx, loader)
+	stored := &storedContextLoader{ConfigLoader: loader}
+	cfgCtx, cfg, err := dsquery.LoadContextAndConfig(ctx, stored)
 	if err != nil {
-		return "", nil, err
+		return "", "", nil, err
 	}
 
 	datasourceUID, err := dsquery.ResolveAndSaveDatasource(ctx, loader, datasource, cfgCtx, cfg, "prometheus")
 	if err != nil {
-		return "", nil, err
+		return "", "", nil, err
 	}
 
 	client, err := prometheus.NewClient(cfg)
 	if err != nil {
-		return "", nil, fmt.Errorf("failed to create client: %w", err)
+		return "", "", nil, fmt.Errorf("failed to create client: %w", err)
 	}
 
-	return datasourceUID, client, nil
+	var continuationContext string
+	if cfgCtx != nil && stored.stored {
+		continuationContext = cfgCtx.Name
+	}
+	return datasourceUID, continuationContext, client, nil
 }
 
-// searchCall sends the search of a command.
-type searchCall[T any] func(ctx context.Context, client *prometheus.Client, datasourceUID string) (*prometheus.SearchResponse[T], error)
+// storedContextLoader records whether the config files hold the selected
+// context, while dsquery.LoadContextAndConfig loads the config.
+type storedContextLoader struct {
+	*providers.ConfigLoader
+
+	stored bool
+}
+
+func (l *storedContextLoader) LoadFullConfig(ctx context.Context) (*config.Config, error) {
+	cfg, stored, err := l.LoadFullConfigWithStoredContext(ctx)
+	l.stored = stored
+	return cfg, err
+}
+
+// searchCall sends the search of a command: the new search when cursor is
+// empty, else the page of cursor.
+type searchCall[T any] func(ctx context.Context, client *prometheus.Client, datasourceUID, cursor string) (*prometheus.SearchResponse[T], error)
 
 // runSearch sends one search request, writes the page, and writes the
 // diagnostics.
 func runSearch[T any](cmd *cobra.Command, loader *providers.ConfigLoader, opts *searchOpts, call searchCall[T], failure string) error {
-	datasourceUID, client, err := resolveClient(cmd, loader, opts.Datasource)
+	datasourceUID, continuationContext, client, err := resolveClient(cmd, loader, opts.Datasource)
 	if err != nil {
 		return err
 	}
+	continuation := func(tail ...string) string {
+		return searchContinuation(cmd, datasourceUID, continuationContext, tail...)
+	}
 
-	resp, err := call(cmd.Context(), client, datasourceUID)
+	cursor := opts.Cursor
+	resp, err := call(cmd.Context(), client, datasourceUID, cursor)
 	if err != nil {
-		return searchCallError(cmd, failure, err)
+		return searchCallError(cmd, opts, failure, err)
 	}
 
 	result, meta := buildSearchResult(resp.Results, resp.HasMore, resp.Incomplete, resp.Warnings, opts.Limit)
+	result.NextCursor = resp.NextCursor
+	cursorPageCutShort := resp.Incomplete && cursor != ""
+	retryable := cursorPageCutShort && !resp.SizeLimited
+	if retryable {
+		// The same cursor requests the interrupted page again. Continue
+		// stays empty, so a caller that adds the results of each page does
+		// not add this page twice.
+		result.Retry = continuation("--cursor", cursor)
+	}
+	if meta != nil {
+		switch {
+		case resp.NextCursor != "":
+			meta.Continue = continuation("--cursor", resp.NextCursor)
+		case retryable:
+			// No safety cap bounds the page: the same cursor gets all of it.
+			meta.Cap = 0
+		case opts.cursorMode():
+			// The argv continuation adds --limit, which a cursor request
+			// cannot send.
+			meta.Continue = ""
+		}
+	}
+
 	if err := opts.IO.Encode(cmd.OutOrStdout(), result); err != nil {
 		return err
 	}
-	emitSearchDiagnostics(cmd.ErrOrStderr(), resp.Warnings, meta)
+	// --json list prints the field names and not the page, so no hint
+	// describes a page.
+	if opts.IO.JSONDiscovery {
+		return nil
+	}
+
+	w := cmd.ErrOrStderr()
+	switch {
+	case cursorPageCutShort && resp.SizeLimited:
+		// A cursor keeps the limit of its search, so the same cursor reaches
+		// the size limit again. A cursor request cannot refine filters.
+		emitSearchDiagnostics(w, resp.Warnings, nil)
+		if agent.IsAgentMode() {
+			cmdio.EmitHint(w, "the page reached the response size limit; run the search again without --cursor, with a smaller --limit", cmd.UseLine())
+		} else {
+			cmdio.EmitHint(w, "the page reached the response size limit. Run the search again without --cursor, with a smaller --limit", cmd.UseLine())
+		}
+	case retryable:
+		// The safety cap hint says to refine filters, which a cursor request
+		// cannot do. The same cursor requests the page again.
+		emitSearchDiagnostics(w, resp.Warnings, nil)
+		if agent.IsAgentMode() {
+			cmdio.EmitHint(w, "the page was cut short; request it again", result.Retry)
+		} else {
+			cmdio.EmitHint(w, "the page was cut short. Request it again with", result.Retry)
+		}
+	case opts.cursorMode() && meta != nil:
+		emitCursorPageHint(w, resp.Warnings, meta.Returned, meta.Continue)
+	default:
+		emitSearchDiagnostics(w, resp.Warnings, meta)
+	}
 	return nil
 }
 
@@ -337,8 +479,21 @@ func runSearch[T any](cmd *cobra.Command, loader *providers.ConfigLoader, opts *
 // A refused path and a disabled search API keep the HTTP status of the
 // response, so without a DetailedError a 403 would read as an authorization
 // failure and a 404 as a missing resource.
-func searchCallError(cmd *cobra.Command, failure string, err error) error {
+func searchCallError(cmd *cobra.Command, opts *searchOpts, failure string, err error) error {
+	var apiErr *queryerror.APIError
 	switch {
+	case errors.Is(err, prometheus.ErrCursorIgnored):
+		return &gcxerrors.DetailedError{
+			Summary: gcxerrors.SummaryEndpointNotAvailable,
+			Parent:  fmt.Errorf("%s: %w", failure, err),
+			Suggestions: []string{
+				"Run the search again without --cursor, with a larger --limit: " + cmd.UseLine(),
+			},
+		}
+	// A bad_data error inside a 200 stream also maps to 400, and does not
+	// mean that the server refused the cursor.
+	case opts.cursorMode() && errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusBadRequest && apiErr.TransportStatus != http.StatusOK:
+		return fmt.Errorf("%s: the server refused the cursor; run the search without --cursor to start a new one: %w", failure, err)
 	case errors.Is(err, prometheus.ErrSearchIgnored):
 		return &gcxerrors.DetailedError{
 			Summary: gcxerrors.SummaryInvalidQuery,
@@ -361,11 +516,62 @@ func searchCallError(cmd *cobra.Command, failure string, err error) error {
 	}
 }
 
+// searchContinuation builds the command that gets the next page. It keeps
+// the output flags and the gcx root flags, and always names the resolved
+// datasource. It gives --context from contextName, the resolved context, and
+// not from the --context flag: an empty --context selects the current
+// context. It gives no EXPR, LABEL or other search command flags, because
+// --cursor rejects them.
+func searchContinuation(cmd *cobra.Command, datasourceUID, contextName string, tail ...string) string {
+	args := strings.Fields(cmd.CommandPath())
+	// The command path starts with the base name of the executable. The
+	// invoked path runs the same executable when gcx is not on PATH.
+	if len(os.Args) > 0 && os.Args[0] != "" {
+		args[0] = os.Args[0]
+	}
+	args = append(args, "-d", datasourceUID)
+	if contextName != "" {
+		// The current context can change before the command runs, and the
+		// Grafana of another context can have a datasource with this UID.
+		args = append(args, "--context="+contextName)
+	}
+	local := cmd.LocalFlags()
+	cmd.Flags().Visit(func(f *pflag.Flag) {
+		switch f.Name {
+		case "datasource", "context", "cursor":
+			return
+		}
+		if local.Lookup(f.Name) != nil && !slices.Contains(cursorFlags, f.Name) {
+			return
+		}
+		if sv, ok := f.Value.(pflag.SliceValue); ok {
+			for _, v := range sv.GetSlice() {
+				args = append(args, "--"+f.Name+"="+v)
+			}
+			return
+		}
+		args = append(args, "--"+f.Name+"="+f.Value.String())
+	})
+	args = append(args, tail...)
+	return cmdio.ShellCommand(args)
+}
+
 type searchResult[T any] struct {
 	Results  []T             `json:"results" yaml:"results"`
 	Warnings []string        `json:"warnings,omitempty" yaml:"warnings,omitempty"`
 	ListMeta *cmdio.ListMeta `json:"list_meta,omitempty" yaml:"list_meta,omitempty"`
+	// NextCursor is the cursor of the next page, for --cursor.
+	NextCursor string `json:"next_cursor,omitempty" yaml:"next_cursor,omitempty"`
+	// Retry is the command that requests a page that was cut short again.
+	// Its results replace the results of this page. list_meta.continue
+	// gives the next page, so a caller adds its results.
+	Retry string `json:"retry,omitempty" yaml:"retry,omitempty"`
 }
+
+// ListItemsKey makes --json select fields from each result. Without it, a
+// page with warnings has two keys besides list_meta, and --json selects from
+// the page object instead.
+func (searchResult[T]) ListItemsKey() string { return "results" }
 
 func buildSearchResult[T any](results []T, hasMore bool, incomplete bool, warnings []string, limit int) (*searchResult[T], *cmdio.ListMeta) {
 	var safetyCap int
@@ -397,6 +603,22 @@ func emitSearchDiagnostics(w io.Writer, warnings []string, meta *cmdio.ListMeta)
 	cmdio.EmitListTruncationHint(w, meta)
 }
 
+// emitCursorPageHint writes the hint of a cursor page that has more results.
+// The list hint says "showing first N", but a cursor page shows the results
+// after the previous page.
+func emitCursorPageHint(w io.Writer, warnings []string, returned int, continuation string) {
+	emitSearchDiagnostics(w, warnings, nil)
+	summary := fmt.Sprintf("showing %d more; more results are available", returned)
+	switch {
+	case continuation == "":
+		cmdio.EmitHint(w, summary, "")
+	case agent.IsAgentMode():
+		cmdio.EmitHint(w, summary, continuation)
+	default:
+		cmdio.EmitHint(w, summary+". See more with", continuation)
+	}
+}
+
 // SearchMetricNamesCmd returns the `search-metric-names` leaf command.
 //
 // This is one of three sibling leaf commands (see also SearchLabelNamesCmd
@@ -415,7 +637,7 @@ func SearchMetricNamesCmd(loader *providers.ConfigLoader) *cobra.Command {
 responses may change without following the normal semantic versioning conventions.
 
 Search metric names from a Prometheus/Mimir datasource. EXPR or
---search-deprecated is required.
+--search-deprecated is required, except with --cursor.
 
 To list every metric name, use 'gcx metrics list-names'. That command is not
 experimental and works on servers without the search endpoint.
@@ -442,6 +664,9 @@ See also the sibling label-name search and label-value search commands.`,
   # Include relevance score and metric metadata
   gcx datasources prometheus search-metric-names http -d UID --include-score --include-metadata
 
+  # Get the next page with the next_cursor of the previous page
+  gcx datasources prometheus search-metric-names -d UID --cursor CURSOR
+
   # Match either term on older servers that ignore EXPR
   gcx datasources prometheus search-metric-names -d UID --search-deprecated http --search-deprecated grpc
 
@@ -453,17 +678,26 @@ See also the sibling label-name search and label-value search commands.`,
 				return gcxerrors.NewCommandUsageError(cmd, "", err)
 			}
 
-			expr, err := searchExpressionArg(args, 0)
-			if err != nil {
-				return gcxerrors.NewCommandUsageError(cmd, "", err)
-			}
-			searchOptions, err := opts.toOptions(expr, cmd.Flags().Changed("sort-by"))
-			if err != nil {
-				return gcxerrors.NewCommandUsageError(cmd, "", err)
+			var searchOptions prometheus.SearchOptions
+			if opts.cursorMode() {
+				if err := opts.validateCursorMode(cmd); err != nil {
+					return gcxerrors.NewCommandUsageError(cmd, "", err)
+				}
+			} else {
+				expr, err := searchExpressionArg(args, 0)
+				if err != nil {
+					return gcxerrors.NewCommandUsageError(cmd, "", err)
+				}
+				searchOptions, err = opts.toOptions(expr, cmd.Flags().Changed("sort-by"))
+				if err != nil {
+					return gcxerrors.NewCommandUsageError(cmd, "", err)
+				}
 			}
 
-			call := func(ctx context.Context, client *prometheus.Client, datasourceUID string) (*prometheus.SearchResponse[prometheus.MetricNameResult], error) {
-				return client.SearchMetricNames(ctx, datasourceUID, searchOptions)
+			call := func(ctx context.Context, client *prometheus.Client, datasourceUID, cursor string) (*prometheus.SearchResponse[prometheus.MetricNameResult], error) {
+				so := searchOptions
+				so.Cursor = cursor
+				return client.SearchMetricNames(ctx, datasourceUID, so)
 			}
 			return runSearch(cmd, loader, opts, call, "failed to search metric names")
 		},
@@ -491,7 +725,7 @@ func SearchLabelNamesLong(labelsCmd string) string {
 responses may change without following the normal semantic versioning conventions.
 
 Search label names from a Prometheus/Mimir datasource. EXPR or
---search-deprecated is required.
+--search-deprecated is required, except with --cursor.
 
 Use --metric, --metric-regex or --match to search only the series that match.
 
@@ -543,6 +777,9 @@ func SearchLabelNamesCmdFor(loader *providers.ConfigLoader, labelsCmd string) *c
   # Change search algorithm, ordering and limit
   gcx datasources prometheus search-label-names 'name or job' -d UID --algorithm=subsequence --threshold=85 --limit 5 --sort-by=alpha --sort-dir=dsc
 
+  # Get the next page with the next_cursor of the previous page
+  gcx datasources prometheus search-label-names -d UID --cursor CURSOR
+
   # Output as JSON
   gcx datasources prometheus search-label-names job -d UID -o json`,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -555,17 +792,28 @@ func SearchLabelNamesCmdFor(loader *providers.ConfigLoader, labelsCmd string) *c
 				return gcxerrors.NewCommandUsageError(cmd, "", err)
 			}
 
+			// In cursor mode the argument rule has rejected EXPR, so expr is "".
 			expr, err := searchExpressionArg(args, 0)
 			if err != nil {
 				return gcxerrors.NewCommandUsageError(cmd, "", err)
 			}
-			searchOptions, err := opts.toOptions(expr, cmd.Flags().Changed("sort-by"))
-			if err != nil {
-				return gcxerrors.NewCommandUsageError(cmd, "", err)
+
+			var searchOptions prometheus.SearchOptions
+			if opts.cursorMode() {
+				if err := opts.validateCursorMode(cmd); err != nil {
+					return gcxerrors.NewCommandUsageError(cmd, "", err)
+				}
+			} else {
+				searchOptions, err = opts.toOptions(expr, cmd.Flags().Changed("sort-by"))
+				if err != nil {
+					return gcxerrors.NewCommandUsageError(cmd, "", err)
+				}
 			}
 
-			call := func(ctx context.Context, client *prometheus.Client, datasourceUID string) (*prometheus.SearchResponse[prometheus.LabelNameResult], error) {
-				return client.SearchLabelNames(ctx, datasourceUID, searchOptions)
+			call := func(ctx context.Context, client *prometheus.Client, datasourceUID, cursor string) (*prometheus.SearchResponse[prometheus.LabelNameResult], error) {
+				so := searchOptions
+				so.Cursor = cursor
+				return client.SearchLabelNames(ctx, datasourceUID, so)
 			}
 			return runSearch(cmd, loader, opts, call, "failed to search label names")
 		},
@@ -579,7 +827,7 @@ func SearchLabelNamesCmdFor(loader *providers.ConfigLoader, labelsCmd string) *c
 
 	opts.IO.RegisterCustomCodec("table", &searchValueTableCodec[prometheus.LabelNameResult]{
 		header:       "NAME",
-		row:          func(r prometheus.LabelNameResult) (string, float64) { return r.Name, r.Score },
+		row:          func(r prometheus.LabelNameResult) (string, *float64) { return r.Name, r.Score },
 		includeScore: &opts.IncludeScore,
 	})
 	opts.IO.DefaultFormat("table")
@@ -596,7 +844,8 @@ func SearchLabelValuesLong(labelsCmd string) string {
 responses may change without following the normal semantic versioning conventions.
 
 Search the values of a single label from a Prometheus/Mimir datasource. LABEL
-is required. EXPR is optional: LABEL alone lists the values of that label. Use
+is required, except with --cursor. EXPR is optional: LABEL alone lists the
+values of that label. Use
 EXPR or --search-deprecated, not both. Use --metric or --metric-regex, not
 both.
 
@@ -653,6 +902,9 @@ func SearchLabelValuesCmd(loader *providers.ConfigLoader) *cobra.Command {
   # Include relevance score
   gcx datasources prometheus search-label-values job 'ingest OR query' -d UID --include-score
 
+  # Get the next page with the next_cursor of the previous page
+  gcx datasources prometheus search-label-values -d UID --cursor CURSOR
+
   # Match either term on older servers that ignore EXPR
   gcx datasources prometheus search-label-values job -d UID --search-deprecated ingest --search-deprecated query
 
@@ -664,26 +916,29 @@ func SearchLabelValuesCmd(loader *providers.ConfigLoader) *cobra.Command {
 				return gcxerrors.NewCommandUsageError(cmd, "", err)
 			}
 
-			label := args[0]
-			if strings.TrimSpace(label) == "" {
-				return gcxerrors.NewCommandUsageError(cmd, "", errors.New("invalid LABEL: value is empty or blank (unset shell variable?)"))
-			}
-
 			if err := rejectExplicitlyEmptyFlags(cmd, "metric", "metric-regex"); err != nil {
 				return gcxerrors.NewCommandUsageError(cmd, "", err)
 			}
 
-			expr, err := searchExpressionArg(args, 1)
-			if err != nil {
-				return gcxerrors.NewCommandUsageError(cmd, "", err)
-			}
-			searchOptions, err := opts.toOptions(expr, cmd.Flags().Changed("sort-by"))
-			if err != nil {
-				return gcxerrors.NewCommandUsageError(cmd, "", err)
+			// label stays empty in cursor mode: the cursor holds it.
+			var label string
+			var searchOptions prometheus.SearchOptions
+			if opts.cursorMode() {
+				if err := opts.validateCursorMode(cmd); err != nil {
+					return gcxerrors.NewCommandUsageError(cmd, "", err)
+				}
+			} else {
+				var err error
+				label, searchOptions, err = opts.labelValuesSearch(cmd, args)
+				if err != nil {
+					return gcxerrors.NewCommandUsageError(cmd, "", err)
+				}
 			}
 
-			call := func(ctx context.Context, client *prometheus.Client, datasourceUID string) (*prometheus.SearchResponse[prometheus.LabelValueResult], error) {
-				return client.SearchLabelValues(ctx, datasourceUID, label, searchOptions)
+			call := func(ctx context.Context, client *prometheus.Client, datasourceUID, cursor string) (*prometheus.SearchResponse[prometheus.LabelValueResult], error) {
+				so := searchOptions
+				so.Cursor = cursor
+				return client.SearchLabelValues(ctx, datasourceUID, label, so)
 			}
 			return runSearch(cmd, loader, opts, call, "failed to search label values")
 		},
@@ -697,7 +952,7 @@ func SearchLabelValuesCmd(loader *providers.ConfigLoader) *cobra.Command {
 
 	opts.IO.RegisterCustomCodec("table", &searchValueTableCodec[prometheus.LabelValueResult]{
 		header:       "VALUE",
-		row:          func(r prometheus.LabelValueResult) (string, float64) { return r.Value, r.Score },
+		row:          func(r prometheus.LabelValueResult) (string, *float64) { return r.Value, r.Score },
 		includeScore: &opts.IncludeScore,
 	})
 	opts.IO.DefaultFormat("table")
@@ -705,6 +960,21 @@ func SearchLabelValuesCmd(loader *providers.ConfigLoader) *cobra.Command {
 	opts.setup(cmd, true)
 
 	return cmd
+}
+
+// labelValuesSearch returns LABEL and the search options of a new label
+// value search.
+func (opts *searchOpts) labelValuesSearch(cmd *cobra.Command, args []string) (string, prometheus.SearchOptions, error) {
+	label := args[0]
+	if strings.TrimSpace(label) == "" {
+		return "", prometheus.SearchOptions{}, errors.New("invalid LABEL: value is empty or blank (unset shell variable?)")
+	}
+	expr, err := searchExpressionArg(args, 1)
+	if err != nil {
+		return "", prometheus.SearchOptions{}, err
+	}
+	searchOptions, err := opts.toOptions(expr, cmd.Flags().Changed("sort-by"))
+	return label, searchOptions, err
 }
 
 type searchMetricNamesTableCodec struct {
@@ -720,21 +990,29 @@ func (c *searchMetricNamesTableCodec) Encode(w io.Writer, data any) error {
 		return errors.New("invalid data type for search metric-names table codec")
 	}
 
+	// A cursor page takes no include flags, so the results show which
+	// columns the search asked for.
+	withScore, withMetadata := *c.includeScore, *c.includeMetadata
+	for _, r := range resp.Results {
+		withScore = withScore || r.Score != nil
+		withMetadata = withMetadata || r.Type != "" || r.Help != "" || r.Unit != ""
+	}
+
 	headers := []string{"NAME"}
-	if *c.includeScore {
+	if withScore {
 		headers = append(headers, "SCORE")
 	}
-	if *c.includeMetadata {
+	if withMetadata {
 		headers = append(headers, "TYPE", "HELP", "UNIT")
 	}
 
 	t := style.NewTable(headers...)
 	for _, r := range resp.Results {
 		row := []string{r.Name}
-		if *c.includeScore {
-			row = append(row, strconv.FormatFloat(r.Score, 'f', 4, 64))
+		if withScore {
+			row = append(row, formatSearchScore(r.Score))
 		}
-		if *c.includeMetadata {
+		if withMetadata {
 			row = append(row, r.Type, r.Help, r.Unit)
 		}
 		t.Row(row...)
@@ -746,11 +1024,21 @@ func (c *searchMetricNamesTableCodec) Decode(io.Reader, any) error {
 	return errors.New("search metric-names table codec does not support decoding")
 }
 
+// formatSearchScore formats a score for a table cell. A nil score is an empty
+// cell: 0 would read as a poor match.
+func formatSearchScore(score *float64) string {
+	if score == nil {
+		return ""
+	}
+	return strconv.FormatFloat(*score, 'f', 4, 64)
+}
+
 // searchValueTableCodec renders a label-name or label-value search result as
-// a single-column table, plus a SCORE column when scores were requested.
+// a single-column table, plus a SCORE column when the search asked for
+// scores.
 type searchValueTableCodec[T any] struct {
 	header       string
-	row          func(T) (value string, score float64)
+	row          func(T) (value string, score *float64)
 	includeScore *bool
 }
 
@@ -762,8 +1050,18 @@ func (c *searchValueTableCodec[T]) Encode(w io.Writer, data any) error {
 		return errors.New("invalid data type for search table codec")
 	}
 
+	// A cursor page takes no --include-score, so the results show whether
+	// the search asked for scores.
+	withScore := *c.includeScore
+	for _, r := range resp.Results {
+		if _, score := c.row(r); score != nil {
+			withScore = true
+			break
+		}
+	}
+
 	headers := []string{c.header}
-	if *c.includeScore {
+	if withScore {
 		headers = append(headers, "SCORE")
 	}
 
@@ -771,8 +1069,8 @@ func (c *searchValueTableCodec[T]) Encode(w io.Writer, data any) error {
 	for _, r := range resp.Results {
 		value, score := c.row(r)
 		row := []string{value}
-		if *c.includeScore {
-			row = append(row, strconv.FormatFloat(score, 'f', 4, 64))
+		if withScore {
+			row = append(row, formatSearchScore(score))
 		}
 		t.Row(row...)
 	}

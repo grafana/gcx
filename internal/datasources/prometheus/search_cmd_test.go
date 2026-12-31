@@ -3,10 +3,13 @@ package prometheus_test
 import (
 	"bytes"
 	"encoding/json"
+	"encoding/pem"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -34,19 +37,29 @@ type pagedSearch struct {
 	contextName string
 	queries     []url.Values
 	paths       []string
+	// caFile holds the certificate of the server, for GRAFANA_TLS_CA_FILE.
+	caFile string
+	// reply, when set, answers request i in place of its page when it
+	// returns true.
+	reply func(w http.ResponseWriter, i int) bool
 }
 
 func newPagedSearch(t *testing.T, pages ...[]string) *pagedSearch {
 	t.Helper()
 	p := &pagedSearch{t: t}
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/bootdata" || r.URL.Path == "/apis/iam.grafana.app/v0alpha1/whoami" {
+		// The suffix also matches these paths behind the OAuth proxy prefix.
+		if strings.HasSuffix(r.URL.Path, "/bootdata") || strings.HasSuffix(r.URL.Path, "/apis/iam.grafana.app/v0alpha1/whoami") {
 			http.Error(w, `{"message":"not a cloud stack"}`, http.StatusNotFound)
 			return
 		}
 		page := pages[min(len(p.queries), len(pages)-1)]
+		i := len(p.queries)
 		p.queries = append(p.queries, r.URL.Query())
 		p.paths = append(p.paths, r.URL.Path)
+		if p.reply != nil && p.reply(w, i) {
+			return
+		}
 		if status, err := strconv.Atoi(page[0]); err == nil {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(status)
@@ -59,10 +72,15 @@ func newPagedSearch(t *testing.T, pages ...[]string) *pagedSearch {
 	t.Cleanup(srv.Close)
 	p.serverURL = srv.URL
 	p.configFile = writeSearchTestConfig(t, srv.URL)
-
+	p.caFile = filepath.Join(t.TempDir(), "ca.pem")
+	require.NoError(t, os.WriteFile(p.caFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0o600))
 	prev := agent.IsAgentMode()
 	agent.SetFlag(false)
 	t.Cleanup(func() { agent.SetFlag(prev) })
+	// The continue commands start with os.Args[0], which is the test binary.
+	origArgs := os.Args
+	os.Args = []string{"test"}
+	t.Cleanup(func() { os.Args = origArgs })
 	return p
 }
 
@@ -80,6 +98,14 @@ func (p *pagedSearch) runTo(stdout io.Writer, args ...string) (string, error) {
 	loader.SetContextName(p.contextName)
 
 	root := &cobra.Command{Use: "test", SilenceUsage: true, SilenceErrors: true}
+	// The gcx root owns --context, and the continuation commands give it.
+	var contextName string
+	root.PersistentFlags().StringVar(&contextName, "context", "", "")
+	root.PersistentPreRun = func(*cobra.Command, []string) {
+		if contextName != "" {
+			loader.SetContextName(contextName)
+		}
+	}
 	root.AddCommand(
 		dsprometheus.SearchMetricNamesCmd(loader),
 		dsprometheus.SearchLabelNamesCmd(loader),

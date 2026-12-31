@@ -81,7 +81,7 @@ func LabelsLong(labelNamesSearchCmd, labelValuesSearchCmd string) string {
 When you know part of a label name or label value, use
 '` + labelNamesSearchCmd + `' or '` + labelValuesSearchCmd + `' instead.
 Those commands accept search expressions: terms combined with AND, OR, NOT and
-parentheses. The server returns only the matching results, ordered by
+parentheses. The server returns only the matching results in pages, ordered by
 relevance with the closest match first.
 Those commands are experimental and only available on servers which have
 enabled the search endpoint.`
