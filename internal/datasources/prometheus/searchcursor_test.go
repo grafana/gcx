@@ -71,20 +71,32 @@ func TestSearchCmds_CursorGetsTheNextPage(t *testing.T) {
 	assert.Empty(t, stderr)
 }
 
-// TestSearchCmds_CursorSendsOnlyTheCursor proves a label value cursor
-// request sends only the cursor: it holds the label and filters.
+// TestSearchCmds_CursorSendsOnlyTheCursor proves a label name or label value
+// cursor request sends only the cursor: it holds the label and filters.
+// Without the cursor, the command would start a new search with no terms.
 func TestSearchCmds_CursorSendsOnlyTheCursor(t *testing.T) {
-	p := newPagedSearch(t,
-		[]string{`{"results":[{"value":"a"}]}`, `{"status":"success","has_more":true,"next_cursor":"c2"}`},
-	)
+	for _, tc := range []struct {
+		cmd    string
+		path   string
+		result string
+	}{
+		{"search-label-names", "/api/datasources/uid/prom-uid/resources/api/v1/search/label_names", `{"name":"a"}`},
+		{"search-label-values", "/api/datasources/uid/prom-uid/resources/api/v1/search/label_values", `{"value":"a"}`},
+	} {
+		t.Run(tc.cmd, func(t *testing.T) {
+			p := newPagedSearch(t,
+				[]string{`{"results":[` + tc.result + `]}`, `{"status":"success","has_more":true,"next_cursor":"c2"}`},
+			)
 
-	stdout, _, err := p.run("search-label-values", "-d", "prom-uid", "-o", "json", "--cursor", "c1")
-	require.NoError(t, err)
-	assert.Equal(t, "/api/datasources/uid/prom-uid/resources/api/v1/search/label_values", p.paths[0])
-	assert.Equal(t, url.Values{"cursor": []string{"c1"}}, p.lastQuery())
-	page := parseSearchPage(t, stdout)
-	assert.Equal(t, "c2", page.NextCursor)
-	assert.Equal(t, "test search-label-values -d prom-uid --context=default --output=json --cursor c2", page.ListMeta.Continue)
+			stdout, _, err := p.run(tc.cmd, "-d", "prom-uid", "-o", "json", "--cursor", "c1")
+			require.NoError(t, err)
+			assert.Equal(t, tc.path, p.paths[0])
+			assert.Equal(t, url.Values{"cursor": []string{"c1"}}, p.lastQuery())
+			page := parseSearchPage(t, stdout)
+			assert.Equal(t, "c2", page.NextCursor)
+			assert.Equal(t, "test "+tc.cmd+" -d prom-uid --context=default --output=json --cursor c2", page.ListMeta.Continue)
+		})
+	}
 }
 
 // TestSearchCmds_ContinuationOfADashLabelRuns proves the continuation runs
