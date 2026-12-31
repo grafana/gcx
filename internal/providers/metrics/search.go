@@ -92,6 +92,9 @@ func searchLabelNamesCmd(loader *providers.ConfigLoader) *cobra.Command {
   # Search label names seen in the last 7 days (default: the last hour)
   gcx metrics search label-names job --since 7d
 
+  # Get the next page with the next_cursor of the previous page
+  gcx metrics search label-names --cursor CURSOR
+
   # Output as JSON
   gcx metrics search label-names job -o json`
 	c.Annotations[agent.AnnotationLLMHint] = "gcx metrics search label-names EXPR --algorithm=substring_left -o json"

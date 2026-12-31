@@ -59,8 +59,10 @@ next_cursor. --cursor gets the next page from a cursor.
 The cursor holds the search terms, filters and include flags, so --cursor
 takes no EXPR, no LABEL and no search flags, such as --match, --limit or
 --include-score. The table shows the score and metadata columns when the
-results have them. Server releases without cursor pagination give no cursor:
-use a larger --limit.
+results have them. The cursor does not hold the datasource or the context:
+use the -d and --context of the first page, as the continue command does.
+Server releases without cursor pagination give no cursor: use a larger
+--limit.
 
 When the stream of a page after the first is cut short, the JSON and YAML
 output give retry and no list_meta.continue. retry is the command that
