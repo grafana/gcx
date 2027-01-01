@@ -52,11 +52,11 @@ func (s MetricsRunSelection) validate(required bool) error {
 		return errors.New("--run-count and --run-id are mutually exclusive")
 	}
 	if s.RunCount < 0 {
-		return fmt.Errorf("invalid --run-count %d: must be greater than 0", s.RunCount)
+		return usageErrorf("invalid --run-count %d: must be greater than 0", s.RunCount)
 	}
 	for _, id := range s.RunIDs {
 		if id <= 0 {
-			return fmt.Errorf("invalid --run-id %d: must be greater than 0", id)
+			return usageErrorf("invalid --run-id %d: must be greater than 0", id)
 		}
 	}
 	if required && s.RunCount == 0 && len(s.RunIDs) == 0 {

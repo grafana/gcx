@@ -177,7 +177,7 @@ func (o *listLoadTestMetricsOpts) Validate() error {
 		return err
 	}
 	if o.RunCountSet && o.RunCount <= 0 {
-		return fmt.Errorf("invalid --run-count %d: must be greater than 0", o.RunCount)
+		return usageErrorf("invalid --run-count %d: must be greater than 0", o.RunCount)
 	}
 	return (MetricsRunSelection{RunCount: o.RunCount, RunIDs: o.RunIDs}).validate(false)
 }
@@ -501,7 +501,7 @@ func (o *loadTestMetricsQueryOpts) Validate() error {
 		return errors.New("--metric is required and must not be empty")
 	}
 	if o.RunCountSet && o.RunCount <= 0 {
-		return fmt.Errorf("invalid --run-count %d: must be greater than 0", o.RunCount)
+		return usageErrorf("invalid --run-count %d: must be greater than 0", o.RunCount)
 	}
 	return (MetricsRunSelection{RunCount: o.RunCount, RunIDs: o.RunIDs}).validate(true)
 }

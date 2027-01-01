@@ -40,7 +40,7 @@ func confirmV6Destructive(cmd *cobra.Command, force bool, prompt string) error {
 func parsePositiveID(value, subject string) (int, error) {
 	id, err := strconv.Atoi(value)
 	if err != nil || id <= 0 {
-		return 0, fmt.Errorf("invalid %s ID %q: expected a positive integer", subject, value)
+		return 0, usageErrorf("invalid %s ID %q: expected a positive integer", subject, value)
 	}
 	return id, nil
 }
@@ -300,7 +300,7 @@ func newLoadTestsMoveCommand(loader CloudConfigLoader) *cobra.Command {
 			return err
 		}
 		if opts.ProjectID <= 0 {
-			return fmt.Errorf("invalid --project-id %d: expected a positive integer", opts.ProjectID)
+			return usageErrorf("invalid --project-id %d: expected a positive integer", opts.ProjectID)
 		}
 		api, err := loadV6CommandAPI(cmd.Context(), loader)
 		if err != nil {
@@ -332,7 +332,7 @@ func newLoadTestsStartCommand(loader CloudConfigLoader) *cobra.Command {
 			return err
 		}
 		if cmd.Flags().Changed("idempotency-key") && (len(opts.Key) < 1 || len(opts.Key) > 36) {
-			return fmt.Errorf("invalid --idempotency-key length %d: expected 1 to 36 characters", len(opts.Key))
+			return usageErrorf("invalid --idempotency-key length %d: expected 1 to 36 characters", len(opts.Key))
 		}
 		api, err := loadV6CommandAPI(cmd.Context(), loader)
 		if err != nil {
@@ -383,7 +383,7 @@ func scriptAccept(kind string) (string, error) {
 	case "archive":
 		return "application/x-tar", nil
 	default:
-		return "", fmt.Errorf("invalid --type %q: expected auto, javascript, or archive", kind)
+		return "", usageErrorf("invalid --type %q: expected auto, javascript, or archive", kind)
 	}
 }
 
@@ -482,14 +482,14 @@ func newProjectLimitsListCommand(loader CloudConfigLoader) *cobra.Command {
 			return err
 		}
 		if opts.Limit < 1 || opts.Limit > 1000 {
-			return fmt.Errorf("invalid --limit %d: expected 1 to 1000", opts.Limit)
+			return usageErrorf("invalid --limit %d: expected 1 to 1000", opts.Limit)
 		}
 		if len(opts.ProjectIDs) > 30 {
 			return fmt.Errorf("too many --project-id values: expected at most 30, got %d", len(opts.ProjectIDs))
 		}
 		for _, id := range opts.ProjectIDs {
 			if id <= 0 {
-				return fmt.Errorf("invalid --project-id %d: expected a positive integer", id)
+				return usageErrorf("invalid --project-id %d: expected a positive integer", id)
 			}
 		}
 		api, err := loadV6CommandAPI(cmd.Context(), loader)
@@ -882,4 +882,10 @@ func newRunsGetScriptCommand(loader CloudConfigLoader) *cobra.Command {
 	return newRawScriptCommand("get-script <run-id>", "Download the script for a k6 Cloud test run.", loader, func(ctx context.Context, api API, id int, accept string) (*ScriptDownload, error) {
 		return api.DownloadTestRunScript(ctx, id, accept)
 	})
+}
+
+// usageErrorf reports invalid flag or argument values as a usage error so the
+// command exits with the usage exit code rather than a generic failure.
+func usageErrorf(format string, args ...any) error {
+	return &gcxerrors.UsageError{Message: fmt.Sprintf(format, args...)}
 }

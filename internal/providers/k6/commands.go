@@ -815,7 +815,7 @@ func newDeleteByIDCommand(loader CloudConfigLoader, spec deleteByIDSpec) *cobra.
 			ctx := cmd.Context()
 			id, err := strconv.Atoi(args[0])
 			if err != nil {
-				return fmt.Errorf("invalid %s ID: %w", spec.idLabel, err)
+				return &gcxerrors.UsageError{Message: fmt.Sprintf("invalid %s ID: %v", spec.idLabel, err), Cause: err}
 			}
 			client, _, err := authenticatedClient(ctx, loader)
 			if err != nil {
@@ -943,12 +943,12 @@ func newRunsListCommand(loader CloudConfigLoader) *cobra.Command {
 				return err
 			}
 			if opts.Limit < 0 {
-				return fmt.Errorf("invalid --limit %d: expected 0 or more", opts.Limit)
+				return usageErrorf("invalid --limit %d: expected 0 or more", opts.Limit)
 			}
 			for name, value := range map[string]string{"created-after": opts.After, "created-before": opts.Before} {
 				if value != "" {
 					if _, err := time.Parse(time.RFC3339, value); err != nil {
-						return fmt.Errorf("invalid --%s %q: expected RFC3339", name, value)
+						return usageErrorf("invalid --%s %q: expected RFC3339", name, value)
 					}
 				}
 			}
@@ -1385,7 +1385,7 @@ func newSchedulesListCommand(loader CloudConfigLoader) *cobra.Command {
 				return err
 			}
 			if opts.Limit < 0 {
-				return fmt.Errorf("invalid --limit %d: expected 0 or more", opts.Limit)
+				return usageErrorf("invalid --limit %d: expected 0 or more", opts.Limit)
 			}
 			ctx := cmd.Context()
 			client, _, err := authenticatedClient(ctx, loader)

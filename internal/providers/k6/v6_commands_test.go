@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/grafana/gcx/internal/gcxerrors"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -89,6 +90,32 @@ func TestV6CommandsRejectInvalidInputBeforeConfigLoad(t *testing.T) {
 			require.Error(t, err)
 			require.ErrorContains(t, err, test.contains)
 			assert.NotContains(t, stdout.String(), "stack")
+		})
+	}
+}
+
+func TestInvalidFlagAndArgValuesAreUsageErrors(t *testing.T) {
+	tests := []struct {
+		name  string
+		build func(CloudConfigLoader) *cobra.Command
+		args  []string
+	}{
+		{"project limits limit", newProjectLimitsListCommand, []string{"--limit", "0"}},
+		{"project limits project id", newProjectLimitsListCommand, []string{"--project-id", "-1"}},
+		{"idempotency key", newLoadTestsStartCommand, []string{"1", "--idempotency-key", ""}},
+		{"non-positive schedule ID", newSchedulesGetCommand, []string{"0"}},
+		{"non-numeric run ID", newRunsListMetricsCommand, []string{"abc"}},
+		{"schedule list limit", newSchedulesListCommand, []string{"--limit", "-1"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			cmd := test.build(nil)
+			cmd.SetOut(&bytes.Buffer{})
+			cmd.SetErr(&bytes.Buffer{})
+			cmd.SetArgs(test.args)
+			err := cmd.Execute()
+			var usageErr *gcxerrors.UsageError
+			require.ErrorAs(t, err, &usageErr)
 		})
 	}
 }
