@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/grafana/gcx/internal/format"
+	"github.com/grafana/gcx/internal/gcxerrors"
 	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/grafana/gcx/internal/style"
 	"github.com/spf13/cobra"
@@ -80,6 +81,16 @@ func (o *qualityListOpts) sortDirection() (string, error) {
 	}
 }
 
+func (o *qualityListOpts) validatePaging() error {
+	if o.Page < 0 {
+		return fmt.Errorf("invalid --page %d: must be 0 or greater", o.Page)
+	}
+	if o.PageSize < 1 || o.PageSize > 100 {
+		return fmt.Errorf("invalid --page-size %d: must be between 1 and 100", o.PageSize)
+	}
+	return nil
+}
+
 func newQualityListCommand(loader RESTConfigLoader) *cobra.Command {
 	opts := &qualityListOpts{}
 	cmd := &cobra.Command{
@@ -96,6 +107,9 @@ func newQualityListCommand(loader RESTConfigLoader) *cobra.Command {
 			dir, err := opts.sortDirection()
 			if err != nil {
 				return err
+			}
+			if err := opts.validatePaging(); err != nil {
+				return gcxerrors.NewCommandUsageError(cmd, err.Error(), err)
 			}
 			cfg, err := loader.LoadGrafanaConfig(cmd.Context())
 			if err != nil {
