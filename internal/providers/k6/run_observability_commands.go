@@ -43,10 +43,10 @@ func (o *listRunLogsOpts) Validate() error {
 		return err
 	}
 	if o.Direction != "forward" && o.Direction != logDirectionBack {
-		return fmt.Errorf("invalid --direction %q: must be forward or backward", o.Direction)
+		return usageErrorf("invalid --direction %q: must be forward or backward", o.Direction)
 	}
 	if o.Limit <= 0 {
-		return fmt.Errorf("invalid --limit %d: must be greater than 0", o.Limit)
+		return usageErrorf("invalid --limit %d: must be greater than 0", o.Limit)
 	}
 	return nil
 }

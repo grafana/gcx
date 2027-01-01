@@ -115,7 +115,7 @@ func (o *runTracesListOpts) Validate() error {
 		return errors.New("invalid --query: expected a non-empty TraceQL expression")
 	}
 	if o.Limit <= 0 {
-		return fmt.Errorf("invalid --limit %d: expected a positive integer", o.Limit)
+		return usageErrorf("invalid --limit %d: expected a positive integer", o.Limit)
 	}
 	return nil
 }
@@ -508,7 +508,7 @@ func newRunsWaitCommand(loader CloudConfigLoader) *cobra.Command {
 				return err
 			}
 			if opts.Timeout <= 0 {
-				return fmt.Errorf("invalid --timeout %q: expected a positive duration such as 15m", opts.Timeout)
+				return usageErrorf("invalid --timeout %q: expected a positive duration such as 15m", opts.Timeout)
 			}
 			runID, err := parsePositiveID(args[0], "run")
 			if err != nil {
