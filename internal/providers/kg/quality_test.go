@@ -7,10 +7,13 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/grafana/gcx/internal/config"
+	"github.com/grafana/gcx/internal/gcxerrors"
 	cmdio "github.com/grafana/gcx/internal/output"
 	"github.com/grafana/gcx/internal/providers/kg"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"k8s.io/client-go/rest"
 )
 
 func TestClient_GetEntityQualityReport(t *testing.T) {
@@ -314,4 +317,38 @@ func TestQualityReportTableCodec_Encode(t *testing.T) {
 	assert.NotContains(t, out, "should not show")
 
 	require.Error(t, codec.Encode(&bytes.Buffer{}, "not a report"))
+}
+
+func TestQualityList_RejectsInvalidPaging(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"page size zero", []string{"--page-size", "0"}, "--page-size"},
+		{"page size negative", []string{"--page-size", "-5"}, "--page-size"},
+		{"page size too large", []string{"--page-size", "500"}, "--page-size"},
+		{"page negative", []string{"--page", "-1"}, "--page"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			called := false
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				called = true
+				writeJSON(w, kg.QualityReportPage{})
+			}))
+			defer server.Close()
+
+			cmd := kg.NewQualityListCommand(&kg.FakeWriteLoader{Cfg: config.NamespacedRESTConfig{Config: rest.Config{Host: server.URL}}})
+			cmd.SetArgs(tt.args)
+			cmd.SetOut(&bytes.Buffer{})
+			cmd.SetErr(&bytes.Buffer{})
+			err := cmd.ExecuteContext(t.Context())
+
+			var usageErr *gcxerrors.UsageError
+			require.ErrorAs(t, err, &usageErr)
+			assert.Contains(t, err.Error(), tt.want)
+			assert.False(t, called, "no request should be sent")
+		})
+	}
 }

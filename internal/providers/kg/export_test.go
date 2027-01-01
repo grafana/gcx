@@ -341,3 +341,8 @@ func NewKPICommand(loader KPILoader) *cobra.Command { return newKPICommand(loade
 func NewDashboardsCommand(loader RESTConfigLoader) *cobra.Command {
 	return newDashboardsCommand(loader)
 }
+
+// NewQualityListCommand exposes the quality list command for tests.
+func NewQualityListCommand(loader RESTConfigLoader) *cobra.Command {
+	return newQualityListCommand(loader)
+}
