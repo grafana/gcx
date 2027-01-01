@@ -2,10 +2,12 @@ package services //nolint:testpackage // Tests cover unexported builders and hel
 
 import (
 	"bytes"
+	"errors"
 	"net/url"
 	"strings"
 	"testing"
 
+	"github.com/grafana/gcx/internal/gcxerrors"
 	"github.com/grafana/gcx/internal/query/prometheus"
 	"github.com/spf13/cobra"
 )
@@ -631,5 +633,32 @@ func TestBuildGroupedItemLinks_NoDatasourceReturnsNil(t *testing.T) {
 	links := buildGroupedItemLinks("", "prom-uid", 1, v3, "billing", "checkout", "5m", []string{spanKindServer}, nil, nil, nil)
 	if links != nil {
 		t.Errorf("buildGroupedItemLinks() = %+v, want nil", links)
+	}
+}
+
+func TestValidateSinceRejectsZero(t *testing.T) {
+	cmd := &cobra.Command{Use: "get"}
+	for _, since := range []string{"0s", "0", "0m", "0h"} {
+		t.Run(since, func(t *testing.T) {
+			err := validateSince(cmd, since)
+			var usageErr *gcxerrors.UsageError
+			if !errors.As(err, &usageErr) {
+				t.Fatalf("validateSince(%q) err = %v, want UsageError", since, err)
+			}
+		})
+	}
+	for _, since := range []string{"1m", "5m", "1h", "1d"} {
+		if err := validateSince(cmd, since); err != nil {
+			t.Errorf("validateSince(%q) = %v, want nil", since, err)
+		}
+	}
+}
+
+func TestGetOptsValidateRejectsZeroSince(t *testing.T) {
+	o := getOpts{Since: "0s", Kind: "inbound"}
+	o.IO.OutputFormat = "json"
+	o.KG.Mode = string(kgModeAuto)
+	if err := o.Validate(&cobra.Command{Use: "get"}); err == nil {
+		t.Fatal("expected --since 0s to be rejected")
 	}
 }
