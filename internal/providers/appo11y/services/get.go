@@ -17,7 +17,6 @@ import (
 	"github.com/grafana/gcx/internal/providers/appo11y/activation"
 	"github.com/grafana/gcx/internal/query/prometheus"
 	"github.com/grafana/gcx/internal/style"
-	"github.com/prometheus/common/model"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"golang.org/x/sync/errgroup"
@@ -60,11 +59,8 @@ func (o *getOpts) Validate(cmd *cobra.Command) error {
 	if err := o.IO.Validate(); err != nil {
 		return err
 	}
-	if strings.TrimSpace(o.Since) == "" {
-		return gcxerrors.NewCommandUsageError(cmd, "--since must not be empty", nil)
-	}
-	if _, err := model.ParseDuration(o.Since); err != nil {
-		return gcxerrors.NewCommandUsageError(cmd, fmt.Sprintf("--since %q is not a valid PromQL duration", o.Since), err)
+	if err := validateSince(cmd, o.Since); err != nil {
+		return err
 	}
 	if _, err := resolveSpanKinds(o.Kind); err != nil {
 		return gcxerrors.NewCommandUsageError(cmd, "", err)

@@ -61,11 +61,8 @@ func (o *labelsOpts) Validate(cmd *cobra.Command) error {
 	if err := o.IO.Validate(); err != nil {
 		return err
 	}
-	if strings.TrimSpace(o.Since) == "" {
-		return gcxerrors.NewCommandUsageError(cmd, "--since must not be empty", nil)
-	}
-	if _, err := model.ParseDuration(o.Since); err != nil {
-		return gcxerrors.NewCommandUsageError(cmd, fmt.Sprintf("--since %q is not a valid PromQL duration", o.Since), err)
+	if err := validateSince(cmd, o.Since); err != nil {
+		return err
 	}
 	if _, _, err := resolveMetricsMode(o.MetricsMode); err != nil {
 		return gcxerrors.NewCommandUsageError(cmd, "", err)

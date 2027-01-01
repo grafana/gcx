@@ -8,9 +8,11 @@ import (
 	"time"
 
 	"github.com/grafana/gcx/internal/config"
+	"github.com/grafana/gcx/internal/gcxerrors"
 	cmdio "github.com/grafana/gcx/internal/output"
 	kgquery "github.com/grafana/gcx/internal/query/kg"
 	"github.com/prometheus/common/model"
+	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 )
 
@@ -262,4 +264,22 @@ func annotateServicesFromKG(items []Service, idx map[string]*KGRef) []Service {
 		items[i].KG = idx[items[i].Name]
 	}
 	return items
+}
+
+// validateSince checks a --since value: it must be a non-empty PromQL
+// duration greater than zero. PromQL rejects zero-length range selectors
+// ("duration must be greater than 0"), so a value like 0s would otherwise only
+// fail after a round trip as a query error.
+func validateSince(cmd *cobra.Command, since string) error {
+	if strings.TrimSpace(since) == "" {
+		return gcxerrors.NewCommandUsageError(cmd, "--since must not be empty", nil)
+	}
+	d, err := model.ParseDuration(since)
+	if err != nil {
+		return gcxerrors.NewCommandUsageError(cmd, fmt.Sprintf("--since %q is not a valid PromQL duration", since), err)
+	}
+	if d <= 0 {
+		return gcxerrors.NewCommandUsageError(cmd, fmt.Sprintf("--since %q must be greater than zero", since), nil)
+	}
+	return nil
 }
